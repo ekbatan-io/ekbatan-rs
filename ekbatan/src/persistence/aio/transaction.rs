@@ -6,7 +6,7 @@ use crate::{AsyncDb, Connection, Dialect, Error, ShardIdentifier, TransactionMan
 
 /// A shard's transactions, waited on with `.await`: the async twin of `TransactionManager`'s
 /// `begin` and `in_transaction` (Python's `AsyncTransactionManager`). `manager.as_async()`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct AsyncTransactionManager<'a>(pub(crate) &'a TransactionManager);
 
 impl<'a> AsyncTransactionManager<'a> {

@@ -4,6 +4,8 @@ use crate::{ConnectionProvider, Dialect, ShardIdentifier};
 /// One shard's pools and transactions: Java's `TransactionManager`. Statements outside a
 /// transaction borrow from the pools (through `DatabaseRegistry`); a transaction holds one
 /// primary connection from `begin` until it ends.
+/// `Debug` shows the shard and each pool's state; never a URL or login (see `ConnectionProvider`).
+#[derive(Debug)]
 pub struct TransactionManager {
     shard_identifier: ShardIdentifier,
     primary_connection_provider: ConnectionProvider,

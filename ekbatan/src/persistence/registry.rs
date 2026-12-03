@@ -35,6 +35,9 @@ impl std::str::FromStr for UnknownShardPolicy {
 }
 
 /// Every shard's `TransactionManager`, and with them every pool: Java's `DatabaseRegistry`.
+/// `Debug` shows the shards, the default shard, the policy and each pool's state; never a URL
+/// or login, so a `#[derive(Debug)]` repository is safe to log.
+#[derive(Debug)]
 pub struct DatabaseRegistry {
     transaction_managers: BTreeMap<ShardIdentifier, TransactionManager>,
     default_shard: ShardIdentifier,
@@ -149,7 +152,7 @@ impl DatabaseRegistry {
 
 /// Java's `DatabaseRegistry.Builder`. The default shard is the one given with
 /// `with_default_database`, or the only one when just one is given.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct DatabaseRegistryBuilder {
     transaction_managers: Vec<TransactionManager>,
     default_shard: Option<ShardIdentifier>,

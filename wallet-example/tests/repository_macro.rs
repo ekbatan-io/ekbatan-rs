@@ -69,3 +69,51 @@ fn the_macro_writes_the_field_new_and_the_databases() {
     // And the ready-made selectors route through it.
     assert!(ekbatan::blocking::Repository::db(&wallets, ShardIdentifier::DEFAULT).is_ok());
 }
+
+/// A repository can derive `Debug`, and printing it never shows the login.
+#[repository(sharding = EmbeddedBits)]
+#[derive(Debug, Clone)]
+pub struct PrintableWallets;
+
+#[test]
+fn a_repository_prints_without_its_login() {
+    let password = "Pr1nt-Me-N0t-7f3a";
+    let mut config =
+        DataSourceConfig::new(Dialect::Postgres, "postgres://db.internal:5432/wallets", 1);
+    config.username = Some("wallet_admin".to_owned());
+    config.password = Some(password.to_owned());
+    let shard = ShardIdentifier::DEFAULT;
+    let registry = Arc::new(
+        DatabaseRegistry::new(
+            shard,
+            [TransactionManager::new(
+                shard,
+                ConnectionProvider::from_config(&config).unwrap(),
+                None,
+            )],
+        )
+        .unwrap(),
+    );
+    let wallets = PrintableWallets::new(registry.clone());
+
+    for printed in [
+        format!("{wallets:?}"),
+        format!("{wallets:#?}"),
+        format!("{:?}", wallets.clone()),
+        format!("{:?}", registry.as_async()),
+    ] {
+        assert!(!printed.contains(password), "password printed: {printed}");
+        assert!(
+            !printed.contains("wallet_admin"),
+            "username printed: {printed}"
+        );
+        assert!(
+            !printed.contains("db.internal"),
+            "address printed: {printed}"
+        );
+    }
+    let printed = format!("{wallets:?}");
+    assert!(printed.contains("PrintableWallets"), "{printed}");
+    assert!(printed.contains("default_shard"), "{printed}");
+    println!("{wallets:#?}");
+}

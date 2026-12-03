@@ -120,7 +120,9 @@ pub struct AuditRepository {
 // AuditRepository::new(database_registry, label)
 ```
 
-It takes a unit struct or one with named fields; not a tuple struct or a generic one. Write
+It takes a unit struct or one with named fields; not a tuple struct or a generic one. Your
+own `#[derive(...)]` lines stay: `Clone` and `Debug` work, and `Debug` prints the shards and
+each pool's state, never a database address or login. Write
 `RepositoryDatabases` by hand instead if you need something it doesn't do, such as your own
 constructor.
 

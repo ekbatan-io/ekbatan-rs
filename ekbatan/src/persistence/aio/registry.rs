@@ -6,7 +6,7 @@ use crate::{AsyncDb, AsyncDbs, DatabaseRegistry, Error, ShardIdentifier};
 /// The registry's databases, waited on with `.await`: the async twin of `DatabaseRegistry`'s
 /// `primary`, `secondary`, `primaries`, `secondaries` and `close` (Python's
 /// `AsyncDatabaseRegistry`). `registry.as_async()`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct AsyncDatabaseRegistry<'a>(pub(crate) &'a DatabaseRegistry);
 
 impl<'a> AsyncDatabaseRegistry<'a> {
