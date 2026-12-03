@@ -11,7 +11,7 @@ blocking actions, a blocking repository, blocking jobs and a blocking event hand
 | A scheduled query | `WalletReportJob` in `src/jobs.rs`: counts the wallets and sums their balances, every 5s |
 | A job that runs an action | `WalletStipendJob`: tops up every open wallet under 100.00 by 10.00, every 2s, under each wallet's keyed lock |
 | Blocking actions | `src/action/`: `perform` is a plain `fn` (`ekbatan::blocking::Action`) |
-| Blocking repository query | `WalletRepository::find_open_with_balance_below` in `src/repository.rs` |
+| Blocking repository query | `WalletRepository::find_open_with_balance_below` in `src/repository/wallet_repository.rs` |
 | Blocking event handler | `src/handler.rs`: each deposit becomes a `Notification` |
 | Wiring | `src/app.rs`; `ekbatan::blocking::block_on` runs the two async-only calls (migrations, starting and stopping the job registry) |
 

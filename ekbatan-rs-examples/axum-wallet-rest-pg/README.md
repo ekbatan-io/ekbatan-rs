@@ -11,7 +11,7 @@ A wallet service over HTTP on PostgreSQL, built with Ekbatan's async API (`ekbat
 | `Model` (versioned, emits events) | `Wallet` in `src/model.rs` |
 | `Entity` (no events) | `Notification` in `src/model.rs` |
 | Actions | `src/action/`: `WalletCreateAction`, `WalletDepositMoneyAction`, `WalletCloseAction`, `CreateNotificationAction` |
-| Repositories | `WalletRepository`, `NotificationRepository` in `src/repository.rs` |
+| Repositories | `WalletRepository`, `NotificationRepository` in `src/repository/`, one file each |
 | Event handler | `WalletMoneyDepositedEventHandler` in `src/handler.rs` |
 | HTTP endpoints | `src/web.rs` |
 | Wiring from config | `src/app.rs`, reading `ekbatan.json` |

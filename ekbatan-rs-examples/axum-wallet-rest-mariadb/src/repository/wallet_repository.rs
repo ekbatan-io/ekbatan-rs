@@ -4,50 +4,33 @@
 //! - `readonly_dbs()`: every shard's replica, for reads that may lag (scatter-gather);
 //! - `tx_db_else_db(tx, key)`: the caller's transaction if given one, else the primary.
 //!
-//! The ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
-//! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and `ekbatan::aio::AsyncRepository` (async, used
-//! here); a repository implements `AbstractRepository`.
+//! `#[repository]` gives it its databases; `impl AbstractRepository` is the row mapping. The
+//! ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
+//! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and
+//! `ekbatan::aio::AsyncRepository` (async, used here).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use ekbatan::aio::{AsyncRepository, AsyncTransaction};
 use ekbatan::{
-    AbstractRepository, DatabaseRegistry, DbUuid, Error, Id, Model, Persistable, ShardIdentifier,
-    ShardedId, ShardingStrategy, TableRecord,
+    AbstractRepository, DbUuid, Error, Model, Persistable, ShardIdentifier, ShardedId, TableRecord,
+    repository,
 };
 use rust_decimal::Decimal;
 use sea_query::{Asterisk, Expr, ExprTrait, Func, Order, Query};
 use uuid::Uuid;
 
-use crate::model::{
-    Notification, NotificationBuilder, NotificationState, Wallet, WalletBuilder, WalletState,
-};
-use crate::schema::{NotificationsRecord, Wallets, WalletsRecord};
+use crate::model::{Wallet, WalletBuilder, WalletState};
+use crate::schema::{Wallets, WalletsRecord};
 
 /// Java's sharded `WalletRepository`: ids name their shard (`EmbeddedBitsShardingStrategy`).
-pub struct WalletRepository {
-    registry: Arc<DatabaseRegistry>,
-}
-
-impl WalletRepository {
-    pub fn new(registry: Arc<DatabaseRegistry>) -> Self {
-        WalletRepository { registry }
-    }
-}
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
 
 impl AbstractRepository for WalletRepository {
     type Persistable = Wallet;
     type Record = WalletsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
 
     /// Java's `fromRecord`: the builder, field by field.
     fn from_record(record: WalletsRecord) -> Result<Wallet, Error> {
@@ -76,53 +59,6 @@ impl AbstractRepository for WalletRepository {
             balance: *wallet.balance(),
             created_date: wallet.created_date().naive_utc(),
             updated_date: wallet.updated_date().naive_utc(),
-        }
-    }
-}
-
-/// Java's `NotificationRepository`: an entity repository, unsharded (`NoShardingStrategy`).
-pub struct NotificationRepository {
-    registry: Arc<DatabaseRegistry>,
-}
-
-impl NotificationRepository {
-    pub fn new(registry: Arc<DatabaseRegistry>) -> Self {
-        NotificationRepository { registry }
-    }
-}
-
-impl AbstractRepository for NotificationRepository {
-    type Persistable = Notification;
-    type Record = NotificationsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn from_record(record: NotificationsRecord) -> Result<Notification, Error> {
-        let state = NotificationState::parse(&record.state).ok_or_else(|| {
-            Error::Mapping(format!("unknown notification state {:?}", record.state))
-        })?;
-        NotificationBuilder::new()
-            .id(Id::of(record.id.0))
-            .version(record.version)
-            .state(state)
-            .wallet_id(record.wallet_id.0)
-            .kind(record.kind)
-            .recipient(record.recipient)
-            .message(record.message)
-            .build()
-    }
-
-    fn to_record(notification: &Notification) -> NotificationsRecord {
-        NotificationsRecord {
-            id: DbUuid(notification.id().value()),
-            version: notification.version(),
-            state: ekbatan::Entity::state(notification).as_str().to_owned(),
-            wallet_id: DbUuid(*notification.wallet_id()),
-            kind: notification.kind().clone(),
-            recipient: notification.recipient().clone(),
-            message: notification.message().clone(),
         }
     }
 }
@@ -191,7 +127,7 @@ impl WalletRepository {
     }
 
     /// Java's idempotent insert: adding the same wallet twice is not an error. Returns whether a
-    /// row was added. (`ON CONFLICT DO NOTHING` on MySQL, `INSERT IGNORE` on the others.)
+    /// row was added. (`ON CONFLICT DO NOTHING` on MariaDB, `INSERT IGNORE` on the others.)
     pub async fn add_if_absent(
         &self,
         tx: Option<&mut AsyncTransaction>,

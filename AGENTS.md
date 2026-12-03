@@ -35,6 +35,8 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `clock.rs` `Clock`, `SystemClock`, `Instant` (UTC), `truncate_to_micros`; `error.rs` `Error`.
 - `ekbatan-macros/` - `#[model]`, `#[entity]`, `#[model_event]`: what Java's superclasses and
   `@AutoBuilder` give a class (the `base` field, the builder, `copy()`, `next_version()`).
+  `#[repository]`: a repository's `database_registry` field, `new()` and `RepositoryDatabases`
+  (Java's `super(..., databaseRegistry, shardingStrategy)`); the row mapping stays hand-written.
 - `ekbatan-schemagen/` - generates the app's `schema.rs` in `build.rs` from a Docker database
   with the migrations applied (Java's jOOQ codegen). Building `wallet-example` needs Docker.
 - `ekbatan-test-support/` - what tests of an app use: `VirtualClock`, `ActionAssert`,

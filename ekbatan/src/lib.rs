@@ -46,14 +46,14 @@ pub use persistence::{
     Connection, ConnectionProvider, DatabaseRegistry, DbUuid, Dialect, Record, Scalar,
     TransactionManager, UnknownShardPolicy,
 };
-pub use repository::{AbstractRepository, Table, TableRecord};
+pub use repository::{AbstractRepository, RepositoryDatabases, Table, TableRecord};
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};
 
 /// The async twins, by their short path inside the crate.
 pub(crate) use aio::{AsyncDb, AsyncDbs, AsyncTransaction};
 
-/// `#[model]`, `#[entity]`, `#[model_event]`: see `ekbatan-macros`.
-pub use ekbatan_macros::{embed_migrations, entity, model, model_event};
+/// `#[model]`, `#[entity]`, `#[model_event]`, `#[repository]`: see `ekbatan-macros`.
+pub use ekbatan_macros::{embed_migrations, entity, model, model_event, repository};
 
 /// What the macros' output refers to, so an app needs no serde dependency of its own.
 #[doc(hidden)]

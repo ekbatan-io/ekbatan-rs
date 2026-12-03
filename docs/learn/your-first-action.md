@@ -179,41 +179,25 @@ More in [Migrations](/reference/migrations/) and [Schema generation](/reference/
 
 ## 4. The repository
 
-A repository implements `AbstractRepository`: where its databases are, how a row becomes a wallet,
-and how a wallet becomes a row.
+A repository is a struct with `#[repository]` on it, which gives it its databases, and an
+`impl AbstractRepository`: how a row becomes a wallet, and how a wallet becomes a row.
 
 ```rust
-use std::sync::Arc;
-
 use ekbatan::{
-    AbstractRepository, DatabaseRegistry, DbUuid, Error, Model, Persistable, ShardedId,
-    ShardingStrategy,
+    AbstractRepository, DbUuid, Error, Model, Persistable, ShardedId, repository,
 };
 
 use crate::model::{Wallet, WalletBuilder, WalletState};
 use crate::schema::{Wallets, WalletsRecord};
 
-pub struct WalletRepository {
-    registry: Arc<DatabaseRegistry>,
-}
-
-impl WalletRepository {
-    pub fn new(registry: Arc<DatabaseRegistry>) -> Self {
-        WalletRepository { registry }
-    }
-}
+// The plumbing: a `database_registry` field, `new(database_registry)`, and ids that name
+// their shard.
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
 
 impl AbstractRepository for WalletRepository {
     type Persistable = Wallet;
     type Record = WalletsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
 
     fn from_record(record: WalletsRecord) -> Result<Wallet, Error> {
         let state = WalletState::parse(&record.state)

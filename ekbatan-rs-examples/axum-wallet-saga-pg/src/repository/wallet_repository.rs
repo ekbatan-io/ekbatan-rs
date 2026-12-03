@@ -4,50 +4,33 @@
 //! - `readonly_dbs()`: every shard's replica, for reads that may lag (scatter-gather);
 //! - `tx_db_else_db(tx, key)`: the caller's transaction if given one, else the primary.
 //!
-//! The ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
-//! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and `ekbatan::aio::AsyncRepository` (async, used
-//! here); a repository implements `AbstractRepository`.
+//! `#[repository]` gives it its databases; `impl AbstractRepository` is the row mapping. The
+//! ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
+//! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and
+//! `ekbatan::aio::AsyncRepository` (async, used here).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use ekbatan::aio::{AsyncRepository, AsyncTransaction};
 use ekbatan::{
-    AbstractRepository, DatabaseRegistry, DbUuid, Error, GenericState, Id, Model, Persistable,
-    ShardIdentifier, ShardedId, ShardingStrategy, TableRecord,
+    AbstractRepository, DbUuid, Error, Model, Persistable, ShardIdentifier, ShardedId, TableRecord,
+    repository,
 };
 use rust_decimal::Decimal;
-use sea_query::{Asterisk, Condition, Expr, ExprTrait, Func, Order, Query};
+use sea_query::{Asterisk, Expr, ExprTrait, Func, Order, Query};
 use uuid::Uuid;
 
-use crate::model::{
-    TransferStep, TransferStepBuilder, TransferStepName, Wallet, WalletBuilder, WalletState,
-};
-use crate::schema::{TransferSteps, TransferStepsRecord, Wallets, WalletsRecord};
+use crate::model::{Wallet, WalletBuilder, WalletState};
+use crate::schema::{Wallets, WalletsRecord};
 
 /// Java's sharded `WalletRepository`: ids name their shard (`EmbeddedBitsShardingStrategy`).
-pub struct WalletRepository {
-    registry: Arc<DatabaseRegistry>,
-}
-
-impl WalletRepository {
-    pub fn new(registry: Arc<DatabaseRegistry>) -> Self {
-        WalletRepository { registry }
-    }
-}
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
 
 impl AbstractRepository for WalletRepository {
     type Persistable = Wallet;
     type Record = WalletsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
 
     /// Java's `fromRecord`: the builder, field by field.
     fn from_record(record: WalletsRecord) -> Result<Wallet, Error> {
@@ -76,65 +59,6 @@ impl AbstractRepository for WalletRepository {
             balance: *wallet.balance(),
             created_date: wallet.created_date().naive_utc(),
             updated_date: wallet.updated_date().naive_utc(),
-        }
-    }
-}
-
-/// Java's `TransferStepRepository`: an entity repository, unsharded.
-pub struct TransferStepRepository {
-    registry: Arc<DatabaseRegistry>,
-}
-
-impl TransferStepRepository {
-    pub fn new(registry: Arc<DatabaseRegistry>) -> Self {
-        TransferStepRepository { registry }
-    }
-
-    /// Java's `existsStep`: whether this step of this transfer already ran.
-    pub async fn exists_step(
-        &self,
-        transfer_id: Uuid,
-        step: TransferStepName,
-    ) -> Result<bool, Error> {
-        AsyncRepository::exists_where(
-            self,
-            Condition::all()
-                .add(Expr::col(TransferSteps::TransferId).eq(transfer_id))
-                .add(Expr::col(TransferSteps::Step).eq(step.as_str())),
-        )
-        .await
-    }
-}
-
-impl AbstractRepository for TransferStepRepository {
-    type Persistable = TransferStep;
-    type Record = TransferStepsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn from_record(record: TransferStepsRecord) -> Result<TransferStep, Error> {
-        let state = GenericState::parse(&record.state)
-            .ok_or_else(|| Error::Mapping(format!("unknown state {:?}", record.state)))?;
-        let step = TransferStepName::parse(&record.step)
-            .ok_or_else(|| Error::Mapping(format!("unknown transfer step {:?}", record.step)))?;
-        TransferStepBuilder::new()
-            .id(Id::of(record.id.0))
-            .version(record.version)
-            .state(state)
-            .transfer_id(record.transfer_id.0)
-            .step(step)
-            .build()
-    }
-
-    fn to_record(step: &TransferStep) -> TransferStepsRecord {
-        TransferStepsRecord {
-            id: DbUuid(step.id().value()),
-            version: step.version(),
-            state: ekbatan::Entity::state(step).as_str().to_owned(),
-            transfer_id: DbUuid(*step.transfer_id()),
-            step: step.step().as_str().to_owned(),
         }
     }
 }

@@ -48,24 +48,14 @@ the same shard in it.
 ## 2. Tell the repository
 
 ```rust
-impl AbstractRepository for WalletRepository {
-    type Persistable = Wallet;
-    type Record = WalletsRecord;
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
 
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
-
-    // from_record, to_record: unchanged
-}
+// impl AbstractRepository for WalletRepository: unchanged
 ```
 
-One method. Without it the repository uses `ShardingStrategy::NoSharding`: every row on the
-default shard.
+One option. Without it (`#[repository]`) the repository uses `ShardingStrategy::NoSharding`:
+every row on the default shard.
 
 ## 3. Pick the shard at creation
 

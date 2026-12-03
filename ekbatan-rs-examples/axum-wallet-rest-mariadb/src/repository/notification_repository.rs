@@ -1,0 +1,42 @@
+//! `NotificationRepository`: its databases, its row mapping and its queries.
+
+use ekbatan::{AbstractRepository, DbUuid, Error, Id, Persistable, repository};
+
+use crate::model::{Notification, NotificationBuilder, NotificationState};
+use crate::schema::NotificationsRecord;
+
+/// Java's `NotificationRepository`: an entity repository, unsharded (`NoShardingStrategy`).
+#[repository]
+pub struct NotificationRepository;
+
+impl AbstractRepository for NotificationRepository {
+    type Persistable = Notification;
+    type Record = NotificationsRecord;
+
+    fn from_record(record: NotificationsRecord) -> Result<Notification, Error> {
+        let state = NotificationState::parse(&record.state).ok_or_else(|| {
+            Error::Mapping(format!("unknown notification state {:?}", record.state))
+        })?;
+        NotificationBuilder::new()
+            .id(Id::of(record.id.0))
+            .version(record.version)
+            .state(state)
+            .wallet_id(record.wallet_id.0)
+            .kind(record.kind)
+            .recipient(record.recipient)
+            .message(record.message)
+            .build()
+    }
+
+    fn to_record(notification: &Notification) -> NotificationsRecord {
+        NotificationsRecord {
+            id: DbUuid(notification.id().value()),
+            version: notification.version(),
+            state: ekbatan::Entity::state(notification).as_str().to_owned(),
+            wallet_id: DbUuid(*notification.wallet_id()),
+            kind: notification.kind().clone(),
+            recipient: notification.recipient().clone(),
+            message: notification.message().clone(),
+        }
+    }
+}

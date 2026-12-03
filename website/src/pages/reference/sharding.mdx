@@ -219,21 +219,17 @@ That keeps a primary-key index from scattering its writes the way random (versio
 
 ## Sharded repositories
 
-A repository opts in by returning `ShardingStrategy::EmbeddedBits` from `sharding_strategy`. The
-default is `ShardingStrategy::NoSharding`.
+A repository opts in with `#[repository(sharding = EmbeddedBits)]`, which makes its
+`sharding_strategy()` return `ShardingStrategy::EmbeddedBits`. The default is
+`ShardingStrategy::NoSharding`.
 
 ```rust
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
+
 impl AbstractRepository for WalletRepository {
     type Persistable = Wallet;
     type Record = WalletsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
 
     fn from_record(record: WalletsRecord) -> Result<Wallet, Error> { /* ... */ }
     fn to_record(wallet: &Wallet) -> WalletsRecord { /* ... */ }

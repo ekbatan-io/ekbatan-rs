@@ -8,24 +8,14 @@ lead: "A repository reads and writes one model or entity type. You write the map
 import ModeTabs from "../../components/ModeTabs.astro";
 
 ```rust
-use ekbatan::{AbstractRepository, DatabaseRegistry, DbUuid, Error, Model, Persistable,
-    ShardedId, ShardingStrategy};
+use ekbatan::{AbstractRepository, DbUuid, Error, Model, Persistable, ShardedId, repository};
 
-pub struct WalletRepository {
-    registry: Arc<DatabaseRegistry>,
-}
+#[repository(sharding = EmbeddedBits)]
+pub struct WalletRepository;
 
 impl AbstractRepository for WalletRepository {
     type Persistable = Wallet;
     type Record = WalletsRecord;
-
-    fn registry(&self) -> &DatabaseRegistry {
-        &self.registry
-    }
-
-    fn sharding_strategy(&self) -> ShardingStrategy {
-        ShardingStrategy::EmbeddedBits
-    }
 
     fn from_record(record: WalletsRecord) -> Result<Wallet, Error> {
         let state = WalletState::parse(&record.state)
@@ -100,33 +90,64 @@ UUID columns come as `DbUuid`, a wrapper that reads the same from all three data
 `Instant` goes in with `.naive_utc()` and comes out with `.and_utc()`, the digits unchanged. See
 [Multi-database](/reference/multi-database/).
 
+## `#[repository]`: the databases
+
+A repository needs two things besides its mapping: the `DatabaseRegistry` it reads and writes
+through (every shard's pools), and how its ids name shards. `#[repository]` on the struct
+supplies both:
+
+```rust
+#[repository(sharding = EmbeddedBits)]   // or #[repository]: NoSharding, the default
+pub struct WalletRepository;
+```
+
+It adds a `database_registry: Arc<DatabaseRegistry>` field, writes
+`WalletRepository::new(database_registry)`, and implements `RepositoryDatabases`:
+
+```rust
+pub trait RepositoryDatabases: Send + Sync {
+    fn database_registry(&self) -> &DatabaseRegistry;
+    fn sharding_strategy(&self) -> ShardingStrategy { ShardingStrategy::NoSharding }
+}
+```
+
+- **`sharding`**: `NoSharding` (the default) puts everything on the default shard.
+  `EmbeddedBits` reads the shard from each id, which must then be a `ShardedId`. See
+  [Sharding](/reference/sharding/).
+- **Fields of your own** stay as you write them, and come after the registry in `new()`, in
+  order:
+
+```rust
+#[repository]
+pub struct AuditRepository {
+    label: String,
+}
+// AuditRepository::new(database_registry, label)
+```
+
+It takes a unit struct or one with named fields; not a tuple struct or a generic one. Write
+`RepositoryDatabases` by hand instead if you need something it doesn't do, such as your own
+constructor.
+
 ## Write the mapping
 
 ```rust
-pub trait AbstractRepository: Send + Sync {
+pub trait AbstractRepository: RepositoryDatabases {
     type Persistable: Persistable;   // the model or entity
     type Record: TableRecord;        // its generated record
 
-    fn registry(&self) -> &DatabaseRegistry;
     fn from_record(record: Self::Record) -> Result<Self::Persistable, Error>;
     fn to_record(persistable: &Self::Persistable) -> Self::Record;
 
-    fn sharding_strategy(&self) -> ShardingStrategy { ShardingStrategy::NoSharding }
     fn effective_shard(&self, key: impl ShardKey) -> Result<ShardIdentifier, Error>;
     fn shard_of_all(&self, models: &[Self::Persistable]) -> Result<ShardIdentifier, Error>;
 }
 ```
 
-- **`registry`** returns the `DatabaseRegistry` the repository reads and writes through. Keep an
-  `Arc<DatabaseRegistry>` in the struct.
 - **`from_record`** builds a value from a row. Use the builder, so the row is checked like any
   new value (and your `validate` runs). A state text you don't know is `Error::Mapping`. A model
   read back has **no events**.
 - **`to_record`** turns a value into a row. Every column, including `version` and `state`.
-- **`sharding_strategy`**: `NoSharding` (the default) puts everything on the default shard.
-  `EmbeddedBits` reads the shard from each id, which must then be a `ShardedId`. See
-  [Sharding](/reference/sharding/).
-
 `effective_shard` and `shard_of_all` are provided. Leave them as they are.
 
 The state is stored as text. Give your state enum an `as_str()` and a `parse()`, as in the

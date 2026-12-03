@@ -323,3 +323,31 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 9. **The worker polls every second** (`ekbatan.jobs.pollingInterval: PT1S`): a job runs when it
    is due *and* the scheduler polls, so with the default 10s a 2-second job runs about every
    10 seconds. Java's example keeps 10s; its README's "every 2s" is true only of the schedule.
+
+## `#[repository]` (2026-12-03, the user's design)
+
+1. **The user writes the mapping; the annotation writes the plumbing.** `#[repository]` /
+   `#[repository(sharding = EmbeddedBits)]` on the struct adds the `database_registry:
+   Arc<DatabaseRegistry>` field, `new(database_registry, <own fields in order>)`, and the
+   `RepositoryDatabases` impl. `impl AbstractRepository` (record type, `from_record`,
+   `to_record`) stays hand-written, so every type and line of the mapping is in the user's code
+   and one click away.
+2. **Trait split**: `AbstractRepository: RepositoryDatabases`. One trait can have only one impl
+   block, so the macro-written part (`database_registry()`, `sharding_strategy()`) is its own
+   trait. `registry()` is renamed `database_registry()`, Java's field name, so it isn't confused
+   with `RepositoryRegistry`.
+3. **Why a repository holds the `DatabaseRegistry` at all**: as in Java (`super(...,
+   databaseRegistry, ...)`) and Python, every read and write needs the pools, the default
+   shard, the transaction managers and the unknown-shard policy, also outside actions (a GET
+   endpoint, a job). `RepositoryRegistry` is the executor's separate map of type -> repository.
+4. **Kept as it was, after weighing the options with the user**: `type Persistable` / `type
+   Record` stay in the impl (Rust allows one impl per trait; the signatures already name both;
+   plain code jumps and errors best); no `type Table` line (the record already names its table,
+   and Rust can't default an associated type, so it would be required everywhere); the generated
+   schema keeps `Wallets` / `WalletsRecord` (shortest in queries, Java's names; per-table
+   modules would only lengthen column references).
+5. **Limits**, refused at compile time with the macro's own message: a tuple struct, a generic
+   struct, an unknown option, a sharding other than `EmbeddedBits` / `NoSharding`, a field of the
+   struct's own named `database_registry`. Tested: `wallet-example/tests/repository_macro.rs`
+   and `compile_fail` doc tests on `RepositoryDatabases`. Write `RepositoryDatabases` by hand for
+   anything else, such as a constructor of your own.

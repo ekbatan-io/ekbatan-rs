@@ -8,6 +8,9 @@
 //!   events), implementing `Persistable` and `Entity`.
 //! - `#[model_event(Model)]`: Java's `extends ModelEvent<Model>`; derives `Clone`, `Debug` and
 //!   serde's `Serialize` / `Deserialize` with Java's camelCase names.
+//! - `#[repository]` / `#[repository(sharding = EmbeddedBits)]`: what Java's repositories pass
+//!   to the `AbstractRepository` constructor. Adds the `database_registry` field and `new()`,
+//!   and implements `RepositoryDatabases`; the mapping (`impl AbstractRepository`) stays yours.
 //!
 //! The struct's own fields become private, each read through a getter of the field's
 //! visibility (`wallet.balance()`), so a value can't be changed in place: Java's `final`
@@ -395,4 +398,113 @@ pub fn embed_migrations(input: TokenStream) -> TokenStream {
         ])
     }
     .into()
+}
+
+/// `#[repository]` / `#[repository(sharding = EmbeddedBits)]` on a repository struct: the
+/// plumbing Java's repositories get from `super(..., databaseRegistry, shardingStrategy)`.
+///
+/// - adds a `database_registry: Arc<DatabaseRegistry>` field, first;
+/// - writes `new(database_registry, <the struct's own fields, in order>)`, as visible as the
+///   struct;
+/// - implements `RepositoryDatabases`: `database_registry()`, and `sharding_strategy()` as
+///   given (`EmbeddedBits` or `NoSharding`; `NoSharding` when left out, as in Java).
+///
+/// The struct may be a unit struct or have named fields of its own; the row mapping
+/// (`impl AbstractRepository`) is written by hand, next to it.
+#[proc_macro_attribute]
+pub fn repository(args: TokenStream, item: TokenStream) -> TokenStream {
+    let mut sharding: Option<syn::Ident> = None;
+    let parser = syn::meta::parser(|meta| {
+        if meta.path.is_ident("sharding") {
+            let value: syn::Ident = meta.value()?.parse()?;
+            if value != "EmbeddedBits" && value != "NoSharding" {
+                return Err(syn::Error::new(
+                    value.span(),
+                    "sharding is EmbeddedBits or NoSharding",
+                ));
+            }
+            sharding = Some(value);
+            Ok(())
+        } else {
+            Err(meta.error("unknown option: #[repository] takes `sharding = EmbeddedBits` or `sharding = NoSharding`"))
+        }
+    });
+    if let Err(error) = parser.parse(args) {
+        return error.to_compile_error().into();
+    }
+    let input = parse_macro_input!(item as DeriveInput);
+    match repository_impl(input, sharding) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+fn repository_impl(
+    input: DeriveInput,
+    sharding: Option<syn::Ident>,
+) -> syn::Result<proc_macro2::TokenStream> {
+    if !input.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &input.generics,
+            "#[repository] doesn't take a generic struct",
+        ));
+    }
+    let Data::Struct(data) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            &input.ident,
+            "#[repository] goes on a struct",
+        ));
+    };
+    let own_fields: Vec<Field> = match &data.fields {
+        Fields::Unit => Vec::new(),
+        Fields::Named(named) => named.named.iter().cloned().collect(),
+        Fields::Unnamed(_) => {
+            return Err(syn::Error::new_spanned(
+                &data.fields,
+                "#[repository] needs a unit struct or named fields",
+            ));
+        }
+    };
+    if let Some(clash) = own_fields
+        .iter()
+        .find(|f| f.ident.as_ref().is_some_and(|i| i == "database_registry"))
+    {
+        return Err(syn::Error::new_spanned(
+            clash,
+            "#[repository] adds the `database_registry` field itself",
+        ));
+    }
+    let attrs = &input.attrs;
+    let vis = &input.vis;
+    let name = &input.ident;
+    let field_names: Vec<_> = own_fields.iter().map(|f| f.ident.clone()).collect();
+    let field_types: Vec<_> = own_fields.iter().map(|f| f.ty.clone()).collect();
+    let sharding = sharding.unwrap_or_else(|| format_ident!("NoSharding"));
+    Ok(quote! {
+        #(#attrs)*
+        #vis struct #name {
+            database_registry: ::std::sync::Arc<::ekbatan::DatabaseRegistry>,
+            #(#own_fields),*
+        }
+
+        impl #name {
+            /// The repository, on `database_registry`'s databases.
+            #vis fn new(
+                database_registry: ::std::sync::Arc<::ekbatan::DatabaseRegistry>,
+                #(#field_names: #field_types),*
+            ) -> Self {
+                #name { database_registry, #(#field_names),* }
+            }
+        }
+
+        impl ::ekbatan::RepositoryDatabases for #name {
+            fn database_registry(&self) -> &::ekbatan::DatabaseRegistry {
+                &self.database_registry
+            }
+
+            fn sharding_strategy(&self) -> ::ekbatan::ShardingStrategy {
+                ::ekbatan::ShardingStrategy::#sharding
+            }
+        }
+    })
 }
