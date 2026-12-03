@@ -22,7 +22,7 @@ use sea_query::{Asterisk, Expr, ExprTrait, Func, Order, Query};
 use uuid::Uuid;
 
 use crate::model::{Wallet, WalletBuilder, WalletState};
-use crate::schema::{Wallets, WalletsRecord};
+use crate::schema::{Notifications, Wallets, WalletsRecord};
 
 /// Java's sharded `WalletRepository`: ids name their shard (`EmbeddedBitsShardingStrategy`).
 #[repository(sharding = EmbeddedBits)]
@@ -79,6 +79,34 @@ impl WalletRepository {
             .from(Wallets::Table)
             .and_where(Expr::col(Wallets::OwnerId).eq(owner_id))
             .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
+            .to_owned();
+        let records = self
+            .readonly_dbs()
+            .fetch_all::<WalletsRecord>(&select)
+            .await?;
+        records.into_iter().map(Self::from_record).collect()
+    }
+
+    /// A join: the wallets that have sent `recipient` at least one notification.
+    ///
+    /// `SELECT DISTINCT wallets.* FROM wallets JOIN notifications ON notifications.wallet_id =
+    /// wallets.id WHERE notifications.recipient = ?`, on every shard's replica. A join only sees
+    /// rows in the same database: with several shards, each shard joins its own wallets with the
+    /// notifications stored there.
+    pub async fn find_all_notifying(&self, recipient: &str) -> Result<Vec<Wallet>, Error> {
+        let select = Query::select()
+            .distinct()
+            .column((Wallets::Table, Asterisk))
+            .from(Wallets::Table)
+            .inner_join(
+                Notifications::Table,
+                Expr::col((Notifications::Table, Notifications::WalletId))
+                    .equals((Wallets::Table, Wallets::Id)),
+            )
+            .and_where(Expr::col((Notifications::Table, Notifications::Recipient)).eq(recipient))
+            .and_where(
+                Expr::col((Wallets::Table, Wallets::State)).ne(WalletState::Deleted.as_str()),
+            )
             .to_owned();
         let records = self
             .readonly_dbs()

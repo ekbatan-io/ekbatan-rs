@@ -10,8 +10,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum_wallet_rest_mariadb::app::App;
 use axum_wallet_rest_mariadb::web::WalletResponse;
-use ekbatan::EkbatanConfig;
 use ekbatan::aio::AsyncRepository;
+use ekbatan::{EkbatanConfig, Persistable};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -160,6 +160,27 @@ async fn the_wallet_api_end_to_end() {
             .all(|n| *n.wallet_id() == id && n.message().starts_with("Deposit of "))
     );
     println!("the event handler recorded a notification per deposit");
+
+    // A join (wallets JOIN notifications): the wallets that notified a recipient.
+    let notifying_alice = app
+        .wallets
+        .find_all_notifying("alice@example.com")
+        .await
+        .unwrap();
+    assert_eq!(
+        notifying_alice
+            .iter()
+            .map(|w| w.id().uuid())
+            .collect::<Vec<_>>(),
+        [id]
+    );
+    let notifying_nobody = app
+        .wallets
+        .find_all_notifying("carol@example.com")
+        .await
+        .unwrap();
+    assert!(notifying_nobody.is_empty());
+    println!("the join finds the wallet that notified alice, and none for carol");
 
     // Close.
     let (status, body) = call(router, "POST", &format!("/wallets/{id}/close"), None).await;
