@@ -43,8 +43,9 @@ pub use domain::{
 };
 pub use error::Error;
 pub use persistence::{
-    Connection, ConnectionProvider, DatabaseRegistry, DbUuid, Dialect, Record, Scalar,
-    TransactionManager, UnknownShardPolicy,
+    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbUuid, DbUuidSql,
+    Dialect, MultiBackend, PooledAnyConnection, Record, Scalar, TransactionManager,
+    UnknownShardPolicy,
 };
 pub use repository::{AbstractRepository, RepositoryDatabases, Table, TableRecord};
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};

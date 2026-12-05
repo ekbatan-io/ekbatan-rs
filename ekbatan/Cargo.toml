@@ -5,18 +5,27 @@ edition = "2024"
 publish = false
 
 [dependencies]
+bb8.workspace = true
 chrono.workspace = true
+diesel.workspace = true
+diesel-async.workspace = true
+mysql_async.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+tokio-postgres.workspace = true
+tokio-postgres-rustls.workspace = true
+webpki-roots.workspace = true
 ekbatan-macros = { path = "../ekbatan-macros" }
 futures-util = { workspace = true, features = ["std"] }
 opentelemetry.workspace = true
-rust_decimal.workspace = true
+rust_decimal = { workspace = true, features = ["db-diesel-postgres", "db-diesel-mysql"] }
 sea-query.workspace = true
 sea-query-sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"
 sqlx.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
 

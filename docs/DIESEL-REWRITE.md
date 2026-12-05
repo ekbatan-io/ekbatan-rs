@@ -53,11 +53,11 @@ and tested on PostgreSQL 17, MySQL 8.4 and MariaDB 11.8.
 
 Each step leaves the build green and its tests passing on all three databases.
 
-1. [ ] Ledger and decisions (this file).
-2. [ ] Foundation, alongside sqlx: dependencies; `AnyConnection`; `DbUuid` / `Decimal` / JSON / BOOLEAN on
+1. [x] Ledger and decisions (this file). EKB-0039.
+2. [x] Foundation, alongside sqlx: dependencies; `AnyConnection`; `DbUuid` / `Decimal` / JSON / BOOLEAN on
    Diesel; a Diesel pool in `ConnectionProvider` (bb8, TLS in `custom_setup`). Tests: round trips of every
    column type and a TLS login on each database.
-3. [ ] Diesel executor and transactions, alongside: statements on a pool and on a held connection; begin /
+3. [x] Diesel executor and transactions, alongside: statements on a pool and on a held connection; begin /
    commit / rollback / drop. Tests on each database.
 4. [ ] schemagen writes the Diesel schema too (`table!` modules, records with Diesel's derives, the per-table
    operations), next to today's output.
@@ -72,3 +72,26 @@ Each step leaves the build green and its tests passing on all three databases.
     build and checks; then report.
 
 ## Log
+- 2026-12-05, step 1: plan and decisions committed (EKB-0039).
+- 2026-12-05, step 2 (foundation, alongside sqlx):
+  - `AnyConnection` (async multi-connection), `DbUuid` + `DbUuidSql`, `Decimal` on `MultiBackend` and a public
+    `DbDecimal`; a bb8 pool of `AnyConnection` in `ConnectionProvider` (`diesel_connection()`, transitional),
+    TLS in the manager's setup with sqlx's `sslmode` meanings and the other `dataSourceProperties`.
+  - Found: inserting a plain `Decimal` fails on the multi-connection (inserts use each database's impl;
+    rust_decimal has none for MariaDB), so generated inserts / updates bind `DbDecimal` (DECISIONS item 6).
+  - Found: bb8 never returns a connect error from `get()` (it connects in the background and only hands
+    errors to its error sink), so a refused certificate showed as a 30s timeout. Fixed with our own error
+    sink that keeps the latest error and wakes the waiter: the database's reason now comes at once.
+  - Found: mysql_async logs in to MySQL 8.4 without TLS even before the server has cached the password (it
+    does the RSA exchange sqlx lacks).
+  - Tests: `diesel_foundation.rs` (round trip of UUID, DECIMAL(19,4), timestamp, text, bigint, BOOLEAN on
+    each database) and `diesel_tls.rs` (the servers of tls.rs: TLS by default and with `required` /
+    `require`, plain with `disable`, `verify-full` / `VERIFY_IDENTITY` refuse a self-signed certificate,
+    a wrong password is refused without showing it).
+- 2026-12-05, step 3 (executor and transactions, alongside): `DieselDb` / `DieselDbs` (`load`, `get_result`,
+  `get_optional`, `execute`; every shard at once) and `DieselTransaction` (`begin_diesel`,
+  `in_diesel_transaction`, commit / rollback through Diesel's transaction manager); `ConnectionProvider::diesel_db`
+  and the registry's `diesel_primary` / `diesel_secondary` / `diesel_primaries` / `diesel_secondaries`. All
+  carry transitional names and take over the sqlx ones' names at the switch. Test `diesel_executor.rs` on each
+  database: pool statements, commit, rollback with the block's error, isolation, a dropped transaction leaves
+  nothing and later ones start clean, one query on both shards. Steps 2 and 3: EKB-0040.

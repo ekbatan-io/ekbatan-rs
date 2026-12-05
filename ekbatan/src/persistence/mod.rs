@@ -8,8 +8,11 @@
 //!   `Transaction` (`AsyncTransaction`): a connection with a transaction open on it. These two
 //!   come in a blocking and an async kind (`blocking` and `aio` here).
 
+mod any_connection;
+mod connect;
 mod connection;
 mod db;
+mod decimal;
 mod registry;
 mod transaction;
 mod uuid;
@@ -17,9 +20,13 @@ mod uuid;
 pub(crate) mod aio;
 pub(crate) mod blocking;
 
+pub use any_connection::{AnyConnection, MultiBackend};
+pub use connect::PooledAnyConnection;
+pub(crate) use connect::{DieselPool, diesel_pool};
 pub use connection::{Connection, ConnectionProvider};
 pub(crate) use connection::{Pool, PooledConnection};
 pub use db::{Dialect, Record, Scalar};
+pub use decimal::DbDecimal;
 pub use registry::{DatabaseRegistry, DatabaseRegistryBuilder, UnknownShardPolicy};
 pub use transaction::TransactionManager;
-pub use uuid::DbUuid;
+pub use uuid::{DbUuid, DbUuidSql};

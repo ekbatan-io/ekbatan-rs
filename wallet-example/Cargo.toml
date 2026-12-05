@@ -6,6 +6,8 @@ publish = false
 
 [dependencies]
 chrono.workspace = true
+diesel.workspace = true
+diesel-async.workspace = true
 ekbatan = { path = "../ekbatan" }
 rust_decimal.workspace = true
 serde.workspace = true

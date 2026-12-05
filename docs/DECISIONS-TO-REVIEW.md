@@ -371,8 +371,10 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 5. **Schema naming follows Diesel:** `table!` modules (`wallets::table`, `wallets::balance`) replace the `Wallets`
    enum; `WalletsRecord` keeps its name. Diesel's queries need its `table!` types.
 6. **Records keep `DbUuid` and `Decimal`.** `DbUuid` gets its own Diesel SQL type (PostgreSQL `uuid`, MySQL
-   `CHAR(36)`, MariaDB `UUID`); `Decimal` gets the multi-connection impls through a transparent wrapper, so
-   `from_record` / `to_record` don't change.
+   `CHAR(36)`, MariaDB `UUID`); `Decimal` gets the multi-connection impls for reading and comparing. Inserting
+   and updating on the multi-connection need each database's own impl, which rust_decimal lacks for MariaDB
+   (and Rust's rules forbid adding), so the generated per-table code binds decimals as `DbDecimal` (found in
+   step 2). Either way `from_record` / `to_record` don't change.
 7. **The ready-made methods' table-specific code is generated** by schemagen per table (an impl of the record's
    trait); the library's methods stay generic over it. So `impl AbstractRepository` doesn't change, and no
    method needs Diesel's long generic bounds in user code.

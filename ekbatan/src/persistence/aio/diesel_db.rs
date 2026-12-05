@@ -1,0 +1,127 @@
+//! `DieselDb` and `DieselDbs`: where Diesel queries run, waited on with `.await`. They take over
+//! from `AsyncDb` / `AsyncDbs` (and their names) at the switch (docs/DIESEL-REWRITE.md, step 7).
+
+use diesel::result::OptionalExtension;
+use diesel_async::RunQueryDsl;
+use diesel_async::methods::{ExecuteDsl, LoadQuery};
+use futures_util::future::try_join_all;
+
+use crate::persistence::DieselPool;
+use crate::{AnyConnection, Dialect, Error};
+
+/// Where Diesel queries run: jOOQ's `DSLContext`. On a pool, each query borrows a connection
+/// just while it runs; on a held connection (a transaction's), every query uses that one.
+pub struct DieselDb<'a> {
+    target: Target<'a>,
+    dialect: Dialect,
+}
+
+enum Target<'a> {
+    Pool(&'a DieselPool),
+    Connection(&'a mut AnyConnection),
+}
+
+impl<'a> DieselDb<'a> {
+    pub(crate) fn on_pool(pool: &'a DieselPool, dialect: Dialect) -> Self {
+        DieselDb {
+            target: Target::Pool(pool),
+            dialect,
+        }
+    }
+
+    pub(crate) fn on_connection(connection: &'a mut AnyConnection, dialect: Dialect) -> Self {
+        DieselDb {
+            target: Target::Connection(connection),
+            dialect,
+        }
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
+    /// Every row a query gives back.
+    pub async fn load<'q, R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
+    where
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        R: Send + 'static,
+    {
+        Ok(match &mut self.target {
+            Target::Pool(pool) => query.load(&mut *pool.get().await?).await?,
+            Target::Connection(connection) => query.load(&mut **connection).await?,
+        })
+    }
+
+    /// The one row a query gives back; none is `Error::Query(NotFound)`.
+    pub async fn get_result<'q, R, Q>(&mut self, query: Q) -> Result<R, Error>
+    where
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        R: Send + 'static,
+    {
+        Ok(match &mut self.target {
+            Target::Pool(pool) => query.get_result(&mut *pool.get().await?).await?,
+            Target::Connection(connection) => query.get_result(&mut **connection).await?,
+        })
+    }
+
+    /// The first row a query gives back, if any.
+    pub async fn get_optional<'q, R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
+    where
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        R: Send + 'static,
+    {
+        Ok(match &mut self.target {
+            Target::Pool(pool) => query.get_result(&mut *pool.get().await?).await.optional()?,
+            Target::Connection(connection) => {
+                query.get_result(&mut **connection).await.optional()?
+            }
+        })
+    }
+
+    /// INSERT, UPDATE or DELETE. Returns how many rows it changed.
+    pub async fn execute<'q, Q>(&mut self, query: Q) -> Result<usize, Error>
+    where
+        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'q,
+    {
+        Ok(match &mut self.target {
+            Target::Pool(pool) => query.execute(&mut *pool.get().await?).await?,
+            Target::Connection(connection) => query.execute(&mut **connection).await?,
+        })
+    }
+}
+
+/// One `DieselDb` per shard, for asking every shard at once: Java's `dbs()` / `readonlyDbs()`.
+pub struct DieselDbs<'a>(pub Vec<DieselDb<'a>>);
+
+impl<'a> DieselDbs<'a> {
+    /// Runs `query` on every shard at the same time and returns all the rows.
+    pub async fn load<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    where
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
+        R: Send + 'static,
+    {
+        let per_shard = try_join_all(self.0.into_iter().map(|mut db| {
+            let query = query.clone();
+            async move { db.load(query).await }
+        }))
+        .await?;
+        Ok(per_shard.into_iter().flatten().collect())
+    }
+
+    /// Runs `query` on every shard at the same time: one row per shard, such as a count.
+    pub async fn get_results<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    where
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
+        R: Send + 'static,
+    {
+        try_join_all(self.0.into_iter().map(|mut db| {
+            let query = query.clone();
+            async move { db.get_result(query).await }
+        }))
+        .await
+    }
+
+    pub fn into_vec(self) -> Vec<DieselDb<'a>> {
+        self.0
+    }
+}

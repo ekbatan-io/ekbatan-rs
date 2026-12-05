@@ -4,6 +4,7 @@ use sqlx::mysql::{MySql, MySqlPool};
 use sqlx::pool::{PoolConnection, PoolOptions};
 use sqlx::postgres::{PgPool, Postgres};
 
+use crate::persistence::{DieselPool, PooledAnyConnection, diesel_pool};
 use crate::{AsyncDb, DataSourceConfig, Dialect, Error};
 
 /// A pool of connections to one database: Java's `ConnectionProvider` (a HikariCP pool there, a
@@ -11,6 +12,9 @@ use crate::{AsyncDb, DataSourceConfig, Dialect, Error};
 #[derive(Clone)]
 pub struct ConnectionProvider {
     pool: Pool,
+    /// The Diesel pool, on the same database and settings; it takes over from `pool` as the
+    /// move onto Diesel goes on (docs/DIESEL-REWRITE.md).
+    diesel: DieselPool,
     dialect: Dialect,
 }
 
@@ -53,6 +57,7 @@ impl ConnectionProvider {
         })?;
         Ok(ConnectionProvider {
             pool,
+            diesel: diesel_pool(config)?,
             dialect: config.dialect,
         })
     }
@@ -77,6 +82,18 @@ impl ConnectionProvider {
             inner,
             dialect: self.dialect,
         })
+    }
+
+    /// A Diesel connection from the pool, given back when dropped. For the move onto Diesel
+    /// (docs/DIESEL-REWRITE.md): `acquire` and `db` take this over at the switch.
+    pub async fn diesel_connection(&self) -> Result<PooledAnyConnection, Error> {
+        self.diesel.get().await
+    }
+
+    /// Diesel queries that each borrow a connection only while they run. For the move onto
+    /// Diesel (docs/DIESEL-REWRITE.md): `db` takes this over at the switch.
+    pub fn diesel_db(&self) -> crate::aio::DieselDb<'_> {
+        crate::aio::DieselDb::on_pool(&self.diesel, self.dialect)
     }
 
     /// Statements that each borrow a connection only while they run: what Java's `DSLContext`
