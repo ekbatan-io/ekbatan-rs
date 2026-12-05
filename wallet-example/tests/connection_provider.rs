@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
+use diesel::prelude::*;
+use diesel::sql_types::{Bool, Integer};
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier, TransactionManager};
-use sea_query::{Asterisk, Expr, Func, Query, SelectStatement};
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
 use testcontainers_modules::postgres::Postgres;
@@ -14,16 +15,18 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
 const PASSWORD: &str = "Wallet-Secret-77";
 
-fn pid() -> SelectStatement {
-    Query::select()
-        .expr(Func::cust("pg_backend_pid"))
-        .to_owned()
+diesel::table! {
+    notes (id) {
+        id -> Integer,
+    }
 }
 
-fn advisory(function: &'static str) -> SelectStatement {
-    Query::select()
-        .expr(Func::cust(function).arg(42i64))
-        .to_owned()
+fn pid() -> diesel::dsl::select<diesel::expression::SqlLiteral<Integer>> {
+    diesel::select(diesel::dsl::sql::<Integer>("pg_backend_pid()"))
+}
+
+fn advisory(function: &'static str) -> diesel::dsl::select<diesel::expression::SqlLiteral<Bool>> {
+    diesel::select(diesel::dsl::sql::<Bool>(&format!("{function}(42)")))
 }
 
 /// The pids of every connection the pool hands out, taking them all at once.
@@ -32,7 +35,7 @@ async fn pids_in_pool(provider: &ConnectionProvider, pool_size: usize) -> BTreeS
     let mut pids = BTreeSet::new();
     for _ in 0..pool_size {
         let mut connection = provider.acquire().await.unwrap();
-        pids.insert(connection.db().fetch_scalar::<i32>(&pid()).await.unwrap());
+        pids.insert(connection.db().get_result::<i32, _>(pid()).await.unwrap());
         held.push(connection);
     }
     pids
@@ -75,7 +78,7 @@ async fn connection_structs_on_postgres() {
 
     // 2. Nothing is opened until the first use; a statement borrows a connection and returns it.
     assert_eq!(provider.size(), 0);
-    let first_pid: i32 = provider.db().fetch_scalar(&pid()).await.unwrap();
+    let first_pid: i32 = provider.db().get_result(pid()).await.unwrap();
     println!(
         "2. before the first statement the pool had 0 connections; the statement ran on \
          {first_pid}, and now: {provider:?}"
@@ -86,17 +89,17 @@ async fn connection_structs_on_postgres() {
     let mut other = provider.acquire().await.unwrap();
     let taken: bool = held
         .db()
-        .fetch_scalar(&advisory("pg_try_advisory_lock"))
+        .get_result(advisory("pg_try_advisory_lock"))
         .await
         .unwrap();
     let taken_elsewhere: bool = other
         .db()
-        .fetch_scalar(&advisory("pg_try_advisory_lock"))
+        .get_result(advisory("pg_try_advisory_lock"))
         .await
         .unwrap();
     let released: bool = held
         .db()
-        .fetch_scalar(&advisory("pg_advisory_unlock"))
+        .get_result(advisory("pg_advisory_unlock"))
         .await
         .unwrap();
     assert!(taken && !taken_elsewhere && released);
@@ -108,46 +111,58 @@ async fn connection_structs_on_postgres() {
 
     // 4. evict(): the connection is closed, never handed out again.
     let mut doomed = provider.acquire().await.unwrap();
-    let doomed_pid: i32 = doomed.db().fetch_scalar(&pid()).await.unwrap();
+    let doomed_pid: i32 = doomed.db().get_result(pid()).await.unwrap();
     doomed.evict();
     let handed_out = pids_in_pool(&provider, 3).await;
     assert!(!handed_out.contains(&doomed_pid));
     println!("4. evicted {doomed_pid}; the pool now hands out {handed_out:?}");
 
-    // 5. Transactions: commit keeps, rollback drops, and a transaction dropped without either
+    // 5. A connection the server closed while it sat in the pool is not handed out: each one is
+    //    checked first, and a dead one is replaced.
+    let idle_pid: i32 = provider.db().get_result(pid()).await.unwrap();
+    let pids = pids_in_pool(&provider, 3).await;
+    for pid in &pids {
+        sqlx::query("SELECT pg_terminate_backend($1)")
+            .bind(pid)
+            .execute(&mut setup)
+            .await
+            .unwrap();
+    }
+    let after: i32 = provider.db().get_result(pid()).await.unwrap();
+    assert!(!pids.contains(&after));
+    println!(
+        "5. the server closed the pooled connections {pids:?} (one had run on {idle_pid}); \
+         the next statement ran on a new one, {after}"
+    );
+
+    // 6. Transactions: commit keeps, rollback drops, and a transaction dropped without either
     //    has its connection closed, so the database rolls it back.
     let manager = TransactionManager::new(ShardIdentifier::DEFAULT, provider.clone(), None);
-    let note = |id: i32| {
-        Query::insert()
-            .into_table("notes")
-            .columns(["id"])
-            .values_panic([id.into()])
-            .to_owned()
-    };
-    let notes = Query::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from("notes")
-        .to_owned();
+    let note = |id: i32| diesel::insert_into(notes::table).values(notes::id.eq(id));
 
     let mut committed = manager.as_async().begin().await.unwrap();
-    committed.db().execute(&note(1)).await.unwrap();
+    committed.db().execute(note(1)).await.unwrap();
     committed.commit().await.unwrap();
 
     let mut rolled_back = manager.as_async().begin().await.unwrap();
-    rolled_back.db().execute(&note(2)).await.unwrap();
+    rolled_back.db().execute(note(2)).await.unwrap();
     rolled_back.rollback().await.unwrap();
 
     let mut abandoned = manager.as_async().begin().await.unwrap();
-    let abandoned_pid: i32 = abandoned.db().fetch_scalar(&pid()).await.unwrap();
-    abandoned.db().execute(&note(3)).await.unwrap();
+    let abandoned_pid: i32 = abandoned.db().get_result(pid()).await.unwrap();
+    abandoned.db().execute(note(3)).await.unwrap();
     drop(abandoned);
 
-    let count: i64 = provider.db().fetch_scalar(&notes).await.unwrap();
+    let count: i64 = provider
+        .db()
+        .get_result(notes::table.count())
+        .await
+        .unwrap();
     let handed_out = pids_in_pool(&provider, 3).await;
     assert_eq!(count, 1);
     assert!(!handed_out.contains(&abandoned_pid));
     println!(
-        "5. committed note 1, rolled back note 2, abandoned note 3 on {abandoned_pid}: \
+        "6. committed note 1, rolled back note 2, abandoned note 3 on {abandoned_pid}: \
          {count} note saved; {abandoned_pid} was closed, the pool hands out {handed_out:?}"
     );
 }

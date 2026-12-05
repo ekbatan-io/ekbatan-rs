@@ -214,10 +214,8 @@ dependencies = [
  "ekbatan-schemagen",
  "http-body-util",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tower",
@@ -238,10 +236,8 @@ dependencies = [
  "ekbatan-schemagen",
  "http-body-util",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tower",
@@ -262,10 +258,8 @@ dependencies = [
  "ekbatan-schemagen",
  "http-body-util",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tower",
@@ -286,10 +280,8 @@ dependencies = [
  "ekbatan-schemagen",
  "http-body-util",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tower",
@@ -310,10 +302,8 @@ dependencies = [
  "ekbatan-schemagen",
  "http-body-util",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tower",
@@ -685,16 +675,6 @@ dependencies = [
 
 [[package]]
 name = "darling"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc7f46116c46ff9ab3eb1597a45688b6715c6e628b5c133e288e709a29bcb4ee"
-dependencies = [
- "darling_core 0.20.11",
- "darling_macro 0.20.11",
-]
-
-[[package]]
-name = "darling"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25ae13da2f202d56bd7f91c25fba009e7717a1e4a1cc98a76d844b65ae912e9d"
@@ -711,19 +691,6 @@ checksum = "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec"
 dependencies = [
  "darling_core 0.24.1",
  "darling_macro 0.24.1",
-]
-
-[[package]]
-name = "darling_core"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d00b9596d185e565c2207a0b01f8bd1a135483d02d9b7b0a54b11da8d53412e"
-dependencies = [
- "fnv",
- "ident_case",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -750,17 +717,6 @@ dependencies = [
  "quote",
  "strsim",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "darling_macro"
-version = "0.20.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc34b93ccb385b40dc71c6fceac4b2ad23662c7eeb248cf10d529b7e055b6ead"
-dependencies = [
- "darling_core 0.20.11",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -981,7 +937,7 @@ checksum = "cc51ea5a4c1cfac05a51e51cdbb6a5471bbb88091fcb045a27ff13b38e9a3204"
 dependencies = [
  "darling 0.24.1",
  "either",
- "heck 0.5.0",
+ "heck",
  "proc-macro2",
  "quote",
  "syn 3.0.9",
@@ -1017,8 +973,6 @@ dependencies = [
  "rust_decimal",
  "rustls",
  "rustls-pki-types",
- "sea-query",
- "sea-query-sqlx",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1045,7 +999,7 @@ name = "ekbatan-schemagen"
 version = "0.0.0"
 dependencies = [
  "ekbatan",
- "heck 0.5.0",
+ "heck",
  "regex",
  "sqlx",
  "testcontainers-modules",
@@ -1365,12 +1319,6 @@ checksum = "824e001ac4f3012dd16a264bec811403a67ca9deb6c102fc5049b32c4574b35f"
 dependencies = [
  "hashbrown 0.16.1",
 ]
-
-[[package]]
-name = "heck"
-version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8"
 
 [[package]]
 name = "heck"
@@ -1839,10 +1787,8 @@ dependencies = [
  "ekbatan",
  "ekbatan-schemagen",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
- "sqlx",
  "testcontainers-modules",
  "tokio",
  "tracing",
@@ -2025,7 +1971,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4db8a44120571277accfaa3f3d91e7d3989d601d817c2fc01a9391b86135666"
 dependencies = [
  "darling 0.23.0",
- "heck 0.5.0",
+ "heck",
  "manyhow",
  "num-bigint",
  "proc-macro-crate",
@@ -2793,42 +2739,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
-name = "sea-query"
-version = "1.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "546040c653a705e60ec65ecd3191a809603734bebbc225775916dea9ae409b31"
-dependencies = [
- "chrono",
- "rust_decimal",
- "sea-query-derive",
- "uuid",
-]
-
-[[package]]
-name = "sea-query-derive"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0b0f466921cdd3cf4b89d5c3ac2173dba89a873ab395b123a645de181ec7537"
-dependencies = [
- "darling 0.20.11",
- "heck 0.4.1",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "thiserror",
-]
-
-[[package]]
-name = "sea-query-sqlx"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4eaa419cdb9157da1361186b1959983eb2ea0dcb9a3c69dc45c449ecb2af8fef"
-dependencies = [
- "sea-query",
- "sqlx",
-]
-
-[[package]]
 name = "security-framework"
 version = "3.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3166,7 +3076,7 @@ dependencies = [
  "cfg-if",
  "dotenvy",
  "either",
- "heck 0.5.0",
+ "heck",
  "hex",
  "proc-macro2",
  "quote",
@@ -3914,7 +3824,6 @@ dependencies = [
  "opentelemetry",
  "opentelemetry_sdk",
  "rust_decimal",
- "sea-query",
  "serde",
  "serde_json",
  "sqlx",
@@ -3933,9 +3842,7 @@ dependencies = [
  "ekbatan",
  "ekbatan-schemagen",
  "rust_decimal",
- "sea-query",
  "serde",
- "sqlx",
  "testcontainers-modules",
  "uuid",
 ]

@@ -1,12 +1,13 @@
 //! Java's `EventNotification`, `EventNotificationState` and `EventNotificationRepository`: one
 //! row per (event, handler) in `eventlog.event_notifications`.
 
-use sea_query::{Alias, Expr, ExprTrait, IntoIden, Order, Query};
+use diesel::prelude::*;
+use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
 use crate::AsyncDb;
-use crate::action::{json_text, json_value};
-use crate::{DbUuid, Error, Instant, truncate_to_micros};
+use crate::persistence::tables::event_notifications;
+use crate::{AnyConnection, DbJson, DbUuid, Error, Instant, truncate_to_micros};
 
 /// A notification's state: Java's `EventNotificationState`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +64,8 @@ pub struct EventNotification {
     pub updated_date: Instant,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = event_notifications)]
 struct Row {
     id: DbUuid,
     event_id: DbUuid,
@@ -71,13 +73,13 @@ struct Row {
     namespace: String,
     action_id: DbUuid,
     action_name: String,
-    action_params: String,
+    action_params: DbJson,
     started_date: chrono::NaiveDateTime,
     completion_date: chrono::NaiveDateTime,
     model_id: Option<String>,
     model_type: Option<String>,
     event_type: String,
-    payload: Option<String>,
+    payload: Option<DbJson>,
     event_date: chrono::NaiveDateTime,
     state: String,
     attempts: i32,
@@ -97,13 +99,13 @@ impl TryFrom<Row> for EventNotification {
             namespace: row.namespace,
             action_id: row.action_id.0,
             action_name: row.action_name,
-            action_params: row.action_params,
+            action_params: row.action_params.0,
             started_date: row.started_date.and_utc(),
             completion_date: row.completion_date.and_utc(),
             model_id: row.model_id,
             model_type: row.model_type,
             event_type: row.event_type,
-            payload: row.payload,
+            payload: row.payload.map(|payload| payload.0),
             event_date: row.event_date.and_utc(),
             state: EventNotificationState::parse(&row.state).ok_or_else(|| {
                 Error::Mapping(format!("unknown notification state {:?}", row.state))
@@ -116,45 +118,46 @@ impl TryFrom<Row> for EventNotification {
     }
 }
 
-const COLUMNS: [&str; 19] = [
-    "id",
-    "event_id",
-    "handler_name",
-    "namespace",
-    "action_id",
-    "action_name",
-    "action_params",
-    "started_date",
-    "completion_date",
-    "model_id",
-    "model_type",
-    "event_type",
-    "payload",
-    "event_date",
-    "state",
-    "attempts",
-    "next_retry_at",
-    "created_date",
-    "updated_date",
-];
-
-fn table() -> (Alias, Alias) {
-    (Alias::new("eventlog"), Alias::new("event_notifications"))
-}
-
-fn col(name: &str) -> Expr {
-    Expr::col(Alias::new(name))
+impl From<&EventNotification> for Row {
+    fn from(n: &EventNotification) -> Self {
+        Row {
+            id: DbUuid(n.id),
+            event_id: DbUuid(n.event_id),
+            handler_name: n.handler_name.clone(),
+            namespace: n.namespace.clone(),
+            action_id: DbUuid(n.action_id),
+            action_name: n.action_name.clone(),
+            action_params: DbJson(n.action_params.clone()),
+            started_date: naive(n.started_date),
+            completion_date: naive(n.completion_date),
+            model_id: n.model_id.clone(),
+            model_type: n.model_type.clone(),
+            event_type: n.event_type.clone(),
+            payload: n.payload.clone().map(DbJson),
+            event_date: naive(n.event_date),
+            state: n.state.as_str().to_owned(),
+            attempts: n.attempts,
+            next_retry_at: naive(n.next_retry_at),
+            created_date: naive(n.created_date),
+            updated_date: naive(n.updated_date),
+        }
+    }
 }
 
 fn naive(at: Instant) -> chrono::NaiveDateTime {
     truncate_to_micros(at).naive_utc()
 }
 
+fn rows(rows: Vec<Row>) -> Result<Vec<EventNotification>, Error> {
+    rows.into_iter().map(EventNotification::try_from).collect()
+}
+
 /// `eventlog.event_notifications`: Java's `EventNotificationRepository`.
 pub struct EventNotificationRepository;
 
 impl EventNotificationRepository {
-    /// One multi-row INSERT.
+    /// One multi-row INSERT (on each database's own connection: the multi-connection can't
+    /// write one).
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         notifications: &[EventNotification],
@@ -162,58 +165,17 @@ impl EventNotificationRepository {
         if notifications.is_empty() {
             return Ok(());
         }
-        let dialect = db.dialect();
-        let mut insert = Query::insert();
-        insert
-            .into_table(table())
-            .columns(COLUMNS.map(|c| Alias::new(c).into_iden()));
-        for n in notifications {
-            insert.values_panic([
-                Expr::val(n.id),
-                Expr::val(n.event_id),
-                Expr::val(n.handler_name.clone()),
-                Expr::val(n.namespace.clone()),
-                Expr::val(n.action_id),
-                Expr::val(n.action_name.clone()),
-                json_value(dialect, Some(n.action_params.clone())),
-                Expr::val(naive(n.started_date)),
-                Expr::val(naive(n.completion_date)),
-                Expr::val(n.model_id.clone()),
-                Expr::val(n.model_type.clone()),
-                Expr::val(n.event_type.clone()),
-                json_value(dialect, n.payload.clone()),
-                Expr::val(naive(n.event_date)),
-                Expr::val(n.state.as_str()),
-                Expr::val(n.attempts),
-                Expr::val(naive(n.next_retry_at)),
-                Expr::val(naive(n.created_date)),
-                Expr::val(naive(n.updated_date)),
-            ]);
-        }
-        db.execute(&insert).await?;
-        Ok(())
-    }
-
-    fn select(db: &AsyncDb<'_>) -> sea_query::SelectStatement {
-        let dialect = db.dialect();
-        let mut select = Query::select();
-        select.from(table());
-        for column in COLUMNS {
-            if column == "action_params" || column == "payload" {
-                select.expr_as(json_text(dialect, column), Alias::new(column));
-            } else {
-                select.column(Alias::new(column));
-            }
-        }
-        select
-    }
-
-    async fn fetch(
-        db: &mut AsyncDb<'_>,
-        select: &sea_query::SelectStatement,
-    ) -> Result<Vec<EventNotification>, Error> {
-        let rows: Vec<Row> = db.fetch_all(select).await?;
-        rows.into_iter().map(EventNotification::try_from).collect()
+        let values: Vec<Row> = notifications.iter().map(Row::from).collect();
+        let insert = diesel::insert_into(event_notifications::table).values(values);
+        db.with_connection(async move |connection| {
+            match connection {
+                AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
+                AnyConnection::Mysql(connection) => insert.execute(connection).await?,
+                AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+            };
+            Ok(())
+        })
+        .await
     }
 
     /// Up to `limit` PENDING or FAILED notifications due by `now`, soonest first: Java's
@@ -223,16 +185,20 @@ impl EventNotificationRepository {
         limit: u64,
         now: Instant,
     ) -> Result<Vec<EventNotification>, Error> {
-        let mut select = Self::select(db);
-        select
-            .and_where(col("state").is_in([
-                EventNotificationState::Pending.as_str(),
-                EventNotificationState::Failed.as_str(),
-            ]))
-            .and_where(col("next_retry_at").lte(naive(now)))
-            .order_by(Alias::new("next_retry_at"), Order::Asc)
-            .limit(limit);
-        Self::fetch(db, &select).await
+        rows(
+            db.load(
+                event_notifications::table
+                    .filter(event_notifications::state.eq_any(vec![
+                        EventNotificationState::Pending.as_str().to_owned(),
+                        EventNotificationState::Failed.as_str().to_owned(),
+                    ]))
+                    .filter(event_notifications::next_retry_at.le(naive(now)))
+                    .order(event_notifications::next_retry_at.asc())
+                    .limit(limit as i64)
+                    .select(Row::as_select()),
+            )
+            .await?,
+        )
     }
 
     /// Every notification of one event.
@@ -240,15 +206,22 @@ impl EventNotificationRepository {
         db: &mut AsyncDb<'_>,
         event_id: Uuid,
     ) -> Result<Vec<EventNotification>, Error> {
-        let mut select = Self::select(db);
-        select.and_where(col("event_id").eq(event_id));
-        Self::fetch(db, &select).await
+        rows(
+            db.load(
+                event_notifications::table
+                    .filter(event_notifications::event_id.eq(DbUuid(event_id)))
+                    .select(Row::as_select()),
+            )
+            .await?,
+        )
     }
 
     /// Every notification.
     pub async fn find_all(db: &mut AsyncDb<'_>) -> Result<Vec<EventNotification>, Error> {
-        let select = Self::select(db);
-        Self::fetch(db, &select).await
+        rows(
+            db.load(event_notifications::table.select(Row::as_select()))
+                .await?,
+        )
     }
 
     async fn set(
@@ -259,24 +232,40 @@ impl EventNotificationRepository {
         next_retry_at: Option<Instant>,
         now: Instant,
     ) -> Result<u64, Error> {
+        use event_notifications::{attempts, updated_date};
         if ids.is_empty() {
             return Ok(0);
         }
-        let mut update = Query::update();
-        update
-            .table(table())
-            .value(Alias::new("state"), state.as_str())
-            .value(Alias::new("updated_date"), naive(now));
-        if count_attempt {
-            update.value(Alias::new("attempts"), col("attempts").add(1));
-        }
-        if let Some(next) = next_retry_at {
-            update.value(Alias::new("next_retry_at"), naive(next));
-        }
-        update.and_where(col("id").is_in(ids.iter().copied()));
-        db.execute(&update).await
+        let ids: Vec<DbUuid> = ids.iter().copied().map(DbUuid).collect();
+        let target = event_notifications::table.filter(event_notifications::id.eq_any(ids));
+        let state = event_notifications::state.eq(state.as_str().to_owned());
+        let now = updated_date.eq(naive(now));
+        let changed = match (count_attempt, next_retry_at) {
+            (true, Some(next)) => {
+                db.execute(diesel::update(target).set((
+                    state,
+                    now,
+                    attempts.eq(attempts + 1),
+                    event_notifications::next_retry_at.eq(naive(next)),
+                )))
+                .await?
+            }
+            (true, None) => {
+                db.execute(diesel::update(target).set((state, now, attempts.eq(attempts + 1))))
+                    .await?
+            }
+            (false, Some(next)) => {
+                db.execute(diesel::update(target).set((
+                    state,
+                    now,
+                    event_notifications::next_retry_at.eq(naive(next)),
+                )))
+                .await?
+            }
+            (false, None) => db.execute(diesel::update(target).set((state, now))).await?,
+        };
+        Ok(changed as u64)
     }
-
     /// Java's `markSucceededAll`: SUCCEEDED, one more attempt.
     pub async fn mark_succeeded_all(
         db: &mut AsyncDb<'_>,

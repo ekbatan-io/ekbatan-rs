@@ -4,9 +4,8 @@ use crate::ShardIdentifier;
 
 #[derive(Debug)]
 pub enum Error {
-    Database(sqlx::Error),
-    /// A statement Diesel ran failed.
-    Query(diesel::result::Error),
+    /// A query failed.
+    Database(diesel::result::Error),
     /// No connection could be had: the database refused one, or none was free in time.
     Pool(String),
     NotFound {
@@ -94,13 +93,14 @@ impl From<serde_json::Error> for Error {
 
 impl From<diesel::result::Error> for Error {
     fn from(error: diesel::result::Error) -> Self {
-        Error::Query(error)
+        Error::Database(error)
     }
 }
 
+/// sqlx is left only under the migrator and schemagen's schema reading.
 impl From<sqlx::Error> for Error {
     fn from(error: sqlx::Error) -> Self {
-        Error::Database(error)
+        Error::Unexpected(format!("database error: {error}"))
     }
 }
 
@@ -108,7 +108,6 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Database(error) => write!(f, "database error: {error}"),
-            Error::Query(error) => write!(f, "database error: {error}"),
             Error::Pool(message) => write!(f, "no database connection: {message}"),
             Error::NotFound { table, id } => write!(f, "no row {id} in {table}"),
             Error::StaleRecord { table, id, version } => {
@@ -155,7 +154,6 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Database(error) => Some(error),
-            Error::Query(error) => Some(error),
             Error::Json(error) => Some(error),
             Error::Migration { source, .. } => Some(source),
             Error::Action(error) => Some(&**error),

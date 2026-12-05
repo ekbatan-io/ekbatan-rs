@@ -7,7 +7,6 @@ mod common;
 use ekbatan::aio::AsyncRepository;
 use ekbatan::migration::Migrator;
 use ekbatan::{DatabaseRegistry, Dialect, EkbatanConfig, ShardIdentifier};
-use sea_query::{Expr, Query};
 use serde_json::json;
 use wallet_example::repository::WalletRepository;
 
@@ -95,14 +94,15 @@ async fn run(dialect: Dialect) {
         .primary(ShardIdentifier::new(1, 0))
         .unwrap();
     let setting = match dialect {
-        Dialect::Postgres => Query::select()
-            .expr(Expr::cust("current_setting('application_name')"))
-            .to_owned(),
-        Dialect::MySql | Dialect::MariaDb => Query::select()
-            .expr(Expr::cust("@@session.time_zone"))
-            .to_owned(),
+        Dialect::Postgres => "current_setting('application_name')",
+        Dialect::MySql | Dialect::MariaDb => "@@session.time_zone",
     };
-    let value: String = db.fetch_scalar(&setting).await.unwrap();
+    let value: String = db
+        .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            setting,
+        )))
+        .await
+        .unwrap();
     let expected = if dialect == Dialect::Postgres {
         "wallet-service"
     } else {

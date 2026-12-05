@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use diesel::prelude::*;
 use ekbatan::aio::AsyncDistributedJob;
 use ekbatan::distributed_jobs::{ExecutionContext, JobRegistry, Schedule};
-use ekbatan::{ConnectionProvider, Dialect, Error, Instant};
-use sea_query::{Alias, Expr, ExprTrait, Query};
+use ekbatan::{ConnectionProvider, DbInstant, Dialect, Error, Instant};
 
 use common::{GLOBAL, start};
 
@@ -88,7 +88,31 @@ fn fast(provider: ConnectionProvider) -> ekbatan::distributed_jobs::JobRegistryB
         .shutdown_max_wait(Duration::from_secs(5))
 }
 
-#[derive(Debug, sqlx::FromRow)]
+diesel::table! {
+    use diesel::sql_types::*;
+    use ekbatan::DbInstantSql;
+
+    scheduled_tasks (task_name, task_instance) {
+        task_name -> Text,
+        task_instance -> Text,
+        picked -> Bool,
+        picked_by -> Nullable<Text>,
+        consecutive_failures -> Nullable<Integer>,
+        last_success -> Nullable<DbInstantSql>,
+        last_failure -> Nullable<DbInstantSql>,
+    }
+}
+
+/// `TaskRow`'s columns as they come from the database.
+type TaskColumns = (
+    bool,
+    Option<String>,
+    Option<i32>,
+    Option<DbInstant>,
+    Option<DbInstant>,
+);
+
+#[derive(Debug)]
 struct TaskRow {
     picked: bool,
     picked_by: Option<String>,
@@ -98,21 +122,25 @@ struct TaskRow {
 }
 
 async fn task_row(provider: &ConnectionProvider, name: &str) -> Option<TaskRow> {
-    let select = Query::select()
-        .columns(
-            [
-                "picked",
-                "picked_by",
-                "consecutive_failures",
-                "last_success",
-                "last_failure",
-            ]
-            .map(Alias::new),
-        )
-        .from(Alias::new("scheduled_tasks"))
-        .and_where(Expr::col(Alias::new("task_name")).eq(name))
-        .to_owned();
-    provider.db().fetch_optional(&select).await.unwrap()
+    use scheduled_tasks::*;
+    let row: Option<TaskColumns> = provider
+        .db()
+        .get_optional(table.filter(task_name.eq(name.to_owned())).select((
+            picked,
+            picked_by,
+            consecutive_failures,
+            last_success,
+            last_failure,
+        )))
+        .await
+        .unwrap();
+    row.map(|(is_picked, by, failures, success, failure)| TaskRow {
+        picked: is_picked,
+        picked_by: by,
+        consecutive_failures: failures,
+        last_success: success.map(|at| at.0),
+        last_failure: failure.map(|at| at.0),
+    })
 }
 
 async fn run(dialect: Dialect) {

@@ -1,29 +1,28 @@
 //! `AsyncRepository`: every repository's selectors and ready-made methods, waited on with
-//! `.await`. `blocking::Repository` is its blocking twin; both are given to every `AbstractRepository`.
+//! `.await`. `blocking::Repository` is its blocking twin; both are given to every
+//! `AbstractRepository`.
 
 use std::collections::BTreeSet;
 use std::future::Future;
 
-use sea_query::extension::postgres::PgFunc;
-use sea_query::{ArrayType, Condition, Expr, ExprTrait, Iden, Value};
+use opentelemetry::KeyValue;
 use uuid::Uuid;
 
-use crate::repository::sql::{
-    count_from, insert_of, not_deleted, select_from, select_one_from, update_all_sql, update_of,
-};
-use opentelemetry::KeyValue;
-
-use crate::repository::{IdOf, TableOf};
+use crate::aio::{AsyncDb, AsyncDbs, AsyncTransaction};
+use crate::repository::IdOf;
+use crate::repository::{Condition, TableRecord};
 use crate::telemetry::Span;
 use crate::{
-    AbstractRepository, AsyncDb, AsyncDbs, AsyncTransaction, Dialect, Error, ModelId, Persistable,
-    ShardIdentifier, ShardKey, ShardingStrategy, Table, TableRecord,
+    AbstractRepository, Dialect, Error, ModelId, Persistable, ShardIdentifier, ShardKey,
+    ShardingStrategy,
 };
+
+pub(crate) type TableOf<R> = <<R as AbstractRepository>::Record as TableRecord>::Table;
 
 /// Every repository's async selectors and ready-made methods, waited on with `.await`: the
 /// async twin of `Repository` (Python's `AsyncRepository`), with the same SQL. Implemented for
 /// every `AbstractRepository`; a module that imports both traits must say which one it means.
-pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
+pub trait AsyncRepository: AbstractRepository {
     // ---- The database selectors. Each takes a shard key: `DefaultShard`, a `ShardIdentifier`,
     // ---- or an id, which covers Java's overloads.
 
@@ -71,7 +70,7 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     }
 
     /// The caller's transaction, refused if it is on another shard than the key. Java's
-    /// `txDb(...)`, which returns an empty `Optional` instead.
+    /// `txDb(...)`.
     fn tx_db<'a>(
         &'a self,
         tx: &'a mut AsyncTransaction,
@@ -94,8 +93,8 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         key: impl ShardKey,
     ) -> Result<AsyncDb<'a>, Error> {
         match tx {
-            Some(tx) => AsyncRepository::tx_db(self, tx, key),
-            None => AsyncRepository::db(self, key),
+            Some(tx) => self.tx_db(tx, key),
+            None => self.db(key),
         }
     }
 
@@ -109,18 +108,18 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         model: &Self::Persistable,
     ) -> impl Future<Output = Result<Self::Persistable, Error>> + Send {
         async move {
-            let insert = insert_of(&[Self::to_record(model)]);
-            let mut db = AsyncRepository::tx_db_else_db(self, tx, model.id())?;
+            let records = [Self::to_record(model)];
+            let mut db = self.tx_db_else_db(tx, model.id())?;
             if db.dialect() == Dialect::MySql {
-                db.execute(&insert).await?;
+                Self::Record::insert(&mut db, &records).await?;
                 return Ok(model.clone());
             }
-            let mut returned = db.insert_returning::<Self::Record>(&insert).await?;
+            let mut returned = Self::Record::insert_returning(&mut db, &records).await?;
             match returned.pop() {
                 Some(record) if returned.is_empty() => Self::from_record(record),
                 _ => Err(Error::Unexpected(format!(
                     "Failed to insert {} with ID: {}",
-                    TableOf::<Self>::TABLE.to_string(),
+                    Self::Record::TABLE,
                     model.id().uuid()
                 ))),
             }
@@ -134,10 +133,9 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         model: &Self::Persistable,
     ) -> impl Future<Output = Result<(), Error>> + Send {
         async move {
-            let insert = insert_of(&[Self::to_record(model)]);
-            AsyncRepository::tx_db_else_db(self, tx, model.id())?
-                .execute(&insert)
-                .await?;
+            let records = [Self::to_record(model)];
+            let mut db = self.tx_db_else_db(tx, model.id())?;
+            Self::Record::insert(&mut db, &records).await?;
             Ok(())
         }
     }
@@ -151,23 +149,22 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         async move {
             match models {
                 [] => return Ok(Vec::new()),
-                [model] => return Ok(vec![AsyncRepository::add(self, tx, model).await?]),
+                [model] => return Ok(vec![self.add(tx, model).await?]),
                 _ => {}
             }
             let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
             let shard = self.shard_of_all(models)?;
-            let insert = insert_of(&records);
-            let mut db = AsyncRepository::tx_db_else_db(self, tx, shard)?;
+            let mut db = self.tx_db_else_db(tx, shard)?;
             if db.dialect() == Dialect::MySql {
-                db.execute(&insert).await?;
+                Self::Record::insert(&mut db, &records).await?;
                 return Ok(models.to_vec());
             }
-            let returned = db.insert_returning::<Self::Record>(&insert).await?;
+            let returned = Self::Record::insert_returning(&mut db, &records).await?;
             if returned.len() != models.len() {
                 return Err(Error::Unexpected(format!(
                     "{} {} were queried for insert, while {} rows were inserted",
                     models.len(),
-                    TableOf::<Self>::TABLE.to_string(),
+                    Self::Record::TABLE,
                     returned.len()
                 )));
             }
@@ -189,9 +186,8 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
             let written = async {
                 let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
                 let shard = self.shard_of_all(models)?;
-                AsyncRepository::tx_db_else_db(self, tx, shard)?
-                    .execute(&insert_of(&records))
-                    .await?;
+                let mut db = self.tx_db_else_db(tx, shard)?;
+                Self::Record::insert(&mut db, &records).await?;
                 Ok(())
             }
             .await;
@@ -210,19 +206,25 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     ) -> impl Future<Output = Result<Self::Persistable, Error>> + Send {
         async move {
             let stale = || Error::StaleRecord {
-                table: TableOf::<Self>::TABLE.to_string(),
+                table: Self::Record::TABLE.to_owned(),
                 id: model.id().uuid().to_string(),
                 version: model.version(),
             };
-            let update = update_of(&Self::to_record(model), model.id().uuid(), model.version());
-            let mut db = AsyncRepository::tx_db_else_db(self, tx, model.id())?;
+            let record = Self::to_record(model);
+            let mut db = self.tx_db_else_db(tx, model.id())?;
             if db.dialect() == Dialect::Postgres {
-                let returned = db
-                    .fetch_optional::<Self::Record, _>(&update.clone().returning_all().to_owned())
-                    .await?;
+                let returned = Self::Record::update_returning(
+                    &mut db,
+                    &record,
+                    model.id().uuid(),
+                    model.version(),
+                )
+                .await?;
                 return returned.map_or_else(|| Err(stale()), Self::from_record);
             }
-            if db.execute(&update).await? == 0 {
+            if Self::Record::update(&mut db, &record, model.id().uuid(), model.version()).await?
+                == 0
+            {
                 return Err(stale());
             }
             Ok(model.next_version())
@@ -236,14 +238,13 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         model: &Self::Persistable,
     ) -> impl Future<Output = Result<(), Error>> + Send {
         async move {
-            let update = update_of(&Self::to_record(model), model.id().uuid(), model.version());
-            let affected = AsyncRepository::tx_db_else_db(self, tx, model.id())?
-                .execute(&update)
-                .await?;
-            match affected {
+            let record = Self::to_record(model);
+            let mut db = self.tx_db_else_db(tx, model.id())?;
+            match Self::Record::update(&mut db, &record, model.id().uuid(), model.version()).await?
+            {
                 1 => Ok(()),
                 0 => Err(Error::StaleRecord {
-                    table: TableOf::<Self>::TABLE.to_string(),
+                    table: Self::Record::TABLE.to_owned(),
                     id: model.id().uuid().to_string(),
                     version: model.version(),
                 }),
@@ -254,9 +255,8 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         }
     }
 
-    /// One UPDATE for every model, all on one shard, each matched on its id and version (see
-    /// `update_all_sql`). If fewer rows matched than models, some were saved by someone else
-    /// first. Java's `updateAll`.
+    /// One UPDATE for every model, all on one shard, each matched on its id and version. If
+    /// fewer rows matched than models, some were saved by someone else first. Java's `updateAll`.
     fn update_all(
         &self,
         tx: Option<&mut AsyncTransaction>,
@@ -265,26 +265,25 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         async move {
             match models {
                 [] => return Ok(Vec::new()),
-                [model] => return Ok(vec![AsyncRepository::update(self, tx, model).await?]),
+                [model] => return Ok(vec![self.update(tx, model).await?]),
                 _ => {}
             }
             let stale = |updated: usize| Error::StaleRecords {
-                table: TableOf::<Self>::TABLE.to_string(),
+                table: Self::Record::TABLE.to_owned(),
                 expected: models.len(),
                 updated,
             };
             let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
             let shard = self.shard_of_all(models)?;
-            let mut db = AsyncRepository::tx_db_else_db(self, tx, shard)?;
-            let (sql, values) = update_all_sql(db.dialect(), &records);
+            let mut db = self.tx_db_else_db(tx, shard)?;
             if db.dialect() == Dialect::Postgres {
-                let returned = db.fetch_all_sql::<Self::Record>(sql, values).await?;
+                let returned = Self::Record::update_all_returning(&mut db, &records).await?;
                 if returned.len() != models.len() {
                     return Err(stale(returned.len()));
                 }
                 return returned.into_iter().map(Self::from_record).collect();
             }
-            let affected = db.execute_sql(sql, values).await? as usize;
+            let affected = Self::Record::update_all(&mut db, &records).await?;
             if affected < models.len() {
                 return Err(stale(affected));
             }
@@ -305,20 +304,15 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
             let span = batch_span::<Self>("BATCH_UPDATE", models.len());
             let written = async {
                 if let [model] = models {
-                    return AsyncRepository::update_no_result(self, tx, model).await;
+                    return self.update_no_result(tx, model).await;
                 }
                 let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
                 let shard = self.shard_of_all(models)?;
-                let mut db = AsyncRepository::tx_db_else_db(self, tx, shard)?;
-                let (mut sql, values) = update_all_sql(db.dialect(), &records);
-                if db.dialect() == Dialect::Postgres {
-                    let returning = sql.rfind(" RETURNING ").expect("written above");
-                    sql.truncate(returning);
-                }
-                let affected = db.execute_sql(sql, values).await? as usize;
+                let mut db = self.tx_db_else_db(tx, shard)?;
+                let affected = Self::Record::update_all(&mut db, &records).await?;
                 if affected != models.len() {
                     return Err(Error::StaleRecords {
-                        table: TableOf::<Self>::TABLE.to_string(),
+                        table: Self::Record::TABLE.to_owned(),
                         expected: models.len(),
                         updated: affected,
                     });
@@ -339,13 +333,8 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         id: &IdOf<Self>,
     ) -> impl Future<Output = Result<Option<Self::Persistable>, Error>> + Send {
         async move {
-            let select = select_from::<TableOf<Self>>()
-                .and_where(Expr::col(TableOf::<Self>::ID).eq(id.uuid()))
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
-            let record = AsyncRepository::db(self, id)?
-                .fetch_optional::<Self::Record, _>(&select)
-                .await?;
+            let mut db = self.db(id)?;
+            let record = Self::Record::find_by_id(&mut db, id.uuid()).await?;
             record.map(Self::from_record).transpose()
         }
     }
@@ -356,17 +345,14 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         id: &IdOf<Self>,
     ) -> impl Future<Output = Result<Self::Persistable, Error>> + Send {
         async move {
-            AsyncRepository::find_by_id(self, id)
-                .await?
-                .ok_or_else(|| Error::NotFound {
-                    table: TableOf::<Self>::TABLE.to_string(),
-                    id: id.uuid().to_string(),
-                })
+            self.find_by_id(id).await?.ok_or_else(|| Error::NotFound {
+                table: Self::Record::TABLE.to_owned(),
+                id: id.uuid().to_string(),
+            })
         }
     }
 
-    /// The ids grouped by shard, one query per shard: `id = ANY(?)` with one array parameter on
-    /// PostgreSQL, `id IN (...)` on MySQL and MariaDB. Java's `findAllByIds`.
+    /// The ids grouped by shard, one query per shard. Java's `findAllByIds`.
     fn find_all_by_ids(
         &self,
         ids: &[IdOf<Self>],
@@ -386,23 +372,8 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
             }
             let mut models = Vec::new();
             for (shard, uuids) in by_shard {
-                let mut db = AsyncRepository::db(self, shard)?;
-                let id = Expr::col(TableOf::<Self>::ID);
-                let matches = match db.dialect() {
-                    Dialect::Postgres => {
-                        let array = uuids.into_iter().map(Value::from).collect();
-                        id.eq(PgFunc::any(Expr::val(Value::Array(
-                            ArrayType::Uuid,
-                            Some(Box::new(array)),
-                        ))))
-                    }
-                    Dialect::MySql | Dialect::MariaDb => id.is_in(uuids),
-                };
-                let select = select_from::<TableOf<Self>>()
-                    .and_where(matches)
-                    .and_where(not_deleted::<TableOf<Self>>())
-                    .to_owned();
-                for record in db.fetch_all::<Self::Record, _>(&select).await? {
+                let mut db = self.db(shard)?;
+                for record in Self::Record::find_by_ids(&mut db, uuids).await? {
                     models.push(Self::from_record(record)?);
                 }
             }
@@ -413,12 +384,9 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     /// Every row of every shard. Java's `findAll`.
     fn find_all(&self) -> impl Future<Output = Result<Vec<Self::Persistable>, Error>> + Send {
         async move {
-            let select = select_from::<TableOf<Self>>()
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
             let mut models = Vec::new();
-            for mut db in AsyncRepository::dbs(self).into_vec() {
-                for record in db.fetch_all::<Self::Record, _>(&select).await? {
+            for mut db in self.dbs().into_vec() {
+                for record in Self::Record::find_all(&mut db).await? {
                     models.push(Self::from_record(record)?);
                 }
             }
@@ -426,32 +394,34 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
         }
     }
 
-    /// `SELECT EXISTS(SELECT 1 ... WHERE id = ?)` on the id's shard. Java's `existsById`.
+    /// `SELECT EXISTS(... WHERE id = ?)` on the id's shard. Java's `existsById`.
     fn exists_by_id(&self, id: &IdOf<Self>) -> impl Future<Output = Result<bool, Error>> + Send {
         async move {
-            let select = select_one_from::<TableOf<Self>>()
-                .and_where(Expr::col(TableOf::<Self>::ID).eq(id.uuid()))
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
-            AsyncRepository::db(self, id)?.fetch_exists(&select).await
+            let mut db = self.db(id)?;
+            Self::Record::exists_by_id(&mut db, id.uuid()).await
         }
     }
 
     /// Rows on every shard, added up. Java's `count`.
     fn count(&self) -> impl Future<Output = Result<i64, Error>> + Send {
-        AsyncRepository::count_where(self, Condition::all())
+        async move {
+            let mut total = 0;
+            for mut db in self.dbs().into_vec() {
+                total += Self::Record::count_all(&mut db).await?;
+            }
+            Ok(total)
+        }
     }
 
     /// Matching rows on every shard, added up. Java's `countWhere`.
-    fn count_where(&self, condition: Condition) -> impl Future<Output = Result<i64, Error>> + Send {
+    fn count_where<P: Condition<TableOf<Self>>>(
+        &self,
+        condition: P,
+    ) -> impl Future<Output = Result<i64, Error>> + Send {
         async move {
-            let count = count_from::<TableOf<Self>>()
-                .cond_where(condition)
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
             let mut total = 0;
-            for mut db in AsyncRepository::dbs(self).into_vec() {
-                total += db.fetch_scalar::<i64>(&count).await?;
+            for mut db in self.dbs().into_vec() {
+                total += Self::Record::count_where(&mut db, condition.clone()).await?;
             }
             Ok(total)
         }
@@ -459,20 +429,16 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
 
     /// The matching row of the first shard that has one; more than one on a shard is an error,
     /// as jOOQ's `fetchOne` makes it. Java's `findOneWhere`.
-    fn find_one_where(
+    fn find_one_where<P: Condition<TableOf<Self>>>(
         &self,
-        condition: Condition,
+        condition: P,
     ) -> impl Future<Output = Result<Option<Self::Persistable>, Error>> + Send {
         async move {
-            let select = select_from::<TableOf<Self>>()
-                .cond_where(condition)
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
-            for mut db in AsyncRepository::dbs(self).into_vec() {
-                let mut records = db.fetch_all::<Self::Record, _>(&select).await?;
+            for mut db in self.dbs().into_vec() {
+                let mut records = Self::Record::find_where(&mut db, condition.clone()).await?;
                 if records.len() > 1 {
                     return Err(Error::TooManyRows {
-                        table: TableOf::<Self>::TABLE.to_string(),
+                        table: Self::Record::TABLE.to_owned(),
                     });
                 }
                 if let Some(record) = records.pop() {
@@ -484,18 +450,14 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     }
 
     /// Matching rows of every shard. Java's `findAllWhere`.
-    fn find_all_where(
+    fn find_all_where<P: Condition<TableOf<Self>>>(
         &self,
-        condition: Condition,
+        condition: P,
     ) -> impl Future<Output = Result<Vec<Self::Persistable>, Error>> + Send {
         async move {
-            let select = select_from::<TableOf<Self>>()
-                .cond_where(condition)
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
             let mut models = Vec::new();
-            for mut db in AsyncRepository::dbs(self).into_vec() {
-                for record in db.fetch_all::<Self::Record, _>(&select).await? {
+            for mut db in self.dbs().into_vec() {
+                for record in Self::Record::find_where(&mut db, condition.clone()).await? {
                     models.push(Self::from_record(record)?);
                 }
             }
@@ -504,17 +466,13 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     }
 
     /// Whether any shard has a matching row, stopping at the first. Java's `existsWhere`.
-    fn exists_where(
+    fn exists_where<P: Condition<TableOf<Self>>>(
         &self,
-        condition: Condition,
+        condition: P,
     ) -> impl Future<Output = Result<bool, Error>> + Send {
         async move {
-            let select = select_one_from::<TableOf<Self>>()
-                .cond_where(condition)
-                .and_where(not_deleted::<TableOf<Self>>())
-                .to_owned();
-            for mut db in AsyncRepository::dbs(self).into_vec() {
-                if db.fetch_exists(&select).await? {
+            for mut db in self.dbs().into_vec() {
+                if Self::Record::exists_where(&mut db, condition.clone()).await? {
                     return Ok(true);
                 }
             }
@@ -523,7 +481,7 @@ pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     }
 }
 
-impl<R: AbstractRepository<Record: TableRecord> + ?Sized> AsyncRepository for R {}
+impl<R: AbstractRepository + ?Sized> AsyncRepository for R {}
 
 /// `ekbatan.repository`, for a batch write: Java's span on `addAllNoResult` / `updateAllNoResult`.
 fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usize) -> Span {

@@ -69,7 +69,7 @@ impl SqlKeyedLockProvider {
                 if wait.is_zero() {
                     let got = connection
                         .scalar_generated(format!(
-                            "SELECT pg_try_advisory_lock({hashed})::int::int8"
+                            "SELECT pg_try_advisory_lock({hashed})::int::int8 AS value"
                         ))
                         .await?;
                     return Ok(if got == Some(1) {
@@ -91,8 +91,10 @@ impl SqlKeyedLockProvider {
                     .is_err();
                 match outcome {
                     Ok(()) => Ok(Attempt::Acquired { dirty }),
-                    Err(Error::Database(sqlx::Error::Database(e)))
-                        if e.code().as_deref() == Some("55P03") =>
+                    // `lock_timeout` ran out (SQLSTATE 55P03, which Diesel doesn't expose: its
+                    // message is PostgreSQL's "canceling statement due to lock timeout").
+                    Err(Error::Database(diesel::result::Error::DatabaseError(_, info)))
+                        if info.message().contains("lock timeout") =>
                     {
                         Ok(Attempt::TimedOut)
                     }
@@ -108,7 +110,7 @@ impl SqlKeyedLockProvider {
                 };
                 let got = connection
                     .scalar_generated(format!(
-                        "SELECT GET_LOCK('{}', {seconds})",
+                        "SELECT CAST(GET_LOCK('{}', {seconds}) AS SIGNED) AS value",
                         mysql_name(hashed)
                     ))
                     .await?;
@@ -150,7 +152,7 @@ impl SqlKeyedLockProvider {
                 Attempt::Acquired { dirty } => {
                     let dialect = pending.connection().dialect();
                     let held = Held::Sql {
-                        connection: pending.take(),
+                        connection: Box::new(pending.take()),
                         dialect,
                         hashed,
                         dirty,

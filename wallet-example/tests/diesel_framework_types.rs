@@ -113,7 +113,7 @@ async fn round_trips(dialect: Dialect) {
     let cluster = start(dialect).await;
     cluster.migrate().await;
     let provider = ConnectionProvider::from_config(&cluster.config(GLOBAL)).unwrap();
-    let mut conn = provider.diesel_connection().await.unwrap();
+    let mut conn = provider.acquire().await.unwrap();
     let micros = |t: NaiveDateTime| t.with_nanosecond(t.nanosecond() / 1000 * 1000).unwrap();
     let now = micros(Utc::now().naive_utc());
 
@@ -146,19 +146,19 @@ async fn round_trips(dialect: Dialect) {
     };
     diesel::insert_into(events::table)
         .values(&with_event)
-        .execute(&mut *conn)
+        .execute(conn.connection())
         .await
         .unwrap();
     diesel::insert_into(events::table)
         .values(&without_event)
-        .execute(&mut *conn)
+        .execute(conn.connection())
         .await
         .unwrap();
     for expected in [&with_event, &without_event] {
         let read: EventRow = events::table
             .filter(events::id.eq(expected.id))
             .select(EventRow::as_select())
-            .first(&mut *conn)
+            .first(conn.connection())
             .await
             .unwrap();
         let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
@@ -200,13 +200,13 @@ async fn round_trips(dialect: Dialect) {
     };
     diesel::insert_into(scheduled_tasks::table)
         .values(&task)
-        .execute(&mut *conn)
+        .execute(conn.connection())
         .await
         .unwrap();
     let read: TaskRow = scheduled_tasks::table
         .filter(scheduled_tasks::task_name.eq("wallet-report"))
         .select(TaskRow::as_select())
-        .first(&mut *conn)
+        .first(conn.connection())
         .await
         .unwrap();
     assert_eq!(read, task);
@@ -214,12 +214,12 @@ async fn round_trips(dialect: Dialect) {
 
     if dialect != Dialect::Postgres {
         let zone: Value = diesel::sql_query("SELECT @@session.time_zone AS value")
-            .get_result(&mut *conn)
+            .get_result(conn.connection())
             .await
             .unwrap();
         assert_eq!(zone.value, "+00:00");
         let names: Value = diesel::sql_query("SELECT @@session.character_set_client AS value")
-            .get_result(&mut *conn)
+            .get_result(conn.connection())
             .await
             .unwrap();
         assert_eq!(names.value, "utf8mb4");

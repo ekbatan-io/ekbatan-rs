@@ -1,15 +1,16 @@
 //! TLS (rustls) and password logins on real databases: each server's own session says the
 //! connection is encrypted, and certificates are checked when `sslmode` asks for it.
 //!
-//! - MySQL 8.4: a password login (its default `caching_sha2_password`) works because the
-//!   session is TLS. With TLS turned off, the first login is refused (sqlx has no RSA
-//!   exchange); once the server has cached the password, a plain login gets in.
+//! - MySQL 8.4: a password login (its default `caching_sha2_password`) over TLS, by default
+//!   and with `sslmode=required`. With TLS turned off, even the first login gets in:
+//!   mysql_async encrypts the password with the public key the server sends (what Java's
+//!   drivers do only with `allowPublicKeyRetrieval=true`; docs/DECISIONS-TO-REVIEW.md,
+//!   Diesel item 9). The session is then unencrypted.
 //! - MariaDB 11.8: a password login, over the TLS the server sets up for itself.
 //! - PostgreSQL with TLS on (the image's self-signed certificate): `sslmode=require` encrypts;
 //!   `verify-full` refuses the self-signed certificate.
 
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect};
-use sea_query::{Expr, Query};
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
 use testcontainers_modules::postgres::Postgres;
@@ -24,8 +25,11 @@ async fn session_tls(
 ) -> Result<String, ekbatan::Error> {
     let provider = ConnectionProvider::from_config(config)?;
     let mut db = provider.db();
-    let select = Query::select().expr(Expr::cust(sql)).to_owned();
-    let value = db.fetch_scalar::<String>(&select).await;
+    let value = db
+        .get_result::<String, _>(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            sql,
+        )))
+        .await;
     provider.close().await;
     value
 }
@@ -55,15 +59,21 @@ async fn mysql_password_login_over_tls() {
     let status = "(SELECT VARIABLE_VALUE FROM performance_schema.session_status \
                   WHERE VARIABLE_NAME = 'Ssl_version')";
 
-    // Before the server has seen this password over TLS, a login without TLS is refused.
+    // Before the server has seen this password over TLS, a login without TLS gets in: the
+    // password goes encrypted with the key the server sends, and the session is unencrypted.
     let disabled = config(Dialect::MySql, url.clone(), &[("sslmode", "disabled")]);
-    let refused = session_tls(&disabled, status)
-        .await
-        .unwrap_err()
-        .to_string();
-    assert!(refused.contains("TLS"), "{refused}");
-    assert!(!refused.contains("wallet-secret"), "{refused}");
-    println!("MySQL 8.4, first login with sslmode=disabled: refused ({refused})");
+    let first = session_tls(&disabled, status).await.unwrap();
+    assert_eq!(first, "");
+    println!(
+        "MySQL 8.4, first login with sslmode=disabled: gets in unencrypted (the RSA exchange)"
+    );
+
+    // A wrong password is refused, and the error doesn't show it.
+    let mut wrong = config(Dialect::MySql, url.clone(), &[("sslmode", "disabled")]);
+    wrong.password = Some("Not-The-Secret-91".to_owned());
+    let refused = session_tls(&wrong, status).await.unwrap_err().to_string();
+    assert!(!refused.contains("Not-The-Secret-91"), "{refused}");
+    println!("MySQL 8.4, a wrong password without TLS: refused ({refused})");
 
     let version = session_tls(&config(Dialect::MySql, url.clone(), &[]), status)
         .await
@@ -78,12 +88,10 @@ async fn mysql_password_login_over_tls() {
     assert!(required.starts_with("TLSv1."), "{required:?}");
     println!("MySQL 8.4: password login over {version}, by default and with sslmode=required");
 
-    // Once it has, MySQL has the password cached and lets a plain login in: unencrypted.
+    // And again after the TLS logins, with the password now cached by the server.
     let plain = session_tls(&disabled, status).await.unwrap();
     assert_eq!(plain, "");
-    println!(
-        "MySQL 8.4, after a TLS login: sslmode=disabled gets in unencrypted (cached password)"
-    );
+    println!("MySQL 8.4, after a TLS login: sslmode=disabled still gets in unencrypted");
 }
 
 #[tokio::test(flavor = "multi_thread")]

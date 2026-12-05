@@ -1,4 +1,4 @@
-//! `DieselTable`: the Diesel code of the ready-made methods for one table, which schemagen
+//! `TableRecord`: the Diesel code of the ready-made methods for one table, which schemagen
 //! generates on the table's record; and `Condition`, what the `*_where` methods take.
 //!
 //! Diesel's queries are typed by their table, so code that works for any table needs long
@@ -9,7 +9,7 @@ use std::future::Future;
 
 use uuid::Uuid;
 
-use crate::aio::DieselDb;
+use crate::aio::AsyncDb;
 use crate::{Error, MultiBackend};
 
 /// A condition for the ready-made `*_where` methods: a Diesel expression typed against the table
@@ -45,7 +45,7 @@ impl<T, E> Condition<T> for E where
 /// One table's ready-made operations, on the record schemagen generates for it (a table with
 /// `id`, `version` and `state`). Reads skip soft-deleted rows (`state = 'DELETED'`), as Java's
 /// do; writes set every column, and an update raises the version and matches on the current one.
-pub trait DieselTable: Sized + Send + Sync + 'static {
+pub trait TableRecord: Sized + Send + Sync + 'static {
     /// The table's name, for errors and spans.
     const TABLE: &'static str;
 
@@ -54,21 +54,21 @@ pub trait DieselTable: Sized + Send + Sync + 'static {
 
     /// One multi-row INSERT. Returns how many rows it wrote.
     fn insert(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         records: &[Self],
     ) -> impl Future<Output = Result<usize, Error>> + Send;
 
     /// The INSERT with `RETURNING`, giving back the rows as written: PostgreSQL and MariaDB.
     /// MySQL has none; asking for it there is an error.
     fn insert_returning(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         records: &[Self],
     ) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
 
     /// `UPDATE ... SET <every column>, version = current_version + 1 WHERE id = ? AND version =
     /// current_version`. Returns how many rows it changed (0: someone saved a newer version).
     fn update(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         record: &Self,
         id: Uuid,
         current_version: i64,
@@ -76,7 +76,7 @@ pub trait DieselTable: Sized + Send + Sync + 'static {
 
     /// The UPDATE with `RETURNING`: PostgreSQL only (MySQL's and MariaDB's UPDATE have none).
     fn update_returning(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         record: &Self,
         id: Uuid,
         current_version: i64,
@@ -86,53 +86,53 @@ pub trait DieselTable: Sized + Send + Sync + 'static {
     /// writes it (`UPDATE ... FROM (VALUES ...)` on PostgreSQL, `UPDATE ... JOIN (SELECT ...
     /// UNION ALL ...)` on MySQL and MariaDB). Returns how many rows it changed.
     fn update_all(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         records: &[Self],
     ) -> impl Future<Output = Result<usize, Error>> + Send;
 
     /// The bulk UPDATE with `RETURNING`: PostgreSQL only.
     fn update_all_returning(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         records: &[Self],
     ) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
 
     fn find_by_id(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         id: Uuid,
     ) -> impl Future<Output = Result<Option<Self>, Error>> + Send;
 
     /// `id = ANY(?)` on PostgreSQL, `id IN (...)` on MySQL and MariaDB.
     fn find_by_ids(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         ids: Vec<Uuid>,
     ) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
 
     fn exists_by_id(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         id: Uuid,
     ) -> impl Future<Output = Result<bool, Error>> + Send;
 
-    fn find_all(db: &mut DieselDb<'_>) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
+    fn find_all(db: &mut AsyncDb<'_>) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
 
-    fn count_all(db: &mut DieselDb<'_>) -> impl Future<Output = Result<i64, Error>> + Send;
+    fn count_all(db: &mut AsyncDb<'_>) -> impl Future<Output = Result<i64, Error>> + Send;
 
     fn find_where<P: Condition<Self::Table>>(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         condition: P,
     ) -> impl Future<Output = Result<Vec<Self>, Error>> + Send;
 
     fn count_where<P: Condition<Self::Table>>(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         condition: P,
     ) -> impl Future<Output = Result<i64, Error>> + Send;
 
     fn exists_where<P: Condition<Self::Table>>(
-        db: &mut DieselDb<'_>,
+        db: &mut AsyncDb<'_>,
         condition: P,
     ) -> impl Future<Output = Result<bool, Error>> + Send;
 }
 
-/// The SQL of the bulk UPDATE (`DieselTable::update_all`) for `rows` rows of `columns` (the
+/// The SQL of the bulk UPDATE (`TableRecord::update_all`) for `rows` rows of `columns` (the
 /// first two must be `id` and `version`), with a placeholder for every value, row after row, in
 /// `columns`' order: Java's `updateAll` for each database. For the code schemagen generates.
 ///

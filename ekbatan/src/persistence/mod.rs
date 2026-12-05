@@ -16,6 +16,7 @@ mod decimal;
 mod instant;
 mod json;
 mod registry;
+pub(crate) mod tables;
 mod transaction;
 mod uuid;
 
@@ -26,8 +27,7 @@ pub use any_connection::{AnyConnection, MultiBackend};
 pub use connect::PooledAnyConnection;
 pub(crate) use connect::{DieselPool, diesel_pool};
 pub use connection::{Connection, ConnectionProvider};
-pub(crate) use connection::{Pool, PooledConnection};
-pub use db::{Dialect, Record, Scalar};
+pub use db::Dialect;
 pub use decimal::DbDecimal;
 pub use instant::{DbInstant, DbInstantSql};
 pub use json::{DbJson, DbJsonSql};

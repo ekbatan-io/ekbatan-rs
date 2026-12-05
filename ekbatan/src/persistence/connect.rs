@@ -14,7 +14,7 @@
 //! `sslca` names a file. No error message repeats a property's value or the password.
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use diesel::ConnectionError;
 use diesel::connection::CacheSize;
@@ -22,7 +22,7 @@ use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager, ManagerConfig, RecyclingMethod,
 };
 use diesel_async::{
-    AsyncConnection, AsyncMariadbConnection, AsyncMysqlConnection, AsyncPgConnection,
+    AsyncConnection, AsyncMariadbConnection, AsyncMysqlConnection, AsyncPgConnection, RunQueryDsl,
 };
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -36,26 +36,36 @@ use rustls::{
 use crate::persistence::any_connection::AnyConnection;
 use crate::{DataSourceConfig, Dialect, Error};
 
-/// One database's pool of `AnyConnection`s, and the connect errors it has seen.
+/// One database's pool of `AnyConnection`s, and the connect errors it has seen. Clones share the
+/// pool; `close` closes it for all of them.
 #[derive(Clone)]
 pub(crate) struct DieselPool {
-    pool: bb8::Pool<AsyncDieselConnectionManager<AnyConnection>>,
+    pool: Arc<RwLock<Option<Bb8Pool>>>,
     errors: ConnectErrors,
 }
+
+type Bb8Pool = bb8::Pool<AsyncDieselConnectionManager<AnyConnection>>;
 
 /// A connection lent by a pool; dropping it gives it back.
 pub type PooledAnyConnection =
     bb8::PooledConnection<'static, AsyncDieselConnectionManager<AnyConnection>>;
 
 impl DieselPool {
+    fn handle(&self) -> Option<Bb8Pool> {
+        self.pool.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     /// A connection: an idle one, or a new one. A failed connect fails the call at once with
     /// the database's reason (a refused certificate, a wrong password), as sqlx did; bb8 itself
     /// would only report a timeout, since it connects in the background and hands connect
     /// errors to its error sink, never to the caller.
     pub(crate) async fn get(&self) -> Result<PooledAnyConnection, Error> {
+        let pool = self
+            .handle()
+            .ok_or_else(|| Error::Pool("the pool is closed".to_owned()))?;
         let mut failures = self.errors.0.count.subscribe();
         tokio::select! {
-            connection = self.pool.get_owned() => connection.map_err(|error| match error {
+            connection = pool.get_owned() => connection.map_err(|error| match error {
                 bb8::RunError::User(error) => Error::Pool(error.to_string()),
                 bb8::RunError::TimedOut => Error::Pool(match self.errors.latest() {
                     Some(latest) => format!(
@@ -70,10 +80,28 @@ impl DieselPool {
             )),
         }
     }
+
+    /// How many connections are open, and how many of those are idle.
+    pub(crate) fn state(&self) -> (u32, u32) {
+        match self.handle() {
+            Some(pool) => {
+                let state = pool.state();
+                (state.connections, state.idle_connections)
+            }
+            None => (0, 0),
+        }
+    }
+
+    /// No connection is lent after this; the pool closes its connections once the last lent
+    /// one comes back.
+    pub(crate) fn close(&self) {
+        self.pool.write().unwrap_or_else(|e| e.into_inner()).take();
+    }
 }
 
 /// bb8's error sink: keeps the latest connect error (its message carries no login detail) and
-/// wakes whoever is waiting for a connection.
+/// wakes whoever is waiting for a connection. A connection that fails its check before being lent
+/// is not one: bb8 drops it and lends another, so the caller never sees it.
 #[derive(Clone, Debug)]
 struct ConnectErrors(Arc<ConnectErrorsInner>);
 
@@ -102,6 +130,9 @@ impl ConnectErrors {
 
 impl bb8::ErrorSink<diesel_async::pooled_connection::PoolError> for ConnectErrors {
     fn sink(&self, error: diesel_async::pooled_connection::PoolError) {
+        if let diesel_async::pooled_connection::PoolError::QueryError(_) = error {
+            return;
+        }
         *self.0.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(error.to_string());
         self.0.count.send_modify(|count| *count += 1);
     }
@@ -116,7 +147,9 @@ impl bb8::ErrorSink<diesel_async::pooled_connection::PoolError> for ConnectError
 pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
     let setup = Arc::new(Setup::from_config(config)?);
     let mut manager_config = ManagerConfig::default();
-    manager_config.recycling_method = RecyclingMethod::Fast;
+    // Each connection is checked (`SELECT 1`) before it is lent, so one the server closed while
+    // it sat in the pool is replaced instead of failing the caller's statement.
+    manager_config.recycling_method = RecyclingMethod::Verified;
     manager_config.custom_setup = Box::new(move |_url| {
         let setup = setup.clone();
         Box::pin(async move { setup.connect().await })
@@ -132,14 +165,20 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         .retry_connection(false)
         .error_sink(Box::new(errors.clone()))
         .max_size(config.maximum_pool_size)
-        .min_idle(config.minimum_idle)
-        .idle_timeout(config.idle_timeout);
+        .min_idle(config.minimum_idle);
+    // Unset keeps bb8's 10 minutes (`idle_timeout(None)` would keep idle connections forever).
+    if let Some(idle) = config.idle_timeout {
+        builder = builder.idle_timeout(Some(idle));
+    }
     if let Some(wait) = config.connection_timeout {
         builder = builder.connection_timeout(wait);
     }
     // bb8 starts its housekeeping task on a runtime; blocking code has none of its own.
     let pool = crate::blocking::in_some_runtime(|| builder.build_unchecked(manager));
-    Ok(DieselPool { pool, errors })
+    Ok(DieselPool {
+        pool: Arc::new(RwLock::new(Some(pool))),
+        errors,
+    })
 }
 
 /// How to open one connection, worked out once from the config.
@@ -161,6 +200,10 @@ enum Target {
         /// For `PREFERRED`: the same options without TLS, for a server that has none.
         plain: Option<mysql_async::Opts>,
         mariadb: bool,
+        /// The session settings, run after diesel-async's own (which set `time_zone` to UTC and
+        /// the character sets to `utf8mb4`), so a configured `timezone`, `charset` or
+        /// `collation` is what the session ends with.
+        session: String,
     },
 }
 
@@ -225,6 +268,7 @@ impl Setup {
                 options,
                 plain,
                 mariadb,
+                session,
             } => {
                 let conn = match mysql_async::Conn::new(options.clone()).await {
                     Err(mysql_async::Error::Driver(
@@ -235,11 +279,16 @@ impl Setup {
                     }
                     other => other.map_err(|e| bad(&e))?,
                 };
-                if *mariadb {
+                let mut connection = if *mariadb {
                     AnyConnection::Mariadb(AsyncMariadbConnection::try_from(conn).await?)
                 } else {
                     AnyConnection::Mysql(AsyncMysqlConnection::try_from(conn).await?)
-                }
+                };
+                diesel::sql_query(session.clone())
+                    .execute(&mut connection)
+                    .await
+                    .map_err(ConnectionError::CouldntSetupConfiguration)?;
+                connection
             }
         };
         if let Some(cache) = self.cache {
@@ -339,9 +388,9 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             _ => {}
         }
     }
-    // What sqlx sets on every MySQL / MariaDB session, so the two read and write alike:
+    // What sqlx set on every MySQL / MariaDB session, so the two read and write alike:
     // `PIPES_AS_CONCAT` and `NO_ENGINE_SUBSTITUTION` added to `sql_mode`, the session in UTC
-    // (a `TIMESTAMP` converts through it), and `utf8mb4`.
+    // unless `timezone` says otherwise (a `TIMESTAMP` converts through it), and `utf8mb4`.
     let names = match collation {
         Some(collation) => format!(
             "NAMES {} COLLATE {collation}",
@@ -349,10 +398,10 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
         ),
         None => format!("NAMES {}", charset.unwrap_or_else(|| "utf8mb4".to_owned())),
     };
-    builder = builder.init(vec![format!(
+    let session = format!(
         "SET sql_mode=(SELECT CONCAT(@@sql_mode, ',PIPES_AS_CONCAT,NO_ENGINE_SUBSTITUTION')), \
          time_zone='{timezone}', {names}"
-    )]);
+    );
     let identity = match (cert, key) {
         (Some(cert), Some(key)) => Some(mysql_async::ClientIdentity::new(cert.into(), key.into())),
         (None, None) => None,
@@ -394,6 +443,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
         options: options.into(),
         plain: plain.map(Into::into),
         mariadb: config.dialect == Dialect::MariaDb,
+        session,
     })
 }
 

@@ -59,7 +59,7 @@ async fn round_trip(dialect: Dialect) {
     let cluster = start(dialect).await;
     cluster.migrate().await;
     let provider = ConnectionProvider::from_config(&cluster.config(GLOBAL)).unwrap();
-    let mut conn = provider.diesel_connection().await.unwrap();
+    let mut conn = provider.acquire().await.unwrap();
     let now = chrono::Utc::now().naive_utc();
     let now = now.with_nanosecond(now.nanosecond() / 1000 * 1000).unwrap();
     let row = WalletRow {
@@ -84,13 +84,13 @@ async fn round_trip(dialect: Dialect) {
             wallets::created_date.eq(row.created_date),
             wallets::updated_date.eq(row.updated_date),
         ))
-        .execute(&mut *conn)
+        .execute(conn.connection())
         .await
         .unwrap();
     let read: WalletRow = wallets::table
         .filter(wallets::id.eq(row.id))
         .select(WalletRow::as_select())
-        .first(&mut *conn)
+        .first(conn.connection())
         .await
         .unwrap();
     assert_eq!(read, row);
@@ -101,14 +101,14 @@ async fn round_trip(dialect: Dialect) {
         .filter(wallets::owner_id.eq(row.owner_id))
         .filter(wallets::currency.eq("EUR"))
         .select(wallets::id)
-        .load(&mut *conn)
+        .load(conn.connection())
         .await
         .unwrap();
     assert_eq!(matched, [row.id]);
 
     // BOOLEAN, which the event tables use.
     let yes: bool = diesel::select(diesel::dsl::sql::<diesel::sql_types::Bool>("1 = 1"))
-        .get_result(&mut *conn)
+        .get_result(conn.connection())
         .await
         .unwrap();
     assert!(yes);

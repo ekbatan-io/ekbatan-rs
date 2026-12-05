@@ -20,8 +20,8 @@ struct Value {
 /// What the server reports about this session's encryption (`sql` names it `value`).
 async fn session_tls(config: &DataSourceConfig, sql: &str) -> Result<String, ekbatan::Error> {
     let provider = ConnectionProvider::from_config(config)?;
-    let mut conn = provider.diesel_connection().await?;
-    let row: Value = diesel::sql_query(sql).get_result(&mut *conn).await?;
+    let mut conn = provider.acquire().await?;
+    let row: Value = diesel::sql_query(sql).get_result(conn.connection()).await?;
     Ok(row.value)
 }
 

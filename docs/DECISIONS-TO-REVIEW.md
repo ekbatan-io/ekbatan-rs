@@ -380,3 +380,17 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    method needs Diesel's long generic bounds in user code.
 8. **Pools: bb8** (diesel-async's `AsyncDieselConnectionManager<AnyConnection>`): it has HikariCP's options
    (minimum idle, idle timeout, connection timeout) that the config keys already name.
+9. **MySQL logins without TLS: needs your review (security).** mysql_async, diesel-async's only MySQL driver,
+   does MySQL's RSA password exchange on an unencrypted connection: when MySQL 8.4 asks for a full login
+   (`caching_sha2_password`, before the server has cached the password), it asks the server for its public
+   key and encrypts the password with it. It always does this; no setting turns it off. So with TLS off
+   (`sslmode=disabled`, or `PREFERRED` against a server without TLS), a password's first login now works;
+   under sqlx it was refused ("TLS via rustls", item 3). Java's drivers do this only with
+   `allowPublicKeyRetrieval=true`, off by default, because on an unencrypted link a fake server can send its
+   own key and read the password. Not affected: its RSA code is mysql_common's own (`num-bigint`), so the
+   `rsa` crate's advisory is not in the tree (`cargo tree -i rsa` finds nothing); TLS logins and MariaDB
+   (no `caching_sha2_password` by default) are unchanged. Options: (a) keep it (TLS stays on by default);
+   (b) refuse every password login on an unencrypted MySQL connection unless `allowPublicKeyRetrieval=true`
+   is set, which also refuses logins Java allows (a cached password, a `mysql_native_password` user), since
+   the login exchange inside mysql_async can't be seen; (c) ask mysql_async for a setting. For now (a);
+   `tls.rs` tests what happens.

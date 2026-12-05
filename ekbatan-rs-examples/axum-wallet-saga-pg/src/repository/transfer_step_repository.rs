@@ -1,12 +1,12 @@
 //! `TransferStepRepository`: its databases, its row mapping and its queries.
 
+use diesel::prelude::*;
 use ekbatan::aio::AsyncRepository;
 use ekbatan::{AbstractRepository, DbUuid, Error, GenericState, Id, Persistable, repository};
-use sea_query::{Condition, Expr, ExprTrait};
 use uuid::Uuid;
 
 use crate::model::{TransferStep, TransferStepBuilder, TransferStepName};
-use crate::schema::{TransferSteps, TransferStepsRecord};
+use crate::schema::{TransferStepsRecord, transfer_steps};
 
 /// Java's `TransferStepRepository`: an entity repository, unsharded.
 #[repository]
@@ -21,9 +21,9 @@ impl TransferStepRepository {
     ) -> Result<bool, Error> {
         AsyncRepository::exists_where(
             self,
-            Condition::all()
-                .add(Expr::col(TransferSteps::TransferId).eq(transfer_id))
-                .add(Expr::col(TransferSteps::Step).eq(step.as_str())),
+            transfer_steps::transfer_id
+                .eq(DbUuid(transfer_id))
+                .and(transfer_steps::step.eq(step.as_str().to_owned())),
         )
         .await
     }

@@ -21,11 +21,11 @@ use std::borrow::Cow;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use sqlx::Connection;
 use sqlx::migrate::{Migrate, Migration, MigrationType, Migrator as SqlxMigrator};
 use tracing::{error, info};
 
-use crate::persistence::Pool;
-use crate::{ConnectionProvider, DataSourceConfig, Error, ShardIdentifier};
+use crate::{DataSourceConfig, Dialect, Error, ShardIdentifier};
 
 /// Where `migrate` reads files when no location is given: Java's `classpath:db/migration`.
 pub const DEFAULT_LOCATION: &str = "migrations";
@@ -225,34 +225,44 @@ async fn migrate_one(
         minimum_idle: None,
         ..target.data_source_config.clone()
     };
-    let provider = ConnectionProvider::from_config(&config)?;
     let fail = |source: sqlx::migrate::MigrateError| Error::Migration {
         target: target.label(),
         source,
     };
-    let outcome = match provider.pool() {
-        Pool::Postgres(pool) => {
-            let mut connection = pool.acquire().await?;
-            let before = applied(&mut *connection, migrator).await.map_err(fail)?;
+    let connect_failed = |error: sqlx::Error| Error::Migration {
+        target: target.label(),
+        source: sqlx::migrate::MigrateError::Execute(error),
+    };
+    // Migrations stay on sqlx's migration engine (docs/DECISIONS-TO-REVIEW.md, "Diesel" item 4),
+    // on one sqlx connection made from the same config, TLS included.
+    let outcome = match config.dialect {
+        Dialect::Postgres => {
+            let mut connection = sqlx::PgConnection::connect_with(&config.postgres_options()?)
+                .await
+                .map_err(connect_failed)?;
+            let before = applied(&mut connection, migrator).await.map_err(fail)?;
             migrator
-                .run_direct(None, &mut *connection, false)
+                .run_direct(None, &mut connection, false)
                 .await
                 .map_err(fail)?;
-            let after = applied(&mut *connection, migrator).await.map_err(fail)?;
+            let after = applied(&mut connection, migrator).await.map_err(fail)?;
+            let _ = connection.close().await;
             (before, after)
         }
-        Pool::MySql(pool) => {
-            let mut connection = pool.acquire().await?;
-            let before = applied(&mut *connection, migrator).await.map_err(fail)?;
+        Dialect::MySql | Dialect::MariaDb => {
+            let mut connection = sqlx::MySqlConnection::connect_with(&config.mysql_options()?)
+                .await
+                .map_err(connect_failed)?;
+            let before = applied(&mut connection, migrator).await.map_err(fail)?;
             migrator
-                .run_direct(None, &mut *connection, false)
+                .run_direct(None, &mut connection, false)
                 .await
                 .map_err(fail)?;
-            let after = applied(&mut *connection, migrator).await.map_err(fail)?;
+            let after = applied(&mut connection, migrator).await.map_err(fail)?;
+            let _ = connection.close().await;
             (before, after)
         }
     };
-    provider.close().await;
     let (before, after) = outcome;
     Ok((
         before.iter().copied().max(),

@@ -2,20 +2,14 @@
 //! row is conditional on its `version`, which every change raises: of two instances acting on one
 //! row, exactly one's update matches.
 
-use sea_query::{Alias, Expr, ExprTrait, Order, Query};
+use diesel::prelude::*;
+use diesel_async::RunQueryDsl;
 
-use crate::{ConnectionProvider, Error, Instant, truncate_to_micros};
+use crate::persistence::tables::scheduled_tasks;
+use crate::{AnyConnection, ConnectionProvider, DbInstant, Error, Instant, truncate_to_micros};
 
 /// Recurring jobs have one row each, under this instance name (db-scheduler's).
 const RECURRING: &str = "recurring";
-
-fn table() -> Alias {
-    Alias::new("scheduled_tasks")
-}
-
-fn col(name: &str) -> Expr {
-    Expr::col(Alias::new(name))
-}
 
 /// A row this instance holds: the version its claim wrote.
 #[derive(Clone, Debug)]
@@ -27,7 +21,7 @@ pub(super) struct Claimed {
     pub consecutive_failures: i32,
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug)]
 pub(super) struct Row {
     pub task_name: String,
     pub task_instance: String,
@@ -36,6 +30,34 @@ pub(super) struct Row {
     pub last_heartbeat: Option<Instant>,
     pub version: i64,
     pub consecutive_failures: Option<i32>,
+}
+
+type RowColumns = (
+    String,
+    String,
+    DbInstant,
+    Option<String>,
+    Option<DbInstant>,
+    i64,
+    Option<i32>,
+);
+
+impl From<RowColumns> for Row {
+    fn from(row: RowColumns) -> Self {
+        Row {
+            task_name: row.0,
+            task_instance: row.1,
+            execution_time: row.2.0,
+            picked_by: row.3,
+            last_heartbeat: row.4.map(|at| at.0),
+            version: row.5,
+            consecutive_failures: row.6,
+        }
+    }
+}
+
+fn at(instant: Instant) -> DbInstant {
+    DbInstant(truncate_to_micros(instant))
 }
 
 pub(super) struct Store {
@@ -47,35 +69,45 @@ impl Store {
         Store { provider }
     }
 
-    /// The job's row, unless it has one already (then its schedule and state are kept).
+    /// The job's row, unless it has one already (then its schedule and state are kept):
+    /// `ON CONFLICT DO NOTHING` on PostgreSQL, `INSERT IGNORE` on MySQL and MariaDB.
     pub async fn register(&self, name: &str, first: Instant) -> Result<(), Error> {
-        let insert = Query::insert()
-            .into_table(table())
-            .columns(
-                [
-                    "task_name",
-                    "task_instance",
-                    "execution_time",
-                    "picked",
-                    "consecutive_failures",
-                    "version",
-                ]
-                .map(Alias::new),
-            )
-            .values_panic([
-                Expr::val(name),
-                Expr::val(RECURRING),
-                Expr::val(truncate_to_micros(first)),
-                Expr::val(false),
-                Expr::val(0),
-                Expr::val(1i64),
-            ])
-            .to_owned();
+        use scheduled_tasks::*;
+        let values = (
+            task_name.eq(name.to_owned()),
+            task_instance.eq(RECURRING.to_owned()),
+            execution_time.eq(at(first)),
+            picked.eq(false),
+            consecutive_failures.eq(0),
+            version.eq(1_i64),
+        );
         self.provider
             .db()
-            .insert_ignoring_any_duplicate(&insert)
-            .await?;
-        Ok(())
+            .with_connection(async move |connection| {
+                match connection {
+                    AnyConnection::Postgresql(connection) => {
+                        diesel::insert_into(table)
+                            .values(values)
+                            .on_conflict_do_nothing()
+                            .execute(connection)
+                            .await?
+                    }
+                    AnyConnection::Mysql(connection) => {
+                        diesel::insert_or_ignore_into(table)
+                            .values(values)
+                            .execute(connection)
+                            .await?
+                    }
+                    AnyConnection::Mariadb(connection) => {
+                        diesel::insert_or_ignore_into(table)
+                            .values(values)
+                            .execute(connection)
+                            .await?
+                    }
+                };
+                Ok(())
+            })
+            .await
     }
 
     /// Which of `names` have a row.
@@ -83,52 +115,65 @@ impl Store {
         if names.is_empty() {
             return Ok(Vec::new());
         }
-        let select = Query::select()
-            .column(Alias::new("task_name"))
-            .from(table())
-            .and_where(col("task_name").is_in(names.iter().cloned()))
-            .to_owned();
-        let rows: Vec<(String,)> = self.provider.db().fetch_all(&select).await?;
-        Ok(rows.into_iter().map(|(name,)| name).collect())
-    }
-
-    fn select() -> sea_query::SelectStatement {
-        Query::select()
-            .columns(
-                [
-                    "task_name",
-                    "task_instance",
-                    "execution_time",
-                    "picked_by",
-                    "last_heartbeat",
-                    "version",
-                    "consecutive_failures",
-                ]
-                .map(Alias::new),
+        self.provider
+            .db()
+            .load(
+                scheduled_tasks::table
+                    .filter(scheduled_tasks::task_name.eq_any(names.to_vec()))
+                    .select(scheduled_tasks::task_name),
             )
-            .from(table())
-            .to_owned()
+            .await
     }
 
     /// Unpicked rows of `names` due by `now`, oldest first.
     pub async fn due(&self, names: &[String], now: Instant) -> Result<Vec<Row>, Error> {
-        let select = Self::select()
-            .and_where(col("task_name").is_in(names.iter().cloned()))
-            .and_where(col("picked").eq(false))
-            .and_where(col("execution_time").lte(truncate_to_micros(now)))
-            .order_by(Alias::new("execution_time"), Order::Asc)
-            .to_owned();
-        self.provider.db().fetch_all(&select).await
+        use scheduled_tasks::*;
+        let rows: Vec<RowColumns> = self
+            .provider
+            .db()
+            .load(
+                table
+                    .filter(task_name.eq_any(names.to_vec()))
+                    .filter(picked.eq(false))
+                    .filter(execution_time.le(at(now)))
+                    .order(execution_time.asc())
+                    .select((
+                        task_name,
+                        task_instance,
+                        execution_time,
+                        picked_by,
+                        last_heartbeat,
+                        version,
+                        consecutive_failures,
+                    )),
+            )
+            .await?;
+        Ok(rows.into_iter().map(Row::from).collect())
     }
 
     /// Picked rows of `names` whose last heartbeat is older than `before`.
     pub async fn dead(&self, names: &[String], before: Instant) -> Result<Vec<Row>, Error> {
-        let select = Self::select()
-            .and_where(col("task_name").is_in(names.iter().cloned()))
-            .and_where(col("picked").eq(true))
-            .and_where(col("last_heartbeat").lt(truncate_to_micros(before)))
-            .to_owned();
-        self.provider.db().fetch_all(&select).await
+        use scheduled_tasks::*;
+        let rows: Vec<RowColumns> = self
+            .provider
+            .db()
+            .load(
+                table
+                    .filter(task_name.eq_any(names.to_vec()))
+                    .filter(picked.eq(true))
+                    .filter(last_heartbeat.lt(at(before)))
+                    .select((
+                        task_name,
+                        task_instance,
+                        execution_time,
+                        picked_by,
+                        last_heartbeat,
+                        version,
+                        consecutive_failures,
+                    )),
+            )
+            .await?;
+        Ok(rows.into_iter().map(Row::from).collect())
     }
 
     /// Takes a due row: wins only if no one changed it since it was read.
@@ -138,19 +183,27 @@ impl Store {
         instance: &str,
         now: Instant,
     ) -> Result<Option<Claimed>, Error> {
-        let now = truncate_to_micros(now);
-        let update = Query::update()
-            .table(table())
-            .value(Alias::new("picked"), true)
-            .value(Alias::new("picked_by"), instance)
-            .value(Alias::new("last_heartbeat"), now)
-            .value(Alias::new("version"), col("version").add(1))
-            .and_where(col("task_name").eq(row.task_name.as_str()))
-            .and_where(col("task_instance").eq(row.task_instance.as_str()))
-            .and_where(col("picked").eq(false))
-            .and_where(col("version").eq(row.version))
-            .to_owned();
-        if self.provider.db().execute(&update).await? != 1 {
+        use scheduled_tasks::*;
+        let changed = self
+            .provider
+            .db()
+            .execute(
+                diesel::update(
+                    table
+                        .filter(task_name.eq(row.task_name.clone()))
+                        .filter(task_instance.eq(row.task_instance.clone()))
+                        .filter(picked.eq(false))
+                        .filter(version.eq(row.version)),
+                )
+                .set((
+                    picked.eq(true),
+                    picked_by.eq(Some(instance.to_owned())),
+                    last_heartbeat.eq(Some(at(now))),
+                    version.eq(version + 1),
+                )),
+            )
+            .await?;
+        if changed != 1 {
             return Ok(None);
         }
         Ok(Some(Claimed {
@@ -164,15 +217,22 @@ impl Store {
 
     /// Stamps the heartbeat of a row this instance holds. `false`: it was taken over.
     pub async fn heartbeat(&self, claimed: &Claimed, now: Instant) -> Result<bool, Error> {
-        let update = Query::update()
-            .table(table())
-            .value(Alias::new("last_heartbeat"), truncate_to_micros(now))
-            .and_where(col("task_name").eq(claimed.task_name.as_str()))
-            .and_where(col("task_instance").eq(claimed.task_instance.as_str()))
-            .and_where(col("picked").eq(true))
-            .and_where(col("version").eq(claimed.version))
-            .to_owned();
-        Ok(self.provider.db().execute(&update).await? == 1)
+        use scheduled_tasks::*;
+        let changed = self
+            .provider
+            .db()
+            .execute(
+                diesel::update(
+                    table
+                        .filter(task_name.eq(claimed.task_name.clone()))
+                        .filter(task_instance.eq(claimed.task_instance.clone()))
+                        .filter(picked.eq(true))
+                        .filter(version.eq(claimed.version)),
+                )
+                .set(last_heartbeat.eq(Some(at(now)))),
+            )
+            .await?;
+        Ok(changed == 1)
     }
 
     /// Releases a row after its execution, with its next slot. `false`: it was taken over and
@@ -184,46 +244,60 @@ impl Store {
         done: Instant,
         next: Instant,
     ) -> Result<bool, Error> {
-        let done = truncate_to_micros(done);
-        let mut update = Query::update();
-        update
-            .table(table())
-            .value(Alias::new("picked"), false)
-            .value(Alias::new("picked_by"), Option::<String>::None)
-            .value(Alias::new("last_heartbeat"), Option::<Instant>::None)
-            .value(Alias::new("execution_time"), truncate_to_micros(next))
-            .value(Alias::new("version"), col("version").add(1));
-        if succeeded {
-            update
-                .value(Alias::new("last_success"), done)
-                .value(Alias::new("consecutive_failures"), 0);
+        use scheduled_tasks::*;
+        let target = table
+            .filter(task_name.eq(claimed.task_name.clone()))
+            .filter(task_instance.eq(claimed.task_instance.clone()))
+            .filter(version.eq(claimed.version));
+        let released = (
+            picked.eq(false),
+            picked_by.eq(None::<String>),
+            last_heartbeat.eq(None::<DbInstant>),
+            execution_time.eq(at(next)),
+            version.eq(version + 1),
+        );
+        let mut db = self.provider.db();
+        let changed = if succeeded {
+            db.execute(diesel::update(target).set((
+                released,
+                last_success.eq(Some(at(done))),
+                consecutive_failures.eq(Some(0)),
+            )))
+            .await?
         } else {
-            update.value(Alias::new("last_failure"), done).value(
-                Alias::new("consecutive_failures"),
-                claimed.consecutive_failures + 1,
-            );
-        }
-        update
-            .and_where(col("task_name").eq(claimed.task_name.as_str()))
-            .and_where(col("task_instance").eq(claimed.task_instance.as_str()))
-            .and_where(col("version").eq(claimed.version));
-        Ok(self.provider.db().execute(&update).await? == 1)
+            db.execute(diesel::update(target).set((
+                released,
+                last_failure.eq(Some(at(done))),
+                consecutive_failures.eq(Some(claimed.consecutive_failures + 1)),
+            )))
+            .await?
+        };
+        Ok(changed == 1)
     }
 
     /// A dead execution, due again now: db-scheduler's revive-dead-execution handler.
     pub async fn revive(&self, row: &Row, now: Instant) -> Result<bool, Error> {
-        let update = Query::update()
-            .table(table())
-            .value(Alias::new("picked"), false)
-            .value(Alias::new("picked_by"), Option::<String>::None)
-            .value(Alias::new("last_heartbeat"), Option::<Instant>::None)
-            .value(Alias::new("execution_time"), truncate_to_micros(now))
-            .value(Alias::new("version"), col("version").add(1))
-            .and_where(col("task_name").eq(row.task_name.as_str()))
-            .and_where(col("task_instance").eq(row.task_instance.as_str()))
-            .and_where(col("picked").eq(true))
-            .and_where(col("version").eq(row.version))
-            .to_owned();
-        Ok(self.provider.db().execute(&update).await? == 1)
+        use scheduled_tasks::*;
+        let changed = self
+            .provider
+            .db()
+            .execute(
+                diesel::update(
+                    table
+                        .filter(task_name.eq(row.task_name.clone()))
+                        .filter(task_instance.eq(row.task_instance.clone()))
+                        .filter(picked.eq(true))
+                        .filter(version.eq(row.version)),
+                )
+                .set((
+                    picked.eq(false),
+                    picked_by.eq(None::<String>),
+                    last_heartbeat.eq(None::<DbInstant>),
+                    execution_time.eq(at(now)),
+                    version.eq(version + 1),
+                )),
+            )
+            .await?;
+        Ok(changed == 1)
     }
 }

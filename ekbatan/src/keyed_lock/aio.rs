@@ -35,7 +35,8 @@ pub trait AsyncKeyedLockProvider: Send + Sync {
 pub(crate) enum Held {
     InProcess(OwnedMutexGuard<()>),
     Sql {
-        connection: Connection,
+        /// Boxed: a pooled connection is large, and the in-process variant is a pointer.
+        connection: Box<Connection>,
         dialect: Dialect,
         hashed: i64,
         dirty: bool,
@@ -129,9 +130,14 @@ async fn release(state: &LeaseState) -> bool {
             dirty,
         } => {
             let sql = match dialect {
-                Dialect::Postgres => format!("SELECT pg_advisory_unlock({hashed})::int::int8"),
+                Dialect::Postgres => {
+                    format!("SELECT pg_advisory_unlock({hashed})::int::int8 AS value")
+                }
                 Dialect::MySql | Dialect::MariaDb => {
-                    format!("SELECT RELEASE_LOCK('{}')", mysql_name(hashed))
+                    format!(
+                        "SELECT CAST(RELEASE_LOCK('{}') AS SIGNED) AS value",
+                        mysql_name(hashed)
+                    )
                 }
             };
             match connection.scalar_generated(sql).await {

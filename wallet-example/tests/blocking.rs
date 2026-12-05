@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use diesel::prelude::*;
+use diesel_async::RunQueryDsl;
 use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntityRepository, ExecutionConfiguration, RetryConfig, RetryOn,
 };
@@ -27,13 +29,12 @@ use ekbatan::{
     SystemClock,
 };
 use rust_decimal::Decimal;
-use sea_query::{Asterisk, Expr, ExprTrait, Func, Query};
 use serde::Serialize;
 use uuid::Uuid;
 use wallet_example::action::{WalletCreateAction, wallet_create_action};
 use wallet_example::model::{Wallet, WalletMoneyDepositedEvent};
 use wallet_example::repository::WalletRepository;
-use wallet_example::schema::Wallets;
+use wallet_example::schema::wallets;
 
 use common::{GLOBAL, MEXICO, start};
 
@@ -289,22 +290,54 @@ fn run(dialect: Dialect) {
 
     // Repository: ready-made methods, and a custom query through the sync Db.
     let owner_wallets = wallets
-        .find_all_where(Expr::col(Wallets::OwnerId).eq(*wallet.owner_id()).into())
+        .find_all_where(wallets::owner_id.eq(ekbatan::DbUuid(*wallet.owner_id())))
         .unwrap();
     assert_eq!(owner_wallets.len(), 1);
     assert!(wallets.exists_by_id(wallet.id()).unwrap());
     assert_eq!(wallets.count().unwrap(), 3);
     let opened = wallets
         .readonly_dbs()
-        .fetch_scalars::<i64>(
-            &Query::select()
-                .expr(Func::count(Expr::col(Asterisk)))
-                .from(Wallets::Table)
-                .to_owned(),
-        )
+        .get_results::<i64, _>(wallets::table.count())
         .unwrap();
     assert_eq!(opened.iter().sum::<i64>(), 3);
-    say("repository: ready-made methods and a custom query on every shard, without await");
+    // A statement that differs by database, through the sync Db: adding an existing wallet
+    // again is skipped (ON CONFLICT DO NOTHING on PostgreSQL, INSERT IGNORE on the others).
+    let values =
+        <WalletRepository as ekbatan::AbstractRepository>::to_record(&wallet).insert_values();
+    let added = wallets
+        .db(wallet.id())
+        .unwrap()
+        .with_connection(async move |connection| {
+            Ok(match connection {
+                ekbatan::AnyConnection::Postgresql(connection) => {
+                    diesel::insert_into(wallets::table)
+                        .values(values)
+                        .on_conflict(wallets::id)
+                        .do_nothing()
+                        .execute(connection)
+                        .await?
+                }
+                ekbatan::AnyConnection::Mysql(connection) => {
+                    diesel::insert_or_ignore_into(wallets::table)
+                        .values(values)
+                        .execute(connection)
+                        .await?
+                }
+                ekbatan::AnyConnection::Mariadb(connection) => {
+                    diesel::insert_or_ignore_into(wallets::table)
+                        .values(values)
+                        .execute(connection)
+                        .await?
+                }
+            })
+        })
+        .unwrap();
+    assert_eq!(added, 0);
+    assert_eq!(wallets.count().unwrap(), 3);
+    say(
+        "repository: ready-made methods, a custom query on every shard, and a per-database \
+         INSERT that skips a duplicate, without await",
+    );
 
     // Transactions: a rollback leaves nothing; a commit keeps it.
     let manager = registry.transaction_manager(GLOBAL).unwrap();

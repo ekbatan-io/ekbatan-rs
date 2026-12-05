@@ -513,13 +513,10 @@ trait CountIn {
 
 impl CountIn for WalletRepository {
     async fn count_where_in(&self, tx: &mut ekbatan::aio::AsyncTransaction) -> Result<i64, Error> {
-        use sea_query::{Asterisk, Expr, Func, Query};
-        let count = Query::select()
-            .expr(Func::count(Expr::col(Asterisk)))
-            .from(wallet_example::schema::Wallets::Table)
-            .to_owned();
+        use diesel::prelude::*;
+        let count = wallet_example::schema::wallets::table.count();
         AsyncRepository::tx_db(self, tx, GLOBAL)?
-            .fetch_scalar::<i64>(&count)
+            .get_result::<i64, _>(count)
             .await
     }
 }

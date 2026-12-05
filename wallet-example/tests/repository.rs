@@ -1,14 +1,16 @@
 //! The wallet repository on real databases: PostgreSQL, MySQL and MariaDB, two shards each.
 //! The same scenario runs on all three.
 
+use diesel::prelude::*;
 use ekbatan::aio::AsyncRepository;
-use ekbatan::{Clock, Dialect, Entity, Error, Model, Persistable, ShardIdentifier, SystemClock};
+use ekbatan::{
+    Clock, DbUuid, Dialect, Entity, Error, Model, Persistable, ShardIdentifier, SystemClock,
+};
 use rust_decimal::Decimal;
-use sea_query::{Asterisk, Cond, Expr, ExprTrait, MysqlQueryBuilder, PostgresQueryBuilder, Query};
 use uuid::Uuid;
 use wallet_example::model::{Notification, NotificationState, Wallet, WalletState};
 use wallet_example::repository::{NotificationRepository, WalletRepository};
-use wallet_example::schema::{Wallets, WalletsRecord};
+use wallet_example::schema::{WalletsRecord, wallets};
 
 mod common;
 
@@ -29,20 +31,20 @@ async fn on_mariadb() {
     run_scenario(&start(Dialect::MariaDb).await).await;
 }
 
-/// The same statement, written for each database by sea-query.
+/// The same statement, written for each database by Diesel.
 #[test]
 fn one_statement_two_sql_flavours() {
-    let id = Uuid::nil();
-    let update = Query::update()
-        .table(Wallets::Table)
-        .value(Wallets::State, "SETTLED")
-        .and_where(Expr::col(Wallets::Id).is_in([id]))
-        .to_owned();
+    let id = DbUuid(Uuid::nil());
+    let update = diesel::update(wallets::table.filter(wallets::id.eq_any(vec![id])))
+        .set(wallets::state.eq("SETTLED"));
     println!(
         "PostgreSQL:      {}",
-        update.to_string(PostgresQueryBuilder)
+        diesel::debug_query::<diesel::pg::Pg, _>(&update)
     );
-    println!("MySQL / MariaDB: {}", update.to_string(MysqlQueryBuilder));
+    println!(
+        "MySQL / MariaDB: {}",
+        diesel::debug_query::<diesel::mysql::Mysql, _>(&update)
+    );
 }
 
 async fn run_scenario(cluster: &common::Cluster) {
@@ -61,21 +63,19 @@ async fn run_scenario(cluster: &common::Cluster) {
     say("add + get_by_id: the wallet reads back equal (UUID, decimal, microsecond times)");
 
     // The id picks the shard: the Mexican wallet is in shard 1/0's database only.
-    let by_id = Query::select()
-        .column(Asterisk)
-        .from(Wallets::Table)
-        .and_where(Expr::col(Wallets::Id).eq(mexico.id().uuid()))
-        .to_owned();
+    let by_id = wallets::table
+        .filter(wallets::id.eq(DbUuid(mexico.id().uuid())))
+        .select(WalletsRecord::as_select());
     let in_global = wallets
         .db(GLOBAL)
         .unwrap()
-        .fetch_optional::<WalletsRecord, _>(&by_id)
+        .get_optional::<WalletsRecord, _>(by_id)
         .await
         .unwrap();
     let in_mexico = wallets
         .db(MEXICO)
         .unwrap()
-        .fetch_optional::<WalletsRecord, _>(&by_id)
+        .get_optional::<WalletsRecord, _>(by_id)
         .await
         .unwrap();
     assert!(in_global.is_none() && in_mexico.is_some());
@@ -146,7 +146,7 @@ async fn run_scenario(cluster: &common::Cluster) {
     say("tx_db: a transaction on shard 0/0 can't write a wallet on shard 1/0");
 
     // Scatter-gather: every shard at once.
-    let opened = Cond::all().add(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()));
+    let opened = wallets::state.eq(WalletState::Opened.as_str().to_owned());
     assert_eq!(wallets.count_where(opened.clone()).await.unwrap(), 2);
     assert_eq!(wallets.find_all_where(opened).await.unwrap().len(), 2);
     assert_eq!(wallets.total_opened_wallets().await.unwrap(), 2);
@@ -220,7 +220,7 @@ async fn run_scenario(cluster: &common::Cluster) {
 async fn java_methods(wallets: &WalletRepository, dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
     let owner = Uuid::new_v4();
-    let of_owner = || Cond::all().add(Expr::col(Wallets::OwnerId).eq(owner));
+    let of_owner = || wallets::owner_id.eq(DbUuid(owner));
 
     // add: gives back the row as written (RETURNING), or on MySQL the model as given.
     let one = open(MEXICO, owner, "MXN", Decimal::new(100, 0));
@@ -312,7 +312,7 @@ async fn java_methods(wallets: &WalletRepository, dialect: Dialect) {
         wallets.find_one_where(of_owner()).await,
         Err(Error::TooManyRows { .. })
     ));
-    let only_one = of_owner().add(Expr::col(Wallets::Id).eq(one.id().uuid()));
+    let only_one = of_owner().and(wallets::id.eq(DbUuid(one.id().uuid())));
     assert_eq!(
         wallets.find_one_where(only_one).await.unwrap(),
         Some(updated)

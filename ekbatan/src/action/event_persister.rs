@@ -5,15 +5,19 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use diesel::prelude::*;
+use diesel_async::RunQueryDsl;
 use futures_util::future::BoxFuture;
-use sea_query::{Alias, Asterisk, Expr, ExprTrait, IntoIden, Query, SimpleExpr};
 use uuid::Uuid;
 
 use crate::AsyncDb;
 use opentelemetry::KeyValue;
 
+use crate::persistence::tables::events;
 use crate::telemetry::{FutureExt, Span};
-use crate::{AnyModelEvent, AsyncTransaction, DbUuid, Dialect, Error, Instant, ShardIdentifier};
+use crate::{
+    AnyConnection, AnyModelEvent, AsyncTransaction, DbJson, DbUuid, Error, Instant, ShardIdentifier,
+};
 
 /// One event as the event log receives it: the event and the model it belongs to.
 #[derive(Clone, Copy, Debug)]
@@ -185,19 +189,20 @@ pub struct EventEntity {
     pub delivered: bool,
 }
 
-#[derive(sqlx::FromRow)]
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = events)]
 struct EventRow {
     id: DbUuid,
     namespace: String,
     action_id: DbUuid,
     action_name: String,
-    action_params: String,
+    action_params: DbJson,
     started_date: chrono::NaiveDateTime,
     completion_date: chrono::NaiveDateTime,
     model_id: Option<String>,
     model_type: Option<String>,
     event_type: Option<String>,
-    payload: Option<String>,
+    payload: Option<DbJson>,
     event_date: chrono::NaiveDateTime,
     delivered: bool,
 }
@@ -209,15 +214,35 @@ impl From<EventRow> for EventEntity {
             namespace: row.namespace,
             action_id: row.action_id.0,
             action_name: row.action_name,
-            action_params: row.action_params,
+            action_params: row.action_params.0,
             started_date: row.started_date.and_utc(),
             completion_date: row.completion_date.and_utc(),
             model_id: row.model_id,
             model_type: row.model_type,
             event_type: row.event_type,
-            payload: row.payload,
+            payload: row.payload.map(|payload| payload.0),
             event_date: row.event_date.and_utc(),
             delivered: row.delivered,
+        }
+    }
+}
+
+impl From<&EventEntity> for EventRow {
+    fn from(entity: &EventEntity) -> Self {
+        EventRow {
+            id: DbUuid(entity.id),
+            namespace: entity.namespace.clone(),
+            action_id: DbUuid(entity.action_id),
+            action_name: entity.action_name.clone(),
+            action_params: DbJson(entity.action_params.clone()),
+            started_date: entity.started_date.naive_utc(),
+            completion_date: entity.completion_date.naive_utc(),
+            model_id: entity.model_id.clone(),
+            model_type: entity.model_type.clone(),
+            event_type: entity.event_type.clone(),
+            payload: entity.payload.clone().map(DbJson),
+            event_date: entity.event_date.naive_utc(),
+            delivered: entity.delivered,
         }
     }
 }
@@ -226,46 +251,9 @@ impl From<EventRow> for EventEntity {
 /// Java's `EventEntityRepository`.
 pub struct EventEntityRepository;
 
-const COLUMNS: [&str; 13] = [
-    "id",
-    "namespace",
-    "action_id",
-    "action_name",
-    "action_params",
-    "started_date",
-    "completion_date",
-    "model_id",
-    "model_type",
-    "event_type",
-    "payload",
-    "event_date",
-    "delivered",
-];
-
-fn events_table() -> (Alias, Alias) {
-    (Alias::new("eventlog"), Alias::new("events"))
-}
-
-/// A JSON value to write: `jsonb` on PostgreSQL; text on MySQL and MariaDB, stored as given.
-pub(crate) fn json_value(dialect: Dialect, text: Option<String>) -> SimpleExpr {
-    let value = Expr::val(text);
-    match dialect {
-        Dialect::Postgres => value.cast_as(Alias::new("jsonb")),
-        Dialect::MySql | Dialect::MariaDb => value,
-    }
-}
-
-/// A JSON column read back as text.
-pub(crate) fn json_text(dialect: Dialect, column: &str) -> SimpleExpr {
-    let column = Expr::col(Alias::new(column));
-    match dialect {
-        Dialect::Postgres => column.cast_as(Alias::new("text")),
-        Dialect::MySql | Dialect::MariaDb => column.cast_as(Alias::new("char")),
-    }
-}
-
 impl EventEntityRepository {
-    /// One multi-row INSERT.
+    /// One multi-row INSERT (on each database's own connection: the multi-connection can't
+    /// write one).
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         entities: &[EventEntity],
@@ -273,35 +261,23 @@ impl EventEntityRepository {
         if entities.is_empty() {
             return Ok(());
         }
-        let dialect = db.dialect();
-        let mut insert = Query::insert();
-        insert
-            .into_table(events_table())
-            .columns(COLUMNS.map(|column| Alias::new(column).into_iden()));
-        for entity in entities {
-            insert.values_panic([
-                Expr::val(entity.id),
-                Expr::val(entity.namespace.clone()),
-                Expr::val(entity.action_id),
-                Expr::val(entity.action_name.clone()),
-                json_value(dialect, Some(entity.action_params.clone())),
-                Expr::val(entity.started_date.naive_utc()),
-                Expr::val(entity.completion_date.naive_utc()),
-                Expr::val(entity.model_id.clone()),
-                Expr::val(entity.model_type.clone()),
-                Expr::val(entity.event_type.clone()),
-                json_value(dialect, entity.payload.clone()),
-                Expr::val(entity.event_date.naive_utc()),
-                Expr::val(entity.delivered),
-            ]);
-        }
-        db.execute(&insert).await?;
-        Ok(())
+        let rows: Vec<EventRow> = entities.iter().map(EventRow::from).collect();
+        let insert = diesel::insert_into(events::table).values(rows);
+        db.with_connection(async move |connection| {
+            match connection {
+                AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
+                AnyConnection::Mysql(connection) => insert.execute(connection).await?,
+                AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+            };
+            Ok(())
+        })
+        .await
     }
 
     /// Every row, in no particular order.
     pub async fn find_all(db: &mut AsyncDb<'_>) -> Result<Vec<EventEntity>, Error> {
-        Self::find(db, None).await
+        let rows: Vec<EventRow> = db.load(events::table.select(EventRow::as_select())).await?;
+        Ok(rows.into_iter().map(EventEntity::from).collect())
     }
 
     /// The rows of one action execution.
@@ -309,15 +285,18 @@ impl EventEntityRepository {
         db: &mut AsyncDb<'_>,
         action_id: Uuid,
     ) -> Result<Vec<EventEntity>, Error> {
-        Self::find(db, Some(action_id)).await
+        let rows: Vec<EventRow> = db
+            .load(
+                events::table
+                    .filter(events::action_id.eq(DbUuid(action_id)))
+                    .select(EventRow::as_select()),
+            )
+            .await?;
+        Ok(rows.into_iter().map(EventEntity::from).collect())
     }
 
     pub async fn count(db: &mut AsyncDb<'_>) -> Result<i64, Error> {
-        let select = Query::select()
-            .expr(Expr::col(Asterisk).count())
-            .from(events_table())
-            .to_owned();
-        db.fetch_scalar(&select).await
+        db.get_result(events::table.count()).await
     }
 
     /// Up to `limit` undelivered events of the given types, oldest first: Java's
@@ -330,13 +309,16 @@ impl EventEntityRepository {
         if event_types.is_empty() {
             return Ok(Vec::new());
         }
-        let mut select = Self::select(db.dialect());
-        select
-            .and_where(Expr::col(Alias::new("delivered")).eq(false))
-            .and_where(Expr::col(Alias::new("event_type")).is_in(event_types.iter().cloned()))
-            .order_by(Alias::new("event_date"), sea_query::Order::Asc)
-            .limit(limit);
-        let rows: Vec<EventRow> = db.fetch_all(&select).await?;
+        let rows: Vec<EventRow> = db
+            .load(
+                events::table
+                    .filter(events::delivered.eq(false))
+                    .filter(events::event_type.eq_any(event_types.to_vec()))
+                    .order(events::event_date.asc())
+                    .limit(limit as i64)
+                    .select(EventRow::as_select()),
+            )
+            .await?;
         Ok(rows.into_iter().map(EventEntity::from).collect())
     }
 
@@ -345,45 +327,13 @@ impl EventEntityRepository {
         if ids.is_empty() {
             return Ok(0);
         }
-        let update = Query::update()
-            .table(events_table())
-            .value(Alias::new("delivered"), true)
-            .and_where(Expr::col(Alias::new("id")).is_in(ids.iter().copied()))
-            .to_owned();
-        db.execute(&update).await
-    }
-
-    fn select(dialect: Dialect) -> sea_query::SelectStatement {
-        let mut select = Query::select();
-        select.from(events_table());
-        for column in COLUMNS {
-            if column == "action_params" || column == "payload" {
-                select.expr_as(json_text(dialect, column), Alias::new(column));
-            } else {
-                select.column(Alias::new(column));
-            }
-        }
-        select
-    }
-
-    async fn find(
-        db: &mut AsyncDb<'_>,
-        action_id: Option<Uuid>,
-    ) -> Result<Vec<EventEntity>, Error> {
-        let dialect = db.dialect();
-        let mut select = Query::select();
-        select.from(events_table());
-        for column in COLUMNS {
-            if column == "action_params" || column == "payload" {
-                select.expr_as(json_text(dialect, column), Alias::new(column));
-            } else {
-                select.column(Alias::new(column));
-            }
-        }
-        if let Some(action_id) = action_id {
-            select.and_where(Expr::col(Alias::new("action_id")).eq(action_id));
-        }
-        let rows: Vec<EventRow> = db.fetch_all(&select).await?;
-        Ok(rows.into_iter().map(EventEntity::from).collect())
+        let ids: Vec<DbUuid> = ids.iter().copied().map(DbUuid).collect();
+        let changed = db
+            .execute(
+                diesel::update(events::table.filter(events::id.eq_any(ids)))
+                    .set(events::delivered.eq(true)),
+            )
+            .await?;
+        Ok(changed as u64)
     }
 }

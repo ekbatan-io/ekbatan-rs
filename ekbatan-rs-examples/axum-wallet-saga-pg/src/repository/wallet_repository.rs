@@ -1,5 +1,5 @@
-//! Java's `WalletRepository`: `from_record` / `to_record`, and the wallet's own queries, each
-//! picking its database with a selector:
+//! Java's `WalletRepository`: `from_record` / `to_record`, and the wallet's own queries, in
+//! Diesel's typed DSL, each picking its database with a selector:
 //!
 //! - `readonly_dbs()`: every shard's replica, for reads that may lag (scatter-gather);
 //! - `tx_db_else_db(tx, key)`: the caller's transaction if given one, else the primary.
@@ -7,22 +7,24 @@
 //! `#[repository]` gives it its databases; `impl AbstractRepository` is the row mapping. The
 //! ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
 //! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and
-//! `ekbatan::aio::AsyncRepository` (async, used here).
+//! `ekbatan::aio::AsyncRepository` (async, used here). A query owns its values (`String`, not
+//! `&str`).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use diesel::prelude::*;
+use diesel_async::RunQueryDsl;
 use ekbatan::aio::{AsyncRepository, AsyncTransaction};
 use ekbatan::{
-    AbstractRepository, DbUuid, Error, Model, Persistable, ShardIdentifier, ShardedId, TableRecord,
-    repository,
+    AbstractRepository, AnyConnection, DbUuid, Error, Model, Persistable, ShardIdentifier,
+    ShardedId, repository,
 };
 use rust_decimal::Decimal;
-use sea_query::{Asterisk, Expr, ExprTrait, Func, Order, Query};
 use uuid::Uuid;
 
 use crate::model::{Wallet, WalletBuilder, WalletState};
-use crate::schema::{Wallets, WalletsRecord};
+use crate::schema::{WalletsRecord, wallets};
 
 /// Java's sharded `WalletRepository`: ids name their shard (`EmbeddedBitsShardingStrategy`).
 #[repository(sharding = EmbeddedBits)]
@@ -63,26 +65,22 @@ impl AbstractRepository for WalletRepository {
     }
 }
 
-/// One row of `total_balance_by_currency`: a currency and its sum on one shard.
-#[derive(sqlx::FromRow)]
-struct CurrencyTotal {
-    currency: String,
-    total: Decimal,
+fn state(state: WalletState) -> String {
+    state.as_str().to_owned()
 }
 
 impl WalletRepository {
     /// Java's `findAllByOwnerId`: from the replicas, of every shard, since an owner's wallets
     /// can be on any of them.
     pub async fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, Error> {
-        let select = Query::select()
-            .column(Asterisk)
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::OwnerId).eq(owner_id))
-            .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
-            .to_owned();
-        let records = self
+        let records: Vec<WalletsRecord> = self
             .readonly_dbs()
-            .fetch_all::<WalletsRecord>(&select)
+            .load(
+                wallets::table
+                    .filter(wallets::owner_id.eq(DbUuid(owner_id)))
+                    .filter(wallets::state.ne(state(WalletState::Deleted)))
+                    .select(WalletsRecord::as_select()),
+            )
             .await?;
         records.into_iter().map(Self::from_record).collect()
     }
@@ -103,64 +101,84 @@ impl WalletRepository {
                 row: other.shard(),
             });
         }
-        let update = Query::update()
-            .table(Wallets::Table)
-            .value(Wallets::State, WalletState::Settled.as_str())
-            .and_where(Expr::col(Wallets::Id).is_in(ids.iter().map(ShardedId::uuid)))
-            .to_owned();
-        self.tx_db_else_db(tx, first)?.execute(&update).await
+        let ids: Vec<DbUuid> = ids.iter().map(|id| DbUuid(id.uuid())).collect();
+        let changed = self
+            .tx_db_else_db(tx, first)?
+            .execute(
+                diesel::update(wallets::table.filter(wallets::id.eq_any(ids)))
+                    .set(wallets::state.eq(state(WalletState::Settled))),
+            )
+            .await?;
+        Ok(changed as u64)
     }
 
     /// Java's `totalActiveWallets`: a count on every shard's replica, at the same time, added up.
     pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
-        let count = Query::select()
-            .expr(Func::count(Expr::col(Asterisk)))
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-            .to_owned();
-        Ok(self
+        let per_shard: Vec<i64> = self
             .readonly_dbs()
-            .fetch_scalars::<i64>(&count)
-            .await?
-            .into_iter()
-            .sum())
+            .get_results(
+                wallets::table
+                    .filter(wallets::state.eq(state(WalletState::Opened)))
+                    .count(),
+            )
+            .await?;
+        Ok(per_shard.into_iter().sum())
     }
 
     /// Java's idempotent insert: adding the same wallet twice is not an error. Returns whether a
-    /// row was added. (`ON CONFLICT DO NOTHING` on PostgreSQL, `INSERT IGNORE` on the others.)
+    /// row was added. (`ON CONFLICT (id) DO NOTHING` on PostgreSQL, `INSERT IGNORE` on the
+    /// others.)
     pub async fn add_if_absent(
         &self,
         tx: Option<&mut AsyncTransaction>,
         wallet: &Wallet,
     ) -> Result<bool, Error> {
-        let (columns, values): (Vec<_>, Vec<_>) =
-            Self::to_record(wallet).values().into_iter().unzip();
-        let insert = Query::insert()
-            .into_table(Wallets::Table)
-            .columns(columns)
-            .values_panic(values.into_iter().map(Expr::val))
-            .to_owned();
-        let mut db = self.tx_db_else_db(tx, wallet.id())?;
-        Ok(db.insert_ignoring_duplicates(&insert, Wallets::Id).await? > 0)
+        let values = Self::to_record(wallet).insert_values();
+        let added = self
+            .tx_db_else_db(tx, wallet.id())?
+            .with_connection(async move |connection| {
+                Ok(match connection {
+                    AnyConnection::Postgresql(connection) => {
+                        diesel::insert_into(wallets::table)
+                            .values(values)
+                            .on_conflict(wallets::id)
+                            .do_nothing()
+                            .execute(connection)
+                            .await?
+                    }
+                    AnyConnection::Mysql(connection) => {
+                        diesel::insert_or_ignore_into(wallets::table)
+                            .values(values)
+                            .execute(connection)
+                            .await?
+                    }
+                    AnyConnection::Mariadb(connection) => {
+                        diesel::insert_or_ignore_into(wallets::table)
+                            .values(values)
+                            .execute(connection)
+                            .await?
+                    }
+                })
+            })
+            .await?;
+        Ok(added > 0)
     }
 
     /// The money in each currency, from every shard's replica: each shard sums its own wallets
     /// (GROUP BY), and the shards' sums are added up here.
     pub async fn total_balance_by_currency(&self) -> Result<BTreeMap<String, Decimal>, Error> {
-        let select = Query::select()
-            .column(Wallets::Currency)
-            .expr_as(Func::sum(Expr::col(Wallets::Balance)), "total")
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
-            .group_by_col(Wallets::Currency)
-            .to_owned();
-        let mut totals = BTreeMap::new();
-        for row in self
+        let rows: Vec<(String, Option<Decimal>)> = self
             .readonly_dbs()
-            .fetch_all::<CurrencyTotal>(&select)
-            .await?
-        {
-            *totals.entry(row.currency).or_insert(Decimal::ZERO) += row.total;
+            .load(
+                wallets::table
+                    .filter(wallets::state.ne(state(WalletState::Deleted)))
+                    .group_by(wallets::currency)
+                    .select((wallets::currency, diesel::dsl::sum(wallets::balance))),
+            )
+            .await?;
+        let mut totals = BTreeMap::new();
+        for (currency, total) in rows {
+            *totals.entry(currency).or_insert(Decimal::ZERO) += total.unwrap_or_default();
         }
         Ok(totals)
     }
@@ -172,18 +190,18 @@ impl WalletRepository {
         currency: &str,
         limit: usize,
     ) -> Result<Vec<Wallet>, Error> {
-        let select = Query::select()
-            .column(Asterisk)
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::Currency).eq(currency))
-            .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
-            .order_by(Wallets::Balance, Order::Desc)
-            .limit(limit as u64)
-            .to_owned();
-        let mut wallets = self
+        let records: Vec<WalletsRecord> = self
             .readonly_dbs()
-            .fetch_all::<WalletsRecord>(&select)
-            .await?
+            .load(
+                wallets::table
+                    .filter(wallets::currency.eq(currency.to_owned()))
+                    .filter(wallets::state.ne(state(WalletState::Deleted)))
+                    .order(wallets::balance.desc())
+                    .limit(limit as i64)
+                    .select(WalletsRecord::as_select()),
+            )
+            .await?;
+        let mut wallets = records
             .into_iter()
             .map(Self::from_record)
             .collect::<Result<Vec<_>, _>>()?;
@@ -200,13 +218,20 @@ impl WalletRepository {
         tx: Option<&mut AsyncTransaction>,
         shard: ShardIdentifier,
     ) -> Result<u64, Error> {
-        let update = Query::update()
-            .table(Wallets::Table)
-            .value(Wallets::Version, Expr::col(Wallets::Version).add(1))
-            .value(Wallets::State, WalletState::Closed.as_str())
-            .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-            .and_where(Expr::col(Wallets::Balance).eq(Decimal::ZERO))
-            .to_owned();
-        self.tx_db_else_db(tx, shard)?.execute(&update).await
+        let changed = self
+            .tx_db_else_db(tx, shard)?
+            .execute(
+                diesel::update(
+                    wallets::table
+                        .filter(wallets::state.eq(state(WalletState::Opened)))
+                        .filter(wallets::balance.eq(Decimal::ZERO)),
+                )
+                .set((
+                    wallets::version.eq(wallets::version + 1),
+                    wallets::state.eq(state(WalletState::Closed)),
+                )),
+            )
+            .await?;
+        Ok(changed as u64)
     }
 }

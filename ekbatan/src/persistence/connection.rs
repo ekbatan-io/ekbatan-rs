@@ -1,28 +1,18 @@
 use std::fmt;
 
-use sqlx::mysql::{MySql, MySqlPool};
-use sqlx::pool::{PoolConnection, PoolOptions};
-use sqlx::postgres::{PgPool, Postgres};
+use diesel::QueryableByName;
+use diesel::sql_types::{BigInt, Nullable};
+use diesel_async::{AsyncConnection, RunQueryDsl, TransactionManager};
 
 use crate::persistence::{DieselPool, PooledAnyConnection, diesel_pool};
-use crate::{AsyncDb, DataSourceConfig, Dialect, Error};
+use crate::{AnyConnection, AsyncDb, DataSourceConfig, Dialect, Error};
 
 /// A pool of connections to one database: Java's `ConnectionProvider` (a HikariCP pool there, a
-/// sqlx pool here). Cloning it is cheap and shares the same pool.
+/// bb8 pool of Diesel connections here). Cloning it is cheap and shares the same pool.
 #[derive(Clone)]
 pub struct ConnectionProvider {
-    pool: Pool,
-    /// The Diesel pool, on the same database and settings; it takes over from `pool` as the
-    /// move onto Diesel goes on (docs/DIESEL-REWRITE.md).
-    diesel: DieselPool,
+    pool: DieselPool,
     dialect: Dialect,
-}
-
-#[derive(Clone)]
-pub(crate) enum Pool {
-    Postgres(PgPool),
-    /// MySQL and MariaDB both use sqlx's MySQL driver.
-    MySql(MySqlPool),
 }
 
 impl ConnectionProvider {
@@ -44,26 +34,10 @@ impl ConnectionProvider {
             )));
         }
         config.validate()?;
-        // Made outside any runtime (blocking code), the pool lives on `blocking::runtime()`.
-        let pool = crate::blocking::in_some_runtime(|| -> Result<Pool, Error> {
-            Ok(match config.dialect {
-                Dialect::Postgres => Pool::Postgres(
-                    pool_options(config).connect_lazy_with(config.postgres_options()?),
-                ),
-                Dialect::MySql | Dialect::MariaDb => {
-                    Pool::MySql(pool_options(config).connect_lazy_with(config.mysql_options()?))
-                }
-            })
-        })?;
         Ok(ConnectionProvider {
-            pool,
-            diesel: diesel_pool(config)?,
+            pool: diesel_pool(config)?,
             dialect: config.dialect,
         })
-    }
-
-    pub(crate) fn pool(&self) -> &Pool {
-        &self.pool
     }
 
     pub fn dialect(&self) -> Dialect {
@@ -72,31 +46,15 @@ impl ConnectionProvider {
 
     /// Takes one connection and keeps it until it is dropped, which returns it to the pool, or
     /// evicted: Java's `acquire()` and `release()`. For work that must stay on one connection,
-    /// such as a session lock. Single statements use `db()` instead.
+    /// such as a session lock. Single queries use `db()` instead.
     pub async fn acquire(&self) -> Result<Connection, Error> {
-        let inner = match &self.pool {
-            Pool::Postgres(pool) => PooledConnection::Postgres(pool.acquire().await?),
-            Pool::MySql(pool) => PooledConnection::MySql(pool.acquire().await?),
-        };
         Ok(Connection {
-            inner,
+            inner: self.pool.get().await?,
             dialect: self.dialect,
         })
     }
 
-    /// A Diesel connection from the pool, given back when dropped. For the move onto Diesel
-    /// (docs/DIESEL-REWRITE.md): `acquire` and `db` take this over at the switch.
-    pub async fn diesel_connection(&self) -> Result<PooledAnyConnection, Error> {
-        self.diesel.get().await
-    }
-
-    /// Diesel queries that each borrow a connection only while they run. For the move onto
-    /// Diesel (docs/DIESEL-REWRITE.md): `db` takes this over at the switch.
-    pub fn diesel_db(&self) -> crate::aio::DieselDb<'_> {
-        crate::aio::DieselDb::on_pool(&self.diesel, self.dialect)
-    }
-
-    /// Statements that each borrow a connection only while they run: what Java's `DSLContext`
+    /// Queries that each borrow a connection only while they run: what Java's `DSLContext`
     /// over the data source does.
     pub fn db(&self) -> AsyncDb<'_> {
         AsyncDb::on_pool(&self.pool, self.dialect)
@@ -104,26 +62,18 @@ impl ConnectionProvider {
 
     /// How many connections are open now.
     pub fn size(&self) -> u32 {
-        match &self.pool {
-            Pool::Postgres(pool) => pool.size(),
-            Pool::MySql(pool) => pool.size(),
-        }
+        self.pool.state().0
     }
 
     /// How many of the open connections are waiting to be lent.
     pub fn idle(&self) -> usize {
-        match &self.pool {
-            Pool::Postgres(pool) => pool.num_idle(),
-            Pool::MySql(pool) => pool.num_idle(),
-        }
+        self.pool.state().1 as usize
     }
 
-    /// Closes every connection; nothing can be borrowed after this.
+    /// Closes the pool: nothing can be borrowed after this, and its connections close as they
+    /// come back.
     pub async fn close(&self) {
-        match &self.pool {
-            Pool::Postgres(pool) => pool.close().await,
-            Pool::MySql(pool) => pool.close().await,
-        }
+        self.pool.close();
     }
 }
 
@@ -138,31 +88,18 @@ impl fmt::Debug for ConnectionProvider {
     }
 }
 
-fn pool_options<DB: sqlx::Database>(config: &DataSourceConfig) -> PoolOptions<DB> {
-    let mut options = PoolOptions::new().max_connections(config.maximum_pool_size);
-    if let Some(minimum) = config.minimum_idle {
-        options = options.min_connections(minimum);
-    }
-    if let Some(idle) = config.idle_timeout {
-        options = options.idle_timeout(idle);
-    }
-    if let Some(wait) = config.connection_timeout {
-        options = options.acquire_timeout(wait);
-    }
-    options
-}
-
 /// One connection taken from a pool and held: the JDBC `Connection` Java's
 /// `ConnectionProvider.acquire()` returns. Dropping it gives it back to the pool; `evict`
 /// closes it instead.
 pub struct Connection {
-    inner: PooledConnection,
+    inner: PooledAnyConnection,
     dialect: Dialect,
 }
 
-pub(crate) enum PooledConnection {
-    Postgres(PoolConnection<Postgres>),
-    MySql(PoolConnection<MySql>),
+#[derive(QueryableByName)]
+struct Scalar {
+    #[diesel(sql_type = Nullable<BigInt>)]
+    value: Option<i64>,
 }
 
 impl Connection {
@@ -170,67 +107,36 @@ impl Connection {
         self.dialect
     }
 
-    /// Statements on this one connection.
+    /// Queries on this one connection.
     pub fn db(&mut self) -> AsyncDb<'_> {
         AsyncDb::on_connection(&mut self.inner, self.dialect)
     }
 
+    /// The connection itself, for a Diesel query run directly on it.
+    pub fn connection(&mut self) -> &mut AnyConnection {
+        &mut self.inner
+    }
+
     /// Closes the connection instead of returning it to the pool: Java's `evict(connection)`.
-    /// For a connection whose session state is in doubt.
+    /// For a connection whose session state is in doubt. (Marked broken, the pool discards it
+    /// when it comes back.)
     pub fn evict(mut self) {
-        self.close_on_drop();
-    }
-
-    pub(crate) fn close_on_drop(&mut self) {
-        match &mut self.inner {
-            PooledConnection::Postgres(connection) => connection.close_on_drop(),
-            PooledConnection::MySql(connection) => connection.close_on_drop(),
-        }
-    }
-
-    /// Runs a fixed statement such as `COMMIT`, as plain text rather than prepared.
-    pub(crate) async fn run(&mut self, sql: &'static str) -> Result<(), Error> {
-        match &mut self.inner {
-            PooledConnection::Postgres(connection) => {
-                sqlx::raw_sql(sql).execute(&mut **connection).await?;
-            }
-            PooledConnection::MySql(connection) => {
-                sqlx::raw_sql(sql).execute(&mut **connection).await?;
-            }
-        }
-        Ok(())
+        <AnyConnection as AsyncConnection>::TransactionManager::transaction_manager_status_mut(
+            &mut self.inner,
+        )
+        .set_in_error();
     }
 
     /// Runs SQL the framework wrote itself (no user input in it), as plain text.
     pub(crate) async fn run_generated(&mut self, sql: String) -> Result<(), Error> {
-        match &mut self.inner {
-            PooledConnection::Postgres(connection) => {
-                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                    .execute(&mut **connection)
-                    .await?;
-            }
-            PooledConnection::MySql(connection) => {
-                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
-                    .execute(&mut **connection)
-                    .await?;
-            }
-        }
+        diesel::sql_query(sql).execute(&mut *self.inner).await?;
         Ok(())
     }
 
-    /// One whole number (or NULL) from SQL the framework wrote itself.
+    /// One whole number (or NULL) from SQL the framework wrote itself, which names its one
+    /// column `value`.
     pub(crate) async fn scalar_generated(&mut self, sql: String) -> Result<Option<i64>, Error> {
-        Ok(match &mut self.inner {
-            PooledConnection::Postgres(connection) => {
-                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                    .fetch_one(&mut **connection)
-                    .await?
-            }
-            PooledConnection::MySql(connection) => {
-                sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-                    .fetch_one(&mut **connection)
-                    .await?
-            }
-        })
+        let row: Scalar = diesel::sql_query(sql).get_result(&mut *self.inner).await?;
+        Ok(row.value)
     }
 }

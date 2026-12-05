@@ -1,8 +1,13 @@
 //! `AsyncTransaction` and `AsyncTransactionManager`: transactions waited on with `.await`.
 //! `blocking::Transaction` and `TransactionManager::begin` / `in_transaction` are the blocking twins.
 
+use diesel_async::{AsyncConnection, TransactionManager as _};
+
+use crate::aio::AsyncDb;
 use crate::telemetry::{FutureExt, transaction_span};
-use crate::{AsyncDb, Connection, Dialect, Error, ShardIdentifier, TransactionManager};
+use crate::{AnyConnection, Connection, Error, ShardIdentifier, TransactionManager};
+
+type Manager = <AnyConnection as AsyncConnection>::TransactionManager;
 
 /// A shard's transactions, waited on with `.await`: the async twin of `TransactionManager`'s
 /// `begin` and `in_transaction` (Python's `AsyncTransactionManager`). `manager.as_async()`.
@@ -15,7 +20,8 @@ impl<'a> AsyncTransactionManager<'a> {
     }
 
     /// Takes a primary connection and opens a transaction on it. End it with `commit()` or
-    /// `rollback()`; a transaction dropped without either has its connection closed.
+    /// `rollback()`; one dropped without either has its connection discarded (the pool won't
+    /// lend a connection left in a transaction), and the database rolls it back.
     pub async fn begin(&self) -> Result<AsyncTransaction, Error> {
         let connection = self.0.primary_connection_provider().acquire().await?;
         AsyncTransaction::begin(connection, self.0.shard_identifier()).await
@@ -52,7 +58,6 @@ impl<'a> AsyncTransactionManager<'a> {
 pub struct AsyncTransaction {
     connection: Connection,
     shard_identifier: ShardIdentifier,
-    open: bool,
 }
 
 impl AsyncTransaction {
@@ -60,18 +65,10 @@ impl AsyncTransaction {
         mut connection: Connection,
         shard_identifier: ShardIdentifier,
     ) -> Result<Self, Error> {
-        let begin = match connection.dialect() {
-            Dialect::Postgres => "BEGIN",
-            Dialect::MySql | Dialect::MariaDb => "START TRANSACTION",
-        };
-        if let Err(error) = connection.run(begin).await {
-            connection.evict();
-            return Err(error);
-        }
+        Manager::begin_transaction(connection.connection()).await?;
         Ok(AsyncTransaction {
             connection,
             shard_identifier,
-            open: true,
         })
     }
 
@@ -79,43 +76,23 @@ impl AsyncTransaction {
         self.shard_identifier
     }
 
-    /// Statements inside the transaction.
+    /// Queries inside the transaction.
     pub fn db(&mut self) -> AsyncDb<'_> {
         self.connection.db()
     }
 
-    /// As in Java, a failed `COMMIT` is followed by a `ROLLBACK`; only if that fails too is the
-    /// connection closed rather than returned.
+    /// The connection itself, for a Diesel query run directly on it.
+    pub fn connection(&mut self) -> &mut AnyConnection {
+        self.connection.connection()
+    }
+
+    /// Diesel's transaction manager follows a failed `COMMIT` with a `ROLLBACK`, as Java does;
+    /// a connection it couldn't bring back is discarded by the pool.
     pub async fn commit(mut self) -> Result<(), Error> {
-        match self.connection.run("COMMIT").await {
-            Ok(()) => {
-                self.open = false;
-                Ok(())
-            }
-            Err(error) => {
-                if self.connection.run("ROLLBACK").await.is_ok() {
-                    self.open = false;
-                }
-                Err(error)
-            }
-        }
+        Ok(Manager::commit_transaction(self.connection.connection()).await?)
     }
 
-    /// If the `ROLLBACK` fails, the connection is closed rather than returned.
     pub async fn rollback(mut self) -> Result<(), Error> {
-        self.connection.run("ROLLBACK").await?;
-        self.open = false;
-        Ok(())
-    }
-}
-
-impl Drop for AsyncTransaction {
-    /// Never ended, or its rollback failed: close the connection rather than return it, so no
-    /// one inherits a half-done transaction. The database rolls back what a closed connection
-    /// leaves open.
-    fn drop(&mut self) {
-        if self.open {
-            self.connection.close_on_drop();
-        }
+        Ok(Manager::rollback_transaction(self.connection.connection()).await?)
     }
 }

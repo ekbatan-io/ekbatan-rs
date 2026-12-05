@@ -7,7 +7,7 @@ mod common;
 use chrono::{NaiveDateTime, Timelike};
 use common::{GLOBAL, MEXICO, start};
 use diesel::prelude::*;
-use ekbatan::aio::DieselDbs;
+use ekbatan::aio::AsyncDbs;
 use ekbatan::{DbDecimal, DbUuid, Dialect, Error};
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -81,7 +81,7 @@ async fn exercise(dialect: Dialect) {
     };
 
     // Statements on a pool: each borrows a connection while it runs.
-    let mut db = databases.diesel_primary(GLOBAL).unwrap();
+    let mut db = databases.primary(GLOBAL).unwrap();
     let pooled = DbUuid(Uuid::new_v4());
     assert_eq!(
         db.execute(insert(pooled, owner, Decimal::new(5, 0)))
@@ -115,7 +115,7 @@ async fn exercise(dialect: Dialect) {
     // Commit.
     let committed = DbUuid(Uuid::new_v4());
     manager
-        .in_diesel_transaction(async |tx| {
+        .in_transaction(async |tx| {
             tx.db()
                 .execute(insert(committed, owner, Decimal::new(10, 0)))
                 .await?;
@@ -124,7 +124,7 @@ async fn exercise(dialect: Dialect) {
         .await
         .unwrap();
     let mut seen = databases
-        .diesel_primary(GLOBAL)
+        .primary(GLOBAL)
         .unwrap()
         .load::<DbUuid, _>(ids_of(owner))
         .await
@@ -133,12 +133,12 @@ async fn exercise(dialect: Dialect) {
     let mut expected = vec![pooled, committed];
     expected.sort_by_key(|id| id.0);
     assert_eq!(seen, expected);
-    say("in_diesel_transaction: committed when the block returns Ok");
+    say("in_transaction: committed when the block returns Ok");
 
     // Rollback: the block fails, its insert is gone, its error comes back.
     let rolled_back = DbUuid(Uuid::new_v4());
     let failed = manager
-        .in_diesel_transaction(async |tx| {
+        .in_transaction(async |tx| {
             tx.db()
                 .execute(insert(rolled_back, owner, Decimal::new(20, 0)))
                 .await?;
@@ -148,7 +148,7 @@ async fn exercise(dialect: Dialect) {
         .unwrap_err();
     assert!(matches!(failed, Error::Invalid(_)), "{failed}");
     let exists = databases
-        .diesel_primary(GLOBAL)
+        .primary(GLOBAL)
         .unwrap()
         .get_optional::<DbUuid, _>(
             wallets::table
@@ -158,17 +158,17 @@ async fn exercise(dialect: Dialect) {
         .await
         .unwrap();
     assert_eq!(exists, None);
-    say("in_diesel_transaction: rolled back when the block returns Err, with the block's error");
+    say("in_transaction: rolled back when the block returns Err, with the block's error");
 
     // Isolation: an uncommitted insert is invisible to another connection.
-    let mut tx = manager.begin_diesel().await.unwrap();
+    let mut tx = manager.begin().await.unwrap();
     let pending = DbUuid(Uuid::new_v4());
     tx.db()
         .execute(insert(pending, owner, Decimal::new(30, 0)))
         .await
         .unwrap();
     let from_outside = databases
-        .diesel_primary(GLOBAL)
+        .primary(GLOBAL)
         .unwrap()
         .get_optional::<DbUuid, _>(
             wallets::table
@@ -193,7 +193,7 @@ async fn exercise(dialect: Dialect) {
     // Dropped without commit or rollback: nothing stays, and the pool keeps working.
     drop(tx);
     let after_drop = databases
-        .diesel_primary(GLOBAL)
+        .primary(GLOBAL)
         .unwrap()
         .get_optional::<DbUuid, _>(
             wallets::table
@@ -204,7 +204,7 @@ async fn exercise(dialect: Dialect) {
         .unwrap();
     assert_eq!(after_drop, None);
     for _ in 0..3 {
-        let mut tx = manager.begin_diesel().await.unwrap();
+        let mut tx = manager.begin().await.unwrap();
         assert_eq!(
             tx.db()
                 .load::<DbUuid, _>(ids_of(owner))
@@ -220,21 +220,17 @@ async fn exercise(dialect: Dialect) {
     // Every shard at once.
     let mexican = DbUuid(Uuid::new_v4());
     databases
-        .diesel_primary(MEXICO)
+        .primary(MEXICO)
         .unwrap()
         .execute(insert(mexican, owner, Decimal::new(40, 0)))
         .await
         .unwrap();
-    let all: Vec<DbUuid> = databases
-        .diesel_primaries()
-        .load(ids_of(owner))
-        .await
-        .unwrap();
+    let all: Vec<DbUuid> = databases.primaries().load(ids_of(owner)).await.unwrap();
     assert_eq!(all.len(), 3);
     assert!(all.contains(&mexican));
-    let counts: Vec<i64> = DieselDbs(vec![
-        databases.diesel_primary(GLOBAL).unwrap(),
-        databases.diesel_primary(MEXICO).unwrap(),
+    let counts: Vec<i64> = AsyncDbs(vec![
+        databases.primary(GLOBAL).unwrap(),
+        databases.primary(MEXICO).unwrap(),
     ])
     .get_results(wallets::table.filter(wallets::owner_id.eq(owner)).count())
     .await

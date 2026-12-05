@@ -19,8 +19,6 @@ ekbatan-macros = { path = "../ekbatan-macros" }
 futures-util = { workspace = true, features = ["std"] }
 opentelemetry.workspace = true
 rust_decimal = { workspace = true, features = ["db-diesel-postgres", "db-diesel-mysql"] }
-sea-query.workspace = true
-sea-query-sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"

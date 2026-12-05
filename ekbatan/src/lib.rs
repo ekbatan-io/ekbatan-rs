@@ -1,6 +1,6 @@
 //! Ekbatan for Rust: models with history, actions that write them with their events in one
-//! transaction per shard, on PostgreSQL, MySQL and MariaDB (sea-query for SQL, sqlx for
-//! connections). Modules follow Java's packages:
+//! transaction per shard, on PostgreSQL, MySQL and MariaDB (Diesel for typed SQL, diesel-async
+//! and bb8 for connections; sqlx runs the migrations). Modules follow Java's packages:
 //!
 //! - `domain`: `Model`, `Entity`, `ModelEvent`, `Id`.
 //! - `shard`: `ShardIdentifier`, `ShardedId`, `ShardingStrategy`.
@@ -45,11 +45,9 @@ pub use error::Error;
 pub use persistence::{
     AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbInstant,
     DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend, PooledAnyConnection,
-    Record, Scalar, TransactionManager, UnknownShardPolicy,
+    TransactionManager, UnknownShardPolicy,
 };
-pub use repository::{
-    AbstractRepository, Condition, DieselTable, RepositoryDatabases, Table, TableRecord,
-};
+pub use repository::{AbstractRepository, Condition, RepositoryDatabases, TableRecord};
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};
 
 /// The async twins, by their short path inside the crate.

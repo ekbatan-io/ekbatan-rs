@@ -8,37 +8,14 @@
 
 pub(crate) mod aio;
 pub(crate) mod blocking;
-pub(crate) mod diesel_aio;
-mod diesel_table;
 mod registry;
-pub(crate) mod sql;
+mod table_record;
 
-pub use diesel_table::{Condition, DieselTable, update_all_sql};
 pub use registry::{AnyRepository, RepositoryRegistry, RepositoryRegistryBuilder};
+pub use table_record::{Condition, TableRecord, update_all_sql};
 
-use sea_query::{Iden, Value};
+use crate::{DatabaseRegistry, Error, Persistable, ShardIdentifier, ShardKey, ShardingStrategy};
 
-use crate::{
-    DatabaseRegistry, Error, Persistable, Record, ShardIdentifier, ShardKey, ShardingStrategy,
-};
-
-/// A table, as schemagen writes it: its name and the columns the ready-made methods use.
-pub trait Table: Iden + PartialEq + Copy + Send + Sync + 'static {
-    const TABLE: Self;
-    const ID: Self;
-    const VERSION: Self;
-    const STATE: Self;
-    const COLUMNS: &'static [Self];
-}
-
-/// One row of a table, as schemagen writes it: read by sqlx, written as column-value pairs.
-pub trait TableRecord: Record + 'static {
-    type Table: Table;
-
-    fn values(&self) -> Vec<(Self::Table, Value)>;
-}
-
-pub(crate) type TableOf<R> = <<R as AbstractRepository>::Record as TableRecord>::Table;
 pub(crate) type IdOf<R> = <<R as AbstractRepository>::Persistable as Persistable>::Id;
 
 /// Where a repository's databases are, and how its ids name shards: what Java's repositories
@@ -112,10 +89,8 @@ pub trait RepositoryDatabases: Send + Sync {
 /// selectors and the ready-made methods work from that, with Java's SQL.
 pub trait AbstractRepository: RepositoryDatabases {
     type Persistable: Persistable;
-    /// The row type schemagen generates for the table. While the move onto Diesel is under way
-    /// (docs/DIESEL-REWRITE.md) it is a sea-query `TableRecord` or a Diesel `DieselTable`; the
-    /// ready-made methods of each kind ask for theirs.
-    type Record: Send + Sync + 'static;
+    /// The row type schemagen generates for the table (with its Diesel code: `TableRecord`).
+    type Record: TableRecord;
 
     fn from_record(record: Self::Record) -> Result<Self::Persistable, Error>;
     fn to_record(persistable: &Self::Persistable) -> Self::Record;

@@ -1,13 +1,13 @@
 //! The repositories: how a wallet and a notification become rows and back, and the one query of
 //! its own. Everything here is blocking: the service has no async code of its own.
 
+use diesel::prelude::*;
 use ekbatan::blocking::Repository;
 use ekbatan::{AbstractRepository, DbUuid, Error, Model, Persistable, ShardedId, repository};
 use rust_decimal::Decimal;
-use sea_query::{Expr, ExprTrait, Query};
 
 use crate::model::{Wallet, WalletBuilder, WalletState};
-use crate::schema::{Wallets, WalletsRecord};
+use crate::schema::{WalletsRecord, wallets};
 
 /// Java's sharded `WalletRepository`: ids name their shard (`EmbeddedBitsShardingStrategy`).
 #[repository(sharding = EmbeddedBits)]
@@ -52,16 +52,12 @@ impl WalletRepository {
     /// Java's `findOpenWithBalanceBelow`: open wallets under `threshold`, from every shard's
     /// replica. Blocking, as everything here is.
     pub fn find_open_with_balance_below(&self, threshold: Decimal) -> Result<Vec<Wallet>, Error> {
-        let select = Query::select()
-            .column(sea_query::Asterisk)
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::Balance).lt(threshold))
-            .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-            .to_owned();
-        self.readonly_dbs()
-            .fetch_all::<WalletsRecord>(&select)?
-            .into_iter()
-            .map(Self::from_record)
-            .collect()
+        let records: Vec<WalletsRecord> = self.readonly_dbs().load(
+            wallets::table
+                .filter(wallets::balance.lt(threshold))
+                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )?;
+        records.into_iter().map(Self::from_record).collect()
     }
 }

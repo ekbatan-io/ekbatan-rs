@@ -63,26 +63,26 @@ Each step leaves the build green and its tests passing on all three databases.
    operations), next to today's output.
 5. [x] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
    today's behaviour on each database. (Done before step 4, on a hand-written `DieselTable` impl.)
-6. [~] The framework's own tables on Diesel: their column types done (JSON, instants, binary, BOOLEAN; MySQL
+6. [x] The framework's own tables on Diesel: their column types done (JSON, instants, binary, BOOLEAN; MySQL
    sessions set as sqlx set them). The stores (event persister, notification store, jobs store) move at the
    switch, since they share the actions' transactions.
-7. [ ] The switch (one commit; steps 7 and 8 together, since `ConnectionProvider` loses its sqlx pool):
-   - [ ] persistence: `DieselDb`/`DieselDbs`/`DieselTransaction` become `AsyncDb`/`AsyncDbs`/`AsyncTransaction`
+7. [x] The switch (one commit; steps 7 and 8 together, since `ConnectionProvider` loses its sqlx pool):
+   - [x] persistence: `DieselDb`/`DieselDbs`/`DieselTransaction` become `AsyncDb`/`AsyncDbs`/`AsyncTransaction`
      (`begin_diesel`/`in_diesel_transaction` -> `begin`/`in_transaction`); the sqlx ones go; blocking `Db`/`Dbs`/
      `Transaction` wrap the new ones; registry selectors `primary`/`secondary`/`primaries`/`secondaries` are the
      Diesel ones; `ConnectionProvider` keeps only the bb8 pool (`db`, `acquire`, `size`, `idle`, `close`);
      `Record`/`Scalar` go; `Error::Database` wraps Diesel's error (`Query` folds into it).
-   - [ ] repository: `AsyncDieselRepository` becomes `AsyncRepository` (`diesel_db`... -> `db`...); blocking
+   - [x] repository: `AsyncDieselRepository` becomes `AsyncRepository` (`diesel_db`... -> `db`...); blocking
      `Repository` wraps it; `DieselTable` becomes `TableRecord` (the sea-query `Table`/`TableRecord` and `sql.rs`
      go); `AbstractRepository::Record: TableRecord`; `RepositoryRegistry` on the new transaction.
-   - [ ] the framework's stores on Diesel: event persister (`eventlog.events`), notification store
+   - [x] the framework's stores on Diesel: event persister (`eventlog.events`), notification store
      (`eventlog.event_notifications`), jobs store (`scheduled_tasks`), with their own `table!`s.
-   - [ ] keyed locks: `pg_advisory_lock` / `GET_LOCK` as `sql_query` on a held Diesel connection.
-   - [ ] schemagen: only the Diesel output (no sea-query enum, no `sqlx::FromRow`).
-   - [ ] wallet-example: custom queries and tests on Diesel; the transitional `diesel_*` tests renamed.
-   - [ ] examples: repositories' custom queries on Diesel (pg sources, then `sync-examples.py`); sea-query deps go.
-   - [ ] dependencies: sea-query, sea-query-sqlx go; sqlx stays for the migrator and schemagen only.
-8. [ ] (folded into 7) Keyed locks on Diesel.
+   - [x] keyed locks: `pg_advisory_lock` / `GET_LOCK` as `sql_query` on a held Diesel connection.
+   - [x] schemagen: only the Diesel output (no sea-query enum, no `sqlx::FromRow`).
+   - [x] wallet-example: custom queries and tests on Diesel; the transitional `diesel_*` tests renamed.
+   - [x] examples: repositories' custom queries on Diesel (pg sources, then `sync-examples.py`); sea-query deps go.
+   - [x] dependencies: sea-query, sea-query-sqlx go; sqlx stays for the migrator and schemagen only.
+8. [x] (folded into 7) Keyed locks on Diesel.
 9. [ ] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
 10. [ ] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
     build and checks; then report.
@@ -142,3 +142,27 @@ Each step leaves the build green and its tests passing on all three databases.
   `diesel_framework_types.rs`: an `eventlog.events` row (JSON, NULL JSON, BOOLEAN) and a `scheduled_tasks` row
   (instants, binary, NULLs) read back equal on each database; the MySQL / MariaDB session is UTC + utf8mb4.
   The stores themselves move in step 7. EKB-0043.
+- 2026-12-05, step 7 (the switch): every statement at runtime now goes through Diesel; sea-query and
+  sea-query-sqlx are gone from every crate and the lock file. `AsyncDb` / `AsyncDbs` / `AsyncTransaction` and
+  `AsyncRepository` are the Diesel ones (the transitional `Diesel*` names are gone); blocking `Db` / `Dbs` /
+  `Repository` wait on them; `ConnectionProvider` is the bb8 pool only; `TableRecord` is the generated per-table
+  trait; the event persister, notification store, jobs store and keyed locks run on Diesel (their tables in
+  `persistence/tables.rs`). The migrator opens its own sqlx connection per database (sqlx stays for the
+  migrator and schemagen's schema reading). schemagen writes only the Diesel schema; a record's
+  `insert_values()` is public, for an app's own INSERT (`add_if_absent` uses it). wallet-example and the seven
+  examples have their queries in Diesel's DSL and no sea-query or sqlx dependency. Found:
+  - diesel-async runs its own MySQL session setup (`time_zone='+00:00'` and the three `character_set_*` set to
+    `utf8mb4`) after the driver's init statements, so a configured `timezone` / `charset` / `collation` was
+    lost (`config_file.rs` caught it on MySQL and MariaDB). Our session statement now runs after diesel-async's.
+  - mysql_async logs in without TLS with MySQL's RSA exchange, always (no setting turns it off), where Java's
+    drivers need `allowPublicKeyRetrieval=true`: DECISIONS, Diesel item 9, for review. `tls.rs` tests it.
+  - A held keyed lock keeps a pooled Diesel connection, which is large: boxed.
+  - The pool lent a connection the server had closed (diesel-async's `Fast` recycling checks nothing), so the
+    caller's statement failed with "connection closed"; sqlx pinged first, and the docs promise a check. Now
+    `Verified` (`SELECT 1` before lending), and a failed check no longer reaches our connect-error sink, so
+    bb8 replaces the connection quietly. Test: `connection_provider.rs` step 5 kills the pooled connections
+    from the server side; the next statement runs on a new one.
+  - An unset `idle_timeout` was passed to bb8 as "never close idle connections"; now it keeps bb8's 10
+    minutes, the documented default (sqlx's too).
+  - Blocking `Db` gained `with_connection` (waits on the async one), so blocking code can run a statement
+    that differs by database; `blocking.rs` re-adds a wallet through it on each database.

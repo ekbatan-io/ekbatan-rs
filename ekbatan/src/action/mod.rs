@@ -18,6 +18,5 @@ pub use event_persister::{
     EmittedEvent, EventEntity, EventEntityRepository, EventPersister,
     SingleTableJsonEventPersister, event_payload,
 };
-pub(crate) use event_persister::{json_text, json_value};
 pub use plan::{ActionPlan, AnyChanges, PersistableChanges};
 pub use registry::{ActionRegistry, ActionRegistryBuilder, action_name};

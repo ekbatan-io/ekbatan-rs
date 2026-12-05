@@ -25,12 +25,10 @@
 //! 3. reads every table of the default schema from `information_schema` (ekbatan's own,
 //!    `scheduled_tasks` and the migration history, are left out);
 //! 4. maps each column to a Rust type (forced types first, as Java's `forcedTypes`);
-//! 5. writes, per table, the sea-query `Iden` enum (jOOQ's table and fields), the `Table`
-//!    impl when it has `id`, `version` and `state`, and the row struct (jOOQ's `Record`);
-//! 6. and the Diesel schema (the move onto Diesel, docs/DIESEL-REWRITE.md): each table's
-//!    `table!`, Diesel's derives on the row struct, and for a table with `id`, `version` and
-//!    `state` its `DieselTable` impl, the ready-made methods' code for that table. A crate using
-//!    the schema depends on `diesel`, `diesel-async` and `uuid`.
+//! 5. writes, per table, Diesel's `table!` (jOOQ's table and fields), the row struct with
+//!    Diesel's derives (jOOQ's `Record`), and for a table with `id`, `version` and `state` its
+//!    `TableRecord` impl: the ready-made methods' code for that table. A crate using the schema
+//!    depends on `diesel`, `diesel-async` and `uuid`.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -55,8 +53,8 @@ const FRAMEWORK_TABLES: [&str; 3] = [
 
 /// A column's Rust type chosen by the project: Java's jOOQ `ForcedType`. Matches on
 /// `table.column` (`include_expression`) and on the database type as `information_schema`
-/// gives it, such as `char(36)` or `numeric` (`include_types`); both must match. The type must
-/// read with sqlx and convert into a sea-query `Value`.
+/// gives it, such as `char(36)` or `numeric` (`include_types`); both must match. Give its Diesel
+/// SQL type with `sql_type`.
 #[derive(Clone, Debug)]
 pub struct ForcedType {
     pub rust_type: String,
@@ -388,17 +386,6 @@ impl RustType {
     fn is_copy(&self) -> bool {
         matches!(self, RustType::Uuid | RustType::Copy(_))
     }
-
-    /// The expression turning `self.<field>` into a sea-query `Value`.
-    fn value(&self, field: &str, nullable: bool) -> String {
-        match (self, nullable) {
-            (RustType::Uuid, false) => format!("self.{field}.0.into()"),
-            (RustType::Uuid, true) => format!("self.{field}.map(|v| v.0).into()"),
-            (RustType::Copy(_), _) => format!("self.{field}.into()"),
-            (RustType::Custom(..), _) => format!("self.{field}.clone().into()"),
-            _ => format!("self.{field}.clone().into()"),
-        }
-    }
 }
 
 struct GenColumn {
@@ -543,15 +530,6 @@ fn field_name(column: &str) -> String {
     }
 }
 
-fn variant_name(column: &str) -> String {
-    let name = column.to_upper_camel_case();
-    if name == "Table" {
-        "TableColumn".to_owned()
-    } else {
-        name
-    }
-}
-
 fn render(dialect: Dialect, tables: &[GenTable]) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -578,60 +556,21 @@ fn render(dialect: Dialect, tables: &[GenTable]) -> String {
 }
 
 fn render_table(out: &mut String, table: &GenTable) {
-    let enum_name = table.name.to_upper_camel_case();
-    let record = format!("{enum_name}Record");
-    let variants: Vec<(String, &GenColumn)> = table
-        .columns
-        .iter()
-        .map(|c| (variant_name(&c.name), c))
-        .collect();
-    let _ = writeln!(
-        out,
-        "/// The `{}` table and its columns, for building SQL: jOOQ's table and fields.",
-        table.name
-    );
-    let _ = writeln!(
-        out,
-        "#[derive(::sea_query::Iden, Clone, Copy, Debug, PartialEq, Eq)]"
-    );
-    let _ = writeln!(out, "pub enum {enum_name} {{");
-    let _ = writeln!(out, "    #[iden = \"{}\"]\n    Table,", table.name);
-    for (variant, column) in &variants {
-        let _ = writeln!(out, "    #[iden = \"{}\"]\n    {variant},", column.name);
-    }
-    let _ = writeln!(out, "}}\n");
-
-    let has = |name: &str| variants.iter().find(|(_, c)| c.name == name);
-    if let (Some(id), Some(version), Some(state)) = (has("id"), has("version"), has("state")) {
-        let _ = writeln!(out, "impl ::ekbatan::Table for {enum_name} {{");
-        let _ = writeln!(out, "    const TABLE: Self = {enum_name}::Table;");
-        let _ = writeln!(out, "    const ID: Self = {enum_name}::{};", id.0);
-        let _ = writeln!(out, "    const VERSION: Self = {enum_name}::{};", version.0);
-        let _ = writeln!(out, "    const STATE: Self = {enum_name}::{};", state.0);
-        let _ = writeln!(out, "    const COLUMNS: &'static [Self] = &[");
-        for (variant, _) in &variants {
-            let _ = writeln!(out, "        {enum_name}::{variant},");
-        }
-        let _ = writeln!(out, "    ];\n}}\n");
-    }
-
+    let record = format!("{}Record", table.name.to_upper_camel_case());
     let _ = writeln!(out, "/// One `{}` row: jOOQ's record.", table.name);
     if table.diesel_ready() {
         let _ = writeln!(
             out,
-            "#[derive(\n    Clone,\n    Debug,\n    PartialEq,\n    ::sqlx::FromRow,\n    ::diesel::prelude::Queryable,\n    \
+            "#[derive(\n    Clone,\n    Debug,\n    PartialEq,\n    ::diesel::prelude::Queryable,\n    \
              ::diesel::prelude::Selectable,\n    ::diesel::prelude::QueryableByName,\n)]"
         );
         let _ = writeln!(out, "#[diesel(table_name = {})]", table.name);
     } else {
-        let _ = writeln!(out, "#[derive(Clone, Debug, PartialEq, ::sqlx::FromRow)]");
+        let _ = writeln!(out, "#[derive(Clone, Debug, PartialEq)]");
     }
     let _ = writeln!(out, "pub struct {record} {{");
     for column in &table.columns {
         let field = field_name(&column.name);
-        if field.trim_start_matches("r#") != column.name {
-            let _ = writeln!(out, "    #[sqlx(rename = \"{}\")]", column.name);
-        }
         let ty = column.rust_type.name();
         let ty = if column.nullable {
             format!("::core::option::Option<{ty}>")
@@ -641,22 +580,6 @@ fn render_table(out: &mut String, table: &GenTable) {
         let _ = writeln!(out, "    pub {field}: {ty},");
     }
     let _ = writeln!(out, "}}\n");
-
-    if has("id").is_some() && has("version").is_some() && has("state").is_some() {
-        let _ = writeln!(out, "impl ::ekbatan::TableRecord for {record} {{");
-        let _ = writeln!(out, "    type Table = {enum_name};\n");
-        let _ = writeln!(
-            out,
-            "    fn values(&self) -> ::std::vec::Vec<({enum_name}, ::sea_query::Value)> {{"
-        );
-        let _ = writeln!(out, "        ::std::vec![");
-        for (variant, column) in &variants {
-            let field = field_name(&column.name);
-            let value = column.rust_type.value(&field, column.nullable);
-            let _ = writeln!(out, "            ({enum_name}::{variant}, {value}),");
-        }
-        let _ = writeln!(out, "        ]\n    }}\n}}\n");
-    }
 }
 
 /// The throwaway database, in a container that stops when this is dropped.
@@ -793,7 +716,7 @@ impl TestDatabase {
 }
 
 /// The Diesel schema of one table: its `table!`, and for a table with `id`, `version` and `state`
-/// the `DieselTable` impl (the ready-made methods' code for this table).
+/// the `TableRecord` impl (the ready-made methods' code for this table).
 fn render_diesel(out: &mut String, table: &GenTable) {
     let module = table.name.as_str();
     let record = format!("{}Record", table.name.to_upper_camel_case());
@@ -931,7 +854,7 @@ fn render_diesel(out: &mut String, table: &GenTable) {
     out.push_str(&code);
 }
 
-/// The `DieselTable` impl of one table. Its shape was settled on a hand-written impl first
+/// The `TableRecord` impl of one table. Its shape was settled on a hand-written impl first
 /// (EKB-0041); wallet-example's `diesel_repository.rs` test drives every method of it.
 const DIESEL_TABLE_TEMPLATE: &str = r#"#[allow(clippy::type_complexity)]
 impl @RECORD@ {
@@ -949,9 +872,9 @@ impl @RECORD@ {
         }
     }
 
-    /// Every column's value, for an INSERT (DECIMALs bound as `DbDecimal`).
-    #[doc(hidden)]
-    pub fn __diesel_values(
+    /// Every column's value, for a Diesel INSERT of this row (DECIMALs bound as `DbDecimal`):
+    /// `diesel::insert_into(table).values(record.insert_values())`.
+    pub fn insert_values(
         &self,
     ) -> (
 @VALUE_TYPES@
@@ -978,18 +901,18 @@ impl @RECORD@ {
 }
 
 #[allow(clippy::type_complexity)]
-impl ::ekbatan::DieselTable for @RECORD@ {
+impl ::ekbatan::TableRecord for @RECORD@ {
     const TABLE: &'static str = "@TABLE@";
     type Table = @TABLE@::table;
 
     async fn insert(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         records: &[Self],
     ) -> ::core::result::Result<usize, ::ekbatan::Error> {
         use ::diesel_async::RunQueryDsl;
         // A multi-row INSERT runs on each database's own connection: the multi-connection
         // can't write one.
-        let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::__diesel_values).collect();
+        let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::insert_values).collect();
         let insert = ::diesel::insert_into(@TABLE@::table).values(rows);
         db.with_connection(async move |connection| match connection {
             ::ekbatan::AnyConnection::Postgresql(connection) => Ok(insert.execute(connection).await?),
@@ -1000,11 +923,11 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn insert_returning(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         records: &[Self],
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel_async::RunQueryDsl;
-        let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::__diesel_values).collect();
+        let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::insert_values).collect();
         let insert = ::diesel::insert_into(@TABLE@::table).values(rows);
         let returned: ::std::vec::Vec<(@RETURNED_TYPES@)> = db
             .with_connection(async move |connection| match connection {
@@ -1025,7 +948,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn update(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         record: &Self,
         id: ::uuid::Uuid,
         current_version: i64,
@@ -1043,7 +966,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn update_returning(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         record: &Self,
         id: ::uuid::Uuid,
         current_version: i64,
@@ -1071,7 +994,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn update_all(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         records: &[Self],
     ) -> ::core::result::Result<usize, ::ekbatan::Error> {
         let sql = ::ekbatan::repository::update_all_sql(
@@ -1090,7 +1013,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn update_all_returning(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         records: &[Self],
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel_async::RunQueryDsl;
@@ -1118,7 +1041,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn find_by_id(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         id: ::uuid::Uuid,
     ) -> ::core::result::Result<::core::option::Option<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
@@ -1132,7 +1055,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn find_by_ids(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         ids: ::std::vec::Vec<::uuid::Uuid>,
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
@@ -1147,7 +1070,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn exists_by_id(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         id: ::uuid::Uuid,
     ) -> ::core::result::Result<bool, ::ekbatan::Error> {
         use ::diesel::prelude::*;
@@ -1160,7 +1083,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn find_all(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.load(
@@ -1172,7 +1095,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn count_all(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
     ) -> ::core::result::Result<i64, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.get_result(
@@ -1184,7 +1107,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn find_where<P: ::ekbatan::Condition<Self::Table>>(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         condition: P,
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
@@ -1198,7 +1121,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn count_where<P: ::ekbatan::Condition<Self::Table>>(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         condition: P,
     ) -> ::core::result::Result<i64, ::ekbatan::Error> {
         use ::diesel::prelude::*;
@@ -1212,7 +1135,7 @@ impl ::ekbatan::DieselTable for @RECORD@ {
     }
 
     async fn exists_where<P: ::ekbatan::Condition<Self::Table>>(
-        db: &mut ::ekbatan::aio::DieselDb<'_>,
+        db: &mut ::ekbatan::aio::AsyncDb<'_>,
         condition: P,
     ) -> ::core::result::Result<bool, ::ekbatan::Error> {
         use ::diesel::prelude::*;

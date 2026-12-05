@@ -1,12 +1,12 @@
 //! The ready-made methods on Diesel (docs/DIESEL-REWRITE.md, steps 4 and 5), on each database:
-//! every method of `AsyncDieselRepository` against the wallets table, through the `DieselTable`
+//! every method of `AsyncRepository` against the wallets table, through the `TableRecord`
 //! impl schemagen generates (wallet-example's `schema`).
 
 mod common;
 
 use common::{GLOBAL, MEXICO, start};
 use diesel::prelude::*;
-use ekbatan::aio::AsyncDieselRepository;
+use ekbatan::aio::AsyncRepository;
 use ekbatan::{
     AbstractRepository, Clock, DbUuid, Dialect, Error, Model, Persistable, ShardIdentifier,
     ShardedId, SystemClock, repository,
@@ -246,9 +246,9 @@ async fn scenario(dialect: Dialect) {
     let manager = registry.as_async().transaction_manager(GLOBAL).unwrap();
     let in_tx = open(GLOBAL, owner, 7);
     let failed = manager
-        .in_diesel_transaction(async |tx| {
+        .in_transaction(async |tx| {
             wallets.add(Some(tx), &in_tx).await?;
-            assert!(wallets.diesel_tx_db(tx, in_tx.id()).is_ok());
+            assert!(wallets.tx_db(tx, in_tx.id()).is_ok());
             Err::<(), _>(Error::Invalid("roll it back".to_owned()))
         })
         .await
@@ -256,7 +256,7 @@ async fn scenario(dialect: Dialect) {
     assert!(matches!(failed, Error::Invalid(_)));
     assert_eq!(wallets.find_by_id(in_tx.id()).await.unwrap(), None);
     let wrong = manager
-        .in_diesel_transaction(async |tx| {
+        .in_transaction(async |tx| {
             wallets
                 .add(Some(tx), &open(MEXICO, owner, 1))
                 .await
