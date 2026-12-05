@@ -14,6 +14,7 @@ use ekbatan::{
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
+use crate::currency::Currency;
 use crate::model::{Wallet, WalletBuilder, WalletState};
 use crate::schema::{WalletsRecord, notifications, wallets};
 
@@ -34,7 +35,7 @@ impl AbstractRepository for WalletRepository {
             .version(record.version)
             .state(state)
             .owner_id(record.owner_id.0)
-            .currency(record.currency)
+            .currency(record.currency.0)
             .balance(record.balance)
             .created_date(record.created_date.and_utc())
             .updated_date(record.updated_date.and_utc())
@@ -48,7 +49,7 @@ impl AbstractRepository for WalletRepository {
             version: wallet.version(),
             state: wallet.state().as_str().to_owned(),
             owner_id: DbUuid(*wallet.owner_id()),
-            currency: wallet.currency().clone(),
+            currency: Currency(wallet.currency().clone()),
             balance: *wallet.balance(),
             created_date: wallet.created_date().naive_utc(),
             updated_date: wallet.updated_date().naive_utc(),

@@ -16,6 +16,7 @@
                   "jdbcUrl": "${DATABASE_URL:jdbc:mariadb://localhost:3306/wallet}",
                   "username": "${DATABASE_USER:wallet}",
                   "password": "${DATABASE_PASSWORD:wallet}",
+                  "dataSourceProperties": { "collation": "utf8mb4_unicode_ci" },
                   "maximumPoolSize": 20
                 },
                 "jobsConfig": {

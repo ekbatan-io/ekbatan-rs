@@ -42,6 +42,8 @@ migrations run at startup, three pools per database (requests, jobs, locks), the
 a keyed lock, and an event handler recording a notification after each deposit. The
 repositories have Java's queries (`find_all_by_owner_id`, `find_all_on_shard`,
 `exists_on_shard`, `find_open_with_balance_below`, `find_all_by_wallet_id`), plus one join.
+Each also shows a forced type (schemagen makes every `CHAR(3)` column the app's `Currency`) and
+a driver setting from `ekbatan.json` that its test reads back from a live connection.
 
 The domain is byte-identical across the databases. Four things differ, each a real difference
 rather than a setting:

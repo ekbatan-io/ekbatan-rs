@@ -78,7 +78,17 @@ def rewrite(text: str, source: str, db: str) -> str:
     text = text.replace(crate, target).replace(crate.replace("-", "_"), target.replace("-", "_"))
     text = text.replace("ekbatan::Dialect::Postgres", f"ekbatan::Dialect::{d['dialect']}")
     text = text.replace("jdbc:postgresql://localhost:5432/wallet", d["jdbc"])
-    text = re.sub(r'\n\s*"dataSourceProperties": \{[^}]*\},', "", text)
+    # A driver setting of each database's own, read back by the test: PostgreSQL's application
+    # name, MySQL's and MariaDB's session collation (not either server's default).
+    text = text.replace(
+        '"dataSourceProperties": { "application_name": "wallet-service" }',
+        '"dataSourceProperties": { "collation": "utf8mb4_unicode_ci" }',
+    )
+    text = text.replace(
+        """("current_setting('application_name')", "wallet-service")""",
+        """("@@collation_connection", "utf8mb4_unicode_ci")""",
+    )
+    text = text.replace("`ekbatan.json` (`application_name`)", "`ekbatan.json` (`collation`)")
     # The test's container.
     module, image, tag, port = d["container"]
     text = text.replace("testcontainers_modules::postgres::Postgres", f"testcontainers_modules::{module}")

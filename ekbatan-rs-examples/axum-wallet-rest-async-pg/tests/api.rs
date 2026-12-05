@@ -20,6 +20,10 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+/// A driver setting `ekbatan.json` passes to the connection (`dataSourceProperties`), and the SQL
+/// that reads it back from the database.
+const SETTING: (&str, &str) = ("current_setting('application_name')", "wallet-service");
+
 async fn call(
     router: &Router,
     method: &str,
@@ -77,6 +81,21 @@ async fn the_wallet_api_end_to_end() {
     let config = EkbatanConfig::from_tree_with_env(&tree, &env).unwrap();
     let app = App::start(&config).await.unwrap();
     let router = &app.router;
+
+    // The driver setting in `ekbatan.json` reached the live connection, not only the file.
+    let (read_back, expected) = SETTING;
+    let value: String = app
+        .registry
+        .as_async()
+        .primary(ShardIdentifier::DEFAULT)
+        .unwrap()
+        .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            read_back,
+        )))
+        .await
+        .unwrap();
+    assert_eq!(value, expected);
+    println!("the driver setting from ekbatan.json reached the connection: {value}");
 
     // Open.
     let owner = Uuid::new_v4();
