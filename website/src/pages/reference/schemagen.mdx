@@ -232,7 +232,9 @@ The type is written into the module as given, so name it by a path that resolves
 module is included. `.sql_type(...)` names the column's Diesel SQL type (`BigInt`, `Text`, or a
 path to one of your own). The type must convert to and from that SQL type on each of the three
 databases and on `ekbatan::MultiBackend` (the connection for all three), as `ekbatan::DbUuid`
-does. Without `.sql_type(...)`, its table gets only the struct: no Diesel table and no
+does. The REST examples have a small one: every `CHAR(3)` column becomes the app's
+`Currency` (`src/currency.rs`: a text wrapper, its conversions written once for every database),
+by a rule in their `build.rs`. Without `.sql_type(...)`, its table gets only the struct: no Diesel table and no
 `TableRecord`.
 
 ## The framework's own tables
