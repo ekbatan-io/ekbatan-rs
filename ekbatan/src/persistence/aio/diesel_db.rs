@@ -40,10 +40,25 @@ impl<'a> DieselDb<'a> {
         self.dialect
     }
 
+    /// Runs `work` on a connection: the held one, or one borrowed from the pool just for it. For
+    /// queries that differ by database (`RETURNING`, ...): `work` matches on the variant.
+    pub async fn with_connection<R>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut AnyConnection) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        match &mut self.target {
+            Target::Pool(pool) => {
+                let mut connection = pool.get().await?;
+                work(&mut connection).await
+            }
+            Target::Connection(connection) => work(connection).await,
+        }
+    }
+
     /// Every row a query gives back.
-    pub async fn load<'q, R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
+    pub async fn load<R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
         R: Send + 'static,
     {
         Ok(match &mut self.target {
@@ -53,9 +68,9 @@ impl<'a> DieselDb<'a> {
     }
 
     /// The one row a query gives back; none is `Error::Query(NotFound)`.
-    pub async fn get_result<'q, R, Q>(&mut self, query: Q) -> Result<R, Error>
+    pub async fn get_result<R, Q>(&mut self, query: Q) -> Result<R, Error>
     where
-        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
         R: Send + 'static,
     {
         Ok(match &mut self.target {
@@ -65,9 +80,9 @@ impl<'a> DieselDb<'a> {
     }
 
     /// The first row a query gives back, if any.
-    pub async fn get_optional<'q, R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
+    pub async fn get_optional<R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
     where
-        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
+        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
         R: Send + 'static,
     {
         Ok(match &mut self.target {
@@ -79,9 +94,9 @@ impl<'a> DieselDb<'a> {
     }
 
     /// INSERT, UPDATE or DELETE. Returns how many rows it changed.
-    pub async fn execute<'q, Q>(&mut self, query: Q) -> Result<usize, Error>
+    pub async fn execute<Q>(&mut self, query: Q) -> Result<usize, Error>
     where
-        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'q,
+        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'static,
     {
         Ok(match &mut self.target {
             Target::Pool(pool) => query.execute(&mut *pool.get().await?).await?,
@@ -95,9 +110,13 @@ pub struct DieselDbs<'a>(pub Vec<DieselDb<'a>>);
 
 impl<'a> DieselDbs<'a> {
     /// Runs `query` on every shard at the same time and returns all the rows.
-    pub async fn load<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub async fn load<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
+        Q: for<'q> LoadQuery<'q, AnyConnection, R>
+            + RunQueryDsl<AnyConnection>
+            + Clone
+            + Send
+            + 'static,
         R: Send + 'static,
     {
         let per_shard = try_join_all(self.0.into_iter().map(|mut db| {
@@ -109,9 +128,13 @@ impl<'a> DieselDbs<'a> {
     }
 
     /// Runs `query` on every shard at the same time: one row per shard, such as a count.
-    pub async fn get_results<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub async fn get_results<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
+        Q: for<'q> LoadQuery<'q, AnyConnection, R>
+            + RunQueryDsl<AnyConnection>
+            + Clone
+            + Send
+            + 'static,
         R: Send + 'static,
     {
         try_join_all(self.0.into_iter().map(|mut db| {

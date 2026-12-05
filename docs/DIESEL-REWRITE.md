@@ -61,8 +61,8 @@ Each step leaves the build green and its tests passing on all three databases.
    commit / rollback / drop. Tests on each database.
 4. [ ] schemagen writes the Diesel schema too (`table!` modules, records with Diesel's derives, the per-table
    operations), next to today's output.
-5. [ ] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
-   today's behaviour on each database.
+5. [x] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
+   today's behaviour on each database. (Done before step 4, on a hand-written `DieselTable` impl.)
 6. [ ] The framework's own tables on Diesel: event persister, notification store, jobs store.
 7. [ ] The switch: repositories, actions, handler, jobs run on Diesel; sea-query and the sqlx query paths go;
    wallet-example's tests and custom queries move to Diesel.
@@ -95,3 +95,18 @@ Each step leaves the build green and its tests passing on all three databases.
   carry transitional names and take over the sqlx ones' names at the switch. Test `diesel_executor.rs` on each
   database: pool statements, commit, rollback with the block's error, isolation, a dropped transaction leaves
   nothing and later ones start clean, one query on both shards. Steps 2 and 3: EKB-0040.
+- 2026-12-05, step 5 (before step 4, so the generated code's shape is settled first): `DieselTable` (one table's
+  operations: insert / insert_returning, update / update_returning, update_all / update_all_returning, find by
+  id / ids, exists, all, counts, and the typed `*_where`), `Condition<T>`, `AsyncDieselRepository` (the ready-
+  made methods, same behaviour as `AsyncRepository`), `DieselDb::with_connection`, `update_all_sql`.
+  `AbstractRepository::Record` lost its sea-query bound for the transition (each kind of method asks for its
+  own record trait). Test `diesel_repository.rs` drives every method on each database against a hand-written
+  `DieselTable` for wallets, the shape schemagen will write. Found:
+  - A multi-row INSERT can't go through the multi-connection (DEFAULT-keyword handling differs), so it runs on
+    each database's own connection; the values are typed for all three.
+  - A borrowed value in a query (`.ne("DELETED")` binds `&str`) trips the compiler's lifetime check for
+    `Send` futures in trait methods, so generated code binds owned values (`String::from("DELETED")`), and
+    `DieselDb`'s methods take owned (`'static`) queries.
+  - A generic condition AND-ed with the soft-delete filter needs a plain `Bool` (nullable ones would need
+    nullability bounds the compiler can't prove), and `EXISTS (subquery)` needs internal grouping bounds, so
+    `exists_where` is `SELECT 1 ... LIMIT 1` (same answer, stops at the first row). EKB-0041.

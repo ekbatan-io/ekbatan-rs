@@ -41,7 +41,10 @@ pub struct RepositoryRegistryBuilder {
 impl RepositoryRegistryBuilder {
     /// Registers `repository` as the writer of its persistable type: Java's
     /// `withModelRepository(Wallet.class, walletRepository)` (and `withEntityRepository`).
-    pub fn with_repository<R: AbstractRepository + 'static>(mut self, repository: Arc<R>) -> Self {
+    pub fn with_repository<R: AbstractRepository<Record: crate::TableRecord> + 'static>(
+        mut self,
+        repository: Arc<R>,
+    ) -> Self {
         self.repositories
             .insert(TypeId::of::<R::Persistable>(), Arc::new(Erased(repository)));
         self
@@ -74,7 +77,7 @@ pub trait AnyRepository: Send + Sync {
 
 struct Erased<R>(Arc<R>);
 
-impl<R: AbstractRepository + 'static> AnyRepository for Erased<R> {
+impl<R: AbstractRepository<Record: crate::TableRecord> + 'static> AnyRepository for Erased<R> {
     fn group_by_shard(&self, changes: &dyn AnyChanges) -> Result<ChangesByShard, Error> {
         let changes = downcast::<R::Persistable>(changes)?;
         let mut by_shard = Vec::new();

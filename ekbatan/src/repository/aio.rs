@@ -17,13 +17,13 @@ use crate::repository::{IdOf, TableOf};
 use crate::telemetry::Span;
 use crate::{
     AbstractRepository, AsyncDb, AsyncDbs, AsyncTransaction, Dialect, Error, ModelId, Persistable,
-    ShardIdentifier, ShardKey, ShardingStrategy, Table,
+    ShardIdentifier, ShardKey, ShardingStrategy, Table, TableRecord,
 };
 
 /// Every repository's async selectors and ready-made methods, waited on with `.await`: the
 /// async twin of `Repository` (Python's `AsyncRepository`), with the same SQL. Implemented for
 /// every `AbstractRepository`; a module that imports both traits must say which one it means.
-pub trait AsyncRepository: AbstractRepository {
+pub trait AsyncRepository: AbstractRepository<Record: TableRecord> {
     // ---- The database selectors. Each takes a shard key: `DefaultShard`, a `ShardIdentifier`,
     // ---- or an id, which covers Java's overloads.
 
@@ -523,7 +523,7 @@ pub trait AsyncRepository: AbstractRepository {
     }
 }
 
-impl<R: AbstractRepository + ?Sized> AsyncRepository for R {}
+impl<R: AbstractRepository<Record: TableRecord> + ?Sized> AsyncRepository for R {}
 
 /// `ekbatan.repository`, for a batch write: Java's span on `addAllNoResult` / `updateAllNoResult`.
 fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usize) -> Span {

@@ -47,7 +47,9 @@ pub use persistence::{
     Dialect, MultiBackend, PooledAnyConnection, Record, Scalar, TransactionManager,
     UnknownShardPolicy,
 };
-pub use repository::{AbstractRepository, RepositoryDatabases, Table, TableRecord};
+pub use repository::{
+    AbstractRepository, Condition, DieselTable, RepositoryDatabases, Table, TableRecord,
+};
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};
 
 /// The async twins, by their short path inside the crate.

@@ -11,7 +11,7 @@ use crate::{AbstractRepository, Error, ShardKey};
 /// Every repository's selectors and ready-made methods, with Java's SQL: Java's
 /// `AbstractRepository` methods. Implemented for every `AbstractRepository`; the async twin is
 /// `AsyncRepository`. A module that imports both traits must say which one it means.
-pub trait Repository: AbstractRepository {
+pub trait Repository: AbstractRepository<Record: crate::TableRecord> {
     // ---- The database selectors, for code that is not async (the async ones are on
     // ---- `AsyncRepository`). Each takes a shard key: `DefaultShard`, a `ShardIdentifier`, or
     // ---- an id, which covers Java's overloads.
@@ -187,4 +187,4 @@ pub trait Repository: AbstractRepository {
     }
 }
 
-impl<R: AbstractRepository + ?Sized> Repository for R {}
+impl<R: AbstractRepository<Record: crate::TableRecord> + ?Sized> Repository for R {}

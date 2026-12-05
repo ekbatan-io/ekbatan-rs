@@ -28,7 +28,15 @@ use crate::persistence::any_connection::MultiBackend;
 /// DECIMAL column as (records keep plain `Decimal`). Also the per-database impls `MultiBackend`
 /// dispatches to.
 #[repr(transparent)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, diesel::expression::AsExpression)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    diesel::expression::AsExpression,
+    diesel::deserialize::FromSqlRow,
+)]
 #[diesel(sql_type = Numeric)]
 pub struct DbDecimal(pub Decimal);
 
@@ -87,6 +95,14 @@ impl ToSql<Numeric, MultiBackend> for DbDecimal {
     fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, MultiBackend>) -> serialize::Result {
         out.set_value((Numeric, self));
         Ok(IsNull::No)
+    }
+}
+
+impl FromSql<Numeric, MultiBackend> for DbDecimal {
+    fn from_sql(
+        value: <MultiBackend as diesel::backend::Backend>::RawValue<'_>,
+    ) -> deserialize::Result<Self> {
+        value.from_sql::<DbDecimal, Numeric>()
     }
 }
 

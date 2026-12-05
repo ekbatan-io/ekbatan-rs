@@ -8,9 +8,12 @@
 
 pub(crate) mod aio;
 pub(crate) mod blocking;
+pub(crate) mod diesel_aio;
+mod diesel_table;
 mod registry;
 pub(crate) mod sql;
 
+pub use diesel_table::{Condition, DieselTable, update_all_sql};
 pub use registry::{AnyRepository, RepositoryRegistry, RepositoryRegistryBuilder};
 
 use sea_query::{Iden, Value};
@@ -109,7 +112,10 @@ pub trait RepositoryDatabases: Send + Sync {
 /// selectors and the ready-made methods work from that, with Java's SQL.
 pub trait AbstractRepository: RepositoryDatabases {
     type Persistable: Persistable;
-    type Record: TableRecord;
+    /// The row type schemagen generates for the table. While the move onto Diesel is under way
+    /// (docs/DIESEL-REWRITE.md) it is a sea-query `TableRecord` or a Diesel `DieselTable`; the
+    /// ready-made methods of each kind ask for theirs.
+    type Record: Send + Sync + 'static;
 
     fn from_record(record: Self::Record) -> Result<Self::Persistable, Error>;
     fn to_record(persistable: &Self::Persistable) -> Self::Record;

@@ -12,3 +12,4 @@ pub use crate::persistence::aio::{
     DieselDbs, DieselTransaction,
 };
 pub use crate::repository::aio::AsyncRepository;
+pub use crate::repository::diesel_aio::AsyncDieselRepository;
