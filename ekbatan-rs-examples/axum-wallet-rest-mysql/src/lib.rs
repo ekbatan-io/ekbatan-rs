@@ -1,5 +1,5 @@
-//! A wallet service over HTTP, on Ekbatan's async API and axum: Java's
-//! `spring-boot-wallet-rest-gradle-pg`, in Rust.
+//! A wallet service over HTTP, on Ekbatan's blocking API under axum: Java's
+//! `spring-boot-wallet-rest-gradle-pg`, in Rust. Its async twin is `axum-wallet-rest-async-pg`.
 //!
 //! - `model`: `Wallet` (a model: versioned, emits events) and `Notification` (an entity).
 //! - `action`: the four actions; each stages its change, the executor writes it with its events.

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
+use ekbatan::blocking::{Action, Repository};
 use ekbatan::{Error, ShardedId};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -39,11 +39,11 @@ impl RefundTransferAction {
     }
 }
 
-impl AsyncAction for RefundTransferAction {
+impl Action for RefundTransferAction {
     type Params = Params;
     type Result = Wallet;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,
@@ -51,21 +51,14 @@ impl AsyncAction for RefundTransferAction {
     ) -> Result<Wallet, Error> {
         if self
             .transfer_step_repository
-            .exists_step(params.transfer_id, TransferStepName::RefundTransfer)
-            .await?
+            .exists_step(params.transfer_id, TransferStepName::RefundTransfer)?
         {
-            return self
-                .wallet_repository
-                .get_by_id(&params.from_wallet_id)
-                .await;
+            return self.wallet_repository.get_by_id(&params.from_wallet_id);
         }
         plan.add(
             TransferStep::create(params.transfer_id, TransferStepName::RefundTransfer).build()?,
         )?;
-        let source = self
-            .wallet_repository
-            .get_by_id(&params.from_wallet_id)
-            .await?;
+        let source = self.wallet_repository.get_by_id(&params.from_wallet_id)?;
         let refunded = source.refund_transfer(params.transfer_id, params.amount)?;
         plan.update(refunded)
     }

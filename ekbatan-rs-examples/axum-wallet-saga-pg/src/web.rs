@@ -1,4 +1,7 @@
-//! Java's `WalletController`: four endpoints under `/wallets`.
+//! Java's `WalletController`: five endpoints under `/wallets`, on the blocking API.
+//!
+//! axum is async, so each request's work runs in `spawn_blocking`: the blocking calls wait on a
+//! thread of their own, never on one of the runtime's.
 //!
 //! - `POST /wallets` opens a wallet (201).
 //! - `POST /wallets/{id}/deposits` deposits, holding the keyed lock `wallet:{id}` around the
@@ -18,7 +21,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use ekbatan::aio::{AsyncActionExecutor, AsyncKeyedLockProvider, AsyncRepository};
+use ekbatan::blocking::{ActionExecutor, KeyedLockProvider, Repository};
 use ekbatan::{Error, Model, Persistable, ShardedId};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -40,8 +43,8 @@ const DEPOSIT_LOCK_MAX_HOLD: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct AppState {
-    pub executor: Arc<AsyncActionExecutor>,
-    pub locks: Arc<dyn AsyncKeyedLockProvider>,
+    pub executor: Arc<ActionExecutor>,
+    pub locks: Arc<dyn KeyedLockProvider + Send + Sync>,
     pub wallets: Arc<WalletRepository>,
 }
 
@@ -144,13 +147,22 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// Runs `work` on a thread where waiting is fine, and hands back its answer.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, ApiError> {
+    let answer = tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|stopped| Error::Unexpected(format!("the request's work stopped: {stopped}")))?;
+    Ok(answer?)
+}
+
 async fn create(
     State(state): State<AppState>,
     Json(body): Json<CreateRequest>,
 ) -> Result<(StatusCode, Json<WalletResponse>), ApiError> {
-    let wallet = state
-        .executor
-        .execute::<WalletCreateAction>(
+    let wallet = blocking(move || {
+        state.executor.execute::<WalletCreateAction>(
             Some(PRINCIPAL),
             wallet_create_action::Params {
                 country_code: body.country_code,
@@ -159,7 +171,8 @@ async fn create(
                 initial_balance: body.initial_balance,
             },
         )
-        .await?;
+    })
+    .await?;
     Ok((StatusCode::CREATED, Json(WalletResponse::from(&wallet))))
 }
 
@@ -168,57 +181,55 @@ async fn deposit(
     Path(id): Path<Uuid>,
     Json(body): Json<DepositRequest>,
 ) -> Result<Json<WalletResponse>, ApiError> {
-    let lease = state
-        .locks
-        .acquire(&format!("wallet:{id}"), DEPOSIT_LOCK_MAX_HOLD)
-        .await?;
-    let deposited = state
-        .executor
-        .execute::<WalletDepositMoneyAction>(
+    let deposited = blocking(move || {
+        let lease = state
+            .locks
+            .acquire(&format!("wallet:{id}"), DEPOSIT_LOCK_MAX_HOLD)?;
+        let deposited = state.executor.execute::<WalletDepositMoneyAction>(
             Some(PRINCIPAL),
             wallet_deposit_money_action::Params {
                 wallet_id: ShardedId::from_uuid(id),
                 amount: body.amount,
                 recipient: body.recipient,
             },
-        )
-        .await;
-    lease.release().await;
-    Ok(Json(WalletResponse::from(&deposited?)))
+        );
+        lease.release();
+        deposited
+    })
+    .await?;
+    Ok(Json(WalletResponse::from(&deposited)))
 }
 
 async fn close(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<WalletResponse>, ApiError> {
-    let closed = state
-        .executor
-        .execute::<WalletCloseAction>(
+    let closed = blocking(move || {
+        state.executor.execute::<WalletCloseAction>(
             Some(PRINCIPAL),
             wallet_close_action::Params {
                 wallet_id: ShardedId::from_uuid(id),
             },
         )
-        .await?;
+    })
+    .await?;
     Ok(Json(WalletResponse::from(&closed)))
 }
 
 async fn read(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<Response, ApiError> {
-    Ok(
-        match AsyncRepository::find_by_id(&*state.wallets, &ShardedId::from_uuid(id)).await? {
-            Some(wallet) => Json(WalletResponse::from(&wallet)).into_response(),
-            None => StatusCode::NOT_FOUND.into_response(),
-        },
-    )
+    let found = blocking(move || state.wallets.find_by_id(&ShardedId::from_uuid(id))).await?;
+    Ok(match found {
+        Some(wallet) => Json(WalletResponse::from(&wallet)).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    })
 }
 
 async fn transfer(
     State(state): State<AppState>,
     Json(body): Json<TransferRequest>,
 ) -> Result<(StatusCode, Json<TransferResponse>), ApiError> {
-    let initiated = state
-        .executor
-        .execute::<InitiateTransferAction>(
+    let initiated = blocking(move || {
+        state.executor.execute::<InitiateTransferAction>(
             Some(PRINCIPAL),
             initiate_transfer_action::Params {
                 from_wallet_id: ShardedId::from_uuid(body.from_wallet_id),
@@ -226,7 +237,8 @@ async fn transfer(
                 amount: body.amount,
             },
         )
-        .await?;
+    })
+    .await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(TransferResponse {

@@ -305,9 +305,9 @@ To build a real service:
 - [Wiring a service](/learn/wiring-a-service/): config file, migrations, schema, pools, and
   shutting down.
 
-To see it run, the `wallet-service-blocking-pg` example in `ekbatan-rs-examples/` walks one
+To see it run, the `wallet-service-pg` example in `ekbatan-rs-examples/` walks one
 wallet through its life. It needs only Docker:
 
 ```bash
-cargo run -p wallet-service-blocking-pg
+cargo run -p wallet-service-pg
 ```

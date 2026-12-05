@@ -11,9 +11,9 @@ id type, the repository's strategy, the one action that creates the row, and the
 Nothing else.** The other actions, the queries and the HTTP layer stay as they are.
 
 In the examples it is narrower still. The single-database
-[`axum-wallet-rest-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-pg)
+[`axum-wallet-rest-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-pg)
 already has steps 1 to 3 below, running on one shard. Its two-database twin,
-[`axum-wallet-rest-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-sharded-pg),
+[`axum-wallet-rest-async-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg),
 differs from it by its `ekbatan.json`, its `compose.yaml`, and one query its test uses. Not one
 action, endpoint or model changed.
 
@@ -267,7 +267,7 @@ try to own it.
 
 ```bash
 docker compose up -d
-cargo run -p axum-wallet-rest-sharded-pg
+cargo run -p axum-wallet-rest-async-sharded-pg
 
 curl -X POST http://localhost:8080/wallets \
     -H 'Content-Type: application/json' \
@@ -403,5 +403,5 @@ and `FAIL` refuses with `Error::UnknownShard`.
 - Reference: [Sharding](/reference/sharding/), [Multiple databases](/reference/multi-database/),
   [Migrations](/reference/migrations/) - one call migrates every shard,
   [Config files](/reference/config-files/)
-- [`axum-wallet-rest-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-sharded-pg)
+- [`axum-wallet-rest-async-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg)
   - two databases, running, with a test that checks where each row landed

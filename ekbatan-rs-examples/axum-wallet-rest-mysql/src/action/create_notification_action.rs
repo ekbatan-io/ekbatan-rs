@@ -1,6 +1,6 @@
 use ekbatan::Error;
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::AsyncAction;
+use ekbatan::blocking::Action;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -20,11 +20,11 @@ pub struct Params {
 #[derive(Default)]
 pub struct CreateNotificationAction;
 
-impl AsyncAction for CreateNotificationAction {
+impl Action for CreateNotificationAction {
     type Params = Params;
     type Result = Notification;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,

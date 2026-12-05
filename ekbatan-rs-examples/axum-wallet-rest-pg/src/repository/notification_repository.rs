@@ -1,9 +1,12 @@
-//! `NotificationRepository`: its databases, its row mapping and its queries.
+//! Java's `NotificationRepository`: its databases, its row mapping and its one query.
 
-use ekbatan::{AbstractRepository, DbUuid, Error, Id, Persistable, repository};
+use diesel::prelude::*;
+use ekbatan::blocking::Repository;
+use ekbatan::{AbstractRepository, DbUuid, DefaultShard, Error, Id, Persistable, repository};
+use uuid::Uuid;
 
 use crate::model::{Notification, NotificationBuilder, NotificationState};
-use crate::schema::NotificationsRecord;
+use crate::schema::{NotificationsRecord, notifications};
 
 /// Java's `NotificationRepository`: an entity repository, unsharded (`NoShardingStrategy`).
 #[repository]
@@ -38,5 +41,18 @@ impl AbstractRepository for NotificationRepository {
             recipient: notification.recipient().clone(),
             message: notification.message().clone(),
         }
+    }
+}
+
+impl NotificationRepository {
+    /// Java's `findAllByWalletId`: a wallet's notifications, from the replica.
+    pub fn find_all_by_wallet_id(&self, wallet_id: Uuid) -> Result<Vec<Notification>, Error> {
+        let records: Vec<NotificationsRecord> = self.readonly_db(DefaultShard)?.load(
+            notifications::table
+                .filter(notifications::wallet_id.eq(DbUuid(wallet_id)))
+                .filter(notifications::state.ne(NotificationState::Deleted.as_str().to_owned()))
+                .select(NotificationsRecord::as_select()),
+        )?;
+        records.into_iter().map(Self::from_record).collect()
     }
 }

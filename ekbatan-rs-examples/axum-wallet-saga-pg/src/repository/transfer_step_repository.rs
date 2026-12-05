@@ -1,7 +1,7 @@
 //! `TransferStepRepository`: its databases, its row mapping and its queries.
 
 use diesel::prelude::*;
-use ekbatan::aio::AsyncRepository;
+use ekbatan::blocking::Repository;
 use ekbatan::{AbstractRepository, DbUuid, Error, GenericState, Id, Persistable, repository};
 use uuid::Uuid;
 
@@ -14,18 +14,13 @@ pub struct TransferStepRepository;
 
 impl TransferStepRepository {
     /// Java's `existsStep`: whether this step of this transfer already ran.
-    pub async fn exists_step(
-        &self,
-        transfer_id: Uuid,
-        step: TransferStepName,
-    ) -> Result<bool, Error> {
-        AsyncRepository::exists_where(
+    pub fn exists_step(&self, transfer_id: Uuid, step: TransferStepName) -> Result<bool, Error> {
+        Repository::exists_where(
             self,
             transfer_steps::transfer_id
                 .eq(DbUuid(transfer_id))
                 .and(transfer_steps::step.eq(step.as_str().to_owned())),
         )
-        .await
     }
 }
 

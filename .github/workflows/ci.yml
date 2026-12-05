@@ -56,13 +56,20 @@ jobs:
       fail-fast: false
       matrix:
         example:
-          - wallet-service-blocking-pg
+          - wallet-service-pg
+          - wallet-service-async-pg
           - axum-wallet-rest-pg
           - axum-wallet-rest-mysql
           - axum-wallet-rest-mariadb
+          - axum-wallet-rest-async-pg
+          - axum-wallet-rest-async-mysql
+          - axum-wallet-rest-async-mariadb
           - axum-wallet-rest-sharded-pg
+          - axum-wallet-rest-async-sharded-pg
           - axum-wallet-saga-pg
+          - axum-wallet-saga-async-pg
           - job-worker-pg
+          - job-worker-async-pg
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2.9.3

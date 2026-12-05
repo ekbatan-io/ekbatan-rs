@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
+use ekbatan::blocking::{Action, Repository};
 use ekbatan::{Error, Model, ShardedId};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -39,16 +39,13 @@ impl CompleteTransferAction {
         }
     }
 
-    async fn fail_on_source(
+    fn fail_on_source(
         &self,
         plan: &mut ActionPlan,
         params: &Params,
         reason: &str,
     ) -> Result<Wallet, Error> {
-        let source = self
-            .wallet_repository
-            .get_by_id(&params.from_wallet_id)
-            .await?;
+        let source = self.wallet_repository.get_by_id(&params.from_wallet_id)?;
         let marked = source.mark_transfer_failed(
             params.transfer_id,
             params.to_wallet_id.uuid(),
@@ -59,11 +56,11 @@ impl CompleteTransferAction {
     }
 }
 
-impl AsyncAction for CompleteTransferAction {
+impl Action for CompleteTransferAction {
     type Params = Params;
     type Result = Wallet;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,
@@ -72,42 +69,29 @@ impl AsyncAction for CompleteTransferAction {
         // A replay: this step already ran for this transfer.
         if self
             .transfer_step_repository
-            .exists_step(params.transfer_id, TransferStepName::CompleteTransfer)
-            .await?
+            .exists_step(params.transfer_id, TransferStepName::CompleteTransfer)?
         {
-            return self
-                .wallet_repository
-                .get_by_id(&params.from_wallet_id)
-                .await;
+            return self.wallet_repository.get_by_id(&params.from_wallet_id);
         }
         plan.add(
             TransferStep::create(params.transfer_id, TransferStepName::CompleteTransfer).build()?,
         )?;
 
-        let Some(destination) = self
-            .wallet_repository
-            .find_by_id(&params.to_wallet_id)
-            .await?
-        else {
-            return self
-                .fail_on_source(plan, params, "destination wallet not found")
-                .await;
+        let Some(destination) = self.wallet_repository.find_by_id(&params.to_wallet_id)? else {
+            return self.fail_on_source(plan, params, "destination wallet not found");
         };
         if destination.state() != WalletState::Opened {
             let reason = format!("destination wallet is {}", destination.state().as_str());
-            return self.fail_on_source(plan, params, &reason).await;
+            return self.fail_on_source(plan, params, &reason);
         }
-        let source = self
-            .wallet_repository
-            .get_by_id(&params.from_wallet_id)
-            .await?;
+        let source = self.wallet_repository.get_by_id(&params.from_wallet_id)?;
         if destination.currency() != source.currency() {
             let reason = format!(
                 "currency mismatch: source={} destination={}",
                 source.currency(),
                 destination.currency()
             );
-            return self.fail_on_source(plan, params, &reason).await;
+            return self.fail_on_source(plan, params, &reason);
         }
         let credited = destination.complete_transfer_in(
             params.transfer_id,

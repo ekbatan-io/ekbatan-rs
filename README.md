@@ -22,7 +22,7 @@ Early work, not yet on crates.io; see [docs/LEDGER.md](docs/LEDGER.md) for what 
 You need Rust (the toolchain is pinned in `rust-toolchain.toml`) and Docker:
 
 ```sh
-cargo run -p wallet-service-blocking-pg   # one wallet's life, start to end
+cargo run -p wallet-service-pg   # one wallet's life, start to end
 ```
 
 More in [`ekbatan-rs-examples/`](ekbatan-rs-examples/): REST services on each database (axum),
@@ -32,7 +32,7 @@ a sharded one, a saga, and a job worker.
 
 ```sh
 cargo test                                   # the framework, on PostgreSQL, MySQL and MariaDB
-cargo test -p axum-wallet-rest-pg            # one example
+cargo test -p axum-wallet-rest-async-pg            # one example
 python3 ekbatan-rs-examples/sync-examples.py --check
 ```
 

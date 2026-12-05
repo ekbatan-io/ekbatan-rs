@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::AsyncAction;
-use ekbatan::aio::AsyncRepository;
+use ekbatan::blocking::Action;
+use ekbatan::blocking::Repository;
 use ekbatan::{Error, ShardedId};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -29,17 +29,17 @@ impl WalletDepositMoneyAction {
     }
 }
 
-impl AsyncAction for WalletDepositMoneyAction {
+impl Action for WalletDepositMoneyAction {
     type Params = Params;
     type Result = Wallet;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,
         params: &Params,
     ) -> Result<Wallet, Error> {
-        let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
+        let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
     }

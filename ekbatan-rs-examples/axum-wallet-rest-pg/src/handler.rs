@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use ekbatan::Error;
-use ekbatan::aio::{AsyncActionExecutor, AsyncEventHandler};
+use ekbatan::blocking::{ActionExecutor, EventHandler};
 use ekbatan::local_event_handler::EventEnvelope;
 use tracing::info;
 use uuid::Uuid;
@@ -17,16 +17,16 @@ use crate::action::{CreateNotificationAction, create_notification_action};
 use crate::model::WalletMoneyDepositedEvent;
 
 pub struct WalletMoneyDepositedEventHandler {
-    executor: Arc<AsyncActionExecutor>,
+    executor: Arc<ActionExecutor>,
 }
 
 impl WalletMoneyDepositedEventHandler {
-    pub fn new(executor: Arc<AsyncActionExecutor>) -> Self {
+    pub fn new(executor: Arc<ActionExecutor>) -> Self {
         WalletMoneyDepositedEventHandler { executor }
     }
 }
 
-impl AsyncEventHandler for WalletMoneyDepositedEventHandler {
+impl EventHandler for WalletMoneyDepositedEventHandler {
     type Event = WalletMoneyDepositedEvent;
 
     /// Stable across deploys: stored on each queued notification row.
@@ -34,10 +34,7 @@ impl AsyncEventHandler for WalletMoneyDepositedEventHandler {
         "wallet-money-deposited-notification".to_owned()
     }
 
-    async fn handle(
-        &self,
-        envelope: EventEnvelope<WalletMoneyDepositedEvent>,
-    ) -> Result<(), Error> {
+    fn handle(&self, envelope: EventEnvelope<WalletMoneyDepositedEvent>) -> Result<(), Error> {
         let wallet_id: Uuid = envelope
             .model_id
             .as_deref()
@@ -54,17 +51,15 @@ impl AsyncEventHandler for WalletMoneyDepositedEventHandler {
             envelope.event.amount, envelope.event.new_balance
         );
         info!("Creating notification for wallet={wallet_id} recipient={recipient}");
-        self.executor
-            .execute::<CreateNotificationAction>(
-                Some("wallet-handler"),
-                create_notification_action::Params {
-                    wallet_id,
-                    kind: "MONEY_DEPOSITED".to_owned(),
-                    recipient: recipient.to_owned(),
-                    message,
-                },
-            )
-            .await?;
+        self.executor.execute::<CreateNotificationAction>(
+            Some("wallet-handler"),
+            create_notification_action::Params {
+                wallet_id,
+                kind: "MONEY_DEPOSITED".to_owned(),
+                recipient: recipient.to_owned(),
+                message,
+            },
+        )?;
         Ok(())
     }
 }

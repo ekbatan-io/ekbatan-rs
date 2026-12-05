@@ -1,4 +1,5 @@
-//! A wallet transfer as a saga, on Ekbatan's async API and axum: Java's
+//! A wallet transfer as a saga, on Ekbatan's blocking API under axum (its async twin is
+//! `axum-wallet-saga-async-pg`): Java's
 //! `spring-boot-wallet-saga-gradle-pg`, in Rust. Three single-wallet actions chained by events
 //! through the local event handler, with forward-only compensation.
 //!

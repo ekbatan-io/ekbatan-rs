@@ -203,6 +203,94 @@ dependencies = [
 ]
 
 [[package]]
+name = "axum-wallet-rest-async-mariadb"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axum-wallet-rest-async-mysql"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axum-wallet-rest-async-pg"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axum-wallet-rest-async-sharded-pg"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "axum-wallet-rest-mariadb"
 version = "0.0.0"
 dependencies = [
@@ -270,6 +358,28 @@ dependencies = [
 
 [[package]]
 name = "axum-wallet-rest-sharded-pg"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axum-wallet-saga-async-pg"
 version = "0.0.0"
 dependencies = [
  "axum",
@@ -1775,6 +1885,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
  "jiff-tzdb",
+]
+
+[[package]]
+name = "job-worker-async-pg"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "testcontainers-modules",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -3833,7 +3962,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "wallet-service-blocking-pg"
+name = "wallet-service-async-pg"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "rust_decimal",
+ "serde",
+ "testcontainers-modules",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "wallet-service-pg"
 version = "0.0.0"
 dependencies = [
  "chrono",

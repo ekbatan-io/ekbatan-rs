@@ -14,8 +14,8 @@ that emits a `WalletMoneyDepositedEvent`, and a `WalletDepositMoneyAction` that 
 balance.
 
 The code is taken from the examples in `ekbatan-rs-examples/`. The blocking version is
-`wallet-service-blocking-pg`, which runs from plain code with no server. The async version is
-`axum-wallet-rest-pg`, a REST service on axum. The event, the model, the table and the repository
+`wallet-service-pg`, which runs from plain code with no server. The async version is
+`axum-wallet-rest-async-pg`, a REST service on axum. The event, the model, the table and the repository
 are the same in both; the action and the call are shown both ways, with the switch above each
 sample. Not sure which to use? See [Blocking or async?](/learn/blocking-or-async/).
 
@@ -541,7 +541,7 @@ single-threaded runtime it panics. An axum service uses `ekbatan::aio`.
 To run the blocking example, with only Docker needed:
 
 ```bash
-cargo run -p wallet-service-blocking-pg
+cargo run -p wallet-service-pg
 ```
 
 ```
@@ -680,6 +680,6 @@ transaction**, and only a test against a real database checks it. Each example h
 - [Models and entities](/learn/models-and-entities/): immutable structs, versions, soft deletion
 - Reference: [Action](/reference/action/), [Model](/reference/model/),
   [Repository](/reference/repository/), [`events`](/reference/tables/events/)
-- `ekbatan-rs-examples/wallet-service-blocking-pg` and `ekbatan-rs-examples/axum-wallet-rest-pg`:
+- `ekbatan-rs-examples/wallet-service-pg` and `ekbatan-rs-examples/axum-wallet-rest-async-pg`:
   the runnable projects this lesson is taken from, with copies of the REST one for MySQL and
   MariaDB, and examples for sharding, sagas and jobs

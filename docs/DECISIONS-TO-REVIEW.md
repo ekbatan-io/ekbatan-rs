@@ -402,3 +402,24 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
     instead of writing code that can't compile. The other way would be to read them as the next wider
     signed type (`TINYINT` as `i16`, `INT UNSIGNED` as `i64`, ...), not tried on MySQL yet. Tested:
     `ekbatan-schemagen/tests/generate.rs` (and the generated code compiled against ekbatan).
+
+## Examples by setup (2026-12-05, the user's request; plan in EXAMPLES-MATRIX.md)
+
+1. **Python's grid, built once:** the REST service per database (PostgreSQL, MySQL, MariaDB) in a blocking and an
+   async twin; sharded, saga, job worker and the start-here service on PostgreSQL, each with a twin: 14
+   examples. Cargo is the only build tool, so Python's build axis collapses.
+2. **Names as Python's:** a plain name is the blocking API, `-async-` the async one. So today's async
+   `axum-wallet-rest-pg` becomes `axum-wallet-rest-async-pg`, and `wallet-service-blocking-pg` becomes
+   `wallet-service-pg`. (The other way, plain = async and `-blocking-` for the rest, would read more like a
+   Rust project; the ports would then differ.)
+3. **One web framework, axum.** A second one (actix-web) would double the grid, as Java's three DI frameworks
+   do; not done.
+4. **No Oracle example:** ekbatan-rs supports PostgreSQL, MySQL and MariaDB only (Diesel has no Oracle backend
+   of its own), as Java's and Python's examples do.
+5. **Each example holds its own setup only.** The repositories have Java's examples' queries; the test-bed
+   queries (group by, top N, an insert with a branch per database, ...) stay in `wallet-example`, which is the
+   framework's test domain, as Python keeps `tests/fixtures` apart from its examples. Kept beyond Java's set:
+   the join (`find_all_notifying`), because the user asked for it in the REST service (EKB-0038).
+6. **The blocking REST service runs each request's work in `spawn_blocking`**: axum is async only, and that is
+   how blocking code runs under it (Python's sync FastAPI uses a thread pool the same way). The app is built
+   before the HTTP runtime starts, so its pools live on the blocking API's runtime.

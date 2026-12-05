@@ -1,4 +1,6 @@
-//! The transfer saga end to end on a real PostgreSQL. Java's `WalletSagaIntegrationTest`:
+//! The transfer saga end to end on a real PostgreSQL, from plain blocking code (the router's
+//! calls run on a runtime of the test's own, as axum is async). Java's
+//! `WalletSagaIntegrationTest`:
 //!
 //! 1. the happy path: 25 from A (100) to B (0) settles at A = 75, B = 25;
 //! 2. a closed destination: A is debited, then refunded back to 100; B stays closed at 0;
@@ -17,6 +19,7 @@ use axum_wallet_saga_pg::action::{
 };
 use axum_wallet_saga_pg::app::App;
 use axum_wallet_saga_pg::web::{TransferResponse, WalletResponse};
+use ekbatan::blocking::block_on;
 use ekbatan::{EkbatanConfig, ShardedId};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
@@ -53,41 +56,50 @@ async fn call(
     (status, value)
 }
 
-async fn open(router: &Router, balance: i64) -> Uuid {
-    let (status, body) = call(
-        router,
+/// The router, called from plain code: axum is async, so each call runs on a runtime of the
+/// test's own and is waited on.
+struct Http {
+    runtime: tokio::runtime::Runtime,
+    router: Router,
+}
+
+impl Http {
+    fn call(&self, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        self.runtime.block_on(call(&self.router, method, uri, body))
+    }
+}
+
+fn open(http: &Http, balance: i64) -> Uuid {
+    let (status, body) = http.call(
         "POST",
         "/wallets",
         Some(json!({ "ownerId": Uuid::new_v4(), "currency": "USD", "initialBalance": balance })),
-    )
-    .await;
+    );
     assert_eq!(status, StatusCode::CREATED, "{body}");
     serde_json::from_value::<WalletResponse>(body).unwrap().id
 }
 
-async fn read(router: &Router, id: Uuid) -> WalletResponse {
-    let (status, body) = call(router, "GET", &format!("/wallets/{id}"), None).await;
+fn read(http: &Http, id: Uuid) -> WalletResponse {
+    let (status, body) = http.call("GET", &format!("/wallets/{id}"), None);
     assert_eq!(status, StatusCode::OK, "{body}");
     serde_json::from_value(body).unwrap()
 }
 
-async fn transfer(router: &Router, from: Uuid, to: Uuid, amount: i64) -> TransferResponse {
-    let (status, body) = call(
-        router,
+fn transfer(http: &Http, from: Uuid, to: Uuid, amount: i64) -> TransferResponse {
+    let (status, body) = http.call(
         "POST",
         "/wallets/transfers",
         Some(json!({ "fromWalletId": from, "toWalletId": to, "amount": amount })),
-    )
-    .await;
+    );
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     serde_json::from_value(body).unwrap()
 }
 
 /// Waits (up to 15 seconds) until `id`'s balance is `expected`.
-async fn settles_at(router: &Router, id: Uuid, expected: i64) {
+fn settles_at(http: &Http, id: Uuid, expected: i64) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
-        let balance = read(router, id).await.balance;
+        let balance = read(http, id).balance;
         if balance == Decimal::from(expected) {
             return;
         }
@@ -95,18 +107,14 @@ async fn settles_at(router: &Router, id: Uuid, expected: i64) {
             Instant::now() < deadline,
             "{id}: {balance}, waited for {expected}"
         );
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn transfers_settle_or_compensate() {
-    let container = Postgres::default()
-        .with_tag("17-alpine")
-        .start()
-        .await
-        .unwrap();
-    let port = container.get_host_port_ipv4(5432).await.unwrap();
+#[test]
+fn transfers_settle_or_compensate() {
+    let container = block_on(Postgres::default().with_tag("17-alpine").start()).unwrap();
+    let port = block_on(container.get_host_port_ipv4(5432)).unwrap();
     let mut tree: Value = serde_json::from_str(
         &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.json")).unwrap(),
     )
@@ -120,17 +128,18 @@ async fn transfers_settle_or_compensate() {
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("postgres".to_owned()),
         _ => None,
     };
-    let app = App::start(&EkbatanConfig::from_tree_with_env(&tree, &env).unwrap())
-        .await
-        .unwrap();
-    let router = &app.router;
+    let app = App::start(&EkbatanConfig::from_tree_with_env(&tree, &env).unwrap()).unwrap();
+    let http = Http {
+        runtime: tokio::runtime::Runtime::new().unwrap(),
+        router: app.router.clone(),
+    };
 
     // 1. The happy path.
-    let (a, b) = (open(router, 100).await, open(router, 0).await);
-    let started = transfer(router, a, b, 25).await;
+    let (a, b) = (open(&http, 100), open(&http, 0));
+    let started = transfer(&http, a, b, 25);
     assert_eq!(started.source_wallet.balance, Decimal::from(75));
-    settles_at(router, b, 25).await;
-    assert_eq!(read(router, a).await.balance, Decimal::from(75));
+    settles_at(&http, b, 25);
+    assert_eq!(read(&http, a).balance, Decimal::from(75));
     // A replayed step 2 finds its marker and moves nothing.
     app.executor
         .execute::<CompleteTransferAction>(
@@ -142,25 +151,24 @@ async fn transfers_settle_or_compensate() {
                 amount: Decimal::from(25),
             },
         )
-        .await
         .unwrap();
-    assert_eq!(read(router, b).await.balance, Decimal::from(25));
-    assert_eq!(read(router, a).await.balance, Decimal::from(75));
+    assert_eq!(read(&http, b).balance, Decimal::from(25));
+    assert_eq!(read(&http, a).balance, Decimal::from(75));
     println!(
         "happy path: 202, A debited to 75 at once, B credited to 25 after; a replay moves nothing"
     );
 
     // 2. A closed destination: debited, then refunded.
-    let (a, b) = (open(router, 100).await, open(router, 0).await);
-    let (status, body) = call(router, "POST", &format!("/wallets/{b}/close"), None).await;
+    let (a, b) = (open(&http, 100), open(&http, 0));
+    let (status, body) = http.call("POST", &format!("/wallets/{b}/close"), None);
     assert_eq!(
         (status, body["state"].as_str()),
         (StatusCode::OK, Some("CLOSED"))
     );
-    let started = transfer(router, a, b, 25).await;
+    let started = transfer(&http, a, b, 25);
     assert_eq!(started.source_wallet.balance, Decimal::from(75));
-    settles_at(router, a, 100).await;
-    let closed = read(router, b).await;
+    settles_at(&http, a, 100);
+    let closed = read(&http, b);
     assert_eq!(
         (closed.balance, closed.state.as_str()),
         (Decimal::ZERO, "CLOSED")
@@ -174,30 +182,30 @@ async fn transfers_settle_or_compensate() {
                 amount: Decimal::from(25),
             },
         )
-        .await
         .unwrap();
-    assert_eq!(read(router, a).await.balance, Decimal::from(100));
+    assert_eq!(read(&http, a).balance, Decimal::from(100));
     println!(
         "closed destination: A debited to 75, then refunded to 100; B still CLOSED at 0; a replayed refund moves nothing"
     );
 
     // 3. A destination that doesn't exist.
-    let a = open(router, 100).await;
-    transfer(router, a, Uuid::new_v4(), 25).await;
-    settles_at(router, a, 100).await;
+    let a = open(&http, 100);
+    transfer(&http, a, Uuid::new_v4(), 25);
+    settles_at(&http, a, 100);
     println!("missing destination: A refunded to 100");
 
     // Step 1 refuses what it can't do, before anything is written.
-    let (status, body) = call(
-        router,
+    let (status, body) = http.call(
         "POST",
         "/wallets/transfers",
         Some(json!({ "fromWalletId": a, "toWalletId": Uuid::new_v4(), "amount": 1000 })),
-    )
-    .await;
+    );
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "Insufficient balance for transfer");
     println!("an overdraft: 422 Insufficient balance for transfer, nothing written");
 
-    app.stop().await;
+    app.stop();
+    // The container removes itself on drop, which needs a runtime around it.
+    let _inside = ekbatan::blocking::runtime().enter();
+    drop(container);
 }

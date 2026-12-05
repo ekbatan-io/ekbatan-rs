@@ -36,7 +36,7 @@ the earlier ones did not happen.
 
 ## The wallet transfer
 
-[`axum-wallet-saga-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-saga-pg)
+[`axum-wallet-saga-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-saga-async-pg)
 splits a transfer into three steps:
 
 | step | action | what commits | event |
@@ -310,5 +310,5 @@ business step is visible in the event log, and the compensation is explicit and 
 - [The outbox](/learn/outbox/) - why every step gets a stored event
 - Reference: [Local event handler](/reference/events/local-event-handler/),
   [Action executor](/reference/action-executor/)
-- [`axum-wallet-saga-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-saga-pg)
+- [`axum-wallet-saga-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-saga-async-pg)
   - the runnable transfer: the happy path, two compensations, and the replays

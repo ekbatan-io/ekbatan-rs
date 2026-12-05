@@ -7,7 +7,7 @@ attribute to register things with. You list the parts, in the order they are nee
 can read that list to know what the program contains.
 
 Every snippet on this page comes from an example that passes its own tests:
-[`axum-wallet-rest-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-pg)
+[`axum-wallet-rest-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-pg)
 (async, `src/app.rs`) and
 [`job-worker-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/job-worker-pg)
 (blocking, `src/app.rs`).

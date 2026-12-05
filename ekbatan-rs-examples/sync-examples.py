@@ -11,11 +11,12 @@ touched: the DDL differs per database (native UUID and JSONB against CHAR(36) an
 """
 
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SOURCES = ["axum-wallet-rest"]
+SOURCES = ["axum-wallet-rest", "axum-wallet-rest-async"]
 
 DATABASES = {
     "mysql": {
@@ -114,6 +115,14 @@ FLUSH PRIVILEGES;
 """
 
 
+def rustfmt(text: str) -> str:
+    """The copy formatted as `cargo fmt` formats the source (the rewrites change line lengths)."""
+    return subprocess.run(
+        ["rustfmt", "--edition", "2024", "--emit", "stdout"],
+        input=text, capture_output=True, text=True, check=True, cwd=ROOT,
+    ).stdout
+
+
 def expected_files(source: str, db: str) -> dict[Path, str]:
     src_dir = ROOT / f"{source}-pg"
     files = {}
@@ -124,7 +133,8 @@ def expected_files(source: str, db: str) -> dict[Path, str]:
         if rel == Path("compose.yaml"):
             files[rel] = DATABASES[db]["compose"]
         else:
-            files[rel] = rewrite(path.read_text(), source, db)
+            text = rewrite(path.read_text(), source, db)
+            files[rel] = rustfmt(text) if rel.suffix == ".rs" else text
     files[Path("init.sql")] = INIT_SQL
     return files
 

@@ -4,6 +4,12 @@ A worker process with **no HTTP at all**, on Ekbatan's **blocking** API: a plain
 blocking actions, a blocking repository, blocking jobs and a blocking event handler. There is no
 `async` in this app's code. It is the Rust counterpart of Java's `spring-boot-job-worker-gradle-pg`.
 
+## Blocking or async
+
+This is the blocking twin of [`job-worker-async-pg`](../job-worker-async-pg): the same jobs, handler and test. Here
+everything is a plain `fn` on `ekbatan::blocking`, run from a plain `fn main`. The async twin
+runs its jobs as `AsyncDistributedJob`s and awaits every call, on the app's own tokio runtime.
+
 ## What it shows
 
 | Piece | Where |

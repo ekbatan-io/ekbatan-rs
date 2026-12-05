@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::AsyncAction;
+use ekbatan::blocking::Action;
 use ekbatan::{Clock, Error, ShardIdentifier};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -40,11 +40,11 @@ impl WalletCreateAction {
     }
 }
 
-impl AsyncAction for WalletCreateAction {
+impl Action for WalletCreateAction {
     type Params = Params;
     type Result = Wallet;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,

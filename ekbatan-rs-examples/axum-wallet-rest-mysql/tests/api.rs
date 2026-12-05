@@ -1,7 +1,8 @@
-//! The service end to end on a real MySQL: the app is built from its own `ekbatan.json`
-//! (the database's address filled in through the file's `${DATABASE_URL}` placeholders), every
-//! endpoint is called through the router, and the notification the event handler writes after a
-//! deposit is waited for. Java's `WalletControllerIntegrationTest`.
+//! The service end to end on a real MySQL, from plain blocking code: the app is built from
+//! its own `ekbatan.json` (the database's address filled in through the file's `${DATABASE_URL}`
+//! placeholders), every endpoint is called through the router (on a runtime of the test's own,
+//! as axum is async), and the notification the event handler writes after a deposit is waited
+//! for. Java's `WalletControllerIntegrationTest`.
 
 use std::time::{Duration, Instant};
 
@@ -10,8 +11,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum_wallet_rest_mysql::app::App;
 use axum_wallet_rest_mysql::web::WalletResponse;
-use ekbatan::aio::AsyncRepository;
-use ekbatan::{EkbatanConfig, Persistable};
+use ekbatan::blocking::block_on;
+use ekbatan::{EkbatanConfig, Persistable, ShardIdentifier};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -51,20 +52,21 @@ fn wallet(value: Value) -> WalletResponse {
     serde_json::from_value(value).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_wallet_api_end_to_end() {
-    let container = Mysql::default()
-        .with_tag("8.4")
-        .with_env_var("MYSQL_USER", "wallet")
-        .with_env_var("MYSQL_PASSWORD", "wallet")
-        .with_copy_to(
-            "/docker-entrypoint-initdb.d/init.sql",
-            include_bytes!("../init.sql").to_vec(),
-        )
-        .start()
-        .await
-        .unwrap();
-    let port = container.get_host_port_ipv4(3306).await.unwrap();
+#[test]
+fn the_wallet_api_end_to_end() {
+    let container = block_on(
+        Mysql::default()
+            .with_tag("8.4")
+            .with_env_var("MYSQL_USER", "wallet")
+            .with_env_var("MYSQL_PASSWORD", "wallet")
+            .with_copy_to(
+                "/docker-entrypoint-initdb.d/init.sql",
+                include_bytes!("../init.sql").to_vec(),
+            )
+            .start(),
+    )
+    .unwrap();
+    let port = block_on(container.get_host_port_ipv4(3306)).unwrap();
 
     // The shipped config file, with the container's address in its placeholders, and the jobs
     // polling fast so the test needn't wait.
@@ -82,18 +84,19 @@ async fn the_wallet_api_end_to_end() {
         _ => None,
     };
     let config = EkbatanConfig::from_tree_with_env(&tree, &env).unwrap();
-    let app = App::start(&config).await.unwrap();
+    let app = App::start(&config).unwrap();
     let router = &app.router;
+    // axum is async: the router's calls run on a runtime of the test's own.
+    let http = tokio::runtime::Runtime::new().unwrap();
 
     // Open.
     let owner = Uuid::new_v4();
-    let (status, body) = call(
+    let (status, body) = http.block_on(call(
         router,
         "POST",
         "/wallets",
         Some(json!({ "ownerId": owner, "currency": "USD", "initialBalance": 10 })),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let opened = wallet(body);
     assert_eq!((opened.balance, opened.version), (Decimal::TEN, 1));
@@ -104,49 +107,72 @@ async fn the_wallet_api_end_to_end() {
     // Two deposits at once: the keyed lock runs them one after the other, so neither fails on
     // the optimistic lock.
     let deposits = format!("/wallets/{id}/deposits");
-    let (first, second) = tokio::join!(
-        call(
-            router,
-            "POST",
-            &deposits,
-            Some(json!({ "amount": 5.5, "recipient": "alice@example.com" }))
-        ),
-        call(
-            router,
-            "POST",
-            &deposits,
-            Some(json!({ "amount": 1, "recipient": "bob@example.com" }))
-        ),
-    );
+    let (first, second) = http.block_on(async {
+        tokio::join!(
+            call(
+                router,
+                "POST",
+                &deposits,
+                Some(json!({ "amount": 5.5, "recipient": "alice@example.com" }))
+            ),
+            call(
+                router,
+                "POST",
+                &deposits,
+                Some(json!({ "amount": 1, "recipient": "bob@example.com" }))
+            ),
+        )
+    });
     assert_eq!(
         (first.0, second.0),
         (StatusCode::OK, StatusCode::OK),
         "{first:?} {second:?}"
     );
-    let (status, body) = call(router, "GET", &format!("/wallets/{id}"), None).await;
+    let (status, body) = http.block_on(call(router, "GET", &format!("/wallets/{id}"), None));
     assert_eq!(status, StatusCode::OK);
     let read = wallet(body);
     assert_eq!((read.balance, read.version), (Decimal::new(165, 1), 3));
     println!("two deposits at once under the keyed lock: both 200, balance 16.5, version 3");
 
     // Mistakes answer as such.
-    let (status, body) = call(router, "POST", &deposits, Some(json!({ "amount": -1 }))).await;
+    let (status, body) = http.block_on(call(
+        router,
+        "POST",
+        &deposits,
+        Some(json!({ "amount": -1 })),
+    ));
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["error"], "Deposit amount must be positive");
-    let (status, _) = call(router, "GET", &format!("/wallets/{}", Uuid::new_v4()), None).await;
+    let (status, _) = http.block_on(call(
+        router,
+        "GET",
+        &format!("/wallets/{}", Uuid::new_v4()),
+        None,
+    ));
     assert_eq!(status, StatusCode::NOT_FOUND);
     println!("a negative deposit: 422 with the model's message; an unknown wallet: 404");
+
+    // The repository's own queries, Java's: by owner, on a shard, open and poor.
+    let mine = app.wallets.find_all_by_owner_id(owner).unwrap();
+    assert_eq!(mine.iter().map(|w| w.id().uuid()).collect::<Vec<_>>(), [id]);
+    let home = ShardIdentifier::DEFAULT;
+    assert!(app.wallets.exists_on_shard(home, id).unwrap());
+    assert_eq!(app.wallets.find_all_on_shard(home).unwrap().len(), 1);
+    let poor = app
+        .wallets
+        .find_open_with_balance_below(Decimal::new(20, 0))
+        .unwrap();
+    assert_eq!(poor.iter().map(|w| w.id().uuid()).collect::<Vec<_>>(), [id]);
+    println!("by owner, on the home shard, open with less than 20: the one wallet");
 
     // The handler: each deposit becomes a notification, in its own transaction, soon after.
     let deadline = Instant::now() + Duration::from_secs(15);
     let notifications = loop {
-        let found = AsyncRepository::find_all(&*app.notifications)
-            .await
-            .unwrap();
+        let found = app.notifications.find_all_by_wallet_id(id).unwrap();
         if found.len() >= 2 || Instant::now() > deadline {
             break found;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::thread::sleep(Duration::from_millis(100));
     };
     let mut recipients: Vec<&str> = notifications
         .iter()
@@ -162,11 +188,7 @@ async fn the_wallet_api_end_to_end() {
     println!("the event handler recorded a notification per deposit");
 
     // A join (wallets JOIN notifications): the wallets that notified a recipient.
-    let notifying_alice = app
-        .wallets
-        .find_all_notifying("alice@example.com")
-        .await
-        .unwrap();
+    let notifying_alice = app.wallets.find_all_notifying("alice@example.com").unwrap();
     assert_eq!(
         notifying_alice
             .iter()
@@ -174,21 +196,20 @@ async fn the_wallet_api_end_to_end() {
             .collect::<Vec<_>>(),
         [id]
     );
-    let notifying_nobody = app
-        .wallets
-        .find_all_notifying("carol@example.com")
-        .await
-        .unwrap();
+    let notifying_nobody = app.wallets.find_all_notifying("carol@example.com").unwrap();
     assert!(notifying_nobody.is_empty());
     println!("the join finds the wallet that notified alice, and none for carol");
 
     // Close.
-    let (status, body) = call(router, "POST", &format!("/wallets/{id}/close"), None).await;
+    let (status, body) = http.block_on(call(router, "POST", &format!("/wallets/{id}/close"), None));
     assert_eq!(status, StatusCode::OK);
     assert_eq!(wallet(body).state, "CLOSED");
     println!("POST /wallets/{{id}}/close: CLOSED");
 
     let stopping = Instant::now();
-    app.stop().await;
+    app.stop();
     assert!(stopping.elapsed() < Duration::from_secs(5));
+    // The container removes itself on drop, which needs a runtime around it.
+    let _inside = ekbatan::blocking::runtime().enter();
+    drop(container);
 }

@@ -5,6 +5,14 @@ the framework's local event handler, with forward-only compensation. No message 
 whole choreography runs in this process, driven by the event log. It is the Rust counterpart of
 Java's `spring-boot-wallet-saga-gradle-pg`.
 
+## Blocking or async
+
+This is the blocking twin of [`axum-wallet-saga-async-pg`](../axum-wallet-saga-async-pg): the same service, endpoints and test. Here
+the actions, repositories and event handler are plain `fn`s on `ekbatan::blocking`, the app is
+built from a plain `fn main`, and axum, which is async, runs each request's work in
+`spawn_blocking` so the waiting happens off its threads. The async twin uses `ekbatan::aio`, with
+`.await` from the handler down.
+
 ## What it shows
 
 | Piece | Where |

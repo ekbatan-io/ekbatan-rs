@@ -3,37 +3,48 @@
 Standalone apps, each its own crate: it imports only `ekbatan` and what its `Cargo.toml` names,
 and nothing imports it. Each has a README, its migrations, its config, a generated schema (in
 `build.rs`, from a throwaway database with its migrations applied, so Docker is needed to
-build), and a test against real databases.
+build), and a test against a real database.
 
-They are members of the repository's workspace, so they share its lock file and the 2-week rule
-covers their dependencies too. They are not default members: `cargo test` at the root is the
-framework's. Build or test one with `-p`:
+They are members of the repository's workspace, so they share its lock file. They are not
+default members: `cargo test` at the root is the framework's. Build or test one with `-p`:
 
 ```bash
-cargo run  -p wallet-service-blocking-pg
-cargo test -p axum-wallet-rest-pg
+cargo run  -p wallet-service-pg
+cargo test -p axum-wallet-rest-async-mariadb
 ```
 
-## Start here
+The framework's own tests have their own domain, in `wallet-example/`, which exists to exercise
+every shape worth exercising. The examples only show what an app of their kind needs.
 
-| Example | Shows |
-|---|---|
-| [`wallet-service-blocking-pg`](wallet-service-blocking-pg/) | one wallet's life on the **blocking** API, in plain code: open, deposit, read, its events, close, a refused change. Needs only Docker: it starts a throwaway database itself |
+## Fourteen examples: every one in a blocking and an async twin
+
+A reader picks a mode before anything else, so every example comes twice, with the same domain
+and the same test:
+
+| in the name | API | looks like |
+|---|---|---|
+| plain (`axum-wallet-rest-pg`) | blocking, `ekbatan::blocking` | plain `fn`s; under axum, each request's work runs in `spawn_blocking` |
+| `-async-` (`axum-wallet-rest-async-pg`) | async, `ekbatan::aio` | `async fn`s, awaited, on the app's tokio runtime |
+
+Both run the same engine underneath, so actions, events, transactions and retries behave the
+same. Each example's README has a "Blocking or async" section saying what differs.
 
 ## The REST service, one per database
 
-| Database | Example |
-|---|---|
-| PostgreSQL | [`axum-wallet-rest-pg`](axum-wallet-rest-pg/) |
-| MySQL | [`axum-wallet-rest-mysql`](axum-wallet-rest-mysql/) |
-| MariaDB | [`axum-wallet-rest-mariadb`](axum-wallet-rest-mariadb/) |
+| | blocking | async |
+|---|---|---|
+| PostgreSQL | [`axum-wallet-rest-pg`](axum-wallet-rest-pg/) | [`axum-wallet-rest-async-pg`](axum-wallet-rest-async-pg/) |
+| MySQL | [`axum-wallet-rest-mysql`](axum-wallet-rest-mysql/) | [`axum-wallet-rest-async-mysql`](axum-wallet-rest-async-mysql/) |
+| MariaDB | [`axum-wallet-rest-mariadb`](axum-wallet-rest-mariadb/) | [`axum-wallet-rest-async-mariadb`](axum-wallet-rest-async-mariadb/) |
 
-Java's `*-wallet-rest-*` examples in Rust, on the **async** API (`ekbatan::aio`) and
-[axum](https://github.com/tokio-rs/axum). It has four endpoints and runs its migrations at
-startup. Each database gets three pools (requests, jobs, locks). The deposit runs under a keyed
-lock, and an event handler records a notification after each deposit.
+Java's `*-wallet-rest-*` grid, on [axum](https://github.com/tokio-rs/axum): four endpoints,
+migrations run at startup, three pools per database (requests, jobs, locks), the deposit under
+a keyed lock, and an event handler recording a notification after each deposit. The
+repositories have Java's queries (`find_all_by_owner_id`, `find_all_on_shard`,
+`exists_on_shard`, `find_open_with_balance_below`, `find_all_by_wallet_id`), plus one join.
 
-The three are the same app. Four things differ, each a real difference rather than a setting:
+The domain is byte-identical across the databases. Four things differ, each a real difference
+rather than a setting:
 
 - the **URL** scheme (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`);
 - the **migrations**: native `UUID` and `JSONB` against `CHAR(36)` and `JSON`;
@@ -41,24 +52,31 @@ The three are the same app. Four things differ, each a real difference rather th
 - the **test database**. The MySQL and MariaDB ones log in with a password over TLS, and their
   `init.sql` lets the app's user create the `eventlog` database the first migration makes.
 
-**The PostgreSQL project is the source.** Change it, then run
-`python3 ekbatan-rs-examples/sync-examples.py`: it writes the MySQL and MariaDB copies.
-`--check` fails if a copy is out of date.
+**Each PostgreSQL project is the source of its copies.** Change `axum-wallet-rest-pg` or
+`axum-wallet-rest-async-pg`, then run `python3 ekbatan-rs-examples/sync-examples.py`: it writes
+the MySQL and MariaDB copies. `--check` fails if a copy is out of date.
 
-## Beyond the database matrix
+## Outside the database matrix
 
 These exist once, on PostgreSQL, as their Java counterparts do: a copy per database would show
-nothing the REST service doesn't.
+nothing the REST service doesn't. Each has its twin.
 
-| Example | Shows |
-|---|---|
-| [`axum-wallet-rest-sharded-pg`](axum-wallet-rest-sharded-pg/) | the REST service over **two** databases: the shard packed into each wallet's id, `MX` wallets on the Mexico shard, every later call routed by the id alone |
-| [`axum-wallet-saga-pg`](axum-wallet-saga-pg/) | a transfer as three single-wallet steps chained by events, with forward-only compensation and idempotent replays. `POST /wallets/transfers` answers **202**, because only step one has committed |
-| [`job-worker-pg`](job-worker-pg/) | a worker with **no HTTP**, on the **blocking** API: a scheduled query and a job that runs an action, each once per slot across every instance, and a clean shutdown |
+| blocking | async | shows |
+|---|---|---|
+| [`axum-wallet-rest-sharded-pg`](axum-wallet-rest-sharded-pg/) | [`axum-wallet-rest-async-sharded-pg`](axum-wallet-rest-async-sharded-pg/) | the REST service over **two** databases: the shard packed into each wallet's id, `MX` wallets on the Mexico shard, every later call routed by the id alone |
+| [`axum-wallet-saga-pg`](axum-wallet-saga-pg/) | [`axum-wallet-saga-async-pg`](axum-wallet-saga-async-pg/) | a transfer as three single-wallet steps chained by events, with forward-only compensation; `POST /wallets/transfers` answers **202**, because only step one has committed |
+| [`job-worker-pg`](job-worker-pg/) | [`job-worker-async-pg`](job-worker-async-pg/) | a worker with **no HTTP**: a scheduled query and a job that runs an action, each once per slot across every instance, and a clean shutdown |
 
-## Blocking or async
+## Start here
 
-The REST services, the sharded one and the saga use the async API, as Rust web services
-usually are. The start-here service and the worker use the blocking API: plain functions, no
-runtime of their own. Both APIs run the same engine, so the actions, events, transactions and
-retries behave the same. See `ekbatan::blocking` and `ekbatan::aio`.
+| blocking | async | shows |
+|---|---|---|
+| [`wallet-service-pg`](wallet-service-pg/) | [`wallet-service-async-pg`](wallet-service-async-pg/) | one wallet's life in a single function: open, deposit, read, its events, close, a refused change. Needs only Docker: it starts a throwaway database itself |
+
+## Why fourteen
+
+Java's grid is three DI frameworks x two build tools x three databases, each JVM and native;
+Python's is one web framework x three build tools x sync / async x three databases. Here there is
+one build tool (cargo) and one web framework (axum), so those axes collapse. The **database** axis
+stays, for the four reasons above, and so does **blocking / async**: Python's fourteen, built once.
+Only PostgreSQL, MySQL and MariaDB are supported, so there is no other database to add.

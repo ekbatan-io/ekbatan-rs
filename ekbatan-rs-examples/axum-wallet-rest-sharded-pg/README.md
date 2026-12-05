@@ -7,6 +7,14 @@ servers, one per shard. It is the Rust counterpart of Java's
 - global shard: `ShardIdentifier(group 0, member 0)`, the default shard
 - Mexico shard: `ShardIdentifier(group 1, member 0)`
 
+## Blocking or async
+
+This is the blocking twin of [`axum-wallet-rest-async-sharded-pg`](../axum-wallet-rest-async-sharded-pg): the same service, endpoints and test. Here
+the actions, repositories and event handler are plain `fn`s on `ekbatan::blocking`, the app is
+built from a plain `fn main`, and axum, which is async, runs each request's work in
+`spawn_blocking` so the waiting happens off its threads. The async twin uses `ekbatan::aio`, with
+`.await` from the handler down.
+
 ## How a wallet finds its database
 
 `Wallet`'s id is a `ShardedId`: the shard is packed into the id's bits when the wallet is

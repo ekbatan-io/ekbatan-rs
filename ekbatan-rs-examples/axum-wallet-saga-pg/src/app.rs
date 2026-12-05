@@ -1,5 +1,6 @@
 //! Everything the service needs, built from `ekbatan.json` (Java's `ekbatan:` section): the
-//! wiring Spring does in Java's example, written out.
+//! wiring Spring does in Java's example, written out, all on the blocking API. Built before the
+//! HTTP server's runtime starts, from plain code.
 //!
 //! 1. Migrations run first, to every shard's primary (Java's `EkbatanShardFlywayMigrator`).
 //! 2. A `DatabaseRegistry` gets one pool per shard's `primaryConfig`.
@@ -11,7 +12,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use ekbatan::aio::AsyncActionExecutor;
+use ekbatan::blocking::{ActionExecutor, block_on};
 use ekbatan::distributed_jobs::{JobRegistry, JobsConfig};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::local_event_handler::{
@@ -38,28 +39,30 @@ pub struct App {
     pub wallets: Arc<WalletRepository>,
     pub transfer_steps: Arc<TransferStepRepository>,
     /// The executor the endpoints and handlers use.
-    pub executor: Arc<AsyncActionExecutor>,
+    pub executor: Arc<ActionExecutor>,
     pub jobs: JobRegistry,
 }
 
 impl App {
-    pub async fn start(config: &EkbatanConfig) -> Result<App, Error> {
+    pub fn start(config: &EkbatanConfig) -> Result<App, Error> {
         let sharding = config
             .sharding
             .as_ref()
             .ok_or_else(|| Error::Config("ekbatan.sharding is required".to_owned()))?;
         let migrations = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
-        Migrator::builder()
-            .with_sharding_config(sharding)
-            .locations([migrations])
-            .migrate()
-            .await?;
+        // Migrations have no blocking twin: block_on runs the async call to its end.
+        block_on(
+            Migrator::builder()
+                .with_sharding_config(sharding)
+                .locations([migrations])
+                .migrate(),
+        )?;
 
         let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
         let wallets = Arc::new(WalletRepository::new(registry.clone()));
         let transfer_steps = Arc::new(TransferStepRepository::new(registry.clone()));
         let executor = Arc::new(
-            AsyncActionExecutor::builder()
+            ActionExecutor::builder()
                 .namespace(config.namespace.clone().unwrap_or_default())
                 .database_registry(registry.clone())
                 .action_registry(
@@ -125,7 +128,7 @@ impl App {
                 );
         }
         let jobs = jobs.build()?;
-        jobs.start().await?;
+        block_on(jobs.start())?;
 
         let router = router(AppState {
             executor: executor.clone(),
@@ -143,8 +146,8 @@ impl App {
     }
 
     /// Stops the jobs (letting running ones finish), then closes every pool.
-    pub async fn stop(&self) {
-        self.jobs.stop().await;
-        self.registry.as_async().close().await;
+    pub fn stop(&self) {
+        block_on(self.jobs.stop());
+        self.registry.close();
     }
 }

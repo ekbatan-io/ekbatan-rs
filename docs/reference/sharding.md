@@ -435,5 +435,5 @@ Each target is named `<group name>/<member name>` (`member-<n>` when the member 
 - [Sagas](/learn/sagas/) - for a workflow that cannot accept a partial commit
 - [Config files](/reference/config-files/) - the layout read from JSON
 - [Migrations](/reference/migrations/) - one call migrates every shard
-- [`axum-wallet-rest-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-sharded-pg) -
+- [`axum-wallet-rest-async-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg) -
   two databases, running, with each row checked on the database its id names

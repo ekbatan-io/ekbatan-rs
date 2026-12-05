@@ -14,8 +14,10 @@ Pick **blocking** (`ekbatan::blocking`) when the program has no async code of it
 - a command-line tool, a batch job, a script;
 - a test or a small service where `async` would only add noise.
 
-The `job-worker-pg` and `wallet-service-blocking-pg` examples are blocking from top to bottom:
-not one `async` in the app's code.
+Every example comes as twins, one per API: `axum-wallet-rest-pg` is blocking from top to
+bottom (axum's handlers hand each request to `spawn_blocking`), `axum-wallet-rest-async-pg` is
+async throughout. The same goes for the sharded, saga, job-worker and start-here examples:
+the plain name is blocking, `-async-` is async.
 
 The blocking API is not a second, slower database driver. Every blocking call waits on the same
 async code underneath, so the queries and the transactions are the same. What differs is the
@@ -190,5 +192,5 @@ runtime's thread before it waits.
 - [Blocking and async](/reference/runtime/blocking-and-async/) - the reference: the runtime,
   `block_on`, and every twin
 - [The examples](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples) -
-  `wallet-service-blocking-pg` and `job-worker-pg` on the blocking API; the REST services, the
+  `wallet-service-pg` and `job-worker-pg` on the blocking API; the REST services, the
   sharded one and the saga on the async one

@@ -1,8 +1,16 @@
 # axum-wallet-rest-mariadb
 
-A wallet service over HTTP on MariaDB, built with Ekbatan's async API (`ekbatan::aio`) and
-[axum](https://github.com/tokio-rs/axum). It is the Rust counterpart of Java's
+A wallet service over HTTP on MariaDB, built with Ekbatan's blocking API (`ekbatan::blocking`)
+under [axum](https://github.com/tokio-rs/axum). It is the Rust counterpart of Java's
 `spring-boot-wallet-rest-gradle-pg`: the same endpoints, the same domain, the same tables.
+
+## Blocking or async
+
+This is the blocking twin of [`axum-wallet-rest-async-pg`](../axum-wallet-rest-async-pg): the same service, endpoints and test. Here
+the actions, repositories and event handler are plain `fn`s on `ekbatan::blocking`, the app is
+built from a plain `fn main`, and axum, which is async, runs each request's work in
+`spawn_blocking` so the waiting happens off its threads. The async twin uses `ekbatan::aio`, with
+`.await` from the handler down.
 
 ## What it shows
 

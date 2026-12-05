@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use ekbatan::aio::{AsyncActionExecutor, AsyncEventHandler};
+use ekbatan::blocking::{ActionExecutor, EventHandler};
 use ekbatan::local_event_handler::EventEnvelope;
 use ekbatan::{Error, ShardedId};
 use tracing::info;
@@ -20,76 +20,72 @@ use crate::model::{TransferFailedEvent, TransferInitiatedEvent};
 const PRINCIPAL: &str = "transfer-saga";
 
 pub struct TransferInitiatedEventHandler {
-    executor: Arc<AsyncActionExecutor>,
+    executor: Arc<ActionExecutor>,
 }
 
 impl TransferInitiatedEventHandler {
-    pub fn new(executor: Arc<AsyncActionExecutor>) -> Self {
+    pub fn new(executor: Arc<ActionExecutor>) -> Self {
         TransferInitiatedEventHandler { executor }
     }
 }
 
-impl AsyncEventHandler for TransferInitiatedEventHandler {
+impl EventHandler for TransferInitiatedEventHandler {
     type Event = TransferInitiatedEvent;
 
     fn name(&self) -> String {
         "transfer-initiated-handler".to_owned()
     }
 
-    async fn handle(&self, envelope: EventEnvelope<TransferInitiatedEvent>) -> Result<(), Error> {
+    fn handle(&self, envelope: EventEnvelope<TransferInitiatedEvent>) -> Result<(), Error> {
         let e = envelope.event;
         info!(
             "Transfer {} initiated; invoking CompleteTransferAction",
             e.transfer_id
         );
-        self.executor
-            .execute::<CompleteTransferAction>(
-                Some(PRINCIPAL),
-                complete_transfer_action::Params {
-                    transfer_id: e.transfer_id,
-                    from_wallet_id: ShardedId::from_uuid(e.from_wallet_id),
-                    to_wallet_id: ShardedId::from_uuid(e.to_wallet_id),
-                    amount: e.amount,
-                },
-            )
-            .await?;
+        self.executor.execute::<CompleteTransferAction>(
+            Some(PRINCIPAL),
+            complete_transfer_action::Params {
+                transfer_id: e.transfer_id,
+                from_wallet_id: ShardedId::from_uuid(e.from_wallet_id),
+                to_wallet_id: ShardedId::from_uuid(e.to_wallet_id),
+                amount: e.amount,
+            },
+        )?;
         Ok(())
     }
 }
 
 pub struct TransferFailedEventHandler {
-    executor: Arc<AsyncActionExecutor>,
+    executor: Arc<ActionExecutor>,
 }
 
 impl TransferFailedEventHandler {
-    pub fn new(executor: Arc<AsyncActionExecutor>) -> Self {
+    pub fn new(executor: Arc<ActionExecutor>) -> Self {
         TransferFailedEventHandler { executor }
     }
 }
 
-impl AsyncEventHandler for TransferFailedEventHandler {
+impl EventHandler for TransferFailedEventHandler {
     type Event = TransferFailedEvent;
 
     fn name(&self) -> String {
         "transfer-failed-handler".to_owned()
     }
 
-    async fn handle(&self, envelope: EventEnvelope<TransferFailedEvent>) -> Result<(), Error> {
+    fn handle(&self, envelope: EventEnvelope<TransferFailedEvent>) -> Result<(), Error> {
         let e = envelope.event;
         info!(
             "Transfer {} failed ({}); invoking RefundTransferAction",
             e.transfer_id, e.reason
         );
-        self.executor
-            .execute::<RefundTransferAction>(
-                Some(PRINCIPAL),
-                refund_transfer_action::Params {
-                    transfer_id: e.transfer_id,
-                    from_wallet_id: ShardedId::from_uuid(e.from_wallet_id),
-                    amount: e.amount,
-                },
-            )
-            .await?;
+        self.executor.execute::<RefundTransferAction>(
+            Some(PRINCIPAL),
+            refund_transfer_action::Params {
+                transfer_id: e.transfer_id,
+                from_wallet_id: ShardedId::from_uuid(e.from_wallet_id),
+                amount: e.amount,
+            },
+        )?;
         Ok(())
     }
 }

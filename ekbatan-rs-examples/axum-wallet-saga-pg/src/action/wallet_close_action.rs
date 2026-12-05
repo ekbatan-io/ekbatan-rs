@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::AsyncAction;
-use ekbatan::aio::AsyncRepository;
+use ekbatan::blocking::Action;
+use ekbatan::blocking::Repository;
 use ekbatan::{Error, ShardedId};
 use serde::{Deserialize, Serialize};
 
@@ -26,17 +26,17 @@ impl WalletCloseAction {
     }
 }
 
-impl AsyncAction for WalletCloseAction {
+impl Action for WalletCloseAction {
     type Params = Params;
     type Result = Wallet;
 
-    async fn perform(
+    fn perform(
         &self,
         plan: &mut ActionPlan,
         _principal: Option<&str>,
         params: &Params,
     ) -> Result<Wallet, Error> {
-        let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
+        let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let closed = wallet.close()?;
         plan.update(closed)
     }

@@ -110,4 +110,4 @@ key and read the password. Tested (`wallet-example/tests/tls.rs`).
 
 - [MariaDB](/reference/dialects/mariadb/) - close, and different in ways that matter
 - [Framework tables](/reference/tables/) · [Multi-database](/reference/multi-database/)
-- [`axum-wallet-rest-mysql`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-mysql)
+- [`axum-wallet-rest-async-mysql`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-mysql)

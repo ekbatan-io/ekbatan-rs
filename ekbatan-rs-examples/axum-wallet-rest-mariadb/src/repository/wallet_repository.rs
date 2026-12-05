@@ -1,24 +1,15 @@
-//! Java's `WalletRepository`: `from_record` / `to_record`, and the wallet's own queries, in
-//! Diesel's typed DSL, each picking its database with a selector:
-//!
-//! - `readonly_dbs()`: every shard's replica, for reads that may lag (scatter-gather);
-//! - `tx_db_else_db(tx, key)`: the caller's transaction if given one, else the primary.
+//! Java's `WalletRepository` (`spring-boot-wallet-rest-gradle-pg`): `from_record` / `to_record`, and its own
+//! queries, written with Diesel, each on the database it picks: `readonly_dbs()` asks every
+//! shard's replica at the same time, `readonly_db(shard)` one shard's.
 //!
 //! `#[repository]` gives it its databases; `impl AbstractRepository` is the row mapping. The
-//! ready-made methods (`find_by_id`, `get_by_id`, `exists_by_id`, `find_all_where`,
-//! `count_where`, `add`, `update`, ...) come from `ekbatan::blocking::Repository` and
-//! `ekbatan::aio::AsyncRepository` (async, used here). A query owns its values (`String`, not
-//! `&str`).
-
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
+//! ready-made methods (`find_by_id`, `get_by_id`, `add`, `update`, ...) come from
+//! `ekbatan::blocking::Repository`.
 
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
-use ekbatan::aio::{AsyncRepository, AsyncTransaction};
+use ekbatan::blocking::Repository;
 use ekbatan::{
-    AbstractRepository, AnyConnection, DbUuid, Error, Model, Persistable, ShardIdentifier,
-    ShardedId, repository,
+    AbstractRepository, DbUuid, Error, Model, Persistable, ShardIdentifier, ShardedId, repository,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -65,23 +56,49 @@ impl AbstractRepository for WalletRepository {
     }
 }
 
-fn state(state: WalletState) -> String {
-    state.as_str().to_owned()
-}
-
 impl WalletRepository {
-    /// Java's `findAllByOwnerId`: from the replicas, of every shard, since an owner's wallets
-    /// can be on any of them.
-    pub async fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, Error> {
-        let records: Vec<WalletsRecord> = self
-            .readonly_dbs()
-            .load(
-                wallets::table
-                    .filter(wallets::owner_id.eq(DbUuid(owner_id)))
-                    .filter(wallets::state.ne(state(WalletState::Deleted)))
-                    .select(WalletsRecord::as_select()),
-            )
-            .await?;
+    /// Java's `findAllByOwnerId`: from every shard's replica, asked at the same time, since an
+    /// owner's wallets can be on any of them.
+    pub fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, Error> {
+        let records: Vec<WalletsRecord> = self.readonly_dbs().load(
+            wallets::table
+                .filter(wallets::owner_id.eq(DbUuid(owner_id)))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )?;
+        records.into_iter().map(Self::from_record).collect()
+    }
+
+    /// Java's `findAllOnShard`: one shard's wallets, from its replica.
+    pub fn find_all_on_shard(&self, shard: ShardIdentifier) -> Result<Vec<Wallet>, Error> {
+        let records: Vec<WalletsRecord> = self.readonly_db(shard)?.load(
+            wallets::table
+                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )?;
+        records.into_iter().map(Self::from_record).collect()
+    }
+
+    /// Java's `existsOnShard`: whether one shard's database (its replica) has the wallet's row,
+    /// whatever shard the id names. The test uses it to see each row landed where its id says.
+    pub fn exists_on_shard(&self, shard: ShardIdentifier, wallet_id: Uuid) -> Result<bool, Error> {
+        let found: Option<DbUuid> = self.readonly_db(shard)?.get_optional(
+            wallets::table
+                .filter(wallets::id.eq(DbUuid(wallet_id)))
+                .select(wallets::id),
+        )?;
+        Ok(found.is_some())
+    }
+
+    /// Java's `findOpenWithBalanceBelow`: open wallets under `threshold`, from every shard's
+    /// replica.
+    pub fn find_open_with_balance_below(&self, threshold: Decimal) -> Result<Vec<Wallet>, Error> {
+        let records: Vec<WalletsRecord> = self.readonly_dbs().load(
+            wallets::table
+                .filter(wallets::balance.lt(threshold))
+                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )?;
         records.into_iter().map(Self::from_record).collect()
     }
 
@@ -90,168 +107,16 @@ impl WalletRepository {
     /// `SELECT DISTINCT wallets.* FROM wallets JOIN notifications ON notifications.wallet_id =
     /// wallets.id WHERE notifications.recipient = ?`, on every shard's replica. A join only sees
     /// rows in the same database: with several shards, each shard joins its own wallets with the
-    /// notifications stored there. Diesel checks the join's two columns have the same type.
-    pub async fn find_all_notifying(&self, recipient: &str) -> Result<Vec<Wallet>, Error> {
-        let records: Vec<WalletsRecord> = self
-            .readonly_dbs()
-            .load(
-                wallets::table
-                    .inner_join(notifications::table.on(notifications::wallet_id.eq(wallets::id)))
-                    .filter(notifications::recipient.eq(recipient.to_owned()))
-                    .filter(wallets::state.ne(state(WalletState::Deleted)))
-                    .select(WalletsRecord::as_select())
-                    .distinct(),
-            )
-            .await?;
+    /// notifications stored there. Joining two columns of different types doesn't compile.
+    pub fn find_all_notifying(&self, recipient: &str) -> Result<Vec<Wallet>, Error> {
+        let records: Vec<WalletsRecord> = self.readonly_dbs().load(
+            wallets::table
+                .inner_join(notifications::table.on(notifications::wallet_id.eq(wallets::id)))
+                .filter(notifications::recipient.eq(recipient.to_owned()))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .select(WalletsRecord::as_select())
+                .distinct(),
+        )?;
         records.into_iter().map(Self::from_record).collect()
-    }
-    /// Java's `markAllSettled`: joins the caller's transaction when given one, else runs on its
-    /// own on the primary. The wallets must share a shard: one transaction can't span two.
-    pub async fn mark_all_settled(
-        &self,
-        tx: Option<&mut AsyncTransaction>,
-        ids: &[ShardedId<Wallet>],
-    ) -> Result<u64, Error> {
-        let Some(first) = ids.first() else {
-            return Ok(0);
-        };
-        if let Some(other) = ids.iter().find(|id| id.shard() != first.shard()) {
-            return Err(Error::WrongShard {
-                transaction: first.shard(),
-                row: other.shard(),
-            });
-        }
-        let ids: Vec<DbUuid> = ids.iter().map(|id| DbUuid(id.uuid())).collect();
-        let changed = self
-            .tx_db_else_db(tx, first)?
-            .execute(
-                diesel::update(wallets::table.filter(wallets::id.eq_any(ids)))
-                    .set(wallets::state.eq(state(WalletState::Settled))),
-            )
-            .await?;
-        Ok(changed as u64)
-    }
-
-    /// Java's `totalActiveWallets`: a count on every shard's replica, at the same time, added up.
-    pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
-        let per_shard: Vec<i64> = self
-            .readonly_dbs()
-            .get_results(
-                wallets::table
-                    .filter(wallets::state.eq(state(WalletState::Opened)))
-                    .count(),
-            )
-            .await?;
-        Ok(per_shard.into_iter().sum())
-    }
-
-    /// Java's idempotent insert: adding the same wallet twice is not an error. Returns whether a
-    /// row was added. (`ON CONFLICT (id) DO NOTHING` on MariaDB, `INSERT IGNORE` on the
-    /// others.)
-    pub async fn add_if_absent(
-        &self,
-        tx: Option<&mut AsyncTransaction>,
-        wallet: &Wallet,
-    ) -> Result<bool, Error> {
-        let values = Self::to_record(wallet).insert_values();
-        let added = self
-            .tx_db_else_db(tx, wallet.id())?
-            .with_connection(async move |connection| {
-                Ok(match connection {
-                    AnyConnection::Postgresql(connection) => {
-                        diesel::insert_into(wallets::table)
-                            .values(values)
-                            .on_conflict(wallets::id)
-                            .do_nothing()
-                            .execute(connection)
-                            .await?
-                    }
-                    AnyConnection::Mysql(connection) => {
-                        diesel::insert_or_ignore_into(wallets::table)
-                            .values(values)
-                            .execute(connection)
-                            .await?
-                    }
-                    AnyConnection::Mariadb(connection) => {
-                        diesel::insert_or_ignore_into(wallets::table)
-                            .values(values)
-                            .execute(connection)
-                            .await?
-                    }
-                })
-            })
-            .await?;
-        Ok(added > 0)
-    }
-
-    /// The money in each currency, from every shard's replica: each shard sums its own wallets
-    /// (GROUP BY), and the shards' sums are added up here.
-    pub async fn total_balance_by_currency(&self) -> Result<BTreeMap<String, Decimal>, Error> {
-        let rows: Vec<(String, Option<Decimal>)> = self
-            .readonly_dbs()
-            .load(
-                wallets::table
-                    .filter(wallets::state.ne(state(WalletState::Deleted)))
-                    .group_by(wallets::currency)
-                    .select((wallets::currency, diesel::dsl::sum(wallets::balance))),
-            )
-            .await?;
-        let mut totals = BTreeMap::new();
-        for (currency, total) in rows {
-            *totals.entry(currency).or_insert(Decimal::ZERO) += total.unwrap_or_default();
-        }
-        Ok(totals)
-    }
-
-    /// The `limit` richest wallets in `currency`, over every shard: each shard sends its own top
-    /// `limit` (ORDER BY ... LIMIT), and the top `limit` of those is the answer.
-    pub async fn richest_wallets(
-        &self,
-        currency: &str,
-        limit: usize,
-    ) -> Result<Vec<Wallet>, Error> {
-        let records: Vec<WalletsRecord> = self
-            .readonly_dbs()
-            .load(
-                wallets::table
-                    .filter(wallets::currency.eq(currency.to_owned()))
-                    .filter(wallets::state.ne(state(WalletState::Deleted)))
-                    .order(wallets::balance.desc())
-                    .limit(limit as i64)
-                    .select(WalletsRecord::as_select()),
-            )
-            .await?;
-        let mut wallets = records
-            .into_iter()
-            .map(Self::from_record)
-            .collect::<Result<Vec<_>, _>>()?;
-        wallets.sort_by_key(|wallet| Reverse(*wallet.balance()));
-        wallets.truncate(limit);
-        Ok(wallets)
-    }
-
-    /// Closes every opened wallet with nothing in it on one shard, in one statement. Joins the
-    /// caller's transaction when given one. Raises each version itself, so a copy read before
-    /// it gets `StaleRecord`. Returns how many it closed.
-    pub async fn close_empty_wallets(
-        &self,
-        tx: Option<&mut AsyncTransaction>,
-        shard: ShardIdentifier,
-    ) -> Result<u64, Error> {
-        let changed = self
-            .tx_db_else_db(tx, shard)?
-            .execute(
-                diesel::update(
-                    wallets::table
-                        .filter(wallets::state.eq(state(WalletState::Opened)))
-                        .filter(wallets::balance.eq(Decimal::ZERO)),
-                )
-                .set((
-                    wallets::version.eq(wallets::version + 1),
-                    wallets::state.eq(state(WalletState::Closed)),
-                )),
-            )
-            .await?;
-        Ok(changed as u64)
     }
 }
