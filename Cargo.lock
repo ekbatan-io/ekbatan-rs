@@ -208,6 +208,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "http-body-util",
@@ -230,6 +232,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "http-body-util",
@@ -252,6 +256,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "http-body-util",
@@ -274,6 +280,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "http-body-util",
@@ -296,6 +304,8 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "http-body-util",
@@ -1824,6 +1834,8 @@ name = "job-worker-pg"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "rust_decimal",
@@ -3916,6 +3928,8 @@ name = "wallet-service-blocking-pg"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "diesel",
+ "diesel-async",
  "ekbatan",
  "ekbatan-schemagen",
  "rust_decimal",

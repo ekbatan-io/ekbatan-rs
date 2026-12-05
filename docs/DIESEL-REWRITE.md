@@ -59,7 +59,7 @@ Each step leaves the build green and its tests passing on all three databases.
    column type and a TLS login on each database.
 3. [x] Diesel executor and transactions, alongside: statements on a pool and on a held connection; begin /
    commit / rollback / drop. Tests on each database.
-4. [ ] schemagen writes the Diesel schema too (`table!` modules, records with Diesel's derives, the per-table
+4. [x] schemagen writes the Diesel schema too (`table!` modules, records with Diesel's derives, the per-table
    operations), next to today's output.
 5. [x] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
    today's behaviour on each database. (Done before step 4, on a hand-written `DieselTable` impl.)
@@ -110,3 +110,10 @@ Each step leaves the build green and its tests passing on all three databases.
   - A generic condition AND-ed with the soft-delete filter needs a plain `Bool` (nullable ones would need
     nullability bounds the compiler can't prove), and `EXISTS (subquery)` needs internal grouping bounds, so
     `exists_where` is `SELECT 1 ... LIMIT 1` (same answer, stops at the first row). EKB-0041.
+- 2026-12-05, step 4: schemagen writes, next to today's output, each table's `table!` (Diesel SQL types from the
+  Rust types; `Nullable<..>`; `#[sql_name]` where the field name differs), Diesel's derives on the record, the
+  `DieselTable` impl (from a template of the hand-written one) for tables with `id` / `version` / `state`,
+  and `allow_tables_to_appear_in_same_query!` for them all. `ForcedType::sql_type` names a forced type's
+  Diesel SQL type (a table with a forced type without one gets no Diesel schema). The generated code compiled
+  on the first build; `diesel_repository.rs` now runs on the generated schema and passes on each database.
+  The examples depend on `diesel` / `diesel-async` (their schemas include the Diesel part). EKB-0042.
