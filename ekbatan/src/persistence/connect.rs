@@ -316,7 +316,8 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
         .user(config.username.clone())
         .pass(config.password.clone());
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
-    let (mut charset, mut collation, mut init) = (None, None, Vec::new());
+    let (mut charset, mut collation) = (None, None);
+    let mut timezone = "+00:00".to_owned();
     for (name, value) in &config.data_source_properties {
         match name.as_str() {
             "sslmode" => mode = value.to_ascii_lowercase(),
@@ -333,20 +334,25 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
                             .to_owned(),
                     ));
                 }
-                init.push(format!("SET time_zone = '{value}'"));
+                timezone = value.clone();
             }
             _ => {}
         }
     }
-    match (charset, collation) {
-        (Some(charset), Some(collation)) => {
-            init.push(format!("SET NAMES {charset} COLLATE {collation}"))
-        }
-        (Some(charset), None) => init.push(format!("SET NAMES {charset}")),
-        (None, Some(collation)) => init.push(format!("SET collation_connection = {collation}")),
-        (None, None) => {}
-    }
-    builder = builder.init(init);
+    // What sqlx sets on every MySQL / MariaDB session, so the two read and write alike:
+    // `PIPES_AS_CONCAT` and `NO_ENGINE_SUBSTITUTION` added to `sql_mode`, the session in UTC
+    // (a `TIMESTAMP` converts through it), and `utf8mb4`.
+    let names = match collation {
+        Some(collation) => format!(
+            "NAMES {} COLLATE {collation}",
+            charset.unwrap_or_else(|| "utf8mb4".to_owned())
+        ),
+        None => format!("NAMES {}", charset.unwrap_or_else(|| "utf8mb4".to_owned())),
+    };
+    builder = builder.init(vec![format!(
+        "SET sql_mode=(SELECT CONCAT(@@sql_mode, ',PIPES_AS_CONCAT,NO_ENGINE_SUBSTITUTION')), \
+         time_zone='{timezone}', {names}"
+    )]);
     let identity = match (cert, key) {
         (Some(cert), Some(key)) => Some(mysql_async::ClientIdentity::new(cert.into(), key.into())),
         (None, None) => None,

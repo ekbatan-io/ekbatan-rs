@@ -63,7 +63,9 @@ Each step leaves the build green and its tests passing on all three databases.
    operations), next to today's output.
 5. [x] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
    today's behaviour on each database. (Done before step 4, on a hand-written `DieselTable` impl.)
-6. [ ] The framework's own tables on Diesel: event persister, notification store, jobs store.
+6. [~] The framework's own tables on Diesel: their column types done (JSON, instants, binary, BOOLEAN; MySQL
+   sessions set as sqlx set them). The stores (event persister, notification store, jobs store) move at the
+   switch, since they share the actions' transactions.
 7. [ ] The switch: repositories, actions, handler, jobs run on Diesel; sea-query and the sqlx query paths go;
    wallet-example's tests and custom queries move to Diesel.
 8. [ ] Keyed locks on Diesel; sqlx left only under migrations and schemagen.
@@ -117,3 +119,12 @@ Each step leaves the build green and its tests passing on all three databases.
   Diesel SQL type (a table with a forced type without one gets no Diesel schema). The generated code compiled
   on the first build; `diesel_repository.rs` now runs on the generated schema and passes on each database.
   The examples depend on `diesel` / `diesel-async` (their schemas include the Diesel part). EKB-0042.
+- 2026-12-05, step 6 (column types): `DbJson` / `DbJsonSql` (PostgreSQL `jsonb` binary with its version byte, or
+  `json` text; text on MySQL / MariaDB) and `DbInstant` / `DbInstantSql` (`timestamptz` on PostgreSQL,
+  `TIMESTAMP` on MySQL / MariaDB). Wrapper types, not plain `String` / `DateTime<Utc>`: Diesel's own conversion
+  impls for those would need its internal `Bound` type. MySQL / MariaDB sessions now get what sqlx set on each:
+  `sql_mode` + `PIPES_AS_CONCAT,NO_ENGINE_SUBSTITUTION`, `time_zone='+00:00'` (a `TIMESTAMP` converts through
+  it), `NAMES utf8mb4` (or the `charset` / `collation` / `timezone` properties). Test
+  `diesel_framework_types.rs`: an `eventlog.events` row (JSON, NULL JSON, BOOLEAN) and a `scheduled_tasks` row
+  (instants, binary, NULLs) read back equal on each database; the MySQL / MariaDB session is UTC + utf8mb4.
+  The stores themselves move in step 7. EKB-0043.

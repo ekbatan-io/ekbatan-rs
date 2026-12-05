@@ -43,9 +43,9 @@ pub use domain::{
 };
 pub use error::Error;
 pub use persistence::{
-    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbUuid, DbUuidSql,
-    Dialect, MultiBackend, PooledAnyConnection, Record, Scalar, TransactionManager,
-    UnknownShardPolicy,
+    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbInstant,
+    DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend, PooledAnyConnection,
+    Record, Scalar, TransactionManager, UnknownShardPolicy,
 };
 pub use repository::{
     AbstractRepository, Condition, DieselTable, RepositoryDatabases, Table, TableRecord,
