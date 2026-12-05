@@ -66,9 +66,23 @@ Each step leaves the build green and its tests passing on all three databases.
 6. [~] The framework's own tables on Diesel: their column types done (JSON, instants, binary, BOOLEAN; MySQL
    sessions set as sqlx set them). The stores (event persister, notification store, jobs store) move at the
    switch, since they share the actions' transactions.
-7. [ ] The switch: repositories, actions, handler, jobs run on Diesel; sea-query and the sqlx query paths go;
-   wallet-example's tests and custom queries move to Diesel.
-8. [ ] Keyed locks on Diesel; sqlx left only under migrations and schemagen.
+7. [ ] The switch (one commit; steps 7 and 8 together, since `ConnectionProvider` loses its sqlx pool):
+   - [ ] persistence: `DieselDb`/`DieselDbs`/`DieselTransaction` become `AsyncDb`/`AsyncDbs`/`AsyncTransaction`
+     (`begin_diesel`/`in_diesel_transaction` -> `begin`/`in_transaction`); the sqlx ones go; blocking `Db`/`Dbs`/
+     `Transaction` wrap the new ones; registry selectors `primary`/`secondary`/`primaries`/`secondaries` are the
+     Diesel ones; `ConnectionProvider` keeps only the bb8 pool (`db`, `acquire`, `size`, `idle`, `close`);
+     `Record`/`Scalar` go; `Error::Database` wraps Diesel's error (`Query` folds into it).
+   - [ ] repository: `AsyncDieselRepository` becomes `AsyncRepository` (`diesel_db`... -> `db`...); blocking
+     `Repository` wraps it; `DieselTable` becomes `TableRecord` (the sea-query `Table`/`TableRecord` and `sql.rs`
+     go); `AbstractRepository::Record: TableRecord`; `RepositoryRegistry` on the new transaction.
+   - [ ] the framework's stores on Diesel: event persister (`eventlog.events`), notification store
+     (`eventlog.event_notifications`), jobs store (`scheduled_tasks`), with their own `table!`s.
+   - [ ] keyed locks: `pg_advisory_lock` / `GET_LOCK` as `sql_query` on a held Diesel connection.
+   - [ ] schemagen: only the Diesel output (no sea-query enum, no `sqlx::FromRow`).
+   - [ ] wallet-example: custom queries and tests on Diesel; the transitional `diesel_*` tests renamed.
+   - [ ] examples: repositories' custom queries on Diesel (pg sources, then `sync-examples.py`); sea-query deps go.
+   - [ ] dependencies: sea-query, sea-query-sqlx go; sqlx stays for the migrator and schemagen only.
+8. [ ] (folded into 7) Keyed locks on Diesel.
 9. [ ] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
 10. [ ] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
     build and checks; then report.
