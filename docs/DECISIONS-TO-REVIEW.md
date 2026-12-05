@@ -351,3 +351,30 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    struct's own named `database_registry`. Tested: `wallet-example/tests/repository_macro.rs`
    and `compile_fail` doc tests on `RepositoryDatabases`. Write `RepositoryDatabases` by hand for
    anything else, such as a constructor of your own.
+
+## Diesel (2026-12-05, the user's decision; plan in DIESEL-REWRITE.md)
+
+1. **Why Diesel, not SeaORM.** The user wants jOOQ-style typing and no Hibernate-like behaviour, and accepted a
+   rewrite. Compiled against our tables, Diesel rejects every wrong value type (an integer for a DECIMAL
+   included), a UUID column compared with a BIGINT column, and a column of a table not in the query; SeaORM 2.0
+   checks only the kind of value and leaves column-to-column comparisons untyped. Diesel's source has no hooks,
+   cascades, lazy loading, session or change tracking; SeaORM's ActiveModel side has hooks and nested saves.
+2. **The spike** (real PostgreSQL / MySQL / MariaDB, the example's migrations): one async multi-connection picked
+   at runtime; own UUID and DECIMAL types; add / find_by_id / update-with-version / typed find_all_where
+   generated per table; transaction rollback; join. Findings: Diesel's boxed conditions aren't `Send` (so
+   `*_where` takes a generic condition); MariaDB needs a `mariadb://` URL; `diesel_derives` must match `diesel`.
+3. **Versions:** diesel 2.4.1, diesel_derives 2.4.1, diesel-async 0.10.1, released 2026-12-04; the user set the
+   2-week rule aside for now.
+4. **Migrations stay on sqlx's migration engine.** Replacing a vetted subsystem is not mine to decide (the
+   ekbatan-py migrator rewrite was reverted), and the history table stays the same. So sqlx remains, for the
+   migrator and schemagen's build-time schema reading only; every query at runtime goes through Diesel.
+5. **Schema naming follows Diesel:** `table!` modules (`wallets::table`, `wallets::balance`) replace the `Wallets`
+   enum; `WalletsRecord` keeps its name. Diesel's queries need its `table!` types.
+6. **Records keep `DbUuid` and `Decimal`.** `DbUuid` gets its own Diesel SQL type (PostgreSQL `uuid`, MySQL
+   `CHAR(36)`, MariaDB `UUID`); `Decimal` gets the multi-connection impls through a transparent wrapper, so
+   `from_record` / `to_record` don't change.
+7. **The ready-made methods' table-specific code is generated** by schemagen per table (an impl of the record's
+   trait); the library's methods stay generic over it. So `impl AbstractRepository` doesn't change, and no
+   method needs Diesel's long generic bounds in user code.
+8. **Pools: bb8** (diesel-async's `AsyncDieselConnectionManager<AnyConnection>`): it has HikariCP's options
+   (minimum idle, idle timeout, connection timeout) that the config keys already name.

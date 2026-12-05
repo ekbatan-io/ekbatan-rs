@@ -1,0 +1,74 @@
+# Moving the database layer onto Diesel (ledger)
+
+Started 2026-12-05, the user's decision: replace sqlx + sea-query under ekbatan-rs' queries with Diesel 2.4 +
+diesel-async 0.10, for jOOQ-style typed queries with no ORM behaviour. Why Diesel over SeaORM, and the spike
+that proved the two open risks (one async connection over the three databases; per-table ready-made methods),
+are in DECISIONS-TO-REVIEW ("Diesel"). This file is the plan and the progress; each step is committed on main
+and tested on PostgreSQL 17, MySQL 8.4 and MariaDB 11.8.
+
+## What stays the same for users
+
+- Models, entities, actions, `#[model]` / `#[entity]` / `#[model_event]`, sharding, keyed locks, jobs, the local
+  event handler, config keys, telemetry names, the blocking / async split.
+- A repository: `#[repository(...)] pub struct WalletRepository;` plus `impl AbstractRepository` with
+  `type Persistable`, `type Record`, `from_record`, `to_record` (records keep `DbUuid` and `Decimal`).
+- The ready-made methods (`add`, `update`, `find_by_id`, `find_all_where`, ...) and their behaviour.
+
+## What changes for users
+
+- Schema: schemagen writes Diesel's `table!` modules (`wallets::table`, `wallets::balance`) instead of the
+  `Wallets` enum; `WalletsRecord` keeps its name and gains Diesel's derives.
+- Custom queries: Diesel's typed DSL instead of sea-query, run through the same selectors
+  (`readonly_dbs()`, `tx_db_else_db(...)`).
+- `*_where(condition)`: a Diesel expression typed against the table instead of a sea-query `Condition`.
+- `Error::Database` wraps Diesel's error.
+
+## Design
+
+- **Connection:** `AnyConnection`, `#[derive(diesel::MultiConnection)] #[diesel_async]` over `AsyncPgConnection`,
+  `AsyncMysqlConnection` and `AsyncMariadbConnection`, picked from `DataSourceConfig::dialect`.
+- **Pools:** bb8 through diesel-async's `AsyncDieselConnectionManager<AnyConnection>`; `maximumPoolSize`,
+  `minimumIdle`, `idleTimeout`, `connectionTimeout` map as today. Connections are made in the manager's
+  `custom_setup`, which is where TLS goes (tokio-postgres + rustls; mysql_async + rustls), from the same
+  `dataSourceProperties` (`sslmode`, `sslrootcert`, ...) as today.
+- **Column types:** `DbUuid` (PostgreSQL `uuid`, MySQL `CHAR(36)`, MariaDB `UUID`) gets its own Diesel SQL type;
+  `Decimal` gets the multi-connection impls through a transparent wrapper (rust_decimal has none for MariaDB);
+  JSON and BOOLEAN checked, own types if needed.
+- **Executor:** `AsyncDb` / `blocking::Db` keep their roles (a pool, or one held connection) and run Diesel
+  queries; `AsyncDbs` runs one query on every shard at once.
+- **Transactions:** `AsyncTransaction` / `Transaction` hold one pooled connection with a transaction open;
+  dropping one unended discards the connection (diesel-async's manager drops a connection left in a
+  transaction).
+- **Ready-made methods:** schemagen generates, per table, the Diesel code for each operation (an impl of the
+  record's trait); the library's `AsyncRepository` / `Repository` methods stay generic and call it. Database-
+  specific parts (`RETURNING` on PostgreSQL / MariaDB, `ANY(array)`, `INSERT IGNORE`, the bulk `UPDATE ... FROM
+  (VALUES ...)` / `JOIN (SELECT ... UNION ALL ...)`) branch on the connection's variant, as today they branch on
+  the dialect.
+- **The framework's own tables** (`eventlog.events`, `eventlog.event_notifications`, `scheduled_tasks`): its
+  own `table!`s and Diesel queries; lock SQL (`pg_advisory_lock`, `GET_LOCK`) as `sql_query` per database.
+- **Migrations:** stay on sqlx's migration engine (a vetted subsystem; see DECISIONS-TO-REVIEW), so sqlx stays a
+  dependency for migrations and for schemagen's build-time schema reading only.
+
+## Steps
+
+Each step leaves the build green and its tests passing on all three databases.
+
+1. [ ] Ledger and decisions (this file).
+2. [ ] Foundation, alongside sqlx: dependencies; `AnyConnection`; `DbUuid` / `Decimal` / JSON / BOOLEAN on
+   Diesel; a Diesel pool in `ConnectionProvider` (bb8, TLS in `custom_setup`). Tests: round trips of every
+   column type and a TLS login on each database.
+3. [ ] Diesel executor and transactions, alongside: statements on a pool and on a held connection; begin /
+   commit / rollback / drop. Tests on each database.
+4. [ ] schemagen writes the Diesel schema too (`table!` modules, records with Diesel's derives, the per-table
+   operations), next to today's output.
+5. [ ] The ready-made methods on Diesel (generic methods + generated per-table operations), tested against
+   today's behaviour on each database.
+6. [ ] The framework's own tables on Diesel: event persister, notification store, jobs store.
+7. [ ] The switch: repositories, actions, handler, jobs run on Diesel; sea-query and the sqlx query paths go;
+   wallet-example's tests and custom queries move to Diesel.
+8. [ ] Keyed locks on Diesel; sqlx left only under migrations and schemagen.
+9. [ ] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
+10. [ ] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
+    build and checks; then report.
+
+## Log
