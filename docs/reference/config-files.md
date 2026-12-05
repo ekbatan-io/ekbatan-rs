@@ -146,7 +146,7 @@ under Ekbatan for Java's key names:
 
 | key | required | becomes |
 | --- | --- | --- |
-| `jdbcUrl` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, or sqlx's own `postgres://` and `mysql://`. Its query parameters become `dataSourceProperties`. No login in it |
+| `jdbcUrl` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, or plain `postgres://` and `mysql://`. Its query parameters become `dataSourceProperties`. No login in it |
 | `username` | no | `username` |
 | `password` | no | `password` |
 | `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
@@ -155,7 +155,7 @@ under Ekbatan for Java's key names:
 | `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
 | `dataSourceProperties` | no | `data_source_properties`: a map of single values. Numbers and `true`/`false` are turned into text |
 | `leakDetectionThreshold` | no | milliseconds: 0 or at least 2000. Checked and kept; it does nothing |
-| `driverClassName` | no | accepted and ignored: sqlx picks its driver from the URL |
+| `driverClassName` | no | accepted and ignored: the dialect picks the driver |
 
 The last two are there so a Java service's file loads unchanged.
 

@@ -4,7 +4,7 @@ The three databases, the column-type cheatsheet, and the UTC rule. PostgreSQL, M
 
 Three databases are supported: **PostgreSQL, MySQL and MariaDB**. There is no SQLite, and no
 other database. A `DataSourceConfig`'s `Dialect` - `Postgres`, `MySql` or `MariaDb` - says which
-one a pool talks to; MySQL and MariaDB share sqlx's MySQL driver.
+one a pool talks to; MySQL and MariaDB share one driver (mysql_async).
 
 Most of the framework works the same on every database. The differences sit in two places: **the
 column types in your migrations**, and a few statements the framework writes differently per
@@ -129,7 +129,7 @@ time bugs come from. It has three parts:
    database's **own** clock does: `NOW()`, `CURRENT_TIMESTAMP` and a column `DEFAULT` follow the
    session's zone, so SQL that mixes them with your columns is off by the zone's offset. Run the
    server in UTC (`TZ=UTC` on the container; `timezone = 'UTC'` on PostgreSQL). On MySQL and
-   MariaDB, sqlx already sets each session's `time_zone` to `+00:00`; leave the `timezone` driver
+   MariaDB, each session's `time_zone` is already set to `+00:00`; leave the `timezone` driver
    setting alone.
 
 The one framework table that steps off this rule is `scheduled_tasks`, whose layout is
@@ -201,12 +201,13 @@ grows. The examples use it on PostgreSQL.
 | migration lock | advisory lock | `GET_LOCK` | `GET_LOCK` |
 | schema changes in a migration | rolled back with it | commit on their own | commit on their own |
 | TLS by default | when the server offers it | when the server offers it | when the server offers it |
-| a password login without TLS | works | the first login is refused - see [MySQL](/reference/dialects/mysql/) | works |
+| a password login without TLS | works | works, with the server's key, unchecked - see [MySQL](/reference/dialects/mysql/) | works |
 
 ## Adding another database
 
-Only these three are supported. Another one takes a change to the framework itself: a driver sqlx
-supports, the per-database statements above, the lock provider, and schemagen's type mapping.
+Only these three are supported. Another one takes a change to the framework itself: a Diesel
+backend that diesel-async can drive, sqlx support for its migrations, the per-database statements
+above, the lock provider, and schemagen's type mapping.
 
 ## See also
 

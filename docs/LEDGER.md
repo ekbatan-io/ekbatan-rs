@@ -2,13 +2,14 @@
 
 ## Done (from the design sketch, tested on PostgreSQL 17, MySQL 8.4, MariaDB 11.8)
 
-- Connections like Java: `DataSourceConfig`, `ConnectionProvider` (sqlx pool, lazy like Hikari's
-  `initializationFailTimeout = -1`), `Connection` (held; drop returns it, `evict` closes it),
+- Connections like Java: `DataSourceConfig`, `ConnectionProvider` (a bb8 pool of Diesel
+  connections since EKB-0045, lazy like Hikari's `initializationFailTimeout = -1`), `Connection` (held; drop returns it, `evict` closes it),
   `Transaction` (a connection with `BEGIN`; dropped unended, its connection is closed),
   `TransactionManager` (primary + secondary pools per shard), `DatabaseRegistry`.
-- `Db` (jOOQ's `DSLContext`): runs sea-query statements on a pool or a held connection, writes
-  each database's SQL, sends UUIDs to MySQL/MariaDB as text, and `insert_ignoring_duplicates`
-  (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`, which sea-query can't write for MySQL).
+- `Db` (jOOQ's `DSLContext`): runs Diesel queries (typed against schemagen's `table!`s) on a pool
+  or a held connection: `load`, `get_result`, `get_optional`, `execute`, and `with_connection` for
+  a statement that differs by database (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`, `RETURNING`).
+  UUIDs go to MySQL/MariaDB as text (`DbUuid`). (sea-query until EKB-0045.)
 - `Repository` (was `ModelRepository`): selectors `db`, `dbs`, `readonly_db`, `readonly_dbs`, `tx_db`,
   `tx_db_else_db` (refuses a transaction on another shard), and Java's methods with Java's SQL:
   `add` / `add_all` (one multi-row INSERT; `RETURNING` on PostgreSQL and MariaDB, the model as
@@ -81,14 +82,15 @@ the database), linted, and committed before the next starts.
 | 10 | OpenTelemetry tracing and metrics | `TRACER` spans; py `_tracing.py`, `_metrics.py` | done (EKB-0019) |
 | 11 | Example apps (`ekbatan-rs-examples`), web framework integration | `ekbatan-examples`; `ekbatan-py-examples` | done (EKB-0022..0027) |
 | 12 | Docs, website, GitHub Actions (CI on the three databases, dependency checks, release) | `docs/`, `website/`, `.github/` in both | in progress (see below) |
+| 13 | The database layer on Diesel: typed queries like jOOQ's, no Hibernate-like behaviour (the user's decision, 2026-12-05) | jOOQ | switch done (EKB-0045); docs in progress; ledger `docs/DIESEL-REWRITE.md` |
 
 ## Differences from Java to keep in mind
 
 - MariaDB UPDATE has no `RETURNING`, so `update` there gives back `next_version()` (Java's
   jOOQ path asks for `RETURNING`).
 - `find_all_by_ids` on MariaDB uses `IN (...)` (Java checks only MySQL; jOOQ rewrites the rest).
-- No `#[repository]` macro: a repository implements the `Repository` trait by hand
-  (`from_record` / `to_record`), as Java's subclasses do; a macro would save little.
+- `#[repository]` (EKB-0036) gives a repository its databases, as Java's `super(...)` call does;
+  the row mapping (`from_record` / `to_record`) stays hand-written, as in Java's subclasses.
 - Judgement calls for the user are in `docs/DECISIONS-TO-REVIEW.md`.
 
 ## Item 11: examples (ledger)

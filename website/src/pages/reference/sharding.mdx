@@ -276,22 +276,27 @@ From the sharded example: a count on every shard's replica, asked at the same ti
 
 ```rust
 pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
-    let count = Query::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from(Wallets::Table)
-        .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-        .to_owned();
-    Ok(self.readonly_dbs().fetch_scalars::<i64>(&count).await?.into_iter().sum())
+    let per_shard: Vec<i64> = self
+        .readonly_dbs()
+        .get_results(
+            wallets::table
+                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .count(),
+        )
+        .await?;
+    Ok(per_shard.into_iter().sum())
 }
 ```
 
 And one shard, named outright:
 
 ```rust
-AsyncRepository::readonly_db(self, MEXICO)?.fetch_exists(&select).await
+let found: Option<DbUuid> = AsyncRepository::readonly_db(self, MEXICO)?
+    .get_optional(wallets::table.filter(wallets::id.eq(DbUuid(wallet_id))).select(wallets::id))
+    .await?;
 ```
 
-`fetch_all` and `fetch_scalars` on `dbs()` or `readonly_dbs()` ask every shard at the same time.
+`load` and `get_results` on `dbs()` or `readonly_dbs()` ask every shard at the same time.
 The ready-made reads above do not: they go one shard at a time.
 
 Which selector you call is the decision, and you make it. Nothing joins a transaction behind your

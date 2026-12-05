@@ -30,9 +30,9 @@ needed, so you may not see the total until the first busy hour.
 
 What happens when a pool is empty:
 
-- a request waits for a free connection up to `connectionTimeout` (in milliseconds; sqlx's
-  default is 30 seconds), then fails with `Error::Database(sqlx::Error::PoolTimedOut)`. The
-  examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
+- a request waits for a free connection up to `connectionTimeout` (in milliseconds; 30
+  seconds by default), then fails with `Error::Pool` ("no database connection: timed out
+  waiting for a connection from the pool"). The examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
   load, not a bug;
 - a keyed lock waits for a connection from the lock pool the same way. Every held lock keeps
   one, so `lockConfig.maximumPoolSize` is the most locks held at once, per copy;
@@ -106,9 +106,10 @@ when your database's certificate comes from a private authority:
 }
 ```
 
-**MySQL 8.4 password logins need TLS.** Its default login method sends the password only over
-TLS (or with an RSA exchange, which ekbatan does not support). With TLS turned off
-(`sslmode: disabled`), a password's first login is refused. Leave TLS on.
+**Keep TLS on for MySQL 8.4.** With TLS turned off (`sslmode: disabled`), its default login
+method still works, by sending the password encrypted with a key the server hands over, and the
+driver always accepts that key. On an unencrypted connection, a fake server can hand over its
+own. Leave TLS on, with `verify_identity` where the network is not yours.
 
 Passwords are never printed: not in a `Debug` output, a log line or an error. Every
 `dataSourceProperties` value is treated as a secret too. See [Connecting](/reference/connecting/)

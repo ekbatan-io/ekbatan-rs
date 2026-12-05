@@ -294,14 +294,18 @@ The example's test checks each row landed only where its id says.
   **ask every shard**, one after another, and add up the answers. On two shards you will not
   notice; on many, it is the first thing you would feel.
 - **Your own queries** pick their databases themselves. `readonly_dbs()` gives every shard's
-  replica (or its primary, when it has no `secondaryConfig`), and `fetch_all` on it asks them
+  replica (or its primary, when it has no `secondaryConfig`), and `load` on it asks them
   **all at the same time**:
 
 ```rust
-// The example's wallets of one owner: the same select on every shard, run together.
-let records = self
+// The example's wallets of one owner: the same query on every shard, run together.
+let records: Vec<WalletsRecord> = self
     .readonly_dbs()
-    .fetch_all::<WalletsRecord>(&select)
+    .load(
+        wallets::table
+            .filter(wallets::owner_id.eq(DbUuid(owner_id)))
+            .select(WalletsRecord::as_select()),
+    )
     .await?;
 records.into_iter().map(Self::from_record).collect()
 ```

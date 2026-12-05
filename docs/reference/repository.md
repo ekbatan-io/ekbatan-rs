@@ -73,10 +73,18 @@ You don't write the record. [schemagen](/reference/schemagen/) generates it in `
 database with your migrations applied, and `ekbatan::include_schema!()` brings it into a module.
 For a `wallets` table you get:
 
-- **`Wallets`**: an enum with one variant per column, plus `Table`, for building SQL with
-  sea-query: `Expr::col(Wallets::OwnerId)`. It implements `ekbatan::Table`.
-- **`WalletsRecord`**: a struct with one field per column, read by sqlx
-  (`#[derive(sqlx::FromRow)]`). It implements `ekbatan::TableRecord`.
+- **`wallets`**: the table for [Diesel](https://diesel.rs), the library queries are written
+  with: `wallets::table`, and each column with its SQL type (`wallets::owner_id`,
+  `wallets::balance`). A query is plain Rust:
+  `wallets::table.filter(wallets::owner_id.eq(DbUuid(owner)))`.
+- **`WalletsRecord`**: a struct with one field per column, read by Diesel (`Queryable`,
+  `Selectable`). It implements `ekbatan::TableRecord`: the ready-made methods' SQL for this
+  table, generated. `record.insert_values()` gives every column's value, for an INSERT of your
+  own.
+
+The compiler checks each query against the tables: a value of the wrong type for a column, two
+columns of different types compared, or a column of a table the query doesn't read is refused
+before anything runs.
 
 The ready-made methods need the table to have an `id`, a `version` and a `state` column.
 
@@ -239,17 +247,23 @@ repo.exists_by_id(&id).await?;          // -> bool
 repo.exists_where(condition).await?;    // -> bool
 ```
 
-A condition is a sea-query `Condition`. An expression turns into one with `.into()`, and
-`Cond::all()` / `Cond::any()` join several:
+A condition is a Diesel expression on the repository's table that is true or false.
+`.and(...)` and `.or(...)` join several:
 
 ```rust
-let mine = wallets.find_all_where(Expr::col(Wallets::OwnerId).eq(owner_id).into())?;
+use diesel::prelude::*;
 
-let opened = Cond::all()
-    .add(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-    .add(Expr::col(Wallets::Balance).lt(threshold));
-let poor = wallets.find_all_where(opened)?;
+let mine = wallets.find_all_where(wallets::owner_id.eq(DbUuid(owner_id)))?;
+
+let poor = wallets.find_all_where(
+    wallets::state
+        .eq(WalletState::Opened.as_str().to_owned())
+        .and(wallets::balance.lt(threshold)),
+)?;
 ```
+
+A column of another table doesn't compile, nor does a value of the wrong type. A value in a
+condition is owned or a literal: a `String`, not a borrowed `&str` (write `currency.to_owned()`).
 
 Every one of them:
 
@@ -271,7 +285,7 @@ in a method of your own.
 
 ## Custom queries
 
-When the ready-made methods are not enough, write the query with sea-query and run it on a
+When the ready-made methods are not enough, write the query with Diesel and run it on a
 database you pick. Which one you pick decides what your query sees:
 
 **Blocking**
@@ -323,44 +337,83 @@ transaction can't reach two databases.
 
 ```rust
 // ekbatan::blocking::Db
-db.execute(&statement)?                                 // -> rows changed (u64)
-db.fetch_all::<Record, _>(&select)?                     // -> Vec<Record>
-db.fetch_optional::<Record, _>(&select)?                // -> Option<Record>
-db.fetch_scalar::<i64>(&select)?                        // -> one value, such as a count
-db.fetch_exists(&select)?                               // -> bool
-db.insert_ignoring_duplicates(&insert, Table::Id)?      // -> rows inserted
-db.insert_ignoring_any_duplicate(&insert)?              // -> rows inserted
-db.dialect()                                            // Postgres, MySql or MariaDb
+db.load::<Record, _>(query)?                  // -> Vec<Record>: every row
+db.get_optional::<Record, _>(query)?          // -> Option<Record>: the first row, if any
+db.get_result::<i64, _>(query)?               // -> one row, such as a count
+db.execute(statement)?                        // -> rows changed (usize)
+db.with_connection(async |connection| ...)?   // a statement that differs by database
+db.dialect()                                  // Postgres, MySql or MariaDb
 
 // ekbatan::blocking::Dbs: every shard at the same time
-dbs.fetch_all::<Record>(&select)?                       // -> every shard's rows
-dbs.fetch_scalars::<i64>(&select)?                      // -> one value per shard
-dbs.into_vec()                                          // -> Vec<Db>, to go shard by shard
+dbs.load::<Record, _>(query)?                 // -> every shard's rows
+dbs.get_results::<i64, _>(query)?             // -> one row per shard
+dbs.into_vec()                                // -> Vec<Db>, to go shard by shard
 ```
 
 **Async**
 
 ```rust
 // ekbatan::aio::AsyncDb
-db.execute(&statement).await?
-db.fetch_all::<Record, _>(&select).await?
-db.fetch_optional::<Record, _>(&select).await?
-db.fetch_scalar::<i64>(&select).await?
-db.fetch_exists(&select).await?
-db.insert_ignoring_duplicates(&insert, Table::Id).await?
-db.insert_ignoring_any_duplicate(&insert).await?
+db.load::<Record, _>(query).await?
+db.get_optional::<Record, _>(query).await?
+db.get_result::<i64, _>(query).await?
+db.execute(statement).await?
+db.with_connection(async |connection| ...).await?
 db.dialect()
 
 // ekbatan::aio::AsyncDbs: every shard at the same time
-dbs.fetch_all::<Record>(&select).await?
-dbs.fetch_scalars::<i64>(&select).await?
+dbs.load::<Record, _>(query).await?
+dbs.get_results::<i64, _>(query).await?
 dbs.into_vec()
 ```
 
-A statement is a sea-query statement; the `Db` writes its SQL for the shard's database. A row
-type is any struct that `#[derive(sqlx::FromRow)]` can read from both PostgreSQL and MySQL: a
-generated record, or your own. `insert_ignoring_duplicates` skips rows whose key column already
-exists (`ON CONFLICT (key) DO NOTHING` on PostgreSQL, `INSERT IGNORE` on MySQL and MariaDB).
+A query is a Diesel query, written once for all three databases; it becomes the shard's SQL
+when it runs. It owns its values (a `String`, not a borrowed `&str`). It gives back a generated
+record (`.select(WalletsRecord::as_select())`), a column, a tuple of columns, or a struct of your
+own that derives Diesel's `Queryable`. `get_result` with no row is `Error::Database(NotFound)`.
+Bring the query methods in with `use diesel::prelude::*;`.
+
+A few statements differ by database: an INSERT that skips duplicates, `RETURNING` (PostgreSQL
+and MariaDB only). `with_connection` hands you the connection; match on it and write each
+database's statement. Run them with `diesel_async::RunQueryDsl` (imported by name, it replaces
+the blocking one the prelude brings):
+
+```rust
+use diesel_async::RunQueryDsl;
+use ekbatan::AnyConnection;
+
+let values = Self::to_record(wallet).insert_values();
+let added = self
+    .tx_db_else_db(tx, wallet.id())?
+    .with_connection(async move |connection| {
+        Ok(match connection {
+            AnyConnection::Postgresql(connection) => {
+                diesel::insert_into(wallets::table)
+                    .values(values)
+                    .on_conflict(wallets::id)
+                    .do_nothing()
+                    .execute(connection)
+                    .await?
+            }
+            AnyConnection::Mysql(connection) => {
+                diesel::insert_or_ignore_into(wallets::table)
+                    .values(values)
+                    .execute(connection)
+                    .await?
+            }
+            AnyConnection::Mariadb(connection) => {
+                diesel::insert_or_ignore_into(wallets::table)
+                    .values(values)
+                    .execute(connection)
+                    .await?
+            }
+        })
+    })
+    .await?;
+```
+
+In blocking code it is the same, without the last `.await`: `work` stays async, as Diesel's
+connections are.
 
 On a pool, each statement borrows a connection only while it runs. In a transaction, every
 statement uses the transaction's connection.
@@ -371,27 +424,52 @@ A read from every shard's replica, at the same time:
 
 ```rust
 pub async fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, Error> {
-    let select = Query::select()
-        .column(Asterisk)
-        .from(Wallets::Table)
-        .and_where(Expr::col(Wallets::OwnerId).eq(owner_id))
-        .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
-        .to_owned();
-    let records = self.readonly_dbs().fetch_all::<WalletsRecord>(&select).await?;
+    let records: Vec<WalletsRecord> = self
+        .readonly_dbs()
+        .load(
+            wallets::table
+                .filter(wallets::owner_id.eq(DbUuid(owner_id)))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )
+        .await?;
     records.into_iter().map(Self::from_record).collect()
 }
 ```
+
+A join, on every shard's replica (each shard joins the rows it has):
+
+```rust
+pub async fn find_all_notifying(&self, recipient: &str) -> Result<Vec<Wallet>, Error> {
+    let records: Vec<WalletsRecord> = self
+        .readonly_dbs()
+        .load(
+            wallets::table
+                .inner_join(notifications::table.on(notifications::wallet_id.eq(wallets::id)))
+                .filter(notifications::recipient.eq(recipient.to_owned()))
+                .select(WalletsRecord::as_select())
+                .distinct(),
+        )
+        .await?;
+    records.into_iter().map(Self::from_record).collect()
+}
+```
+
+Joining two columns of different types doesn't compile.
 
 A count on every shard, added up:
 
 ```rust
 pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
-    let count = Query::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from(Wallets::Table)
-        .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-        .to_owned();
-    Ok(self.readonly_dbs().fetch_scalars::<i64>(&count).await?.into_iter().sum())
+    let per_shard: Vec<i64> = self
+        .readonly_dbs()
+        .get_results(
+            wallets::table
+                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .count(),
+        )
+        .await?;
+    Ok(per_shard.into_iter().sum())
 }
 ```
 
@@ -406,17 +484,20 @@ pub async fn mark_all_settled(
     let Some(first) = ids.first() else {
         return Ok(0);
     };
-    let update = Query::update()
-        .table(Wallets::Table)
-        .value(Wallets::State, WalletState::Settled.as_str())
-        .and_where(Expr::col(Wallets::Id).is_in(ids.iter().map(ShardedId::uuid)))
-        .to_owned();
-    self.tx_db_else_db(tx, first)?.execute(&update).await
+    let ids: Vec<DbUuid> = ids.iter().map(|id| DbUuid(id.uuid())).collect();
+    let changed = self
+        .tx_db_else_db(tx, first)?
+        .execute(
+            diesel::update(wallets::table.filter(wallets::id.eq_any(ids)))
+                .set(wallets::state.eq(WalletState::Settled.as_str().to_owned())),
+        )
+        .await?;
+    Ok(changed as u64)
 }
 ```
 
 A write that changes rows behind the models' backs should raise their version itself
-(`.value(Wallets::Version, Expr::col(Wallets::Version).add(1))`), so a copy read before it gets
+(`wallets::version.eq(wallets::version + 1)` in its `.set(...)`), so a copy read before it gets
 `Error::StaleRecord` when it is saved.
 
 ### Custom queries inside perform()
@@ -433,7 +514,7 @@ The same write is right inside a job, a handler, or your own
 
 The ready-made reads skip rows whose `state` is `DELETED`. A query you write does not. Add the
 condition yourself when you want it, as the examples above do with
-`Expr::col(Wallets::State).ne(...)`.
+`wallets::state.ne(...)`.
 
 ## Registering repositories
 

@@ -83,7 +83,7 @@ Each step leaves the build green and its tests passing on all three databases.
    - [x] examples: repositories' custom queries on Diesel (pg sources, then `sync-examples.py`); sea-query deps go.
    - [x] dependencies: sea-query, sea-query-sqlx go; sqlx stays for the migrator and schemagen only.
 8. [x] (folded into 7) Keyed locks on Diesel.
-9. [ ] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
+9. [x] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
 10. [ ] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
     build and checks; then report.
 
@@ -166,3 +166,20 @@ Each step leaves the build green and its tests passing on all three databases.
     minutes, the documented default (sqlx's too).
   - Blocking `Db` gained `with_connection` (waits on the async one), so blocking code can run a statement
     that differs by database; `blocking.rs` re-adds a wallet through it on each database.
+- 2026-12-05, step 9 (docs), found while rewriting the schemagen page:
+  - A column named `table`, `star`, `columns`, `dsl` or `all_columns` broke the generated schema (Diesel's
+    `table!` defines those names in each table's module); it now gets `_column` added, with its real SQL name
+    kept. (A Rust keyword was already fine: `r#type`, and Diesel drops the `r#` for SQL.)
+  - Diesel's all-database connection carries only shared SQL types, so `timestamptz` now maps to `DbInstant`,
+    and MySQL's `TINYINT` / unsigned integers stop the build asking for a ForcedType (DECISIONS, Diesel item
+    10). The generated code named `::diesel::sql_types::DbInstantSql`: fixed to `::ekbatan::DbInstantSql`.
+  - Tests: `generate.rs` checks the names, the instant column and the stop on MySQL. The generated module for
+    the awkward table was also compiled against ekbatan in a scratch crate (that caught the path); a
+    permanent compile test of generated code would need a crate whose build generates from a fixture: not
+    built yet.
+- 2026-12-05, step 9: every docs/ page and its website twin that showed sea-query or described sqlx's pools,
+  drivers, errors or sessions now describes Diesel, bb8, tokio-postgres and mysql_async (the repository,
+  schemagen, first-action, sharding, transaction, connecting, multi-database, dialect, production, config,
+  executor, observability and scheduled-tasks pages; the home page, footer and page description); MySQL's
+  login without TLS is described as it is now (DECISIONS, Diesel item 9). AGENTS.md and docs/LEDGER.md
+  updated. Site: `npm run build` (50 pages) and `npm run check` pass; `check-twins.py`: 39 pairs.

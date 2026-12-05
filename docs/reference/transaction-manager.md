@@ -128,7 +128,7 @@ impl Transaction {
 - **Repository calls join it when you pass it**: `wallets.add(Some(tx), &wallet)`. With `None`,
   the same call runs on its own and commits at once. Nothing joins a transaction because it
   happens to be open.
-- **`tx.db()`** runs your own sea-query statements inside it. See
+- **`tx.db()`** runs your own Diesel queries inside it. See
   [Repository: What a Db runs](/reference/repository/#what-a-db-runs).
 - **One shard only.** A repository refuses a transaction on another shard than the row's, with
   `Error::WrongShard`.

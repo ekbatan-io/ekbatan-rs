@@ -182,7 +182,9 @@ such as `tracing-subscriber`. Each line's target is the module it comes from, so
 The executor's lines read like Java's: `Executing WalletDepositMoneyAction [principal=alice]`,
 `WalletDepositMoneyAction completed in 12ms [principal=alice]`.
 
-sqlx, underneath, logs under its own `sqlx` targets.
+The libraries underneath log under their own names: `mysql_async` through `tracing`,
+`tokio_postgres` through the `log` crate (seen only with a `log` bridge such as `tracing-log`),
+and sqlx, which runs the migrations, under `sqlx`.
 
 ## Not instrumented
 

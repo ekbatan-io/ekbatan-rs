@@ -236,7 +236,7 @@ executor.execute_with::<FailsTwice>(None, params, &config).await?;
 - **The chain is searched.** The error is checked first, then each error in its `source()`
   chain. At each step the policies are tried in order, and the first that matches is used. So
   `RetryOn::error::<Flaky>()` matches `Error::action(Flaky)`, and a policy for a driver's error
-  type matches the `sqlx::Error` inside `Error::Database`.
+  type matches the error inside `Error::Database`: Diesel's `diesel::result::Error`.
 - **A retry starts from phase one**, with a fresh plan. `perform()` runs again.
 - When no policy matches, or the retries are used up, the last error is returned.
 

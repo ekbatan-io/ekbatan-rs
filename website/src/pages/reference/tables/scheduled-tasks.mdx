@@ -72,7 +72,7 @@ create table scheduled_tasks (
 ```
 
 `TIMESTAMP(6)` here, db-scheduler's choice. A MySQL `TIMESTAMP` is stored in UTC and shown in
-the session's zone; sqlx sets each session to UTC (`+00:00`), and the scheduler counts on it. So
+the session's zone; each session is set to UTC (`+00:00`), and the scheduler counts on it. So
 leave the `timezone` driver setting alone - see [Connecting](/reference/connecting/#driver-settings).
 The `(6)` matters: the times compared are not whole seconds.
 

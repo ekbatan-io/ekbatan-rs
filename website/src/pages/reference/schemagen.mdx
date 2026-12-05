@@ -36,8 +36,8 @@ ekbatan = { path = "../ekbatan" }
 ekbatan-schemagen = { path = "../ekbatan-schemagen" }
 ```
 
-The generated code names `sea_query`, `sqlx`, `rust_decimal` and `chrono` by their full paths, so
-the crate needs those as ordinary dependencies, as the examples have them.
+The generated code names `diesel`, `diesel_async`, `uuid`, `rust_decimal` and `chrono` by their
+full paths, so the crate needs those as ordinary dependencies, as the examples have them.
 
 What `write_for_build()` does, in order:
 
@@ -62,35 +62,36 @@ can't start the database (is Docker running?): ...
 
 ## What you get
 
-For each table, a column enum for building SQL with sea-query, and a row struct that sqlx reads.
-For the example's `wallets` table:
+For each table, the table for [Diesel](https://diesel.rs) (its `table!`), which queries are
+written against, and a row struct that Diesel reads. For the example's `wallets` table:
 
 ```rust
-#[derive(::sea_query::Iden, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wallets {
-    #[iden = "wallets"]
-    Table,
-    #[iden = "id"]
-    Id,
-    #[iden = "version"]
-    Version,
-    #[iden = "state"]
-    State,
-    #[iden = "owner_id"]
-    OwnerId,
-    #[iden = "currency"]
-    Currency,
-    #[iden = "balance"]
-    Balance,
-    #[iden = "created_date"]
-    CreatedDate,
-    #[iden = "updated_date"]
-    UpdatedDate,
+::diesel::table! {
+    use ::diesel::sql_types::*;
+    use ::ekbatan::DbUuidSql;
+
+    /// The `wallets` table, for Diesel queries.
+    wallets (id) {
+        id -> DbUuidSql,
+        version -> BigInt,
+        state -> Text,
+        owner_id -> DbUuidSql,
+        currency -> Text,
+        balance -> Numeric,
+        created_date -> Timestamp,
+        updated_date -> Timestamp,
+    }
 }
 
-impl ::ekbatan::Table for Wallets { /* TABLE, ID, VERSION, STATE, COLUMNS */ }
-
-#[derive(Clone, Debug, PartialEq, ::sqlx::FromRow)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    ::diesel::prelude::Queryable,
+    ::diesel::prelude::Selectable,
+    ::diesel::prelude::QueryableByName,
+)]
+#[diesel(table_name = wallets)]
 pub struct WalletsRecord {
     pub id: ::ekbatan::DbUuid,
     pub version: i64,
@@ -102,22 +103,31 @@ pub struct WalletsRecord {
     pub updated_date: ::chrono::NaiveDateTime,
 }
 
-impl ::ekbatan::TableRecord for WalletsRecord { /* values(): each column with its value */ }
+impl WalletsRecord {
+    /// Every column's value, for an INSERT of your own.
+    pub fn insert_values(&self) -> (/* each column = its value */) { /* ... */ }
+}
+
+impl ::ekbatan::TableRecord for WalletsRecord { /* the ready-made methods' SQL for this table */ }
+
+::diesel::allow_tables_to_appear_in_same_query!(notifications, wallets);
 ```
 
-- The enum is named after the table in UpperCamelCase, with a `Table` variant for the table
-  itself and one variant per column, in column order.
-- The struct is `<Table>Record`, one field per column in snake_case. A nullable column is an
-  `Option<...>`.
-- `Table` and `TableRecord` - what a repository's ready-made methods need - are written **only for
-  a table that has `id`, `version` and `state` columns**. Any other table gets the enum and the
-  struct, for your own queries.
-- A column named like a Rust keyword becomes a raw name (`r#type`); a column named `table`
-  becomes the variant `TableColumn`. The struct keeps the column's real name for sqlx.
+- The table is named as in the database (`wallets`), with one column per column in snake_case,
+  in column order, each with its SQL type. A nullable column is `Nullable<...>`.
+- The struct is `<Table>Record`, one field per column, with the same names. A nullable column is
+  an `Option<...>`.
+- `TableRecord` - what a repository's ready-made methods need - is written **only for a table
+  that has `id`, `version` and `state` columns**. Any other table gets the table and the struct,
+  for your own queries.
+- Every table may appear with every other in one query, so joins compile.
+- A column named like a Rust keyword becomes a raw name (`r#type`). A column named like one of the
+  names Diesel puts in each table (`table`, `star`, `columns`, `dsl`, `all_columns`) gets
+  `_column` added (`table_column`). Either way, SQL still uses the column's real name.
 
 A repository then names these in its `AbstractRepository` implementation
-(`type Record = WalletsRecord;`) and builds queries with `Wallets::Table`, `Wallets::OwnerId` and
-so on. See [Repository](/reference/repository/).
+(`type Record = WalletsRecord;`) and writes queries with `wallets::table`, `wallets::owner_id`
+and so on. See [Repository](/reference/repository/).
 
 ## The default mapping
 
@@ -131,7 +141,7 @@ so on. See [Repository](/reference/repository/).
 | `character varying`, `character`, `text` | `String` |
 | `numeric` | `rust_decimal::Decimal` |
 | `timestamp without time zone` | `chrono::NaiveDateTime` |
-| `timestamp with time zone` | `chrono::DateTime<chrono::Utc>` |
+| `timestamp with time zone` | `ekbatan::DbInstant` (`.0` is the `chrono::DateTime<chrono::Utc>`) |
 | `date`, `time without time zone` | `chrono::NaiveDate`, `chrono::NaiveTime` |
 | `double precision`, `real` | `f64`, `f32` |
 | `bytea` | `Vec<u8>` |
@@ -142,7 +152,7 @@ so on. See [Repository](/reference/repository/).
 | --- | --- |
 | `char(36)` on a column named `id` or ending `_id` | `ekbatan::DbUuid` |
 | `uuid` (MariaDB) | `ekbatan::DbUuid` |
-| `bigint`, `int`, `smallint`, `tinyint` | `i64`, `i32`, `i16`, `i8`; `u64`, `u32`, `u16`, `u8` when `unsigned` |
+| `bigint`, `int`, `smallint` | `i64`, `i32`, `i16` |
 | `tinyint(1)` | `bool` |
 | `varchar`, `char`, `text`, `tinytext`, `mediumtext`, `longtext`, `enum` | `String` |
 | `decimal` | `rust_decimal::Decimal` |
@@ -150,6 +160,10 @@ so on. See [Repository](/reference/repository/).
 | `date`, `time` | `chrono::NaiveDate`, `chrono::NaiveTime` |
 | `double`, `float` | `f64`, `f32` |
 | `blob`, `tinyblob`, `mediumblob`, `longblob`, `binary`, `varbinary` | `Vec<u8>` |
+
+**`TINYINT` (other than `TINYINT(1)`) and unsigned integers stop the build**, asking for a
+forced type: only MySQL and MariaDB have them, and Diesel queries are written once for all three
+databases.
 
 **A `CHAR(36)` is a uuid only on `id` and `*_id` columns**, the same rule as Ekbatan for Java's
 build. Anywhere else it is text. To read another `CHAR(36)` column as a uuid, map the `String`
@@ -207,16 +221,19 @@ Schemagen::new(ekbatan::Dialect::Postgres)
     .forced_type(
         ForcedType::new("crate::money::Cents")
             .include_expression(r"payments\.amount_cents")
-            .include_types("bigint"),
+            .include_types("bigint")
+            .sql_type("BigInt"),
     )
     .write_for_build()
     .expect("schema generated from the migrations");
 ```
 
 The type is written into the module as given, so name it by a path that resolves from where the
-module is included. It must be a type that sqlx reads on **both** drivers (the row struct derives
-`sqlx::FromRow` and is read from PostgreSQL and MySQL rows alike), and that converts into a
-sea-query `Value` with `.into()`.
+module is included. `.sql_type(...)` names the column's Diesel SQL type (`BigInt`, `Text`, or a
+path to one of your own). The type must convert to and from that SQL type on each of the three
+databases and on `ekbatan::MultiBackend` (the connection for all three), as `ekbatan::DbUuid`
+does. Without `.sql_type(...)`, its table gets only the struct: no Diesel table and no
+`TableRecord`.
 
 ## The framework's own tables
 

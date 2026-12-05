@@ -5,8 +5,8 @@ DataSourceConfig: URLs, logins, pools, driver settings, and TLS. One DataSourceC
 Every entry of a shard member's `configs` - `primaryConfig`, `secondaryConfig`, `jobsConfig`,
 `lockConfig` or any name you add - is one `DataSourceConfig`. The pools, the migrator and the
 schema generator all connect the same way, from the same values. The pools are
-[sqlx](https://github.com/launchbadge/sqlx) pools: sqlx's PostgreSQL driver for PostgreSQL, and
-its MySQL driver for both MySQL and MariaDB.
+[bb8](https://github.com/djc/bb8) pools of [Diesel](https://diesel.rs) connections
+(diesel-async): tokio-postgres for PostgreSQL, and mysql_async for both MySQL and MariaDB.
 
 ## The fields
 
@@ -25,7 +25,7 @@ let config = DataSourceConfig {
 ```
 
 `DataSourceConfig::new(dialect, url, maximum_pool_size)` sets what every pool needs; the rest
-start empty and keep sqlx's defaults.
+start empty and keep the pool's defaults.
 
 | field | default | what it is |
 | --- | --- | --- |
@@ -38,15 +38,16 @@ start empty and keep sqlx's defaults.
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
 | `connection_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing |
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
-| `leak_detection_threshold` | `None` | accepted so config files written for Ekbatan for Java load unchanged: 0 or at least 2 seconds. It does nothing; sqlx has no leak detection |
+| `leak_detection_threshold` | `None` | accepted so config files written for Ekbatan for Java load unchanged: 0 or at least 2 seconds. It does nothing; the pool has no leak detection |
 
-The defaults in the table are sqlx's. Two more of sqlx's settings apply and cannot be changed
+The defaults in the table are the pool's. Two more of its settings apply and cannot be changed
 here: a connection is closed after 30 minutes however busy it is, and each connection is checked
-before it is handed out.
+(`SELECT 1`) before it is handed out, so one the server has closed is replaced, not lent.
 
-**The pool opens no connection when it is built.** The first use opens one. So a service can
-start while its database is still coming up, and a wrong password shows up on the first query,
-not at startup.
+**The pool opens no connection when it is built.** The first use opens one (with
+`minimum_idle` set, it starts opening those in the background, without waiting). So a service
+can start while its database is still coming up, and a wrong password shows up on the first
+query, not at startup.
 
 ### From a JDBC URL
 
@@ -97,9 +98,9 @@ repeats a value either.
 
 ## Driver settings
 
-`data_source_properties` are extra settings handed to the driver, as `(name, value)` text pairs,
-by the names **sqlx** reads. Only those names are accepted; anything else is refused with the
-list of names the driver does read.
+`data_source_properties` are extra settings for the connection, as `(name, value)` text pairs,
+by the names below. Only those names are accepted; anything else is refused with the list of
+names that are.
 
 **PostgreSQL** (`POSTGRES_PROPERTIES`):
 
@@ -108,7 +109,7 @@ list of names the driver does read.
 | `sslmode` | `disable`, `allow`, `prefer` (the default), `require`, `verify-ca`, `verify-full` |
 | `sslrootcert` | a CA certificate file to trust, beside the built-in ones |
 | `sslcert`, `sslkey` | a client certificate and its key, for a certificate login |
-| `statement-cache-capacity` | how many prepared statements each connection keeps |
+| `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):
@@ -121,12 +122,12 @@ list of names the driver does read.
 | `charset`, `collation` | the session's character set and collation |
 | `statement-cache-capacity` | as above |
 | `socket` | a Unix socket path, instead of host and port |
-| `timezone` | the session's `time_zone`. sqlx sets `+00:00` (UTC) unless told otherwise; leave it - see [Always UTC](/reference/multi-database/#always-utc) |
+| `timezone` | the session's `time_zone`. Each session is set to `+00:00` (UTC) unless told otherwise; leave it - see [Always UTC](/reference/multi-database/#always-utc) |
 
 The rules:
 
-- **Names are the driver's, exactly as written.** A name from a Java driver is refused, with
-  sqlx's list: Java's `ApplicationName` is `application_name` here.
+- **Names are exactly as written above.** A name from a Java driver is refused, with the list:
+  Java's `ApplicationName` is `application_name` here.
 - **`user` and `password` are refused**, in any letter case. They would quietly win over
   `username` and `password`; set those instead.
 - **A value that does not parse** (`sslmode=sometimes`, a cache size that is not a number) is
@@ -139,7 +140,8 @@ The rules:
 Connections are encrypted with [rustls](https://github.com/rustls/rustls). There is no OpenSSL to
 install. The trusted certificate authorities are Mozilla's list, built into the binary; the
 operating system's own store is **not** read. To trust another CA - a company CA, or a cloud
-provider's - name its file in `sslrootcert` (PostgreSQL) or `sslca` (MySQL, MariaDB).
+provider's - name its file in `sslrootcert` (PostgreSQL) or `sslca` (MySQL, MariaDB); it is
+trusted beside the built-in ones.
 
 **By default TLS is used when the server offers it, and the certificate is not checked**
 (`prefer` / `preferred`). That stops someone reading the traffic, but not someone pretending to
@@ -162,18 +164,20 @@ Tested on the three databases (`wallet-example/tests/tls.rs`): password logins o
 MySQL 8.4 and MariaDB 11.8; on PostgreSQL with TLS on, `require` and `prefer` encrypt, and
 `verify-full` refuses a self-signed certificate. No password appears in any error.
 
-### MySQL 8.4 and a password's first login
+### MySQL 8.4 and logins without TLS
 
-MySQL 8.4's default login method, `caching_sha2_password`, sends a password safely in one of two
-ways: over TLS, or with an RSA key exchange. This framework does only the first. So:
+MySQL 8.4's default login method, `caching_sha2_password`, sends a password in one of two ways:
+over TLS, or encrypted with the server's RSA key. So:
 
 - **With TLS on** (the default, `preferred`), a password login works, as MySQL 8.4 sets up TLS
   for itself.
-- **With `sslmode=disabled`**, a password's **first** login is refused. Once the server has seen
-  that password over TLS and cached it, a plain login gets in, until the cache is cleared (a
-  server restart, or the password changing).
+- **With `sslmode=disabled`**, a password login works too: the driver asks the server for its
+  key and sends the password encrypted with it. It always does this; no setting turns it off.
+  Java's MySQL drivers do it only with `allowPublicKeyRetrieval=true`, because on an unencrypted
+  connection a fake server can hand over its own key and read the password.
 
-Keep TLS on for MySQL. MariaDB's default login method does not have this rule.
+Keep TLS on for MySQL, and check the certificate (`verify_identity`) where someone could sit
+between the service and the database. MariaDB's default login method does not use the key.
 
 ## The pool itself: `ConnectionProvider`
 

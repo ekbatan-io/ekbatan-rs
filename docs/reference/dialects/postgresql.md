@@ -7,7 +7,7 @@ Native UUID, JSONB, RETURNING, advisory locks, and TLS when the server offers it
 | | |
 | --- | --- |
 | dialect | `Dialect::Postgres` |
-| driver | sqlx's PostgreSQL driver |
+| driver | tokio-postgres, through diesel-async |
 | url | `postgres://host:5432/db`; in a config file `jdbc:postgresql://host:5432/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `UUID`, native |
@@ -87,7 +87,7 @@ straight at the database.
 `sslrootcert`. The trusted CAs are Mozilla's list, built in; the operating system's store is not
 read. See [Connecting](/reference/connecting/#tls).
 
-**Driver settings** are sqlx's: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`,
+**Driver settings**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`,
 `statement-cache-capacity`, `application_name`. A Java driver's `ApplicationName` is refused;
 write `application_name`.
 

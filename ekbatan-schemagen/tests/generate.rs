@@ -32,3 +32,40 @@ async fn the_three_databases_give_the_same_module() {
     assert!(postgres.contains("pub owner_id: ::ekbatan::DbUuid,"));
     assert!(!postgres.contains("scheduled_tasks"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn awkward_column_names_get_rust_names_and_keep_their_sql_names() {
+    let folder = format!("{}/tests/awkward-names", env!("CARGO_MANIFEST_DIR"));
+    let code = Schemagen::new(Dialect::Postgres)
+        .migrations(folder)
+        .generate_async()
+        .await
+        .unwrap();
+    println!("{code}");
+    // Diesel's table! defines `table` (and `star`, ...) in each module: `_column` is added.
+    assert!(code.contains("#[sql_name = \"table\"]\n        table_column -> Text,"));
+    assert!(code.contains("pub table_column: ::std::string::String,"));
+    assert!(code.contains("#[sql_name = \"star\"]\n        star_column -> Nullable<Text>,"));
+    // A Rust keyword is a raw name; Diesel drops the `r#` for its SQL name.
+    assert!(code.contains("        r#type -> Text,"));
+    assert!(!code.contains("#[sql_name = \"type\"]"));
+    assert!(code.contains("pub r#type: ::std::string::String,"));
+    assert!(code.contains("impl ::ekbatan::TableRecord for AwkwardRecord"));
+    // TIMESTAMPTZ goes through the framework's instant wrapper.
+    assert!(code.contains("pub seen_at: ::core::option::Option<::ekbatan::DbInstant>,"));
+    assert!(code.contains("seen_at -> Nullable<DbInstantSql>,"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mysql_only_type_stops_the_build_naming_the_column() {
+    let folder = format!("{}/tests/mysql-only-types", env!("CARGO_MANIFEST_DIR"));
+    let error = Schemagen::new(Dialect::MySql)
+        .migrations(folder)
+        .generate_async()
+        .await
+        .unwrap_err()
+        .to_string();
+    println!("{error}");
+    assert!(error.contains("levels.level has type tinyint"), "{error}");
+    assert!(error.contains("add a ForcedType"), "{error}");
+}

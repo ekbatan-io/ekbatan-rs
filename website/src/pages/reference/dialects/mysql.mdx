@@ -2,7 +2,7 @@
 layout: ../../../layouts/DocLayout.astro
 title: MySQL
 activeSection: reference
-lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why a password login needs TLS. MySQL is fully supported, with a few things to know: there is no uuid type, there are no partial indexes, the event tables are a database of their own, and a lock wait is counted in whole seconds."
+lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fully supported, with a few things to know: there is no uuid type, there are no partial indexes, the event tables are a database of their own, and a lock wait is counted in whole seconds."
 ---
 
 ## Quick reference
@@ -10,7 +10,7 @@ lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why a password login needs TLS.
 | | |
 | --- | --- |
 | dialect | `Dialect::MySql` |
-| driver | sqlx's MySQL driver |
+| driver | mysql_async, through diesel-async |
 | url | `mysql://host:3306/db`; in a config file `jdbc:mysql://host:3306/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `CHAR(36) CHARACTER SET ascii` |
@@ -77,7 +77,7 @@ needs to be. `BINARY(16)` is not supported: the framework writes uuids as text.
 and `event_date` is the outbox's only ordering key. (`scheduled_tasks` uses `TIMESTAMP(6)`, as
 db-scheduler has it.)
 
-**The session is in UTC.** sqlx sets each connection's `time_zone` to `+00:00`, and the job
+**The session is in UTC.** Each connection's `time_zone` is set to `+00:00`, and the job
 registry counts on it for `scheduled_tasks`' `TIMESTAMP` columns. Leave the `timezone` driver
 setting alone, and run the server with `TZ=UTC` so `NOW()` agrees too.
 
@@ -98,14 +98,14 @@ rounds a fraction to a whole one, so a 300 ms `try_acquire` may give up at once 
 second. Give `max_wait` in whole seconds. Lock names are server-wide: two databases on one server
 share them.
 
-**A password's first login needs TLS.** MySQL 8.4's default login method,
-`caching_sha2_password`, sends a password over TLS or with an RSA key exchange, and this framework
-does only TLS. With TLS on - the default - a password login works. With `sslmode=disabled`, a
-password's **first** login is refused; once the server has cached it after a TLS login, a plain
-one gets in, until the server restarts or the password changes. Keep TLS on. Tested
-(`wallet-example/tests/tls.rs`).
+**Keep TLS on.** MySQL 8.4's default login method, `caching_sha2_password`, sends a password
+over TLS or encrypted with the server's RSA key. With TLS on - the default - it goes over TLS.
+With `sslmode=disabled` the driver asks the server for its key and sends the password encrypted
+with it, every time; no setting turns that off. Java's MySQL drivers do it only with
+`allowPublicKeyRetrieval=true`: on an unencrypted connection, a fake server can hand over its own
+key and read the password. Tested (`wallet-example/tests/tls.rs`).
 
-**Driver settings** are sqlx's: `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`, `collation`,
+**Driver settings**: `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`, `collation`,
 `statement-cache-capacity`, `socket`, `timezone`. See
 [Connecting](/reference/connecting/#driver-settings).
 

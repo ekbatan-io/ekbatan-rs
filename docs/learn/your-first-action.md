@@ -246,24 +246,20 @@ What you add are the questions your business asks:
 **Blocking**
 
 ```rust
+use diesel::prelude::*;
 use ekbatan::blocking::Repository;
 use rust_decimal::Decimal;
-use sea_query::{Expr, ExprTrait, Query};
 
 impl WalletRepository {
     /// Open wallets under `threshold`, from every shard's replica.
     pub fn find_open_with_balance_below(&self, threshold: Decimal) -> Result<Vec<Wallet>, Error> {
-        let select = Query::select()
-            .column(sea_query::Asterisk)
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::Balance).lt(threshold))
-            .and_where(Expr::col(Wallets::State).eq(WalletState::Opened.as_str()))
-            .to_owned();
-        self.readonly_dbs()
-            .fetch_all::<WalletsRecord>(&select)?
-            .into_iter()
-            .map(Self::from_record)
-            .collect()
+        let records: Vec<WalletsRecord> = self.readonly_dbs().load(
+            wallets::table
+                .filter(wallets::balance.lt(threshold))
+                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .select(WalletsRecord::as_select()),
+        )?;
+        records.into_iter().map(Self::from_record).collect()
     }
 }
 ```
@@ -271,31 +267,31 @@ impl WalletRepository {
 **Async**
 
 ```rust
+use diesel::prelude::*;
 use ekbatan::aio::AsyncRepository;
-use sea_query::{Asterisk, Expr, ExprTrait, Query};
 use uuid::Uuid;
 
 impl WalletRepository {
     /// An owner's wallets, from every shard's replica.
     pub async fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, Error> {
-        let select = Query::select()
-            .column(Asterisk)
-            .from(Wallets::Table)
-            .and_where(Expr::col(Wallets::OwnerId).eq(owner_id))
-            .and_where(Expr::col(Wallets::State).ne(WalletState::Deleted.as_str()))
-            .to_owned();
-        let records = self
+        let records: Vec<WalletsRecord> = self
             .readonly_dbs()
-            .fetch_all::<WalletsRecord>(&select)
+            .load(
+                wallets::table
+                    .filter(wallets::owner_id.eq(DbUuid(owner_id)))
+                    .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                    .select(WalletsRecord::as_select()),
+            )
             .await?;
         records.into_iter().map(Self::from_record).collect()
     }
 }
 ```
 
-Queries are built with sea-query, against the generated columns, so a renamed column is a compile
-error. A query you write does not leave out deleted rows unless you say so, as the async one does.
-See [Repository](/reference/repository/).
+Queries are written with [Diesel](https://diesel.rs), against the generated tables, so a renamed
+column or a value of the wrong type is a compile error. A query owns its values (`String`, not
+`&str`). A query you write does not leave out deleted rows unless you say so, as the async one
+does. See [Repository](/reference/repository/).
 
 ## 5. The action
 

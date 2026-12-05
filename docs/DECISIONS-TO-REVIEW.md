@@ -394,3 +394,11 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    is set, which also refuses logins Java allows (a cached password, a `mysql_native_password` user), since
    the login exchange inside mysql_async can't be seen; (c) ask mysql_async for a setting. For now (a);
    `tls.rs` tests what happens.
+10. **Column types Diesel's all-database connection can't carry.** It knows only the SQL types all three
+    databases share. So schemagen now maps PostgreSQL's `timestamp with time zone` to `ekbatan::DbInstant`
+    (the wrapper the framework's own tables use; `.0` is the `DateTime<Utc>`), where sqlx read a plain
+    `DateTime<Utc>`. MySQL's and MariaDB's `TINYINT` (other than `TINYINT(1)`, still `bool`) and unsigned
+    integers now stop the build naming the column and asking for a ForcedType, as an unknown type does,
+    instead of writing code that can't compile. The other way would be to read them as the next wider
+    signed type (`TINYINT` as `i16`, `INT UNSIGNED` as `i64`, ...), not tried on MySQL yet. Tested:
+    `ekbatan-schemagen/tests/generate.rs` (and the generated code compiled against ekbatan).

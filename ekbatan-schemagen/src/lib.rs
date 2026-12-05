@@ -264,7 +264,9 @@ impl Schemagen {
                 "character varying" | "character" | "text" => RustType::Text,
                 "numeric" => RustType::Copy("::rust_decimal::Decimal"),
                 "timestamp without time zone" => RustType::Copy("::chrono::NaiveDateTime"),
-                "timestamp with time zone" => RustType::Copy("::chrono::DateTime<::chrono::Utc>"),
+                // Diesel's connection for all three databases has no `Timestamptz`: the
+                // framework's instant wrapper carries it (as on its own tables).
+                "timestamp with time zone" => RustType::Copy("::ekbatan::DbInstant"),
                 "date" => RustType::Copy("::chrono::NaiveDate"),
                 "time without time zone" => RustType::Copy("::chrono::NaiveTime"),
                 "double precision" => RustType::Copy("f64"),
@@ -278,15 +280,16 @@ impl Schemagen {
                     RustType::Uuid
                 }
                 "uuid" => RustType::Uuid,
-                "bigint" if unsigned => RustType::Copy("u64"),
+                // Unsigned integers and TINYINT are MySQL's only: Diesel's connection for all
+                // three databases can't carry them.
+                "bigint" | "int" | "integer" | "smallint" | "tinyint" if unsigned => {
+                    return Err(not_shared(row));
+                }
                 "bigint" => RustType::Copy("i64"),
-                "int" | "integer" if unsigned => RustType::Copy("u32"),
                 "int" | "integer" => RustType::Copy("i32"),
-                "smallint" if unsigned => RustType::Copy("u16"),
                 "smallint" => RustType::Copy("i16"),
                 "tinyint" if db_type.starts_with("tinyint(1)") => RustType::Copy("bool"),
-                "tinyint" if unsigned => RustType::Copy("u8"),
-                "tinyint" => RustType::Copy("i8"),
+                "tinyint" => return Err(not_shared(row)),
                 "varchar" | "char" | "text" | "tinytext" | "mediumtext" | "longtext" | "enum" => {
                     RustType::Text
                 }
@@ -309,6 +312,15 @@ impl Schemagen {
 fn is_id_column(column: &str) -> bool {
     let column = column.to_lowercase();
     column == "id" || column.ends_with("_id")
+}
+
+/// A type only one database has, which Diesel's connection for all three can't carry.
+fn not_shared(row: &ColumnRow) -> Error {
+    Error::Config(format!(
+        "{}.{} has type {}, which only MySQL and MariaDB have and Diesel can't carry for all three \
+         databases: add a ForcedType for it",
+        row.table, row.column, row.db_type
+    ))
 }
 
 fn unsupported(row: &ColumnRow) -> Error {
@@ -359,17 +371,12 @@ impl RustType {
                 "i64" => "BigInt",
                 "i32" => "Integer",
                 "i16" => "SmallInt",
-                "i8" => "TinyInt",
-                "u64" => "Unsigned<BigInt>",
-                "u32" => "Unsigned<Integer>",
-                "u16" => "Unsigned<SmallInt>",
-                "u8" => "Unsigned<TinyInt>",
                 "bool" => "Bool",
                 "f64" => "Double",
                 "f32" => "Float",
                 "::rust_decimal::Decimal" => "Numeric",
                 "::chrono::NaiveDateTime" => "Timestamp",
-                "::chrono::DateTime<::chrono::Utc>" => "Timestamptz",
+                "::ekbatan::DbInstant" => "DbInstantSql",
                 "::chrono::NaiveDate" => "Date",
                 "::chrono::NaiveTime" => "Time",
                 _ => return None,
@@ -423,8 +430,9 @@ fn sql_path(sql: &str) -> String {
         }
         if name.contains("::") {
             out.push_str(name);
-        } else if name == "DbUuidSql" {
-            out.push_str("::ekbatan::DbUuidSql");
+        } else if name == "DbUuidSql" || name == "DbInstantSql" {
+            out.push_str("::ekbatan::");
+            out.push_str(name);
         } else {
             out.push_str("::diesel::sql_types::");
             out.push_str(name);
@@ -521,10 +529,16 @@ const KEYWORDS: [&str; 38] = [
     "where", "while", "gen",
 ];
 
+/// Names Diesel's `table!` defines inside each table's module: a column named like one gets
+/// `_column` added (its SQL name stays the real one).
+const DIESEL_NAMES: [&str; 5] = ["table", "star", "columns", "dsl", "all_columns"];
+
 fn field_name(column: &str) -> String {
     let name = column.to_snake_case();
     if KEYWORDS.contains(&name.as_str()) {
         format!("r#{name}")
+    } else if DIESEL_NAMES.contains(&name.as_str()) {
+        format!("{name}_column")
     } else {
         name
     }
@@ -735,6 +749,9 @@ fn render_diesel(out: &mut String, table: &GenTable) {
     let _ = writeln!(out, "    use ::diesel::sql_types::*;");
     if columns.iter().any(|(c, _)| c.sql.contains("DbUuidSql")) {
         let _ = writeln!(out, "    use ::ekbatan::DbUuidSql;");
+    }
+    if columns.iter().any(|(c, _)| c.sql.contains("DbInstantSql")) {
+        let _ = writeln!(out, "    use ::ekbatan::DbInstantSql;");
     }
     let _ = writeln!(out, "\n    /// The `{module}` table, for Diesel queries.");
     let _ = writeln!(out, "    {module} ({key}) {{");
