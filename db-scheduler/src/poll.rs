@@ -6,9 +6,6 @@
 //! rows as it reads them, where the database can (`SELECT ... FOR UPDATE SKIP LOCKED`), so all
 //! it gets are its own. Either asks for the next batch before the last one is done, once few
 //! enough executions are left, so the threads need not wait for the slowest of a batch.
-//!
-//! The scheduler (layer 10) is what runs these; until it exists only the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -7,9 +7,6 @@
 //! executor takes no more work and waits for what it has; if that takes too long, it cancels
 //! what is left (Java interrupts its threads; a cancelled task stops at its next `.await`) and
 //! waits once more.
-//!
-//! The scheduler (layer 10) is what runs these; until it exists only the tests do.
-#![cfg_attr(not(test), allow(dead_code))]
 
 #[cfg(test)]
 mod tests;

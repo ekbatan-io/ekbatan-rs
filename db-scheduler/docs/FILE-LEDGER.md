@@ -41,27 +41,27 @@ is given).
 | FetchCandidates | 167 | `poll::FetchCandidates` | done |
 | HeartbeatConfig | 30 | `heartbeat::HeartbeatConfig` | done |
 | HeartbeatState | 81 | `heartbeat::HeartbeatState` | done - Java's unused start time is dropped; `missed_heartbeats_limit` is a `u32` |
-| ImmediateCheckForDueExecutions | 52 | - | todo |
+| ImmediateCheckForDueExecutions | 52 | `scheduler::ImmediateCheckForDueExecutions` (crate-private) | done - in the listener list from the start, where Java registers it once the scheduler is built; whole milliseconds compared, as Java |
 | LockAndFetchCandidates | 125 | `poll::LockAndFetchCandidates` | done |
 | PollStrategy | 16 | `poll::PollStrategy` | done |
 | PollingStrategyConfig | 65 | `poll::PollingStrategyConfig`, `PollingStrategyType` | done - fields read through getters; Java's messages |
 | Resolvable | 39 | `resolver::Resolvable`, `SimpleResolvable` | done |
-| RunAndLogErrors | 40 | - | todo |
-| RunUntilShutdown | 63 | - | todo |
+| RunAndLogErrors | 40 | `scheduler::run_and_log_errors` | done - a function over one pass; a panic is caught and logged too |
+| RunUntilShutdown | 63 | `scheduler::RunUntilShutdown` (crate-private) | done - asks whether it is stopping before it waits (ekbatan-py's), so a stop during a poll ends it then; a panic is caught and logged |
 | ScheduledExecution | 101 | `client::ScheduledExecution` | done - `data::<T>()` reads the stored bytes into the type asked for, and `raw_data()` always gives them, so Java's two refusals are gone (PORTING.md) |
 | ScheduledExecutionsFilter | 84 | `repository::ScheduledExecutionsFilter` | done - `limit` returns a `Result` (PORTING.md) |
-| Scheduler | 484 | - | todo |
-| SchedulerBuilder | 368 | - | todo |
+| Scheduler | 484 | `scheduler::Scheduler`, `TRIGGER_NEXT_BATCH_WHEN_AVAILABLE_THREADS_RATIO` | done - three tokio tasks for Java's executor services; `client()` for the client methods Java's scheduler implements; `start()` and `stop()` act once; dropping a running scheduler stops its loops; Java's protected `stop(Duration, Duration)` is the crate-private `stop_waiting`; `THREAD_PREFIX` names no threads here (DECISIONS-TO-REVIEW, layer 10) |
+| SchedulerBuilder | 368 | `scheduler::SchedulerBuilder` | done - `build()` is async (it may ask the database which it is); it refuses zero intervals and zero threads and warns when the pool cannot outnumber the threads; the executor-service options, `registerShutdownHook`, `commitWhenAutocommitDisabled` and `alwaysPersistTimestampInUTC` are not ported; `statsRegistry` comes with layer 11 (DECISIONS-TO-REVIEW, layer 10) |
 | SchedulerClient | 655 | `client::SchedulerClient` (with `StandardSchedulerClient`), `SchedulerClientBuilder`, `ScheduleOptions`, `WhenExists`, `DEFAULT_BATCH_SIZE`, `SchedulerClient::NAME` (`SchedulerClientName`) | done - a struct, not an interface; overloads became named methods; listings return a `Vec`; the deprecated forms and `defaultOptions()` are not ported (PORTING.md) |
-| SchedulerName | 63 | - | todo - layer 10, with the scheduler that names itself (the client's name is `SchedulerClient::NAME`) |
+| SchedulerName | 63 | `scheduler_name::SchedulerName`, `Fixed`, `Hostname` | done - the host name from `whoami`; Java's dummy name and slow-lookup warning (the client's name is `SchedulerClient::NAME`) |
 | SchedulerState | 65 | `state::SchedulerState`, `SettableSchedulerState` | done |
 | StreamUtils | 39 | `SchedulerClient::schedule_batch_in_chunks` | done - the chunking is in the two `_in_chunks` methods |
-| StringUtils | 29 | - | todo |
+| StringUtils | 29 | the repository's `picked_by` (`chars().take(50)`) | done - Java's one use: the scheduler's name cut to the column's 50 characters |
 | SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
 | TaskRepository | 110 | `repository::TaskRepository` | done - async; listings return a `Vec` (PORTING.md) |
 | TaskResolver | 110 | `resolver::TaskResolver`, `UnresolvedTask` | done - as in Java, two tasks with one name are refused |
 | TaskSummary | 27 | `repository::TaskSummary` | done |
-| Waiter | 105 | - | todo |
+| Waiter | 105 | `waiter::Waiter` | done - async; a wake-up while nobody waits makes the next wait return at once, as Java's |
 | **`scheduler/concurrent`** | | | |
 | LoggingRunnable | 32 | - | n/a - nothing in Java uses it; each run here catches and logs its own panics |
 | **`scheduler/event`** | | | |

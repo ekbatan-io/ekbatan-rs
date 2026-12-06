@@ -795,3 +795,102 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 17. **ekbatan-py's own thread pool (`test_pool.py`) is mostly n/a here**: its daemon threads, thread names,
     growth and `os.fork` handling have no Rust counterpart. What does carry over (the cap, refusal after
     stop, cancelling queued work, stopping twice or from two places at once) is tested on the executor.
+
+## db-scheduler port, layer 10: the scheduler (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **The host name comes from `whoami`** (`SchedulerName::Hostname`), with Java's dummy name
+   `failed.hostname.lookup` when it cannot be read and Java's warning when the lookup takes over a second.
+   `whoami` was already built, for the PostgreSQL driver; no new download.
+2. **The polling loop asks whether it is stopping before it waits** (ekbatan-py's), so a stop that comes
+   during a poll ends the loop at once, even if its wake-up was missed. Java waits once more. So Java's
+   RunUntilShutdownTest counts two waits, and the port's one.
+3. **The "work scheduled for now" listener is in the listener list from the start.** Java registers it after
+   building the scheduler. It needs only the state and the waiter, and it still acts only once the
+   scheduler has started and is not stopping, as in Java. Times are compared in whole milliseconds, as in
+   Java.
+4. **A polling interval of zero, a heartbeat interval of zero, and zero threads are refused when building.**
+   Java accepts the first two. A zero poll is a loop that queries without pause (ekbatan-py measured
+   ~10,000 polls a second). With a zero heartbeat, Java's loop fails to start. Negative values cannot be
+   written in Rust (`Duration`, `usize`). A zero shutdown wait and a zero grace period for unknown tasks
+   stay allowed, as in ekbatan-py.
+5. **The builder warns when the pool cannot outnumber the threads.** This is ekbatan-py's measured hazard:
+   tasks holding every connection leave the heartbeat none, and another instance runs the work again.
+   - A new `DataSource::max_connections()` (default `None`) reports the size. The crate's pool returns its
+     size.
+   - The warning says to use at least threads + 3 connections, or to give the scheduler its own pool.
+   - It is a warning, not an error: tasks that hold no connection are fine with fewer.
+   - The hazard and the fix are both tested on all four databases.
+6. **`start()` and `stop()` each act once.** A second `start()`, or a `start()` after `stop()`, only logs
+   a warning (Java would start its loops again). A second `stop()` logs Java's warning.
+7. **Stopping wakes the polling loop rather than interrupting it.** A poll in progress gets Java's one
+   second to finish handing its picks to the executor, then it is cancelled. Java's stop order is kept:
+   first the polling loop, then the executions (up to `shutdown_max_wait`, then cancelled), then the
+   heartbeats. So a running execution keeps its row alive until it ends; a test checks this.
+8. **Dropping a running scheduler without `stop()` stops its loops, without waiting.** The loops hold the
+   scheduler's insides, so after the drop nothing else could stop them. Java's threads would keep running.
+   A warning says so.
+9. **One repository serves the scheduler and its client.** Java builds two that differ only in
+   `commitWhenAutocommitDisabled`, which is not ported: Diesel runs a statement outside a transaction in
+   autocommit. Java's NoAutocommitTest becomes "the start task's row is seen from another connection once
+   `start()` returns".
+10. **Not ported from the builder:**
+    - `executorService`, `dueExecutor` and `housekeeperExecutor`: the crate has no thread pools of its own.
+    - `registerShutdownHook`: Rust has no shutdown hooks; the application calls `stop()`.
+    - `commitWhenAutocommitDisabled`: see item 9.
+    - `alwaysPersistTimestampInUTC`: times are always written and read as UTC, with no switch (layer 6).
+    - `statsRegistry` comes with layer 11. `THREAD_PREFIX` names no threads here.
+11. **A blocking task body cannot be cancelled.** When the stop gives up on one, a warning names its
+    execution (ekbatan-py names it too), and a runtime that shuts down waits for it. An async body is
+    cancelled at its next `.await`. Both cases are tested.
+12. **The two housekeeping loops are tokio tasks that a stop signal ends.** The heartbeat loop runs every
+    heartbeat interval; the dead-execution check runs every two. A stop ends their wait at once. Each pass
+    catches a panic and logs it, so one bad listener or handler cannot end a loop. The same goes for the
+    polling loop, each start task, and each dead-execution handler.
+13. **Every failure in a log line is written one way:** `('message')`, or `(panic: 'message')` for a panic.
+    That is the crate's `describe`, Java's `ExceptionUtils.describe` without the class name.
+14. **`register_scheduler_listener` adds a listener to a built scheduler** (Java's
+    `registerSchedulerListener`). Every part of the scheduler shares one listener list, so the scheduler
+    keeps one extra listener at the end of the list, and it passes each event to whatever was registered.
+    That keeps Java's order (registered ones last, in order) and leaves the list type as it was. It is
+    meant for before `start()`, like Java's (whose list is a plain `ArrayList`).
+15. **The "no implementation for a dead execution" branch is kept, untested.** The repository drops rows it
+    cannot resolve before the check sees them, and the known tasks never change after building, so it
+    cannot happen. Java keeps it as a guard; so does the port.
+16. **The start tasks schedule without telling any listener.** That is Java's behaviour: it gives them a
+    client of their own. A run that reschedules does tell the listeners, as in Java.
+17. **Test choices:**
+    - **ExecutorPoolTest** allows 30 s, not Java's 1.1 s: half the one-minute poll interval. With four
+      databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run
+      and 6.6 s in another (load average 28 on ten cores), which broke a first limit of 5 s; alone,
+      about 0.7 s, writing the rows included. Anything under the minute proves that no run waited for
+      the next poll. The cost: a run that is slow but does not wait for a poll goes unnoticed.
+    - **The cluster tests** write 10,000 executions 100 at a time, not one at a time. They count through a
+      listener; Java uses its stats registry (layer 11).
+    - **SchedulerClientTest's "schedule from a running task"** runs on a real scheduler. Java uses its
+      manual scheduler.
+    - **The tests that drive Java's manual scheduler** wait for layer 12: eight of SchedulerTest, and
+      DeadExecutionsTest, DeleteUnresolvedTest, DisabledCronTaskTest, DynamicRecurringTaskTest,
+      MaxRetriesFailureHandlerTest, RecurringTaskScheduleTest and one CompatibilityTest.
+    - **MssqlClusterTest** is n/a: SQL Server is not ported.
+    - **Deleting unknown tasks' rows with a zero grace period** needs "more than zero" to pass (Java's
+      `>`), so that case waits 5 ms first.
+18. **The database test harness takes a list of cases** (`DB_SCHEDULER_CASE=a,b,c`) and prints each
+    case's time with `--nocapture`.
+19. **Kept from Java, though it may surprise: an unknown task's grace period counts from the row's own
+    scheduled time**, not from when the name was first found missing. So a row that was due long ago is
+    deleted at the first check after its name goes unknown, even with the default fourteen days. The
+    port keeps Java's rule; changing it would mean the time the name was first seen. A fault check found
+    the first version of the case could not tell the difference (its row was nine months old). It now
+    schedules at the current time, and a second case checks that nothing is deleted before the grace
+    period ends.
+20. **A failure seen once and not explained.** In one of 13 full runs, the cluster case on MySQL 8.4
+    (two schedulers, lock-and-fetch, 10,000 runs) counted 238 unexpected errors. Every run still
+    happened exactly once. It did not come back in 6 rounds of the four cluster cases on all four
+    databases, nor in 8 more full runs. Throughout those, a watcher read MySQL's record of its latest
+    deadlock (checked by causing one on purpose) and its connection and prepared-statement counters:
+    no deadlock, and the counters stayed far below their limits. The case now prints the first error
+    lines it logged when the count is not zero, so the next failure names its cause. Two suspects,
+    neither shown: (a) a failed connect wakes every caller waiting for a connection with that failure
+    (on purpose since layer 6, so a database that is down fails at once, not after 30 s); (b) in this
+    case a completion that fails to delete its row only logs; the row is then found dead, and handling
+    it can fail again at every check. Java runs its cluster tests only on PostgreSQL and SQL Server.

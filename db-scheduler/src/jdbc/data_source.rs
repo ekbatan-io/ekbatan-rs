@@ -78,11 +78,21 @@ pub trait LentConnection: Send {
 pub trait DataSource: Send + Sync {
     /// A connection, lent until the returned value is dropped.
     fn connection(&self) -> BoxFuture<'_, Result<Box<dyn LentConnection + '_>, Error>>;
+
+    /// The most connections this data source lends at once, if it has such a limit (a pool
+    /// does). The scheduler's builder warns when it is no more than the scheduler's threads.
+    fn max_connections(&self) -> Option<u32> {
+        None
+    }
 }
 
 impl<D: DataSource + ?Sized> DataSource for Arc<D> {
     fn connection(&self) -> BoxFuture<'_, Result<Box<dyn LentConnection + '_>, Error>> {
         (**self).connection()
+    }
+
+    fn max_connections(&self) -> Option<u32> {
+        (**self).max_connections()
     }
 }
 
@@ -95,6 +105,7 @@ const CHECK_AFTER_IDLE: Duration = Duration::from_millis(500);
 pub struct PooledDataSource {
     pool: Pool,
     errors: ConnectErrors,
+    max_size: u32,
 }
 
 enum Pool {
@@ -127,7 +138,11 @@ impl PooledDataSource {
                 ));
             }
         };
-        Ok(PooledDataSource { pool, errors })
+        Ok(PooledDataSource {
+            pool,
+            errors,
+            max_size,
+        })
     }
 
     pub fn database(&self) -> Database {
@@ -224,6 +239,10 @@ impl DataSource for PooledDataSource {
             };
             Ok(lent)
         })
+    }
+
+    fn max_connections(&self) -> Option<u32> {
+        Some(self.max_size)
     }
 }
 

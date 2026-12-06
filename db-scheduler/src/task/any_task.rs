@@ -52,9 +52,7 @@ impl AnyTask {
         self.task.default_priority()
     }
 
-    // These three are called by the scheduler (layer 10); until it exists only the tests call
-    // them.
-    #[cfg_attr(not(test), allow(dead_code))]
+    // These are called by the scheduler.
     /// The task's run, for the end of an interceptor chain: the stored data is read as the
     /// task's type with `serializer` first. Data that cannot be read fails the run, as in Java
     /// the task fails when it reads it.
@@ -65,7 +63,6 @@ impl AnyTask {
         self.task.execution_handler(serializer)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Calls `completion`, which a run of this task returned. A handler for another data type
     /// is an error, as a mistyped handler would fail in Java.
     pub(crate) fn complete<'a>(
@@ -78,7 +75,6 @@ impl AnyTask {
             .complete(completion, execution_complete, execution_operations)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     /// Calls the task's failure handler.
     pub(crate) fn on_failure<'a>(
         &'a self,
@@ -87,6 +83,17 @@ impl AnyTask {
     ) -> HandlerFuture<'a> {
         self.task
             .on_failure(execution_complete, execution_operations)
+    }
+
+    /// Calls the task's dead-execution handler, for an execution whose scheduler stopped
+    /// heartbeating.
+    pub(crate) fn dead_execution<'a>(
+        &'a self,
+        execution_complete: &'a ExecutionComplete,
+        execution_operations: ExecutionOperations<TaskData>,
+    ) -> HandlerFuture<'a> {
+        self.task
+            .dead_execution(execution_complete, execution_operations)
     }
 }
 
@@ -103,7 +110,6 @@ impl fmt::Debug for AnyTask {
 }
 
 /// What the scheduler asks of a task without knowing its data type.
-#[cfg_attr(not(test), allow(dead_code))]
 trait Erased: Send + Sync {
     fn name(&self) -> &str;
     fn default_priority(&self) -> i32;
@@ -118,6 +124,11 @@ trait Erased: Send + Sync {
         execution_operations: ExecutionOperations<TaskData>,
     ) -> HandlerFuture<'a>;
     fn on_failure<'a>(
+        &'a self,
+        execution_complete: &'a ExecutionComplete,
+        execution_operations: ExecutionOperations<TaskData>,
+    ) -> HandlerFuture<'a>;
+    fn dead_execution<'a>(
         &'a self,
         execution_complete: &'a ExecutionComplete,
         execution_operations: ExecutionOperations<TaskData>,
@@ -180,10 +191,23 @@ where
                 .await
         })
     }
+
+    fn dead_execution<'a>(
+        &'a self,
+        execution_complete: &'a ExecutionComplete,
+        execution_operations: ExecutionOperations<TaskData>,
+    ) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            let operations = execution_operations.retyped::<T>();
+            self.task
+                .dead_execution_handler()
+                .dead_execution(execution_complete, &operations)
+                .await
+        })
+    }
 }
 
 /// A typed task's run, its data read from the stored bytes first.
-#[cfg_attr(not(test), allow(dead_code))]
 struct TypedHandler<'a, T, K> {
     task: &'a K,
     serializer: &'a dyn Serializer,
@@ -245,7 +269,6 @@ pub struct AnyCompletionHandler {
     handler: Completion,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 enum Completion {
     /// [`OnCompleteRemove`], which fits a task of any data type.
     Remove,
@@ -282,7 +305,6 @@ impl AnyCompletionHandler {
 
     /// The handler for the task `task_name`, whose data is a `T`; an error if it was made for
     /// another data type.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn into_typed<T: 'static>(
         self,
         task_name: &str,

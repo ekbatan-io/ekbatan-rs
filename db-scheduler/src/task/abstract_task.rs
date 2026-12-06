@@ -3,6 +3,7 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures_util::future::BoxFuture;
 
@@ -211,6 +212,10 @@ where
 
 /// A blocking body, run on tokio's blocking threads so it does not hold up the async ones. A
 /// panic in it carries on as a panic, as one in an async body does.
+///
+/// A blocking body cannot be cancelled: when the scheduler's stop gives up waiting and cancels
+/// the execution, the body runs on, its result unused, and a runtime shutting down waits for
+/// it. That is logged with the execution, as ekbatan-py names an execution it cannot interrupt.
 pub(crate) fn blocking_body<T, R, F>(body: F) -> Body<T, R>
 where
     F: Fn(TaskInstance<T>, ExecutionContext) -> TaskResult<R> + Send + Sync + 'static,
@@ -218,16 +223,55 @@ where
     R: Send + 'static,
 {
     let body = Arc::new(body);
-    Arc::new(move |instance, context| {
+    Arc::new(move |instance, context: ExecutionContext| {
         let body = body.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let left_behind = LeftBehind {
+            finished: finished.clone(),
+            execution: context.execution().to_string(),
+        };
         Box::pin(async move {
-            match tokio::task::spawn_blocking(move || body(instance, context)).await {
+            let _left_behind = left_behind;
+            let ran = tokio::task::spawn_blocking(move || {
+                // set however the body ends, a panic included
+                let _finished = Finished(finished);
+                body(instance, context)
+            });
+            match ran.await {
                 Ok(result) => result,
                 Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
                 Err(error) => Err(Box::new(error) as Cause),
             }
         })
     })
+}
+
+/// Set when a blocking body has ended.
+struct Finished(Arc<AtomicBool>);
+
+impl Drop for Finished {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Says so when a blocking body's execution is dropped (cancelled) before the body ended.
+struct LeftBehind {
+    finished: Arc<AtomicBool>,
+    execution: String,
+}
+
+impl Drop for LeftBehind {
+    fn drop(&mut self) {
+        if !self.finished.load(Ordering::SeqCst) {
+            tracing::warn!(
+                "Execution cancelled, but it left its blocking task body running: a blocking body \
+                 cannot be interrupted, and a runtime shutting down waits for it. Check \
+                 'is_shutting_down()' in long blocking bodies. {}",
+                self.execution
+            );
+        }
+    }
 }
 
 /// The common inherent methods and the `HasTaskName` impl of a shipped task holding its

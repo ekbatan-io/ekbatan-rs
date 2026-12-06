@@ -1,10 +1,12 @@
 //! The database tests: PostgreSQL 17, MySQL 8.4, the current MySQL (26.7) and MariaDB 11.8, each
 //! in a container (Docker must be running). One test per database runs every case against it,
 //! each case on a table of its own, and reports all the failing cases together.
-//! `DB_SCHEDULER_CASE=<name>` runs one case only.
+//! `DB_SCHEDULER_CASE=<name>[,<name>...]` runs only those cases. With `--nocapture`, each case's
+//! time is printed.
 //!
-//! The cases are the repository's ([`crate::jdbc`]'s tests) and the client's
-//! ([`crate::client`]'s tests); each module lists its own.
+//! The cases are the repository's ([`crate::jdbc`]'s tests), the client's ([`crate::client`]'s),
+//! the polling strategies' ([`crate::poll`]'s) and the scheduler's ([`crate::scheduler`]'s); each
+//! module lists its own.
 
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
@@ -148,11 +150,15 @@ async fn run_all(server: Server) {
     let mut cases = crate::jdbc::tests::cases();
     cases.extend(crate::client::tests::cases());
     cases.extend(crate::poll::tests::cases());
+    cases.extend(crate::scheduler::tests::cases());
     let total = cases.len();
     let mut failures = Vec::new();
     let mut ran = 0;
     for (index, (name, case)) in cases.into_iter().enumerate() {
-        if only.as_deref().is_some_and(|only| only != name) {
+        if only
+            .as_deref()
+            .is_some_and(|only| !only.split(',').any(|one| one.trim() == name))
+        {
             continue;
         }
         ran += 1;
@@ -163,12 +169,14 @@ async fn run_all(server: Server) {
             data_source: data_source.clone(),
             table: format!("t{index}"),
         };
+        let began = std::time::Instant::now();
         let outcome = AssertUnwindSafe(async move {
             ctx.create_table().await;
             case(ctx).await;
         })
         .catch_unwind()
         .await;
+        eprintln!("{name}: {} ms", began.elapsed().as_millis());
         if let Err(panic) = outcome {
             let message = panic
                 .downcast_ref::<String>()

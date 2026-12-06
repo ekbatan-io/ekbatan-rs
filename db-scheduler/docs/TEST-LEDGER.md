@@ -45,8 +45,8 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `scheduler_should_handle_dead_executions` | - | todo |
-| `scheduler_should_detect_dead_execution_that_never_updated_heartbeat` | - | todo |
+| `scheduler_should_handle_dead_executions` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `scheduler_should_detect_dead_execution_that_never_updated_heartbeat` | - | todo - layer 12: Java drives it with the manual scheduler |
 
 ## Java `scheduler/DueExecutionsBatchTest.java` (1)
 
@@ -115,8 +115,8 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_wait_on_ok_execution` | - | todo |
-| `should_wait_on_runtime_exception` | - | todo |
+| `should_wait_on_ok_execution` | `scheduler::tests::should_wait_on_ok_execution` | done - one wait, not Java's two: the loop asks whether it is stopping before it waits (ekbatan-py's), so it does not wait after the run that stopped it |
+| `should_wait_on_runtime_exception` | `scheduler::tests::should_wait_on_runtime_exception` | done - as the row above; each failed run is logged |
 
 ## Java `scheduler/ScheduledExecutionTest.java` (3)
 
@@ -141,7 +141,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 | --- | --- | --- |
 | `client_should_be_able_to_schedule_executions` | `client::tests::client_should_be_able_to_schedule_executions` (four databases) | partial - the client's half (the rows); running them comes with the manual scheduler (layer 12); the deprecated `schedule` is not ported |
 | `client_should_be_able_to_schedule_batch_executions` | `client::tests::client_should_be_able_to_schedule_batch_executions` (four databases) | partial - the client's half; running them with layer 12 |
-| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | - | todo - layer 10: a running task's client comes with the scheduler |
+| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | `scheduler::tests::cases::a_running_task_can_schedule_other_executions` (four databases) | done - on a real scheduler: a run's context carries the scheduler's client; Java's runs it on the manual scheduler (layer 12) |
 | `client_should_be_able_to_fetch_executions_for_task` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (four databases) | done - listings return a `Vec` (no consumer form) |
 | `client_should_be_able_to_fetch_single_scheduled_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
 | `client_should_be_able_to_reschedule_executions` | `client::tests::client_should_be_able_to_reschedule_executions` (four databases) | partial - the rows' times and data; running them with layer 12 |
@@ -153,16 +153,16 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `scheduler_should_execute_task_when_exactly_due` | - | todo |
-| `scheduler_should_execute_rescheduled_task_when_exactly_due` | - | todo |
-| `scheduler_should_not_execute_canceled_tasks` | - | todo |
-| `scheduler_should_execute_recurring_task_and_reschedule` | - | todo |
-| `scheduler_should_track_duration` | - | todo |
-| `should_expose_cause_of_failure_to_completion_handler` | - | todo |
-| `should_only_attempt_task_when_max_retries_handler_used` | - | todo |
-| `should_reschedule_failure_on_exponential_backoff_with_default_rate` | - | todo |
-| `should_reschedule_failure_on_exponential_backoff_with_defined_rate` | - | todo |
-| `should_unpick_unresolved_tasks_during_rolling_update` | - | todo |
+| `scheduler_should_execute_task_when_exactly_due` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `scheduler_should_execute_rescheduled_task_when_exactly_due` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `scheduler_should_not_execute_canceled_tasks` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `scheduler_should_execute_recurring_task_and_reschedule` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `scheduler_should_track_duration` | `scheduler::tests::cases::scheduler_should_track_duration` (four databases) | done |
+| `should_expose_cause_of_failure_to_completion_handler` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_only_attempt_task_when_max_retries_handler_used` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_reschedule_failure_on_exponential_backoff_with_default_rate` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_reschedule_failure_on_exponential_backoff_with_defined_rate` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_unpick_unresolved_tasks_during_rolling_update` | `scheduler::tests::cases::should_unpick_unresolved_tasks_during_rolling_update` (four databases) | done - both ways of polling, as Java's parameters; lock-and-fetch is skipped on MariaDB, which refuses it |
 
 ## Java `scheduler/SerializerExceptionsTest.java` (2)
 
@@ -175,7 +175,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_truncate` | - | todo |
+| `test_truncate` | `jdbc::tests::picked_by_is_cut_to_fifty_characters` (four databases) | done - the one use of Java's `truncate`; a name of 50 characters or fewer is kept whole in every pick case; a name cannot be null in Rust |
 
 ## Java `scheduler/TaskResolverTest.java` (5)
 
@@ -191,17 +191,17 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_wait_at_least_duration` | - | todo |
-| `should_wait_until_woken` | - | todo |
-| `should_wait_for_duration_even_if_prematurely_notified` | - | todo |
-| `should_not_wait_if_instructed_to_skip_next` | - | todo |
+| `should_wait_at_least_duration` | `waiter::tests::should_wait_at_least_duration` | done |
+| `should_wait_until_woken` | `waiter::tests::should_wait_until_woken` | done |
+| `should_wait_for_duration_even_if_prematurely_notified` | `waiter::tests::should_wait_for_duration_even_if_prematurely_notified` | done |
+| `should_not_wait_if_instructed_to_skip_next` | `waiter::tests::should_not_wait_if_instructed_to_skip_next` | done |
 
 ## Java `scheduler/compatibility/CompatibilityTest.java` (16)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_compatibility_fetch_and_lock_on_execute` | - | todo (layer 10: runs a scheduler) |
-| `test_compatibility_lock_and_fetch` | - | todo (layer 10: runs a scheduler) |
+| `test_compatibility_fetch_and_lock_on_execute` | `scheduler::tests::cases::test_compatibility_fetch_and_lock_on_execute` (four databases) | done |
+| `test_compatibility_lock_and_fetch` | `scheduler::tests::cases::test_compatibility_lock_and_fetch` (PostgreSQL and both MySQLs; MariaDB refuses lock-and-fetch) | done |
 | `test_jdbc_repository_compatibility` | `jdbc::tests::compatibility_without_data` (four databases) | done |
 | `test_jdbc_limit_before_after_compatibility` | `jdbc::tests::limit_before_after` (four databases) | done |
 | `test_jdbc_repository_summary_by_task` | `jdbc::tests::summary_by_task` (four databases) | done |
@@ -215,7 +215,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 | `test_has_peristent_time_zone` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): no time goes through a zone here, so the session's zone is what is changed | done |
 | `test_no_drift_when_storing_and_retrieving_instants` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases) (Oslo's clock changes), `instants_keep_their_microseconds` | done |
 | `test_jdbc_repository_compatibility_set_data` | `jdbc::tests::compatibility_set_data` (four databases) | done |
-| `test_compatibility_manual_scheduler` | - | todo (layer 12: the manual scheduler) |
+| `test_compatibility_manual_scheduler` | - | todo - layer 12: the manual scheduler |
 
 ## Java `scheduler/compatibility/MssqlCompatibilityTest.java` (1)
 
@@ -227,24 +227,24 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `onstartup_should_always_commit` | - | todo - layer 10: the scheduler runs the startup scheduling (a statement outside a transaction commits on its own here) |
+| `onstartup_should_always_commit` | `scheduler::tests::cases::onstartup_should_always_commit` (four databases) | done - Diesel runs a statement outside a transaction in autocommit, and there is no setting to turn that off; the case checks that the start task's row is seen from another connection once `start()` returns |
 
 ## Java `scheduler/concurrent/MssqlClusterTest.java` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_concurrency_optimistic_locking` | - | todo |
-| `test_concurrency_select_for_update_generic` | - | todo |
-| `test_concurrency_recurring` | - | todo |
+| `test_concurrency_optimistic_locking` | - | n/a - SQL Server is not ported |
+| `test_concurrency_select_for_update_generic` | - | n/a - SQL Server is not ported |
+| `test_concurrency_recurring` | - | n/a - SQL Server is not ported |
 
 ## Java `scheduler/concurrent/PostgresClusterTest.java` (4)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_concurrency_optimistic_locking` | - | todo |
-| `test_concurrency_select_for_update` | - | todo |
-| `test_concurrency_select_for_update_generic` | - | todo |
-| `test_concurrency_recurring` | - | todo |
+| `test_concurrency_optimistic_locking` | `scheduler::tests::cases::test_concurrency_optimistic_locking` (four databases) | done - 10,000 executions, written 100 at a time rather than one at a time; the counts come from a listener rather than Java's stats registry (layer 11) |
+| `test_concurrency_select_for_update` | `scheduler::tests::cases::test_concurrency_select_for_update` (PostgreSQL and both MySQLs; MariaDB refuses lock-and-fetch) | done - as the row above; on MySQL it claims in a transaction, its only way |
+| `test_concurrency_select_for_update_generic` | `scheduler::tests::cases::test_concurrency_select_for_update_generic` (PostgreSQL; elsewhere the generic claim is what the row above runs) | done |
+| `test_concurrency_recurring` | `scheduler::tests::cases::test_concurrency_recurring` (four databases) | done - Java's recurring task has no delay at all; the shortest `FixedDelay` here is 1 ms |
 
 ## Java `scheduler/event/ExecutionChainTest.java` (1)
 
@@ -256,54 +256,54 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_dead_execution` | - | todo |
+| `test_dead_execution` | `scheduler::tests::cases::a_run_whose_completion_does_nothing_is_found_dead_and_revived` (four databases) | done |
 
 ## Java `scheduler/functional/DeleteUnresolvedTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_delete_executions_with_old_unresolved_tasknames` | - | todo |
+| `should_delete_executions_with_old_unresolved_tasknames` | `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period` (four databases), `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (four databases) | partial - the deletion once the grace period is over, counted from the row's time as Java counts it, and none before; Java moves a manual scheduler's clock past it, which comes with layer 12 |
 
 ## Java `scheduler/functional/DetectStaleHeartbeatTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_dead_execution` | - | todo |
+| `test_dead_execution` | `scheduler::tests::cases::a_heartbeat_that_fails_leaves_the_execution_stale` (four databases) | done |
 
 ## Java `scheduler/functional/DisabledCronTaskTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_remove_existing_executions_for_tasks_with_disabled_schedule` | - | todo |
+| `should_remove_existing_executions_for_tasks_with_disabled_schedule` | - | todo - layer 12: Java drives it with the manual scheduler |
 
 ## Java `scheduler/functional/DynamicRecurringTaskTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_schedule_multiple_instances_with_different_schedules` | - | todo |
-| `should_support_statechanging_tasks` | - | todo |
+| `should_schedule_multiple_instances_with_different_schedules` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_support_statechanging_tasks` | - | todo - layer 12: Java drives it with the manual scheduler |
 
 ## Java `scheduler/functional/ExecutorPoolTest.java` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_execute_until_none_left_happy` | - | todo |
-| `test_execute_until_none_left_low_polling_limit` | - | todo |
-| `test_execute_until_none_left_high_volume` | - | todo |
+| `test_execute_until_none_left_happy` | `scheduler::tests::cases::test_execute_until_none_left_happy` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
+| `test_execute_until_none_left_low_polling_limit` | `scheduler::tests::cases::test_execute_until_none_left_low_polling_limit` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
+| `test_execute_until_none_left_high_volume` | `scheduler::tests::cases::test_execute_until_none_left_high_volume` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
 
 ## Java `scheduler/functional/ImmediateExecutionTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_immediate_execution` | - | todo |
-| `test_immediate_execution_by_completion_handler` | - | todo |
+| `test_immediate_execution` | `scheduler::tests::cases::test_immediate_execution` (four databases) | done |
+| `test_immediate_execution_by_completion_handler` | `scheduler::tests::cases::test_immediate_execution_by_completion_handler` (four databases) | done |
 
 ## Java `scheduler/functional/MaxRetriesFailureHandlerTest.java` (4)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `maxRetries_thenRemove_should_remove_after_max_failures` | - | todo |
-| `maxRetries_then_callback_should_run_when_max_exceeded` | - | todo |
+| `maxRetries_thenRemove_should_remove_after_max_failures` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `maxRetries_then_callback_should_run_when_max_exceeded` | - | todo - layer 12: Java drives it with the manual scheduler |
 | `deprecated_MaxRetriesFailureHandler_should_still_work` | - (deprecated in Java, not ported) | n/a |
 | `builder_should_throw_when_no_retry_strategy_set` | doc test on `MaxRetriesBuilder`: does not compile (E0599) | done |
 
@@ -311,18 +311,18 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_when_priority_is_enabled` | - | todo |
-| `test_when_priority_is_disabled` | - | todo |
+| `test_when_priority_is_enabled` | `scheduler::tests::cases::test_when_priority_is_enabled` (four databases) | done |
+| `test_when_priority_is_disabled` | `scheduler::tests::cases::test_when_priority_is_disabled` (four databases) | done |
 
 ## Java `scheduler/functional/RecurringTaskScheduleTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_starttime_according_to_schedule_by_default` | - | todo |
-| `should_have_starttime_now_if_overridden_by_schedule` | - | todo |
-| `should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` | - | todo |
-| `should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` | - | todo |
-| `should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` | - | todo |
+| `should_have_starttime_according_to_schedule_by_default` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_have_starttime_now_if_overridden_by_schedule` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` | - | todo - layer 12: Java drives it with the manual scheduler |
+| `should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` | - | todo - layer 12: Java drives it with the manual scheduler |
 
 ## Java `scheduler/jdbc/ExecutionUpdateTest.java` (8)
 
@@ -616,87 +616,87 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_scheduled_task_runs` | - | todo |
-| `test_its_row_is_gone_afterwards` | - | todo |
-| `test_the_data_reaches_the_task` | - | todo |
-| `test_a_failing_task_is_rescheduled_rather_than_lost` | - | todo |
-| `test_a_recurring_task_schedules_itself_at_startup` | - | todo |
-| `test_many_tasks_all_run` | - | todo |
-| `test_work_scheduled_for_now_does_not_wait_out_the_poll` | - | todo |
-| `test_an_abandoned_execution_is_revived` | - | todo |
-| `test_a_task_can_refuse_to_be_revived` | - | todo |
-| `test_unresolvable_rows_are_deleted_after_the_grace_period` | - | todo |
-| `test_a_running_execution_is_kept_alive` | - | todo |
-| `test_currently_executing_is_visible` | - | todo |
-| `test_a_paused_scheduler_runs_nothing` | - | todo |
-| `test_each_execution_runs_exactly_once` | - | todo |
-| `test_it_runs_work_where_the_dialect_supports_it` | - | todo |
-| `test_it_is_refused_where_the_dialect_cannot` | - | todo |
-| `test_stopping_twice_is_harmless` | - | todo |
-| `test_the_state_reads_back` | - | todo |
-| `test_a_scheduler_is_also_a_client` | - | todo |
-| `test_the_heartbeat_limit_has_a_floor` | - | todo |
-| `test_the_polling_strategy_defaults_to_fetch` | - | todo |
-| `test_a_clock_can_be_substituted` | - | todo |
-| `test_a_hanging_task_does_not_block_stop_for_ever` | - | todo |
-| `test_and_names_what_did_not_finish` | - | todo |
-| `test_stopping_mid_poll_does_not_wait_out_the_poll_interval` | - | todo |
-| `test_a_poll_interval_of_zero_or_less_is_refused` | - | todo |
-| `test_a_heartbeat_interval_of_zero_or_less_is_refused` | - | todo |
-| `test_a_thread_count_of_zero_or_less_is_refused` | - | todo |
-| `test_a_negative_shutdown_wait_is_refused` | - | todo |
-| `test_but_a_zero_shutdown_wait_is_allowed` | - | todo |
-| `test_a_negative_unresolved_deletion_window_is_refused` | - | todo |
-| `test_but_zero_is_allowed` | - | todo |
-| `test_a_valid_configuration_still_polls_at_its_interval` | - | todo |
-| `test_a_task_name_over_the_column_width_is_never_silently_truncated` | - | todo |
-| `test_unicode_survives_a_round_trip` | - | todo |
-| `test_task_data_that_cannot_be_deserialized_does_not_break_the_poll` | - | todo |
-| `test_a_long_running_execution_is_not_taken_over_while_it_lives` | - | todo |
-| `test_but_one_that_stopped_heartbeating_is` | - | todo |
-| `test_it_warns_when_the_pool_cannot_outnumber_the_workers` | - | todo |
-| `test_it_is_quiet_when_there_is_headroom` | - | todo |
-| `test_it_catches_the_default_pool_with_too_many_threads` | - | todo |
-| `test_a_pool_with_no_ceiling_is_not_second_guessed` | - | todo |
-| `test_a_recurring_task_carries_state_to_its_next_run` | - | todo |
-| `test_a_task_whose_schedule_lives_in_its_own_row` | - | todo |
-| `test_a_task_gives_up_after_its_retry_limit` | - | todo |
-| `test_a_task_can_hand_off_to_another` | - | todo |
-| `test_sharing_an_exhausted_pool_loses_the_heartbeat` | - | todo |
-| `test_a_dedicated_engine_prevents_it_entirely` | - | todo |
-| `test_synchronised_clocks_never_take_live_work` | - | todo |
-| `test_skew_beyond_the_dead_threshold_does` | - | todo |
+| `test_a_scheduled_task_runs` | `scheduler::tests::cases::a_scheduled_task_runs` (four databases) | done |
+| `test_its_row_is_gone_afterwards` | `scheduler::tests::cases::its_row_is_gone_afterwards` (four databases) | done |
+| `test_the_data_reaches_the_task` | `scheduler::tests::cases::the_data_reaches_the_task` (four databases) | done |
+| `test_a_failing_task_is_rescheduled_rather_than_lost` | `scheduler::tests::cases::a_failing_task_is_rescheduled_rather_than_lost` (four databases) | done |
+| `test_a_recurring_task_schedules_itself_at_startup` | `scheduler::tests::cases::a_recurring_task_schedules_itself_at_startup` (four databases) | done |
+| `test_many_tasks_all_run` | `scheduler::tests::cases::many_tasks_all_run` (four databases) | done |
+| `test_work_scheduled_for_now_does_not_wait_out_the_poll` | `scheduler::tests::cases::work_scheduled_for_now_does_not_wait_out_the_poll` (four databases) | done |
+| `test_an_abandoned_execution_is_revived` | `scheduler::tests::cases::an_abandoned_execution_is_revived` (four databases) | done |
+| `test_a_task_can_refuse_to_be_revived` | `scheduler::tests::cases::a_task_can_refuse_to_be_revived` (four databases) | done |
+| `test_unresolvable_rows_are_deleted_after_the_grace_period` | `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period` (four databases), `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (four databases) | done |
+| `test_a_running_execution_is_kept_alive` | `scheduler::tests::cases::a_running_execution_is_kept_alive` (four databases) | done |
+| `test_currently_executing_is_visible` | `scheduler::tests::cases::currently_executing_is_visible` (four databases) | done |
+| `test_a_paused_scheduler_runs_nothing` | `scheduler::tests::cases::a_paused_scheduler_runs_nothing` (four databases) | done |
+| `test_each_execution_runs_exactly_once` | `scheduler::tests::cases::each_execution_runs_exactly_once` (four databases) | done |
+| `test_it_runs_work_where_the_dialect_supports_it` | `scheduler::tests::cases::lock_and_fetch_runs_work_where_the_database_supports_it` (four databases) | done |
+| `test_it_is_refused_where_the_dialect_cannot` | `scheduler::tests::cases::lock_and_fetch_is_refused_where_the_database_cannot` (four databases), `scheduler::tests::lock_and_fetch_is_refused_on_a_database_without_it` | done |
+| `test_stopping_twice_is_harmless` | `scheduler::tests::cases::stopping_twice_is_harmless` (four databases) | done |
+| `test_the_state_reads_back` | `scheduler::tests::cases::the_state_reads_back` (four databases) | done |
+| `test_a_scheduler_is_also_a_client` | `scheduler::tests::cases::a_scheduler_is_also_a_client` (four databases) | done |
+| `test_the_heartbeat_limit_has_a_floor` | `scheduler::tests::the_heartbeat_limit_has_a_floor` | done |
+| `test_the_polling_strategy_defaults_to_fetch` | `scheduler::tests::the_polling_strategy_defaults_to_fetch` | done |
+| `test_a_clock_can_be_substituted` | `scheduler::tests::a_clock_can_be_substituted` | done |
+| `test_a_hanging_task_does_not_block_stop_for_ever` | `scheduler::tests::cases::a_hanging_task_does_not_block_stop_for_ever` (four databases) | done |
+| `test_and_names_what_did_not_finish` | `scheduler::tests::cases::a_blocking_task_left_running_is_named` (four databases) | done - only a blocking body can be left running (an async one is cancelled), and it is named when it is |
+| `test_stopping_mid_poll_does_not_wait_out_the_poll_interval` | `scheduler::tests::cases::stopping_mid_poll_does_not_wait_out_the_poll_interval` (four databases) | done |
+| `test_a_poll_interval_of_zero_or_less_is_refused` | `scheduler::tests::a_poll_interval_of_zero_is_refused` | done - a `Duration` cannot be negative |
+| `test_a_heartbeat_interval_of_zero_or_less_is_refused` | `scheduler::tests::a_heartbeat_interval_of_zero_is_refused` | done - a `Duration` cannot be negative |
+| `test_a_thread_count_of_zero_or_less_is_refused` | `scheduler::tests::a_thread_count_of_zero_is_refused` | done - the count is a `usize`, never negative |
+| `test_a_negative_shutdown_wait_is_refused` | - | n/a - a `Duration` cannot be negative |
+| `test_but_a_zero_shutdown_wait_is_allowed` | `scheduler::tests::but_a_zero_shutdown_wait_is_allowed` | done |
+| `test_a_negative_unresolved_deletion_window_is_refused` | - | n/a - a `Duration` cannot be negative |
+| `test_but_zero_is_allowed` | `scheduler::tests::and_so_is_deleting_unresolved_rows_at_once` | done |
+| `test_a_valid_configuration_still_polls_at_its_interval` | `scheduler::tests::cases::a_valid_configuration_still_polls_at_its_interval` (four databases) | done |
+| `test_a_task_name_over_the_column_width_is_never_silently_truncated` | `scheduler::tests::cases::a_task_name_over_the_column_width_is_never_silently_truncated` (four databases) | done |
+| `test_unicode_survives_a_round_trip` | `scheduler::tests::cases::unicode_survives_a_round_trip` (four databases) | done |
+| `test_task_data_that_cannot_be_deserialized_does_not_break_the_poll` | `scheduler::tests::cases::task_data_that_cannot_be_read_fails_alone` (four databases) | done - the poll reads bytes, so the row reaches its run, which fails reading the data and is tried again later; the other row runs |
+| `test_a_long_running_execution_is_not_taken_over_while_it_lives` | `scheduler::tests::cases::a_long_running_execution_is_not_taken_over_while_it_lives` (four databases) | done |
+| `test_but_one_that_stopped_heartbeating_is` | `scheduler::tests::cases::but_one_that_stopped_heartbeating_is` (four databases) | done |
+| `test_it_warns_when_the_pool_cannot_outnumber_the_workers` | `scheduler::tests::it_warns_when_the_pool_cannot_outnumber_the_threads`, `scheduler::tests::cases::the_crate_s_own_pool_tells_the_builder_its_size` (four databases) | done |
+| `test_it_is_quiet_when_there_is_headroom` | `scheduler::tests::it_is_quiet_when_there_is_room` | done |
+| `test_it_catches_the_default_pool_with_too_many_threads` | `scheduler::tests::it_catches_the_default_threads_on_a_pool_of_ten` | done - there is no default pool here; the case that looks fine is the default ten threads on a pool of ten |
+| `test_a_pool_with_no_ceiling_is_not_second_guessed` | `scheduler::tests::a_data_source_with_no_limit_is_not_second_guessed` | done |
+| `test_a_recurring_task_carries_state_to_its_next_run` | `scheduler::tests::cases::a_recurring_task_carries_state_to_its_next_run` (four databases) | done |
+| `test_a_task_whose_schedule_lives_in_its_own_row` | `scheduler::tests::cases::a_task_whose_schedule_lives_in_its_own_row` (four databases) | done |
+| `test_a_task_gives_up_after_its_retry_limit` | `scheduler::tests::cases::a_task_gives_up_after_its_retry_limit` (four databases) | done |
+| `test_a_task_can_hand_off_to_another` | `scheduler::tests::cases::a_task_can_hand_off_to_another` (four databases) | done |
+| `test_sharing_an_exhausted_pool_loses_the_heartbeat` | `scheduler::tests::cases::sharing_an_exhausted_pool_loses_the_heartbeat` (four databases) | done |
+| `test_a_dedicated_engine_prevents_it_entirely` | `scheduler::tests::cases::a_pool_of_its_own_prevents_it_entirely` (four databases) | done |
+| `test_synchronised_clocks_never_take_live_work` | `scheduler::tests::cases::synchronised_clocks_never_take_live_work` (four databases) | done |
+| `test_skew_beyond_the_dead_threshold_does` | `scheduler::tests::cases::skew_beyond_the_dead_threshold_does` (four databases) | done |
 
 ## Python `integration/test_shutdown_exit.py` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_hanging_execution_does_not_keep_the_process_alive` | - | todo |
+| `test_a_hanging_execution_does_not_keep_the_process_alive` | `scheduler::tests::cases::a_hanging_execution_does_not_keep_the_runtime_alive` (four databases) | done - a runtime rather than a process: the case drops a runtime of its own after the stop and times it |
 
 ## Python `integration/test_testhelper.py` (20)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_nothing_runs_until_it_is_asked_to` | - | todo |
-| `test_work_in_the_future_is_not_due_yet` | - | todo |
-| `test_the_clock_can_be_set_outright` | - | todo |
-| `test_it_runs_on_the_calling_thread` | - | todo |
-| `test_an_hour_of_backoff_asserted_without_waiting_an_hour` | - | todo |
-| `test_a_recurring_task_schedules_itself_at_start` | - | todo |
-| `test_and_reschedules_itself_after_each_run` | - | todo |
-| `test_a_dead_execution_is_produced_without_killing_anything` | - | todo |
-| `test_a_task_that_refuses_revival_has_its_row_dropped` | - | todo |
-| `test_it_insists_on_a_settable_clock` | - | todo |
-| `test_tasks_can_be_given_at_creation` | - | todo |
-| `test_starting_returns_a_started_scheduler` | - | todo |
-| `test_the_scheduler_is_named_manual` | - | todo |
-| `test_it_is_a_client_too` | - | todo |
-| `test_an_unchanged_schedule_leaves_the_row_alone` | - | todo |
-| `test_a_changed_deterministic_schedule_moves_the_row` | - | todo |
-| `test_a_non_deterministic_schedule_never_pushes_the_row_later` | - | todo |
-| `test_but_it_does_move_the_row_earlier` | - | todo |
-| `test_disabling_the_schedule_removes_the_row` | - | todo |
-| `test_and_a_disabled_schedule_creates_nothing` | - | todo |
+| `test_nothing_runs_until_it_is_asked_to` | - | todo - layer 12: the manual scheduler |
+| `test_work_in_the_future_is_not_due_yet` | - | todo - layer 12: the manual scheduler |
+| `test_the_clock_can_be_set_outright` | - | todo - layer 12: the manual scheduler |
+| `test_it_runs_on_the_calling_thread` | - | todo - layer 12: the manual scheduler |
+| `test_an_hour_of_backoff_asserted_without_waiting_an_hour` | - | todo - layer 12: the manual scheduler |
+| `test_a_recurring_task_schedules_itself_at_start` | - | todo - layer 12: the manual scheduler |
+| `test_and_reschedules_itself_after_each_run` | - | todo - layer 12: the manual scheduler |
+| `test_a_dead_execution_is_produced_without_killing_anything` | - | todo - layer 12: the manual scheduler |
+| `test_a_task_that_refuses_revival_has_its_row_dropped` | - | todo - layer 12: the manual scheduler |
+| `test_it_insists_on_a_settable_clock` | - | todo - layer 12: the manual scheduler |
+| `test_tasks_can_be_given_at_creation` | - | todo - layer 12: the manual scheduler |
+| `test_starting_returns_a_started_scheduler` | - | todo - layer 12: the manual scheduler |
+| `test_the_scheduler_is_named_manual` | - | todo - layer 12: the manual scheduler |
+| `test_it_is_a_client_too` | - | todo - layer 12: the manual scheduler |
+| `test_an_unchanged_schedule_leaves_the_row_alone` | - | todo - layer 12: the manual scheduler |
+| `test_a_changed_deterministic_schedule_moves_the_row` | - | todo - layer 12: the manual scheduler |
+| `test_a_non_deterministic_schedule_never_pushes_the_row_later` | - | todo - layer 12: the manual scheduler |
+| `test_but_it_does_move_the_row_earlier` | - | todo - layer 12: the manual scheduler |
+| `test_disabling_the_schedule_removes_the_row` | - | todo - layer 12: the manual scheduler |
+| `test_and_a_disabled_schedule_creates_nothing` | - | todo - layer 12: the manual scheduler |
 
 ## Python `integration/test_time_as_is.py` (3)
 
@@ -777,20 +777,20 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_listeners_can_be_added_afterwards` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback`, `event::tests::each_listener_is_told_in_turn` | done |
 | `test_the_noop_ones_do_nothing_and_raise_nothing` | `event::tests::a_listener_need_override_none_of_the_callbacks`, `event::tests::a_listener_need_not_override_anything` | done |
 | `test_it_is_itself_a_listener` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback` | done - a group nested in another hears every callback |
-| `test_every_scheduler_event_maps_to_a_stats_event` | - | todo |
-| `test_every_candidate_event_maps_to_a_stats_event` | - | todo |
-| `test_the_names_line_up` | - | todo |
+| `test_every_scheduler_event_maps_to_a_stats_event` | - | todo - layer 11: the stats registry |
+| `test_every_candidate_event_maps_to_a_stats_event` | - | todo - layer 11: the stats registry |
+| `test_the_names_line_up` | - | todo - layer 11: the stats registry |
 | `test_with_no_interceptors_it_just_runs_the_body` | `event::tests::with_no_interceptors_it_just_runs_the_body` | done |
 | `test_interceptors_run_outermost_first` | `event::tests::interceptors_run_outermost_first` | done |
 | `test_an_interceptor_can_decide_not_to_proceed` | `event::tests::an_interceptor_can_decide_not_to_proceed`, `executor::tests::an_interceptor_that_does_not_proceed_decides_what_happens` | done |
-| `test_a_success_counts_as_completed` | - | todo |
-| `test_a_failure_counts_as_failed` | - | todo |
-| `test_scheduler_and_candidate_events_are_translated` | - | todo |
-| `test_no_registry_is_allowed_and_counts_nothing` | - | todo |
-| `test_the_default_registry_counts_nothing` | - | todo |
-| `test_a_fixed_name` | - | todo |
-| `test_the_hostname` | - | todo |
-| `test_they_are_reachable_under_their_java_names` | - | todo |
+| `test_a_success_counts_as_completed` | - | todo - layer 11: the stats registry |
+| `test_a_failure_counts_as_failed` | - | todo - layer 11: the stats registry |
+| `test_scheduler_and_candidate_events_are_translated` | - | todo - layer 11: the stats registry |
+| `test_no_registry_is_allowed_and_counts_nothing` | - | todo - layer 11: the stats registry |
+| `test_the_default_registry_counts_nothing` | - | todo - layer 11: the stats registry |
+| `test_a_fixed_name` | `scheduler_name::tests::a_fixed_name` | done |
+| `test_the_hostname` | `scheduler_name::tests::the_hostname`, `scheduler_name::tests::a_hostname_that_cannot_be_read_is_java_s_dummy_name`, `scheduler_name::tests::a_slow_lookup_is_reported` | done |
+| `test_they_are_reachable_under_their_java_names` | - | n/a - ekbatan-py's aliases for Java's nested class names; Rust has one name for each (`scheduler_name::Fixed`, `scheduler_name::Hostname`) |
 
 ## Python `unit/test_exceptions.py` (11)
 
@@ -812,14 +812,14 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_zero_duration_does_not_wait` | - | todo |
-| `test_waking_cuts_the_wait_short` | - | todo |
-| `test_waking_when_nobody_is_waiting_says_so` | - | todo |
-| `test_a_wake_up_that_arrives_early_is_not_lost` | - | todo |
-| `test_and_is_only_honoured_once` | - | todo |
-| `test_a_spurious_wakeup_does_not_restart_the_interval` | - | todo |
-| `test_it_still_waits_the_full_interval_when_undisturbed` | - | todo |
-| `test_wake_or_skip_prefers_waking_when_it_can` | - | todo |
+| `test_a_zero_duration_does_not_wait` | `waiter::tests::a_zero_duration_does_not_wait` | done |
+| `test_waking_cuts_the_wait_short` | `waiter::tests::should_wait_until_woken` | done |
+| `test_waking_when_nobody_is_waiting_says_so` | `waiter::tests::waking_when_nobody_is_waiting_says_so` | done |
+| `test_a_wake_up_that_arrives_early_is_not_lost` | `waiter::tests::should_not_wait_if_instructed_to_skip_next` | done |
+| `test_and_is_only_honoured_once` | `waiter::tests::and_is_only_honoured_once` | done |
+| `test_a_spurious_wakeup_does_not_restart_the_interval` | `waiter::tests::a_spurious_wakeup_does_not_restart_the_interval` | done |
+| `test_it_still_waits_the_full_interval_when_undisturbed` | `waiter::tests::should_wait_at_least_duration` | done |
+| `test_wake_or_skip_prefers_waking_when_it_can` | `waiter::tests::wake_or_skip_prefers_waking_when_it_can` | done |
 | `test_the_fetch_default_asks_for_more_than_the_pool` | `poll::tests::the_fetch_default_asks_for_more_than_the_pool` | done |
 | `test_the_lock_and_fetch_default_asks_for_exactly_the_pool` | `poll::tests::the_lock_and_fetch_default_asks_for_exactly_the_pool` | done |
 | `test_the_limits_must_be_the_right_way_round` | `poll::tests::the_limits_must_be_the_right_way_round` | done - Java's messages |
@@ -1066,19 +1066,19 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_shutdown_while_it_is_napping_ends_it_at_once` | - | todo |
-| `test_a_shutdown_mid_body_ends_it_at_once` | - | todo |
-| `test_it_does_not_run_the_body_again_after_being_stopped` | - | todo |
-| `test_a_shutdown_mid_body_needs_no_signal_at_all` | - | todo |
-| `test_only_a_thread_already_asleep_depends_on_the_signal` | - | todo |
-| `test_a_body_that_raises_does_not_end_the_loop` | - | todo |
-| `test_and_it_is_reported` | - | todo |
-| `test_even_a_base_exception_does_not_end_it` | - | todo |
-| `test_a_paused_loop_does_not_run_the_body` | - | todo |
-| `test_and_resumes` | - | todo |
-| `test_a_paused_loop_still_stops` | - | todo |
-| `test_it_swallows_and_reports` | - | todo |
-| `test_a_clean_run_reports_nothing` | - | todo |
+| `test_a_shutdown_while_it_is_napping_ends_it_at_once` | `scheduler::tests::a_shutdown_while_it_is_napping_ends_it_at_once` | done |
+| `test_a_shutdown_mid_body_ends_it_at_once` | `scheduler::tests::a_shutdown_mid_body_ends_it_at_once` | done |
+| `test_it_does_not_run_the_body_again_after_being_stopped` | `scheduler::tests::it_does_not_run_the_body_again_after_being_stopped` | done |
+| `test_a_shutdown_mid_body_needs_no_signal_at_all` | `scheduler::tests::a_shutdown_mid_body_needs_no_signal_at_all` | done |
+| `test_only_a_thread_already_asleep_depends_on_the_signal` | `scheduler::tests::only_a_loop_already_asleep_depends_on_the_signal` | done |
+| `test_a_body_that_raises_does_not_end_the_loop` | `scheduler::tests::a_body_that_fails_does_not_end_the_loop` | done |
+| `test_and_it_is_reported` | `scheduler::tests::and_it_is_reported` | done |
+| `test_even_a_base_exception_does_not_end_it` | `scheduler::tests::even_a_panic_does_not_end_it` | done |
+| `test_a_paused_loop_does_not_run_the_body` | `scheduler::tests::a_paused_loop_does_not_run_the_body` | done |
+| `test_and_resumes` | `scheduler::tests::and_resumes` | done |
+| `test_a_paused_loop_still_stops` | `scheduler::tests::a_paused_loop_still_stops` | done |
+| `test_it_swallows_and_reports` | `scheduler::tests::run_and_log_errors_swallows_and_reports` | done |
+| `test_a_clean_run_reports_nothing` | `scheduler::tests::a_clean_run_reports_nothing` | done |
 
 ## Python `unit/test_schedules.py` (21)
 

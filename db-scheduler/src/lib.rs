@@ -26,11 +26,14 @@ pub mod logging;
 pub mod poll;
 pub mod repository;
 pub mod resolver;
+pub mod scheduler;
+pub mod scheduler_name;
 pub mod serializer;
 pub mod state;
 pub mod task;
 #[cfg(test)]
 mod test_support;
+pub mod waiter;
 pub mod zone;
 
 pub use clock::{Clock, SettableClock, SystemClock};

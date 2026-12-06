@@ -50,7 +50,6 @@ impl<T> ExecutionOperations<T> {
     }
 
     /// The same operations, for a task whose data is a `U`.
-    #[cfg_attr(not(test), allow(dead_code))] // the scheduler's (layer 10)
     pub(crate) fn retyped<U>(self) -> ExecutionOperations<U> {
         ExecutionOperations {
             task_repository: self.task_repository,
