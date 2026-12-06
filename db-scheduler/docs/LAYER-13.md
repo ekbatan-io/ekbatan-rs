@@ -28,7 +28,7 @@ Judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, section "db-scheduler port
 - **`DATETIME(6)`** in ekbatan-rs's `scheduled_tasks` migrations on MySQL and MariaDB, the
   user's choice after this layer (EKB-0067): db-scheduler's current schema, and ekbatan's rule for
   time columns; good until 9999. This layer had first kept `TIMESTAMP(6)` (DECISIONS layer 6, item
-  9), as Java's ekbatan does, which ends in 2038.
+  9), as Java's ekbatan does, which ends in 2038 (2106 on MariaDB 11.5+).
 - **The job's schedule is db-scheduler's**: `fn schedule(&self) -> Result<impl IntoSchedule,
   Error>`, as Java's `schedule()` returns db-scheduler's `Schedule` (and can throw, which Java's
   `build()` surfaces).

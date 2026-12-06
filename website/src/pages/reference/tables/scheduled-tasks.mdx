@@ -73,8 +73,9 @@ create table scheduled_tasks (
 
 `DATETIME(6)`, as in db-scheduler's current schema and in every other ekbatan table on MySQL and
 MariaDB: a UTC time to the microsecond, good until the year 9999. Older copies of this table use
-`TIMESTAMP(6)`, which ends in January 2038; don't. The `(6)` matters: the times compared are not
-whole seconds.
+`TIMESTAMP(6)`, which ends in January 2038 (on MariaDB 11.5 and later, in 2106); don't. It fails
+sooner than that, too: db-scheduler writes the year 2500 as "never" when a cron pattern has no next
+time, and a `TIMESTAMP` refuses it. The `(6)` matters: the times compared are not whole seconds.
 
 ## Columns
 

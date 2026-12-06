@@ -1778,9 +1778,10 @@ async fn instants_keep_their_microseconds(ctx: Ctx) {
     );
 }
 
-/// ekbatan-rs's own migrations give MySQL and MariaDB `TIMESTAMP(6)` columns (from an older
-/// db-scheduler schema), not the `datetime(6)` of Java's current one: the repository works on
-/// them too, the session being in UTC (until 2038, `TIMESTAMP`'s end).
+/// Older copies of the table (Java ekbatan's among them) give MySQL and MariaDB `TIMESTAMP(6)`
+/// columns, from an older db-scheduler schema, not the `datetime(6)` of its current one: the
+/// repository works on them too, the session being in UTC (until a `TIMESTAMP`'s end: 2038 on
+/// MySQL, 2106 on MariaDB 11.5+).
 async fn a_timestamp_schema_works_too(ctx: Ctx) {
     if ctx.database == Database::Postgresql {
         return;

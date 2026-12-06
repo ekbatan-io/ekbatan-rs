@@ -1,7 +1,8 @@
 //! The table the repository works on, as Java ships it (`postgresql_tables.sql`,
 //! `mysql_tables.sql`, `mariadb_tables.sql`): one `CREATE TABLE`, with its indexes, per database,
 //! for the application's migrations. The time columns are `timestamp with time zone` on
-//! PostgreSQL and `DATETIME(6)` on MySQL and MariaDB (a `TIMESTAMP` would stop at 2038).
+//! PostgreSQL and `DATETIME(6)` on MySQL and MariaDB (a `TIMESTAMP` stops at 2038 on MySQL, at
+//! 2106 on MariaDB 11.5+).
 
 use super::JdbcTaskRepository;
 use super::data_source::Database;

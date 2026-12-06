@@ -1,6 +1,7 @@
 -- db-scheduler's table for MariaDB, with DATETIME(6) times as in db-scheduler's current
--- mysql_tables.sql: they reach the year 9999, where a TIMESTAMP ends in 2038. That is also
--- Ekbatan's rule for every time column on MySQL and MariaDB: DATETIME(6), holding UTC.
+-- mariadb_tables.sql: they reach the year 9999, where a TIMESTAMP ends in 2106 (in 2038 before
+-- MariaDB 11.5). That is also Ekbatan's rule for every time column on MySQL and MariaDB:
+-- DATETIME(6), holding UTC.
 create table scheduled_tasks (
     task_name VARCHAR(100) NOT NULL,
     task_instance VARCHAR(100) NOT NULL,
