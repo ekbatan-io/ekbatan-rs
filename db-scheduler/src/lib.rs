@@ -15,6 +15,8 @@ mod java_fmt;
 pub mod repository;
 pub mod serializer;
 pub mod task;
+#[cfg(test)]
+mod test_support;
 pub mod zone;
 
 pub use clock::{Clock, SettableClock, SystemClock};

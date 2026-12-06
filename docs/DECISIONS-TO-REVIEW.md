@@ -577,3 +577,31 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    makes rustdoc check the codes; it is now in PORTING.md's verification steps. The four earlier tests had
    the right codes, and each of the six was compiled by hand to see it fails for the reason it states.
    Dropped: the `trybuild` crate (a new dependency, with compiler-version-specific expected output).
+
+## db-scheduler port, layer 5: the serializer (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **One JSON form for schedules kept in data: Gson's** (`{"type": "cron" | "fixedDelay" | "daily", ...}`,
+   a fixed delay in milliseconds), as ekbatan-py keeps them. Java's Jackson writes durations in seconds;
+   nothing else reads these rows, so one form is enough. Unknown fields are ignored (as Java's Jackson
+   setup); a concrete schedule type reads only its own kind, and the tag is required.
+2. **Daily times are written as ISO `HH:MM:SS`** (with a fraction if any), where Gson writes the machine's
+   locale short form and drops the seconds. `HH:MM` is read as well.
+3. **A fixed delay with a fraction of a millisecond is refused when written**, where Gson drops the
+   fraction: a value read back is the one written, or there is an error.
+4. **`Box<dyn Schedule>` is the "any schedule" type for data** (through `Serialize for dyn Schedule` and
+   `Deserialize for Box<dyn Schedule>`), and `PlainScheduleAndData<Box<dyn Schedule>, D>` is a
+   `ScheduleAndData`. A `DisabledSchedule` or a schedule of your own is refused when written, with the
+   reason (the cron pattern `-` pauses one). `Arc<dyn Schedule>` is not offered for data: Rust's rules let
+   this crate add reading only for `Box`. Dropped: an enum of the three schedules (one more type to learn,
+   where `Box<dyn Schedule>` is the type every user already has).
+5. **Scheduling by the schedule in data no longer needs `T: Clone`**: a schedulable instance reads its time
+   from its own data when asked (a plain function, no capture). Needed for item 4 (a box of the trait cannot
+   be cloned); it only relaxes the bounds layers 2 and 4 had.
+6. **The fallback serializer also falls back when the bytes read but not into the type asked for**, as
+   Java's does (it catches any failure of `deserialize(class, bytes)`). Since Rust reads in two steps (bytes
+   to JSON value, then value to the type), the trait got a `fallback_deserializer()` hook, which
+   `deserialize_data` asks after the typed step fails. Bonus: a fallback can upgrade old shapes of data (a
+   test renames a field). The fallback's error stands when both fail, as in Java.
+7. **Decimal and UUID tests (ekbatan-py) are n/a**: Rust's standard library has neither; the crates that add
+   them bring their own serde forms.
+8. **The tests' log capture moved to a shared `test_support` module**, for the later layers that check logs.

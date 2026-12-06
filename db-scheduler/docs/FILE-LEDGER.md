@@ -103,25 +103,25 @@ is given).
 | ConfigurableLogger | 85 | - | todo |
 | LogLevel | 23 | - | todo |
 | **`scheduler/serializer`** | | | |
-| GsonSerializer | 74 | `serializer::JsonSerializer` | partial - plain data; schedules in data come with layer 5 |
-| Jackson3Serializer | 77 | - | todo |
-| JacksonSerializer | 79 | `serializer::JsonSerializer` | partial - plain data; schedules in data come with layer 5 |
+| GsonSerializer | 74 | `serializer::JsonSerializer`; the schedules' stored forms in `task::schedule::stored` | done - one JSON form, Gson's tags and milliseconds; times written as ISO `HH:MM:SS` (PORTING.md) |
+| Jackson3Serializer | 77 | `serializer::JsonSerializer` | done - one JSON serializer stands for Gson, Jackson and Jackson 3 |
+| JacksonSerializer | 79 | `serializer::JsonSerializer` | done - one JSON serializer stands for Gson, Jackson and Jackson 3 |
 | JavaSerializer | 46 | - | n/a - Java-native serialization (PORTING.md) |
 | Serializer | 23 | `serializer::Serializer` | done |
-| SerializerWithFallbackDeserializers | 46 | - | todo |
+| SerializerWithFallbackDeserializers | 46 | `serializer::SerializerWithFallbackDeserializers`, `Serializer::fallback_deserializer` | done |
 | **`scheduler/serializer/gson`** | | | |
-| DurationAdapter | 33 | - | todo |
-| InstantAdapter | 36 | - | todo |
-| LocalTimeAdapter | 38 | - | todo |
-| RuntimeTypeAdapterFactory | 326 | - | todo |
-| ZoneIdAdapter | 33 | - | todo |
+| DurationAdapter | 33 | `task::schedule::stored`: a fixed delay's `duration` in milliseconds | done - a fraction of a millisecond is refused, not dropped (PORTING.md) |
+| InstantAdapter | 36 | chrono's serde form (ISO 8601 in UTC) | done |
+| LocalTimeAdapter | 38 | `task::schedule::stored`: a daily schedule's `times` | done - ISO `HH:MM:SS`, not the machine's locale (PORTING.md) |
+| RuntimeTypeAdapterFactory | 326 | `task::schedule::stored`: `Serialize for dyn Schedule`, `Deserialize for Box<dyn Schedule>` | done - only the schedule tagging it is used for; the rest is Gson's machinery |
+| ZoneIdAdapter | 33 | `ZoneId`'s serde form (the id) | done |
 | **`scheduler/serializer/jackson`** | | | |
-| InstantDeserializer | 37 | - | todo |
-| InstantSerializer | 40 | - | todo |
-| ScheduleMixin | 35 | - | todo |
+| InstantDeserializer | 37 | chrono's serde form (ISO 8601 in UTC) | done |
+| InstantSerializer | 40 | chrono's serde form (ISO 8601 in UTC) | done |
+| ScheduleMixin | 35 | `task::schedule::stored` | done |
 | **`scheduler/serializer/jackson3`** | | | |
-| InstantDeserializer | 28 | - | todo |
-| InstantSerializer | 31 | - | todo |
+| InstantDeserializer | 28 | chrono's serde form (ISO 8601 in UTC) | done |
+| InstantSerializer | 31 | chrono's serde form (ISO 8601 in UTC) | done |
 | **`scheduler/stats`** | | | |
 | MicrometerStatsRegistry | 131 | - | todo |
 | StatsRegistry | 68 | - | todo |

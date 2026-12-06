@@ -168,8 +168,8 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `onDeserializeFailureWillThrowExpectedException` | - | todo |
-| `onSerializeFailureWillThrowExpectedException` | - | todo |
+| `onDeserializeFailureWillThrowExpectedException` | - | n/a - Java's own serialization, not ported; the JSON serializer's refusals keep Java's messages (`serializer::tests::bytes_that_are_not_json_are_refused`) |
+| `onSerializeFailureWillThrowExpectedException` | - | n/a - Java's own serialization, not ported; JSON's refusal: `serializer::tests::data_serde_cannot_write_is_refused` |
 
 ## Java `scheduler/StringUtilsTest.java` (1)
 
@@ -393,34 +393,34 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `serialize_instant` | - | todo |
-| `serialize_cron` | - | todo |
-| `serialize_daily` | - | todo |
-| `serialize_fixed_delay` | - | todo |
-| `serialize_schedule_and_data` | - | todo |
+| `serialize_instant` | `serializer::tests::an_instant_round_trips` | done |
+| `serialize_cron` | `task::schedule::stored::tests::a_cron_schedule_round_trips` | done |
+| `serialize_daily` | `task::schedule::stored::tests::a_daily_schedule_round_trips` | done |
+| `serialize_fixed_delay` | `task::schedule::stored::tests::a_fixed_delay_round_trips` | done |
+| `serialize_schedule_and_data` | `helper::schedule_and_data_tests::a_type_of_your_own_keeps_a_concrete_schedule` | done |
 
 ## Java `scheduler/serializer/jackson/JacksonSerializerTest.java` (7)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `serialize_instant` | - | todo |
-| `serialize_cron` | - | todo |
-| `serialize_daily` | - | todo |
-| `serialize_fixed_delay` | - | todo |
-| `serialize_plain_schedule_and_data` | - | todo |
-| `serialize_schedule_and_data` | - | todo |
-| `serialize_cron_schedule_with_unix_cron_style_and_custom_object_mapper` | - | todo |
+| `serialize_instant` | `serializer::tests::an_instant_round_trips` | done |
+| `serialize_cron` | `task::schedule::stored::tests::a_cron_schedule_round_trips` | done |
+| `serialize_daily` | `task::schedule::stored::tests::a_daily_schedule_round_trips` | done |
+| `serialize_fixed_delay` | `task::schedule::stored::tests::a_fixed_delay_round_trips` | done |
+| `serialize_plain_schedule_and_data` | `helper::schedule_and_data_tests::it_is_kept_with_any_shipped_schedule_and_its_data` (the schedule as a `Box<dyn Schedule>`) | done |
+| `serialize_schedule_and_data` | `helper::schedule_and_data_tests::a_type_of_your_own_keeps_a_concrete_schedule` | done |
+| `serialize_cron_schedule_with_unix_cron_style_and_custom_object_mapper` | `task::schedule::stored::tests::a_cron_schedule_keeps_its_style_and_zone` (one JSON form, so no custom mapper) | done |
 
 ## Java `scheduler/serializer/jackson3/Jackson3SerializerTest.java` (6)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `serialize_instant` | - | todo |
-| `serialize_cron` | - | todo |
-| `serialize_daily` | - | todo |
-| `serialize_fixed_delay` | - | todo |
-| `serialize_plain_schedule_and_data` | - | todo |
-| `serialize_schedule_and_data` | - | todo |
+| `serialize_instant` | `serializer::tests::an_instant_round_trips` | done |
+| `serialize_cron` | `task::schedule::stored::tests::a_cron_schedule_round_trips` | done |
+| `serialize_daily` | `task::schedule::stored::tests::a_daily_schedule_round_trips` | done |
+| `serialize_fixed_delay` | `task::schedule::stored::tests::a_fixed_delay_round_trips` | done |
+| `serialize_plain_schedule_and_data` | `helper::schedule_and_data_tests::it_is_kept_with_any_shipped_schedule_and_its_data` (the schedule as a `Box<dyn Schedule>`) | done |
+| `serialize_schedule_and_data` | `helper::schedule_and_data_tests::a_type_of_your_own_keeps_a_concrete_schedule` | done |
 
 ## Java `scheduler/task/AbstractTaskTest.java` (3)
 
@@ -1113,23 +1113,23 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_json_serializer_is_a_serializer` | `serializer::tests::data_round_trips` (through `&dyn Serializer`) | done |
 | `test_none_survives_both_ways` | `serializer::tests::null_data_is_stored_as_null`, `serializer::tests::null_reads_back_as_unit_or_none_and_is_refused_by_other_types` | done |
 | `test_repr` | `serializer::tests::it_names_itself` | done |
-| `test_the_plain_json_types` | - | todo |
-| `test_an_instant` | - | todo |
-| `test_a_decimal_goes_as_a_string` | - | todo |
-| `test_a_uuid` | - | todo |
+| `test_the_plain_json_types` | `serializer::tests::the_plain_json_types_round_trip` | done |
+| `test_an_instant` | `serializer::tests::an_instant_round_trips` | done |
+| `test_a_decimal_goes_as_a_string` | - | n/a - Rust's standard library has no decimal type; a decimal crate's own serde form decides (rust_decimal writes a string) |
+| `test_a_uuid` | - | n/a - the uuid crate's own serde form decides (a string) |
 | `test_the_bytes_are_stable` | `serializer::tests::data_round_trips` (compact, keys sorted) | done |
 | `test_something_it_cannot_encode_says_so` | `serializer::tests::data_serde_cannot_write_is_refused` | done |
 | `test_bytes_that_are_not_json_say_so` | `serializer::tests::bytes_that_are_not_json_are_refused` | done |
-| `test_a_cron_schedule` | - | todo |
-| `test_a_cron_schedule_keeps_its_style_and_zone` | - | todo |
-| `test_daily` | - | todo |
-| `test_daily_with_several_times` | - | todo |
-| `test_fixed_delay` | - | todo |
-| `test_the_tagged_shape_is_the_one_java_writes` | - | todo |
-| `test_fixed_delay_goes_as_milliseconds` | - | todo |
-| `test_plain_schedule_and_data` | - | todo |
-| `test_plain_schedule_and_data_without_data` | - | todo |
-| `test_a_persistent_cron_schedule` | - | todo |
+| `test_a_cron_schedule` | `task::schedule::stored::tests::a_cron_schedule_round_trips` | done |
+| `test_a_cron_schedule_keeps_its_style_and_zone` | `task::schedule::stored::tests::a_cron_schedule_keeps_its_style_and_zone` | done |
+| `test_daily` | `task::schedule::stored::tests::a_daily_schedule_round_trips` | done |
+| `test_daily_with_several_times` | `task::schedule::stored::tests::a_daily_schedule_with_several_times_keeps_them_all` | done |
+| `test_fixed_delay` | `task::schedule::stored::tests::a_fixed_delay_round_trips` | done |
+| `test_the_tagged_shape_is_the_one_java_writes` | `task::schedule::stored::tests::the_tagged_shapes_are_the_ones_java_writes` | done |
+| `test_fixed_delay_goes_as_milliseconds` | `task::schedule::stored::tests::a_fixed_delay_goes_as_milliseconds` | done |
+| `test_plain_schedule_and_data` | `helper::schedule_and_data_tests::it_is_kept_with_any_shipped_schedule_and_its_data` | done |
+| `test_plain_schedule_and_data_without_data` | `helper::schedule_and_data_tests::its_stored_shape_and_no_data_as_null` | done |
+| `test_a_persistent_cron_schedule` | `task::schedule::persistent_cron::tests::it_is_stored_with_java_s_field_names_and_read_back` | done |
 | `test_a_dataclass_comes_back_as_itself` | `serializer::tests::data_round_trips` | done |
 | `test_without_a_data_class_it_stays_a_dict` | `serializer::tests::data_can_stay_plain_json` (as `serde_json::Value`) | done |
 | `test_a_data_class_the_json_does_not_fit_says_so` | `serializer::tests::data_of_the_wrong_shape_is_refused` | done |
@@ -1181,9 +1181,9 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_scheduled_to_fixes_the_time` | `instance::tests::scheduled_to_fixes_the_time` | done |
 | `test_scheduled_according_to_data_reads_the_schedule_off_the_data` | `instance::tests::scheduled_according_to_data_reads_the_schedule_off_the_data` | done |
 | `test_scheduled_according_to_data_refuses_data_that_has_no_schedule` | doc test on `TaskInstanceBuilder::scheduled_according_to_data`: does not compile (E0277) | done |
-| `test_of_builds_a_plain_one` | `helper::tests::of_builds_a_plain_one` | done |
-| `test_a_schedule_with_no_data` | `helper::tests::a_schedule_with_no_data` | done |
-| `test_equality_and_repr` | `helper::tests::equality_and_how_it_reads` | done |
+| `test_of_builds_a_plain_one` | `helper::schedule_and_data_tests::of_builds_a_plain_one` | done |
+| `test_a_schedule_with_no_data` | `helper::schedule_and_data_tests::a_schedule_with_no_data` | done |
+| `test_equality_and_repr` | `helper::schedule_and_data_tests::equality_and_how_it_reads` | done |
 | `test_it_takes_a_fixed_instant` | `schedulable::tests::it_takes_a_fixed_instant` | done |
 | `test_it_takes_a_function_of_now` | `schedulable::tests::it_takes_a_function_of_now` | done |
 | `test_it_forwards_the_name_and_id` | `schedulable::tests::it_forwards_the_name_and_id` | done |
@@ -1264,7 +1264,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | doc test on `TaskInstanceBuilder` | building without data, for data that has no default, does not compile (E0599) | done |
 | `execution::tests` (8 more) | other columns don't count for equality; a new execution; picking moves the version on and keeps the rest; Java's text; success and failure; zero duration when the clock went backwards; Java's simulated success | done |
 | `schedulable::tests` (4 more) | a time is a next execution time; an error working out the time comes through; fixing the time asks the clock once; a settled instance's equality and text | done |
-| `descriptor::tests` (2 more), `reschedule::tests` (4), `helper::tests` (1 more), `task::tests` (3) | descriptors name the task and make ids; reschedule updates change only what they are told, can clear data, reset failures; a schedule kept in data is a schedule; priorities, names and ids | done |
+| `descriptor::tests` (2 more), `reschedule::tests` (4), `helper::schedule_and_data_tests` (1 more), `task::tests` (3) | descriptors name the task and make ids; reschedule updates change only what they are told, can clear data, reset failures; a schedule kept in data is a schedule; priorities, names and ids | done |
 
 ## Rust only (layer 3)
 
@@ -1283,3 +1283,11 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `helper::tests` (16 more) | a recurring task revives a dead execution and its handlers can be replaced; its instances start at the schedule's first time, at the task's priority; it takes its schedule as a value, an `Arc` or what parsing gives; Java's text for each task; a custom task's handlers; the body sees the execution; a failing body's error comes back; errors convert with `?`; a blocking body runs on a blocking thread, its error and its panic come through; the blocking and stateful forms of every builder; a shared task is a task; any type can be a task; ids line up | done |
 | `persistent_cron::tests` (8) | the pattern in its zone; the machine's zone by default; data; a bad pattern refused when made and when read from a row; Java's text; stored with Java's field names and read back; equality | done |
 | doc test on `Tasks` | a recurring and a one-time task, as a user writes them | done |
+
+## Rust only (layer 5)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `stored::tests` (11 more) | a fixed delay that is not whole milliseconds is refused, not changed; a `Box<dyn Schedule>` writes and reads any of the three (and what parsing gives); a schedule that cannot be kept says so; a disabled cron pattern is kept; a concrete type reads only its own kind; a missing or unknown tag is refused; a stored schedule that does not hold (bad pattern, zone, style, zero delay, no times, bad time) is refused when read; `HH:MM` reads; a fraction of a second is kept; unknown fields are ignored; the bytes on disk | done |
+| `serializer::tests` (6 more) | the fallback serializer: writes with the first; reads what the first cannot, and logs it; reads an old shape of the data; when both fail, the fallback's error stands; fallbacks chain; a plain serializer has none, and the pair's text | done |
+| `helper::schedule_and_data_tests` (1 more), `helper::tests` (1 more) | data that cannot be cloned still schedules by its schedule; a persistent task keeps any shipped schedule in its data, and runs | done |

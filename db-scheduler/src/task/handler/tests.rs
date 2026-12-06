@@ -1,7 +1,6 @@
 //! ekbatan-py's test_handlers.py, then what Rust adds. Each test runs a handler against a real
 //! `ExecutionOperations` over a recording repository, and asserts the statements it asked for.
 
-use std::io;
 use std::sync::{Mutex, OnceLock};
 
 use chrono::{NaiveTime, TimeZone, Utc};
@@ -16,6 +15,7 @@ use crate::task::{
     Execution, HasTaskName, NewValue, RescheduleUpdate, SimpleTaskDescriptor,
     StandardTaskInstanceId,
 };
+use crate::test_support::Logs;
 
 fn every(seconds: u64) -> Arc<dyn Schedule> {
     Arc::new(FixedDelay::of_seconds(seconds).unwrap())
@@ -42,39 +42,6 @@ async fn fail<H: FailureHandler<()>>(handler: &H, consecutive_failures: i32) -> 
         .await
         .unwrap();
     fixture
-}
-
-/// What the tracing macros write while `body` runs, at debug level and up.
-struct Logs(Arc<Mutex<Vec<u8>>>);
-
-impl Logs {
-    fn capture() -> (Logs, tracing::subscriber::DefaultGuard) {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(move || BufferWriter(writer.clone()))
-            .finish();
-        (Logs(buffer), tracing::subscriber::set_default(subscriber))
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
-    }
-}
-
-struct BufferWriter(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for BufferWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 const MAX_RETRIES_WARNING: &str = "Execution has failed max retries for task instance \

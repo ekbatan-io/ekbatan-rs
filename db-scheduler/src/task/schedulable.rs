@@ -5,6 +5,7 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+use super::helper::ScheduleAndData;
 use super::{HasTaskName, TaskInstance, TaskInstanceId};
 use crate::{Clock, Error, Instant};
 
@@ -57,7 +58,32 @@ pub trait SchedulableInstance<T>: TaskInstanceId {
 #[derive(Clone, Debug)]
 pub struct SchedulableTaskInstance<T> {
     task_instance: TaskInstance<T>,
-    execution_time: NextExecutionTime,
+    execution_time: When<T>,
+}
+
+/// When a schedulable instance runs: as given, or by the schedule in its own data (read from the
+/// data when asked, so the data need not be cloned).
+enum When<T> {
+    Given(NextExecutionTime),
+    ByData(fn(&T, Instant) -> Result<Instant, Error>),
+}
+
+impl<T> Clone for When<T> {
+    fn clone(&self) -> Self {
+        match self {
+            When::Given(next) => When::Given(next.clone()),
+            When::ByData(by_data) => When::ByData(*by_data),
+        }
+    }
+}
+
+impl<T> fmt::Debug for When<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            When::Given(next) => fmt::Debug::fmt(next, f),
+            When::ByData(_) => f.write_str("ByTheScheduleInItsData"),
+        }
+    }
 }
 
 impl<T> SchedulableTaskInstance<T> {
@@ -73,7 +99,18 @@ impl<T> SchedulableTaskInstance<T> {
     ) -> Self {
         SchedulableTaskInstance {
             task_instance,
-            execution_time,
+            execution_time: When::Given(execution_time),
+        }
+    }
+
+    /// To run at the first time of the schedule in its data.
+    pub(crate) fn according_to_data(task_instance: TaskInstance<T>) -> Self
+    where
+        T: ScheduleAndData,
+    {
+        SchedulableTaskInstance {
+            task_instance,
+            execution_time: When::ByData(|data, now| data.schedule().initial_execution_time(now)),
         }
     }
 
@@ -100,7 +137,10 @@ impl<T> SchedulableInstance<T> for SchedulableTaskInstance<T> {
     }
 
     fn next_execution_time(&self, current_time: Instant) -> Result<Instant, Error> {
-        self.execution_time.next_execution_time(current_time)
+        match &self.execution_time {
+            When::Given(next) => next.next_execution_time(current_time),
+            When::ByData(by_data) => by_data(self.task_instance.data(), current_time),
+        }
     }
 }
 

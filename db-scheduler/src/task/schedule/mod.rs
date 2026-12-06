@@ -3,7 +3,8 @@
 //! `Schedule` is the contract. `FixedDelay`, `Daily`, `CronSchedule` and `DisabledSchedule` are
 //! the schedules Java ships; `Schedules` builds them and parses schedule strings such as
 //! `FIXED_DELAY|120s` and `DAILY|12:00,13:45|Europe/Rome`. `PersistentCronSchedule` is a cron
-//! schedule kept in a task's data.
+//! schedule kept in a task's data; the three shipped schedules can be kept in task data too, as
+//! Java's serializers keep them (`{"type": "cron", ...}`; see `stored.rs`).
 
 use std::any::Any;
 use std::fmt;
@@ -21,6 +22,7 @@ mod fixed_delay;
 mod parser;
 mod persistent_cron;
 mod schedules;
+mod stored;
 
 pub use cron::{CronSchedule, CronStyle};
 pub use daily::Daily;

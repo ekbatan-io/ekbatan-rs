@@ -16,8 +16,7 @@ use crate::task::handler::{
 };
 use crate::task::{
     DeadExecutionHandler, ExecuteFuture, ExecutionComplete, ExecutionContext, ExecutionOperations,
-    FailureHandler, NextExecutionTime, Priority, SchedulableTaskInstance, Task, TaskInstance,
-    TaskResult,
+    FailureHandler, Priority, SchedulableTaskInstance, Task, TaskInstance, TaskResult,
 };
 
 /// A recurring task whose schedule is in each instance's data, so changing when it runs is an
@@ -62,15 +61,9 @@ impl<T> RecurringTaskWithPersistentSchedule<T> {
         data: T,
     ) -> SchedulableTaskInstance<T>
     where
-        T: ScheduleAndData + Clone + Send + Sync + 'static,
+        T: ScheduleAndData,
     {
-        let schedule_from = data.clone();
-        SchedulableTaskInstance::with_next_execution_time(
-            self.core.instance_with_data(id, data),
-            NextExecutionTime::from_fn(move |now| {
-                schedule_from.schedule().initial_execution_time(now)
-            }),
-        )
+        SchedulableTaskInstance::according_to_data(self.core.instance_with_data(id, data))
     }
 }
 

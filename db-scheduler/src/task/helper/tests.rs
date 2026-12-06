@@ -604,6 +604,29 @@ async fn stored_data_that_does_not_read_is_an_error_and_no_statement() {
     assert!(fixture.calls().is_empty());
 }
 
+#[tokio::test]
+async fn a_persistent_task_can_keep_any_shipped_schedule_in_its_data() {
+    // the schedule's kind is not fixed by the type, and the data cannot be cloned
+    type AnySchedule = PlainScheduleAndData<Box<dyn Schedule>, String>;
+    let task = Tasks::recurring_with_persistent_schedule::<AnySchedule>("t").execute(
+        |instance: TaskInstance<AnySchedule>, _| async move {
+            assert_eq!(instance.data().data().map(String::as_str), Some("report"));
+            Ok(())
+        },
+    );
+    let data =
+        || -> AnySchedule { PlainScheduleAndData::of(Box::new(at_eight()), "report".into()) };
+    let schedulable = task.schedulable_instance_with_data("i", data());
+    assert_eq!(
+        schedulable.next_execution_time(now()).unwrap(),
+        next_eight()
+    );
+    let serializer: &dyn crate::serializer::Serializer = &crate::serializer::JsonSerializer;
+    let stored = serializer.serialize_data(&data()).unwrap();
+    let fixture = run(&task, data(), stored).await;
+    assert_eq!(fixture.rescheduled().execution_time, next_eight());
+}
+
 #[test]
 fn a_persistent_task_reads_as_its_name() {
     let task = Tasks::recurring_with_persistent_schedule::<PersistentCronSchedule>("t")

@@ -28,7 +28,7 @@ starts from what it learned.
 | 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `ExecutionFailed`, `Priority`, `SchedulableInstance`, `TaskDescriptor`, `RescheduleUpdate`, `ScheduleAndData` | done |
 | 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener`, `ExecutionOperations` | done (with the parts of `Serializer`, `TaskRepository` and `SchedulerListener` they use) |
 | 4 | Tasks | `Task`, `AbstractTask`, `ExecutionContext`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks`, `PersistentCronSchedule` | done (scheduling on startup moves to layer 8; `ExecutionContext` holds the execution until the scheduler exists) |
-| 5 | Serializer | `Serializer`, `JsonSerializer` | partial: the trait and JSON for plain data came with layer 3; schedules in data, and the fallback serializer, to do |
+| 5 | Serializer | `Serializer`, `JsonSerializer`, `SerializerWithFallbackDeserializers`, the schedules kept in data (Java's `ScheduleMixin` and Gson adapters) | done |
 | 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema | partial: the three statements handlers use, as a trait, came with layer 3 |
 | 7 | Resolution | `TaskResolver`, `Resolvable` | todo |
 | 8 | Client | `SchedulerClient`, `ScheduledExecution`, `ScheduledExecutionsFilter`, `TaskSummary`; scheduling on startup: `OnStartup`, `ScheduleOnStartup`, `ScheduleOnceOnStartup`, `ScheduleRecurringOnStartup` and the builders' `initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup` | todo |
@@ -87,6 +87,12 @@ Recorded as they are made, not at the end.
 | after a plain run, `RecurringTaskWithPersistentSchedule` reads the schedule from the instance it ran | reads it again from the execution's stored data | the body takes the instance by value, and keeping a copy would need `T: Clone`. The bytes are the ones the instance was made from, so the time is the same; it costs one more read of the data per run |
 | `RecurringTaskWithPersistentSchedule.toString()` starts with the class's package (`com.github...RecurringTaskWithPersistentSchedule name=t`) | `RecurringTaskWithPersistentSchedule name=t` | the package path is Java's; the other tasks' texts are Java's exactly |
 | `PersistentCronSchedule` reads its pattern each time the schedule is asked for, so a bad pattern fails each run | reads it when made, and when read from a row | a mistake found at once |
+| Gson, Jackson and Jackson 3 serializers, each with its own form for a duration (Gson milliseconds, Jackson seconds) | one JSON serializer; a schedule in data is kept in Gson's form (`{"type": "fixedDelay", "duration": 3600000}`), as ekbatan-py keeps it | nothing else reads the rows, so one form is enough |
+| Gson writes a daily schedule's times in the machine's locale, short form (`8:00 AM` in one, `08:00` in another), dropping seconds | ISO `HH:MM:SS`, with a fraction of a second if there is one; `HH:MM` is read too | the same text on every machine, and no time cut short |
+| Gson keeps a fixed delay as `toMillis()`, dropping a fraction of a millisecond | a delay with such a fraction is refused when written | a delay read back is the one written, or there is an error |
+| a `DisabledSchedule` in data is written with a type name no reader knows | refused when written, with the reason; the cron pattern `-`, Java's way of pausing a schedule kept in data, is kept | the error comes when the data is written, not when it is read back |
+| a data field of the abstract type `Schedule` takes any schedule | `Box<dyn Schedule>` takes the three that can be kept (cron, fixed delay, daily); `PlainScheduleAndData<Box<dyn Schedule>, D>` is a `ScheduleAndData` | Rust needs a concrete type to read into; a box of the trait is the open one |
+| `scheduledAccordingToData()` and a persistent task's `schedulableInstance(id, data)` capture the data's schedule | the instance reads its time from its own data when asked | so the data need not be cloned (a `Box<dyn Schedule>` cannot be) |
 
 ## Cron
 
@@ -159,3 +165,4 @@ Filled in as layers land.
 | 2: task model (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 151 unit tests, 2 doc tests (two refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
 | 3: handlers (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 210 unit tests, 5 doc tests (one example, four refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
 | 4: tasks (2026-12-06) | `cargo test -p db-scheduler`; the doc tests with `RUSTC_BOOTSTRAP=1` (error codes checked); clippy `-D warnings`; fmt | 263 unit tests, 8 doc tests (two examples, six refusals that must not compile, each failing for the reason it states) and the 6 cron oracle suites pass; clippy and fmt clean |
+| 5: serializer (2026-12-06) | the same | 294 unit tests, 8 doc tests (error codes checked) and the 6 cron oracle suites pass; clippy and fmt clean |

@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 
 use super::helper::ScheduleAndData;
-use super::schedulable::{NextExecutionTime, SchedulableTaskInstance};
+use super::schedulable::SchedulableTaskInstance;
 use super::{HasTaskName, Priority, TaskInstanceId};
 use crate::Instant;
 
@@ -203,14 +203,9 @@ impl<T, D: BuilderData<T>> TaskInstanceBuilder<T, D> {
     /// ```
     pub fn scheduled_according_to_data(self) -> SchedulableTaskInstance<T>
     where
-        T: ScheduleAndData + Clone + Send + Sync + 'static,
+        T: ScheduleAndData,
     {
-        let instance = self.build();
-        let data = instance.data().clone();
-        SchedulableTaskInstance::with_next_execution_time(
-            instance,
-            NextExecutionTime::from_fn(move |now| data.schedule().initial_execution_time(now)),
-        )
+        SchedulableTaskInstance::according_to_data(self.build())
     }
 }
 
