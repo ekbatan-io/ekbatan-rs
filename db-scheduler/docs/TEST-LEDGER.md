@@ -10,36 +10,36 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_overridden_autocommit_behavior` | - | todo |
-| `test_transactions` | - | todo |
+| `test_overridden_autocommit_behavior` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel: diesel-async runs each statement in autocommit unless in a transaction |
+| `test_transactions` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; the transactions here are proven by jdbc::tests::create_batch_fails_if_any_execution_already_exists_and_writes_none |
 
 ## Java `jdbc/JdbcRunnerTest.java` (7)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_basics` | - | todo |
-| `test_map_multiple_rows` | - | todo |
-| `test_batch_insert` | - | todo |
-| `should_map_constraint_violations_to_custom_exception_for_primary_key_constraint` | - | todo |
-| `should_map_constraint_violations_to_custom_exception_for_unique_constraint_` | - | todo |
-| `test_in_transction` | - | todo |
-| `nested_in_transction_not_allowed` | - | todo |
+| `test_basics` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; every repository case runs its statements through `jdbc::sql::execute` and `load` |
+| `test_map_multiple_rows` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; rows are Diesel `QueryableByName` structs (`jdbc::sql::Row`) |
+| `test_batch_insert` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; a batch is multi-row INSERTs: jdbc::tests::a_batch_larger_than_one_statement_is_written_whole |
+| `should_map_constraint_violations_to_custom_exception_for_primary_key_constraint` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; as Java's repository, `create_if_not_exists` reads the row again after a failed insert: jdbc::tests::create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there |
+| `should_map_constraint_violations_to_custom_exception_for_unique_constraint_` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; as the row above |
+| `test_in_transction` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel; diesel-async's transactions, proven by jdbc::tests::create_batch_fails_if_any_execution_already_exists_and_writes_none |
+| `nested_in_transction_not_allowed` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel: no transaction is opened inside another here, and there is no thread-local transaction |
 
 ## Java `jdbc/TransactionManagerTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_commit_if_no_exceptions` | - | todo |
-| `should_rollback_if_exception` | - | todo |
-| `should_rollback_if_sql_exception_on_commit` | - | todo |
-| `should_close_on_exception_on_commit_and_rollback` | - | todo |
-| `should_restore_autocommit_if_enabled_on_connection_open` | - | todo |
+| `should_commit_if_no_exceptions` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel: diesel-async's `transaction` commits on `Ok` (jdbc::tests::create_batch) |
+| `should_rollback_if_exception` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel: and rolls back on `Err` (jdbc::tests::a_batch_larger_than_one_statement_is_written_whole) |
+| `should_rollback_if_sql_exception_on_commit` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel |
+| `should_close_on_exception_on_commit_and_rollback` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel |
+| `should_restore_autocommit_if_enabled_on_connection_open` | - | n/a - micro-jdbc, Java's JDBC helper, is replaced by Diesel |
 
 ## Java `scheduler/CustomTableNameTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `can_customize_table_name` | - | todo |
+| `can_customize_table_name` | `jdbc::tests::a_table_in_another_schema` (four databases); every case runs on a table of its own name | done |
 
 ## Java `scheduler/DeadExecutionsTest.java` (2)
 
@@ -80,36 +80,36 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_createIfNotExists` | - | todo |
-| `test_createBatch` | - | todo |
-| `test_createBatch_fails_if_any_execution_already_exists` | - | todo |
-| `test_replace` | - | todo |
-| `get_due_should_only_include_due_executions` | - | todo |
-| `get_due_should_honor_max_results_limit` | - | todo |
-| `get_due_should_be_sorted` | - | todo |
-| `get_due_should_be_sorted_by_priority_when_enabled` | - | todo |
-| `get_due_should_not_include_previously_unresolved` | - | todo |
-| `picked_executions_should_not_be_returned_as_due` | - | todo |
-| `picked_execution_should_have_information_about_which_scheduler_processes_it` | - | todo |
-| `should_not_be_able_to_pick_execution_that_has_been_rescheduled` | - | todo |
-| `reschedule_should_move_execution_in_time` | - | todo |
-| `reschedule_should_persist_consecutive_failures` | - | todo |
-| `reschedule_should_update_data_if_specified` | - | todo |
-| `test_get_failing_executions` | - | todo |
-| `get_failing_executions_should_not_return_previously_failed_but_currently_successful` | - | todo |
-| `get_scheduled_executions` | - | todo |
-| `summary_by_task_name` | - | todo |
-| `get_scheduled_by_task_name` | - | todo |
-| `get_dead_executions_should_not_include_previously_unresolved` | - | todo |
-| `get_scheduled_executions_should_work_with_unresolved` | - | todo |
-| `lockAndGetDue_should_pick_due` | - | todo |
-| `lockAndGetDue_should_not_include_previously_unresolved` | - | todo |
-| `lockAndFetchGeneric_happy` | - | todo |
-| `should_release_unresolved_tasks` | - | todo |
-| `unpickPickedBatch_should_log_warn_if_one_of_tasks_is_not_picked` | - | todo |
-| `unpickPickedBatch_should_handle_empty_collection_gracefully` | - | todo |
-| `unpickPickedBatch_should_not_crash_when_Picked_batch_task_not_in_database` | - | todo |
-| `task_data_should_be_deserialized_once_and_shared_when_accessed_concurrently` | - | todo |
+| `test_createIfNotExists` | `jdbc::tests::create_if_not_exists` (four databases) | done |
+| `test_createBatch` | `jdbc::tests::create_batch` (four databases) | done |
+| `test_createBatch_fails_if_any_execution_already_exists` | `jdbc::tests::create_batch_fails_if_any_execution_already_exists_and_writes_none` (four databases) | done |
+| `test_replace` | `jdbc::tests::replace` (four databases) | done |
+| `get_due_should_only_include_due_executions` | `jdbc::tests::get_due_should_only_include_due_executions` (four databases) | done |
+| `get_due_should_honor_max_results_limit` | `jdbc::tests::get_due_should_honor_max_results_limit` (four databases) | done |
+| `get_due_should_be_sorted` | `jdbc::tests::get_due_should_be_sorted` (four databases) | done |
+| `get_due_should_be_sorted_by_priority_when_enabled` | `jdbc::tests::get_due_should_be_sorted_by_priority_when_enabled` (four databases) | done |
+| `get_due_should_not_include_previously_unresolved` | `jdbc::tests::get_due_should_not_include_previously_unresolved` (four databases) | done |
+| `picked_executions_should_not_be_returned_as_due` | `jdbc::tests::picked_executions_should_not_be_returned_as_due` (four databases) | done |
+| `picked_execution_should_have_information_about_which_scheduler_processes_it` | `jdbc::tests::picked_execution_should_have_information_about_which_scheduler_processes_it` (four databases) | done |
+| `should_not_be_able_to_pick_execution_that_has_been_rescheduled` | `jdbc::tests::should_not_be_able_to_pick_execution_that_has_been_rescheduled` (four databases) | done |
+| `reschedule_should_move_execution_in_time` | `jdbc::tests::reschedule_should_move_execution_in_time` (four databases) | done |
+| `reschedule_should_persist_consecutive_failures` | `jdbc::tests::reschedule_should_persist_consecutive_failures` (four databases) | done |
+| `reschedule_should_update_data_if_specified` | `jdbc::tests::reschedule_should_update_data_if_specified` (four databases) | done |
+| `test_get_failing_executions` | `jdbc::tests::get_failing_executions` (four databases) | done |
+| `get_failing_executions_should_not_return_previously_failed_but_currently_successful` | `jdbc::tests::get_failing_executions_should_not_return_previously_failed_but_currently_successful` (four databases) | done |
+| `get_scheduled_executions` | `jdbc::tests::get_scheduled_executions` (four databases) | done |
+| `summary_by_task_name` | `jdbc::tests::summary_by_task_name` (four databases) | done |
+| `get_scheduled_by_task_name` | `jdbc::tests::get_scheduled_by_task_name` (four databases) | done |
+| `get_dead_executions_should_not_include_previously_unresolved` | `jdbc::tests::get_dead_executions_should_not_include_previously_unresolved` (four databases) | done |
+| `get_scheduled_executions_should_work_with_unresolved` | `jdbc::tests::get_scheduled_executions_should_work_with_unresolved` (four databases) | done |
+| `lockAndGetDue_should_pick_due` | `jdbc::tests::lock_and_get_due_should_pick_due` (four databases); refused on MariaDB, as in Java | done |
+| `lockAndGetDue_should_not_include_previously_unresolved` | `jdbc::tests::lock_and_get_due_should_not_include_previously_unresolved` (four databases) | done |
+| `lockAndFetchGeneric_happy` | `jdbc::tests::lock_and_fetch_generic_happy` (four databases) | done |
+| `should_release_unresolved_tasks` | `jdbc::tests::should_release_unresolved_tasks` (four databases) | done |
+| `unpickPickedBatch_should_log_warn_if_one_of_tasks_is_not_picked` | `jdbc::tests::unpick_picked_batch_should_log_if_one_of_the_executions_is_not_picked` (four databases) | done |
+| `unpickPickedBatch_should_handle_empty_collection_gracefully` | `jdbc::tests::unpick_picked_batch_should_handle_an_empty_list` (four databases) | done |
+| `unpickPickedBatch_should_not_crash_when_Picked_batch_task_not_in_database` | `jdbc::tests::unpick_picked_batch_should_not_fail_when_the_executions_are_not_in_the_database` (four databases) | done |
+| `task_data_should_be_deserialized_once_and_shared_when_accessed_concurrently` | - | n/a - the repository hands back the stored bytes; a task turns them into its type (PORTING.md, the `TaskInstance` row) |
 
 ## Java `scheduler/RunUntilShutdownTest.java` (2)
 
@@ -181,11 +181,11 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `shouldProduceUnresolvedTaskEventWhenTheTaskResolverIsUnableToResolveTheTask` | - | todo |
-| `shouldReturnUnresolvedTasksWhenRequested` | - | todo |
-| `shouldReturnUnresolvedTasksOlderThanSpecifiedDuration` | - | todo |
-| `shouldClearUnresolvedTaskWhenRequested` | - | todo |
-| `shouldNotClearOtherUnresolvedTasksWhenClearingOne` | - | todo |
+| `shouldProduceUnresolvedTaskEventWhenTheTaskResolverIsUnableToResolveTheTask` | `resolver::tests::an_unknown_name_resolves_to_nothing_raises_the_event_and_is_logged` | done |
+| `shouldReturnUnresolvedTasksWhenRequested` | `resolver::tests::it_lists_what_it_could_not_resolve` | done |
+| `shouldReturnUnresolvedTasksOlderThanSpecifiedDuration` | `resolver::tests::only_those_unresolved_for_longer_than_asked`, `the_age_is_counted_in_whole_milliseconds_and_must_exceed_the_limit` | done |
+| `shouldClearUnresolvedTaskWhenRequested` | `resolver::tests::clearing_one_leaves_the_others` | done |
+| `shouldNotClearOtherUnresolvedTasksWhenClearingOne` | `resolver::tests::clearing_one_leaves_the_others` | done |
 
 ## Java `scheduler/WaiterTest.java` (4)
 
@@ -200,28 +200,28 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_compatibility_fetch_and_lock_on_execute` | - | todo |
-| `test_compatibility_lock_and_fetch` | - | todo |
-| `test_jdbc_repository_compatibility` | - | todo |
-| `test_jdbc_limit_before_after_compatibility` | - | todo |
-| `test_jdbc_repository_summary_by_task` | - | todo |
-| `test_jdbc_repository_compatibility_with_data` | - | todo |
-| `test_jdbc_repository_select_for_update_compatibility` | - | todo |
-| `test_jdbc_repository_get_due_correct_order_with_priority` | - | todo |
-| `test_jdbc_repository_get_due_correct_order_without_priority` | - | todo |
-| `test_jdbc_repository_lock_and_get_due_correct_order_with_priority` | - | todo |
-| `test_jdbc_repository_lock_and_get_due_correct_order_without_priority` | - | todo |
-| `test_jdbc_repository_support_timestamps_in_far_future` | - | todo |
-| `test_has_peristent_time_zone` | - | todo |
-| `test_no_drift_when_storing_and_retrieving_instants` | - | todo |
-| `test_jdbc_repository_compatibility_set_data` | - | todo |
-| `test_compatibility_manual_scheduler` | - | todo |
+| `test_compatibility_fetch_and_lock_on_execute` | - | todo (layer 10: runs a scheduler) |
+| `test_compatibility_lock_and_fetch` | - | todo (layer 10: runs a scheduler) |
+| `test_jdbc_repository_compatibility` | `jdbc::tests::compatibility_without_data` (four databases) | done |
+| `test_jdbc_limit_before_after_compatibility` | `jdbc::tests::limit_before_after` (four databases) | done |
+| `test_jdbc_repository_summary_by_task` | `jdbc::tests::summary_by_task` (four databases) | done |
+| `test_jdbc_repository_compatibility_with_data` | `jdbc::tests::compatibility_with_data` (four databases) | done |
+| `test_jdbc_repository_select_for_update_compatibility` | `jdbc::tests::select_for_update_compatibility` (four databases) | done |
+| `test_jdbc_repository_get_due_correct_order_with_priority` | `jdbc::tests::due_order_with_priority` (four databases) | done |
+| `test_jdbc_repository_get_due_correct_order_without_priority` | `jdbc::tests::due_order_without_priority` (four databases) | done |
+| `test_jdbc_repository_lock_and_get_due_correct_order_with_priority` | `jdbc::tests::lock_and_get_due_order_with_priority` (four databases) | done |
+| `test_jdbc_repository_lock_and_get_due_correct_order_without_priority` | `jdbc::tests::lock_and_get_due_order_without_priority` (four databases) | done |
+| `test_jdbc_repository_support_timestamps_in_far_future` | `jdbc::tests::timestamps_in_the_far_future` (four databases) | done |
+| `test_has_peristent_time_zone` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): no time goes through a zone here, so the session's zone is what is changed | done |
+| `test_no_drift_when_storing_and_retrieving_instants` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases) (Oslo's clock changes), `instants_keep_their_microseconds` | done |
+| `test_jdbc_repository_compatibility_set_data` | `jdbc::tests::compatibility_set_data` (four databases) | done |
+| `test_compatibility_manual_scheduler` | - | todo (layer 12: the manual scheduler) |
 
 ## Java `scheduler/compatibility/MssqlCompatibilityTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_task_data_byte_array_roundtrip_with_odd_length` | - | todo |
+| `test_task_data_byte_array_roundtrip_with_odd_length` | `jdbc::tests::data_of_odd_length_round_trips` (four databases) (SQL Server is not ported; the bytes are tested on the three databases) | done |
 
 ## Java `scheduler/compatibility/NoAutocommitTest.java` (1)
 
@@ -328,36 +328,36 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_update_execution_time` | - | todo |
-| `should_update_last_success` | - | todo |
-| `should_update_last_failed` | - | todo |
-| `should_update_picked` | - | todo |
-| `should_update_picked_by` | - | todo |
-| `should_update_consecutive_failures` | - | todo |
-| `should_update_last_heartbeat` | - | todo |
-| `should_update_task_data` | - | todo |
+| `should_update_execution_time` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_last_success` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_last_failed` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_picked` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_picked_by` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_consecutive_failures` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_last_heartbeat` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_task_data` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
 
 ## Java `scheduler/jdbc/JdbcTaskRepositoryExceptionsTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `createIfNotExistsFailsToAddNewTask` | - | todo |
-| `getExecutionIsMoreThanOne` | - | todo |
-| `removesUnexpectedNumberOfRows` | - | todo |
-| `rescheduleUpdatesUnexpectedNumberOfRowsWithoutNewData` | - | todo |
-| `rescheduleUpdatesUnexpectedNumberOfRowsWithNewData` | - | todo |
+| `createIfNotExistsFailsToAddNewTask` | `jdbc::tests::create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there` (four databases): a CHECK constraint refuses the row where Java mocks the failure | done |
+| `getExecutionIsMoreThanOne` | `jdbc::tests::get_execution_refuses_more_than_one_row` (four databases) (a table without its key) | done |
+| `removesUnexpectedNumberOfRows` | `jdbc::tests::remove_refuses_a_count_other_than_one` (four databases) (0 by a stale version, 2 without the key) | done |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithoutNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (four databases) | done |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (four databases) | done |
 
 ## Java `scheduler/jdbc/PostgreSqlJdbcCustomizationTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test` | - | todo |
+| `test` | `jdbc::customization::tests::the_limit_is_written_as_limit_on_all_three` | done |
 
 ## Java `scheduler/jdbc/QueryBuilderTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test` | - | todo |
+| `test` | `jdbc::query_builder::tests::it_builds_the_query_java_builds` | done |
 
 ## Java `scheduler/logging/ConfigurableLoggerTest.java` (3)
 
@@ -371,23 +371,23 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `testNullValidation` | - | todo |
-| `testEncoding` | - | todo |
-| `testInvalidEncoding` | - | todo |
-| `testEqualsAndHashCode` | - | todo |
+| `testNullValidation` | - | n/a - nothing is null: both values are required by the type |
+| `testEncoding` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from`, `a_cursor_is_java_s_text_in_base64` | done |
+| `testInvalidEncoding` | `repository::tests::a_cursor_that_is_not_one_is_refused` | done |
+| `testEqualsAndHashCode` | `repository::tests::positions_are_equal_when_their_time_and_id_are` | done |
 
 ## Java `scheduler/scrolling/ScheduledExecutionsFilterScrollTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `testScrollingAndLimiting` | - | todo |
-| `testValidation` | - | todo |
+| `testScrollingAndLimiting` | `repository::tests::a_filter_keeps_what_it_is_given` | done |
+| `testValidation` | `repository::tests::a_limit_of_zero_is_refused` (null and negative cannot be written: the types refuse them) | done |
 
 ## Java `scheduler/scrolling/ScrollingPostgresTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_scrolling` | - | todo |
+| `test_scrolling` | `jdbc::tests::scrolling_through_one_task_s_executions` (four databases) (on the repository; through the client with layer 8) | done |
 
 ## Java `scheduler/serializer/gson/GsonSerializerTest.java` (5)
 
@@ -702,9 +702,9 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_naive_time_is_written_as_it_is_and_read_back_equal` | - | todo |
-| `test_an_aware_time_is_handed_to_the_driver_unchanged` | - | todo |
-| `test_the_clock_s_own_value_is_what_a_pick_writes` | - | todo |
+| `test_a_naive_time_is_written_as_it_is_and_read_back_equal` | `jdbc::tests::instants_keep_their_microseconds` (four databases), `the_session_time_zone_moves_no_instant` | done |
+| `test_an_aware_time_is_handed_to_the_driver_unchanged` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
+| `test_the_clock_s_own_value_is_what_a_pick_writes` | `jdbc::tests::lock_and_fetch_generic_happy` (four databases), `picked_execution_should_have_information_about_which_scheduler_processes_it` | done |
 
 ## Python `unit/test_cron.py` (32)
 
@@ -747,26 +747,26 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_postgres_claims_in_one_statement` | - | todo |
-| `test_postgres_can_be_told_to_use_the_generic_form` | - | todo |
-| `test_mysql_8_uses_the_generic_form` | - | todo |
-| `test_mysql_before_8_cannot_lock_and_fetch_at_all` | - | todo |
-| `test_mssql_can_but_is_not_recommended_to` | - | todo |
-| `test_the_rest_fall_back_to_fetch_then_pick` | - | todo |
-| `test_the_names_are_the_java_ones` | - | todo |
-| `test_utc_is_the_default_here` | - | todo |
-| `test_it_can_be_turned_off` | - | todo |
-| `test_sqlite_is_always_utc` | - | todo |
-| `test_mysql_warns_when_it_is_off` | - | todo |
-| `test_and_does_not_when_it_is_on` | - | todo |
-| `test_it_recognises_the_dialects` | - | todo |
-| `test_mysql_is_split_on_the_major_version` | - | todo |
-| `test_mysqls_calendar_versions_are_on_the_modern_side` | - | todo |
-| `test_an_unknown_mysql_version_is_assumed_to_be_modern` | - | todo |
-| `test_an_unknown_database_gets_the_default_rather_than_a_failure` | - | todo |
-| `test_it_forwards_everything_to_what_it_detected` | - | todo |
-| `test_the_utc_setting_reaches_the_detected_one` | - | todo |
-| `test_mssql_is_always_utc_whatever_it_was_asked_for` | - | todo |
+| `test_postgres_claims_in_one_statement` | `jdbc::customization::tests::postgresql_claims_in_one_statement_unless_told_to_use_the_generic_form` | done |
+| `test_postgres_can_be_told_to_use_the_generic_form` | `jdbc::customization::tests::postgresql_claims_in_one_statement_unless_told_to_use_the_generic_form` | done |
+| `test_mysql_8_uses_the_generic_form` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch` | done |
+| `test_mysql_before_8_cannot_lock_and_fetch_at_all` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch` | done |
+| `test_mssql_can_but_is_not_recommended_to` | - | n/a - SQL Server is not ported |
+| `test_the_rest_fall_back_to_fetch_then_pick` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch`; on MariaDB, `jdbc::tests::verify_supports_lock_and_fetch_per_database` (four databases) | done |
+| `test_the_names_are_the_java_ones` | `jdbc::customization::tests::the_names_are_java_s` | done |
+| `test_utc_is_the_default_here` | - | n/a - no `persistTimestampInUTC` switch: times are always UTC (PORTING.md) |
+| `test_it_can_be_turned_off` | - | n/a - as the row above |
+| `test_sqlite_is_always_utc` | - | n/a - SQLite is not ported |
+| `test_mysql_warns_when_it_is_off` | - | n/a - no switch, so no warning |
+| `test_and_does_not_when_it_is_on` | - | n/a - as the row above |
+| `test_it_recognises_the_dialects` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
+| `test_mysql_is_split_on_the_major_version` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
+| `test_mysqls_calendar_versions_are_on_the_modern_side` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` (26.7.0); `jdbc::tests::autodetect_finds_the_database` (four databases) on MySQL 26.7 | done |
+| `test_an_unknown_mysql_version_is_assumed_to_be_modern` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
+| `test_an_unknown_database_gets_the_default_rather_than_a_failure` | - | n/a - the database is known from the kind of connection (one of three) |
+| `test_it_forwards_everything_to_what_it_detected` | `jdbc::tests::autodetect_finds_the_database` (four databases): a repository built without a customization asks the database and uses the answer | done |
+| `test_the_utc_setting_reaches_the_detected_one` | - | n/a - no UTC switch |
+| `test_mssql_is_always_utc_whatever_it_was_asked_for` | - | n/a - SQL Server is not ported |
 
 ## Python `unit/test_events.py` (19)
 
@@ -802,9 +802,9 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_the_message_names_the_row` | - | todo |
 | `test_not_found` | - | todo |
 | `test_currently_executing_says_what_to_do_about_it` | - | todo |
-| `test_it_takes_an_execution_and_keeps_its_version` | - | todo |
-| `test_it_can_be_given_the_parts_instead` | - | todo |
-| `test_it_needs_one_or_the_other` | - | todo |
+| `test_it_takes_an_execution_and_keeps_its_version` | `error::tests::an_execution_error_is_a_task_instance_error_that_keeps_the_version` | done |
+| `test_it_can_be_given_the_parts_instead` | `error::tests::an_execution_error_is_a_task_instance_error_that_keeps_the_version` (`Error::execution` takes the parts) | done |
+| `test_it_needs_one_or_the_other` | - | n/a - `Error::execution` takes every part; nothing can be left out |
 | `test_a_mismatch_says_what_to_use_instead` | - | todo |
 | `test_missing_raw_data_points_the_other_way` | - | todo |
 
@@ -994,21 +994,21 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_known_name_resolves_to_its_task` | - | todo |
-| `test_an_unknown_name_resolves_to_nothing` | - | todo |
-| `test_an_unresolved_name_raises_the_event` | - | todo |
-| `test_it_can_be_asked_not_to_remember` | - | todo |
-| `test_a_task_can_be_added_later` | - | todo |
-| `test_it_lists_what_it_could_not_resolve` | - | todo |
-| `test_only_those_unresolvable_for_long_enough` | - | todo |
-| `test_the_first_sighting_is_the_one_that_counts` | - | todo |
-| `test_is_unresolved` | - | todo |
-| `test_clearing_one` | - | todo |
-| `test_clearing_one_leaves_the_others` | - | todo |
-| `test_clearing_one_that_was_never_there_is_fine` | - | todo |
-| `test_of_builds_a_simple_one` | - | todo |
-| `test_equality_and_repr` | - | todo |
-| `test_an_execution_is_resolvable` | - | todo |
+| `test_a_known_name_resolves_to_its_task` | `resolver::tests::a_known_name_resolves_to_its_task` | done |
+| `test_an_unknown_name_resolves_to_nothing` | `resolver::tests::an_unknown_name_resolves_to_nothing_raises_the_event_and_is_logged` | done |
+| `test_an_unresolved_name_raises_the_event` | `resolver::tests::an_unknown_name_resolves_to_nothing_raises_the_event_and_is_logged`, `each_resolve_of_an_unknown_name_raises_the_event_but_it_is_kept_once` | done |
+| `test_it_can_be_asked_not_to_remember` | `resolver::tests::it_can_be_asked_not_to_remember` | done |
+| `test_a_task_can_be_added_later` | `resolver::tests::a_task_can_be_added_later`, `adding_a_task_does_not_clear_its_name_from_the_unresolved` | done |
+| `test_it_lists_what_it_could_not_resolve` | `resolver::tests::it_lists_what_it_could_not_resolve` | done |
+| `test_only_those_unresolvable_for_long_enough` | `resolver::tests::only_those_unresolved_for_longer_than_asked` | done |
+| `test_the_first_sighting_is_the_one_that_counts` | `resolver::tests::the_first_sighting_is_the_one_that_counts` | done |
+| `test_is_unresolved` | `resolver::tests::an_unknown_name_resolves_to_nothing_raises_the_event_and_is_logged`, `clearing_one_leaves_the_others` | done |
+| `test_clearing_one` | `resolver::tests::clearing_one_leaves_the_others` | done |
+| `test_clearing_one_leaves_the_others` | `resolver::tests::clearing_one_leaves_the_others` | done |
+| `test_clearing_one_that_was_never_there_is_fine` | `resolver::tests::clearing_one_leaves_the_others` | done |
+| `test_of_builds_a_simple_one` | `resolver::tests::a_simple_resolvable_is_its_name_and_time` | done |
+| `test_equality_and_repr` | `resolver::tests::a_simple_resolvable_is_its_name_and_time`, `it_shows_what_it_knows_and_what_it_could_not_resolve` | done |
+| `test_an_execution_is_resolvable` | `resolver::tests::an_execution_is_resolvable_by_its_name_and_execution_time` | done |
 
 ## Python `unit/test_schedule_on_startup.py` (18)
 
@@ -1037,9 +1037,9 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_pairs_an_instance_with_a_decided_time` | - | todo |
-| `test_fix_execution_time_reads_the_clock_once` | - | todo |
-| `test_equality_and_repr` | - | todo |
+| `test_it_pairs_an_instance_with_a_decided_time` | `schedulable::tests::it_takes_a_fixed_instant` | done |
+| `test_fix_execution_time_reads_the_clock_once` | `schedulable::tests::fixing_the_time_asks_the_clock_once` | done |
+| `test_equality_and_repr` | `schedulable::tests::a_settled_instance_is_equal_by_instance_and_time` | done |
 | `test_it_exposes_the_row` | - | todo |
 | `test_typed_data_comes_back_typed` | - | todo |
 | `test_no_data_is_no_data` | - | todo |
@@ -1047,20 +1047,20 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_raw_data_when_the_bytes_were_never_deserialized` | - | todo |
 | `test_raw_data_is_refused_once_the_data_is_typed` | - | todo |
 | `test_equality_is_the_execution` | - | todo |
-| `test_it_round_trips_through_its_encoded_form` | - | todo |
-| `test_microseconds_survive` | - | todo |
-| `test_an_id_with_a_colon_in_it_survives` | - | todo |
-| `test_an_aware_time_encodes_as_the_same_instant` | - | todo |
-| `test_the_encoded_form_is_opaque_and_url_safe_enough_to_hand_out` | - | todo |
-| `test_from_an_execution` | - | todo |
-| `test_nonsense_is_refused` | - | todo |
-| `test_all_includes_unresolved` | - | todo |
-| `test_only_resolved_does_not` | - | todo |
-| `test_picked_is_unset_until_asked_for` | - | todo |
-| `test_a_limit_must_be_positive` | - | todo |
-| `test_the_cursor_goes_either_way` | - | todo |
-| `test_it_chains` | - | todo |
-| `test_it_carries_the_counts_an_operations_page_needs` | - | todo |
+| `test_it_round_trips_through_its_encoded_form` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` | done |
+| `test_microseconds_survive` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` (nanoseconds too) | done |
+| `test_an_id_with_a_colon_in_it_survives` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` | done |
+| `test_an_aware_time_encodes_as_the_same_instant` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
+| `test_the_encoded_form_is_opaque_and_url_safe_enough_to_hand_out` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` (ASCII) | done |
+| `test_from_an_execution` | `repository::tests::an_execution_s_position_is_its_time_and_id` | done |
+| `test_nonsense_is_refused` | `repository::tests::a_cursor_that_is_not_one_is_refused` | done |
+| `test_all_includes_unresolved` | `repository::tests::all_includes_the_unresolved_and_only_resolved_does_not` | done |
+| `test_only_resolved_does_not` | `repository::tests::all_includes_the_unresolved_and_only_resolved_does_not` | done |
+| `test_picked_is_unset_until_asked_for` | `repository::tests::all_includes_the_unresolved_and_only_resolved_does_not`, `a_filter_keeps_what_it_is_given` | done |
+| `test_a_limit_must_be_positive` | `repository::tests::a_limit_of_zero_is_refused` | done |
+| `test_the_cursor_goes_either_way` | `repository::tests::a_filter_keeps_what_it_is_given` | done |
+| `test_it_chains` | `repository::tests::a_filter_keeps_what_it_is_given` | done |
+| `test_it_carries_the_counts_an_operations_page_needs` | `repository::tests::a_summary_shows_as_java_s_record`, `jdbc::tests::summary_by_task_name` (four databases) | done |
 
 ## Python `unit/test_scheduler_loop.py` (13)
 
@@ -1245,8 +1245,8 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_a_settable_clock_keeps_what_it_is_given` | `clock::a_settable_clock_moves_only_when_told` | done |
 | `test_task_data_writes_a_time_as_it_is` | - | todo |
 | `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
-| `test_no_conversion_in_the_persistence_path` | - | todo |
-| `test_the_allow_list_is_still_true` | - | todo |
+| `test_no_conversion_in_the_persistence_path` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): Python scans its sources; here the type is UTC and the round trips are run | done |
+| `test_the_allow_list_is_still_true` | - | n/a - the allow-list of Python's source scan |
 
 ## Rust only (layer 1)
 
@@ -1291,3 +1291,24 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `stored::tests` (11 more) | a fixed delay that is not whole milliseconds is refused, not changed; a `Box<dyn Schedule>` writes and reads any of the three (and what parsing gives); a schedule that cannot be kept says so; a disabled cron pattern is kept; a concrete type reads only its own kind; a missing or unknown tag is refused; a stored schedule that does not hold (bad pattern, zone, style, zero delay, no times, bad time) is refused when read; `HH:MM` reads; a fraction of a second is kept; unknown fields are ignored; the bytes on disk | done |
 | `serializer::tests` (6 more) | the fallback serializer: writes with the first; reads what the first cannot, and logs it; reads an old shape of the data; when both fail, the fallback's error stands; fallbacks chain; a plain serializer has none, and the pair's text | done |
 | `helper::schedule_and_data_tests` (1 more), `helper::tests` (1 more) | data that cannot be cloned still schedules by its schedule; a persistent task keeps any shipped schedule in its data, and runs | done |
+
+## Rust only (layer 6)
+
+The `jdbc::tests::` cases run on PostgreSQL 17, MySQL 8.4, MySQL 26.7 and MariaDB 11.8, each on a
+table of its own (`cargo test -p db-scheduler`, Docker running; `DB_SCHEDULER_CASE=<name>` runs one).
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `jdbc::tests::` (19 of the port's own) | microseconds kept and compared; ekbatan-rs's `TIMESTAMP(6)` columns work too; autodetection on each server; a priority outside SMALLINT refused, its limits kept; `picked_by` cut to 50 characters; a table name that is not an identifier refused; four schedulers racing (fetch then pick, and lock-and-fetch, both PostgreSQL forms at once) claim each execution exactly once; a batch past one statement written whole or not at all; a reschedule releases the claim and can clear data and failures, and leaves unnamed columns alone; `replace` writes the new priority; `get_execution` finds an unknown task's row without remembering the name; `remove_executions` counts; lock-and-fetch per database; a heartbeat finds its row though nothing changes (found rows), is refused once the execution moved on, and is retried then given up, with Java's logs; the pool replaces a connection the server closed; executions sharing a time page by id, forwards and backwards | done |
+| `jdbc::data_source::tests` (5) | a URL of another database refused, the password never shown; a pool with no room refused; no connection opened until asked for; a connection that cannot be opened fails at once, not after a time-out, without the password; the database names | done |
+| `jdbc::sql::tests` (3), `jdbc::schema::tests` (4) | PostgreSQL's numbered placeholders; table names; values kept in order; each database's table, Java's statements without the comments, another name renames the table and its indexes, a name that is not an identifier refused | done |
+| `jdbc::customization::tests` (7 more), `jdbc::query_builder::tests` (3 more), `jdbc::execution_update::tests` (3) | each database's lock-and-fetch, names, due query, lock placement and version detection; the values follow the conditions, the unresolved filter, the paging conditions; only the columns set are written, in Java's order, no count written as 0 | done |
+| `repository::tests` (7 more), `error::tests` (1 more) | the filter's parts, a limit of zero refused, an execution's position, the summary's text; the cursor's Java form, round trips (before 1970, line breaks, any id) and refusals; an execution error keeps its version | done |
+| `event::tests` (2 more) | scheduler events reach every listener past one that panics; the event types show as Java's constants | done |
+
+## Rust only (layer 7)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `resolver::tests` (3 more) | two tasks with one name refused; an age counted in whole milliseconds must exceed the limit; its text lists the known and the unresolved | done |
+| `any_task::tests` (2) | a type-erased task keeps its name and default priority; a shared task and tasks of different data types sit side by side | done |

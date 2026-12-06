@@ -605,3 +605,77 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 7. **Decimal and UUID tests (ekbatan-py) are n/a**: Rust's standard library has neither; the crates that add
    them bring their own serde forms.
 8. **The tests' log capture moved to a shared `test_support` module**, for the later layers that check logs.
+
+## db-scheduler port, layer 6: the repository (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Statements are Java's SQL, as text through `diesel::sql_query`**, so the table name can be chosen
+   when the program runs (Java's `tableName`; Java's `CustomTableNameTest`). The name must be an identifier,
+   perhaps with a schema (`app.jobs`), which keeps the text safe to build. Dropped: Diesel's typed `table!`,
+   which fixes the name when compiling.
+2. **Java's names are kept**: `JdbcTaskRepository`, `JdbcCustomization`, module `jdbc`, as ekbatan-py keeps
+   them. Dropped: `DieselTaskRepository`.
+3. **`JdbcCustomization` is a closed enum** of the three databases: PostgreSQL (claims in one statement, or
+   with the generic transaction when told), MySQL before 8, MySQL 8 and later, MariaDB. No
+   `persistTimestampInUTC` switch, no `setInstant`/`getInstant`: times are always written and read as UTC,
+   so Java's UTC warnings are gone. MariaDB's lock-and-fetch stays off, as in Java and ekbatan-py.
+4. **Priority is always written and read.** Java writes it only when ordering by priority and reads 0
+   otherwise. A NULL priority reads as MEDIUM (ekbatan-py's choice; Java reads 0). A priority outside
+   SMALLINT is refused with an IllegalArgument error, before any statement.
+5. **`replace` writes the new instance's priority**; Java keeps the old row's.
+6. **`create_batch` is all or nothing**: one transaction, multi-row INSERTs of 1000 rows each. Java's log
+   line and its `FailedToScheduleBatch` message are kept. Dropped: Java's JDBC batch, which can leave part
+   of a batch written.
+7. **The summary counts with `COUNT(CASE ...)`**, because MySQL's `SUM` gives a DECIMAL, and is ordered by
+   task name. Same numbers as Java's `SUM`.
+8. **The repository has no serializer**: data goes in and comes out as bytes; a task reads them into its
+   type. Java's `task_data_should_be_deserialized_once_and_shared...` test is n/a.
+9. **The shipped schema files use `datetime(6)` on MySQL and MariaDB**, as Java's current files do (they
+   sit in Java's test resources at e2c911b). **For layer 13:** ekbatan-rs's own migrations use
+   `TIMESTAMP(6)`, copied from an older db-scheduler file. The repository works on them (tested), but a
+   `TIMESTAMP` ends in 2038, so Java's year-2500 case fails there. Decide then: move ekbatan-rs's
+   migrations to `DATETIME(6)`, or keep them.
+10. **Two requirements on a lent connection**, written on `DataSource`: it reports the rows a statement
+    found, not only those it changed (the heartbeat's UPDATE can match a row and change nothing), and, on
+    MySQL and MariaDB with `TIMESTAMP` columns, its session is in UTC. diesel-async's connections meet
+    both. **For layer 13:** ekbatan-rs's own MySQL connections (`connect.rs`) do not ask for found rows, so
+    lending them needs that option set.
+11. **The crate has its own pool** (`PooledDataSource`, bb8 over diesel-async), with Hikari's half-second
+    rule (a connection idle longer is checked before it is lent). A failed connect fails the call at once
+    with the database's reason: bb8 alone only reports a time-out after 30 seconds, and the unit test
+    caught it; the fix is ekbatan-rs's own (`connect.rs`). The URL and the password are never shown.
+    **No TLS options yet**: deferred, since ekbatan lends its own pools (which have TLS) and the tests need
+    none.
+12. **`picked_by` is cut to 50 characters**, where Java cuts 50 UTF-16 units: the column counts characters.
+13. **Listings return a `Vec`**, where Java hands rows to a `Consumer`; `get_scheduled_executions_for_task`
+    replaces Java's overload. A listing is bounded by its filter's limit.
+14. **`ScheduledExecutionsFilter::limit` returns a `Result`**: zero is an error, not a panic.
+15. **`ExecutionTimeAndId` got Java's cursor form** (`to_encoded_string`, `from_encoded_string`), found
+    missing while filling in the test ledger. It also reads back a cursor before 1970 and one with a line
+    break in its id, which Java's pattern cannot. New direct dependency: `base64` 0.23, already built for
+    the PostgreSQL driver. Dropped: base64 written by hand.
+16. **A `schema::statements(database, table)` helper**, not in Java: the table for each database, with
+    the table and index names changed for another name. The tests use it; so can users.
+17. **Autodetection asks when the repository is built**: `JdbcCustomization::autodetect` runs
+    `SELECT VERSION()` on MySQL and MariaDB, with Java's log lines; `for_database` is the pure part. A
+    MySQL version that cannot be read counts as 8 or later (ekbatan-py's rule).
+18. **Layers 6 and 7 were built together**: the repository resolves every row it reads.
+19. **The database tests**: one test per database (PostgreSQL 17, MySQL 8.4, MySQL 26.7 - the current one
+    ekbatan-py tests, changeable by `DB_SCHEDULER_MYSQL_CURRENT_TAG` - and MariaDB 11.8), each case on a
+    table of its own, every failing case listed together. Java's mocked failures became real ones: a
+    CHECK constraint, stale versions, and a table without its key for "two rows matched". Java's JVM-zone
+    tests became round trips with the database session in another zone. One mutation was run by hand: with
+    `pick`'s version check removed, a case fails.
+20. **tokio got two features**: `sync` (the pool's connect-failure signal) and, for tests only, `time`.
+
+## db-scheduler port, layer 7: resolution (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Two tasks with one name are refused** when the resolver is made, as Java's `toMap` refuses them;
+   `add_task` replaces, as Java's `put`.
+2. **The unresolved names are kept sorted**, so lists and logs come out in the same order each time. Java
+   keeps them in a hash map.
+3. **`AnyTask`, Java's `Task<?>`, is a struct** made by `AnyTask::of(task)`. Dropped: having users box a
+   trait object themselves.
+4. **`on_scheduler_event` and `SchedulerEventType` came with this layer**, since the resolver raises
+   `UnresolvedTask`; the other listener callbacks wait for layer 11.
+5. **A poisoned lock is used as it is**: the maps hold plain data, and a panic elsewhere must not stop
+   resolving.

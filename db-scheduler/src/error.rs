@@ -111,6 +111,39 @@ impl Error {
         Error::IllegalState(message.into())
     }
 
+    /// Java's `new TaskInstanceException(message, taskName, instanceId[, cause])`.
+    pub fn task_instance(
+        message: impl Into<String>,
+        task_name: impl Into<String>,
+        instance_id: impl Into<String>,
+        cause: Option<Cause>,
+    ) -> Self {
+        Error::TaskInstance {
+            message: message.into(),
+            task_name: task_name.into(),
+            instance_id: instance_id.into(),
+            version: None,
+            cause,
+        }
+    }
+
+    /// Java's `new ExecutionException(message, taskName, instanceId, version)`: a
+    /// `TaskInstance` error about one execution, at one version.
+    pub fn execution(
+        message: impl Into<String>,
+        task_name: impl Into<String>,
+        instance_id: impl Into<String>,
+        version: i64,
+    ) -> Self {
+        Error::TaskInstance {
+            message: message.into(),
+            task_name: task_name.into(),
+            instance_id: instance_id.into(),
+            version: Some(version),
+            cause: None,
+        }
+    }
+
     /// Java's `new UnrecognizableSchedule(input)` and `new UnrecognizableSchedule(input,
     /// examples)`.
     pub fn unrecognizable_schedule(input: &str, examples: Option<&[String]>) -> Self {
@@ -120,6 +153,17 @@ impl Error {
                 "Unrecognized schedule: '{input}'. Parsable examples: {}",
                 crate::java_fmt::list(examples)
             )),
+        }
+    }
+}
+
+/// A failed statement: Java's `SQLRuntimeException` (the repository's statements, and the
+/// transactions they run in, fail with Diesel's errors).
+impl From<diesel::result::Error> for Error {
+    fn from(error: diesel::result::Error) -> Self {
+        Error::Database {
+            message: error.to_string(),
+            cause: Some(Box::new(error)),
         }
     }
 }
@@ -176,5 +220,26 @@ mod tests {
                 .to_string()
                 .ends_with("(task name: report, instance id: daily)")
         );
+    }
+
+    #[test]
+    fn an_execution_error_is_a_task_instance_error_that_keeps_the_version() {
+        let error = Error::execution("Expected one execution to be removed.", "t", "i", 7);
+        assert_eq!(
+            error.to_string(),
+            "Expected one execution to be removed. (task name: t, instance id: i)"
+        );
+        assert!(matches!(
+            error,
+            Error::TaskInstance {
+                version: Some(7),
+                ..
+            }
+        ));
+        let cause: Cause = "duplicate key".into();
+        let error = Error::task_instance("Failed to add new execution.", "t", "i", Some(cause));
+        assert!(matches!(error, Error::TaskInstance { version: None, .. }));
+        let source = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(source.as_deref(), Some("duplicate key"));
     }
 }

@@ -876,15 +876,20 @@ dependencies = [
 name = "db-scheduler"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
+ "bb8",
  "chrono",
  "chrono-tz",
  "croner",
+ "diesel",
+ "diesel-async",
  "flate2",
  "futures-util",
  "iana-time-zone",
  "regex",
  "serde",
  "serde_json",
+ "testcontainers-modules",
  "thiserror",
  "tokio",
  "tracing",

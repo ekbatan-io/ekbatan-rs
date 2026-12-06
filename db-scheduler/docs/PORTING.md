@@ -29,12 +29,12 @@ starts from what it learned.
 | 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener`, `ExecutionOperations` | done (with the parts of `Serializer`, `TaskRepository` and `SchedulerListener` they use) |
 | 4 | Tasks | `Task`, `AbstractTask`, `ExecutionContext`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks`, `PersistentCronSchedule` | done (scheduling on startup moves to layer 8; `ExecutionContext` holds the execution until the scheduler exists) |
 | 5 | Serializer | `Serializer`, `JsonSerializer`, `SerializerWithFallbackDeserializers`, the schedules kept in data (Java's `ScheduleMixin` and Gson adapters) | done |
-| 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema | partial: the three statements handlers use, as a trait, came with layer 3 |
-| 7 | Resolution | `TaskResolver`, `Resolvable` | todo |
-| 8 | Client | `SchedulerClient`, `ScheduledExecution`, `ScheduledExecutionsFilter`, `TaskSummary`; scheduling on startup: `OnStartup`, `ScheduleOnStartup`, `ScheduleOnceOnStartup`, `ScheduleRecurringOnStartup` and the builders' `initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup` | todo |
+| 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema, the `DataSource` and the crate's pool | done (with `ScheduledExecutionsFilter`, `ExecutionTimeAndId` and `TaskSummary`, which the repository's listings need) |
+| 7 | Resolution | `TaskResolver`, `Resolvable` | done (with layer 6: the repository resolves each row it reads) |
+| 8 | Client | `SchedulerClient`, `ScheduledExecution`; scheduling on startup: `OnStartup`, `ScheduleOnStartup`, `ScheduleOnceOnStartup`, `ScheduleRecurringOnStartup` and the builders' `initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup` | todo |
 | 9 | Execution | `Executor`, `DueExecutionsBatch`, `FetchCandidates`, `LockAndFetchCandidates`, `ExecutePicked`, `PollingStrategyConfig` | todo |
 | 10 | Scheduler | `Scheduler`, `SchedulerBuilder`, `SchedulerState`, `Waiter`, `HeartbeatConfig`, `HeartbeatState`, `CurrentlyExecuting` | todo |
-| 11 | Events | `SchedulerListener`, `SchedulerListeners`, `ExecutionInterceptor`, `ExecutionChain`, `StatsRegistry` | partial: `on_execution_scheduled` came with layer 3 |
+| 11 | Events | `SchedulerListener`, `SchedulerListeners`, `ExecutionInterceptor`, `ExecutionChain`, `StatsRegistry` | partial: `on_execution_scheduled` came with layer 3, `on_scheduler_event` with layer 7 |
 | 12 | Test helpers | `TestHelper`, `ManualScheduler` | todo |
 | 13 | ekbatan | `distributed_jobs` on this crate (Java's `JobRegistry` over db-scheduler) | todo |
 
@@ -43,9 +43,14 @@ starts from what it learned.
 - **Databases**: PostgreSQL, MySQL and MariaDB, the three ekbatan-rs supports (not Oracle, SQL
   Server, HSQLDB or SQLite).
 - **Database access**: Diesel and diesel-async, as the rest of ekbatan-rs. The seam is a
-  `DataSource`, as in Java: something that lends a connection, here a PostgreSQL or a MySQL one
-  (MariaDB speaks MySQL's protocol). ekbatan lends its pools through it; the crate has its own
-  pooled `DataSource` for use without ekbatan, and for its tests.
+  `DataSource`, as in Java: something that lends a connection, here a PostgreSQL, MySQL or
+  MariaDB one. ekbatan lends its pools through it; the crate has its own pooled `DataSource`
+  (`PooledDataSource`, bb8) for use without ekbatan, and for its tests. A lent connection must
+  report the rows a statement found, not only those it changed (diesel-async's connections do;
+  the heartbeat relies on it), and, on MySQL and MariaDB, run its session in UTC if the time
+  columns are `TIMESTAMP` (diesel-async's connections do).
+- **Statements**: Java's SQL, as text through `diesel::sql_query`, so the table name can be chosen
+  at run time (Java's `tableName`); it must be an identifier, perhaps with a schema.
 - **Async**: the scheduler runs on tokio. Java's thread pool of `threads` becomes that many
   permits; a task's handler is async, with a blocking form run off the async threads.
 - **Times**: `chrono::DateTime<Utc>`. Named zones (Java's `ZoneId`) with chrono-tz.
@@ -93,6 +98,20 @@ Recorded as they are made, not at the end.
 | a `DisabledSchedule` in data is written with a type name no reader knows | refused when written, with the reason; the cron pattern `-`, Java's way of pausing a schedule kept in data, is kept | the error comes when the data is written, not when it is read back |
 | a data field of the abstract type `Schedule` takes any schedule | `Box<dyn Schedule>` takes the three that can be kept (cron, fixed delay, daily); `PlainScheduleAndData<Box<dyn Schedule>, D>` is a `ScheduleAndData` | Rust needs a concrete type to read into; a box of the trait is the open one |
 | `scheduledAccordingToData()` and a persistent task's `schedulableInstance(id, data)` capture the data's schedule | the instance reads its time from its own data when asked | so the data need not be cloned (a `Box<dyn Schedule>` cannot be) |
+
+| `JdbcTaskRepository` builds its statements as text for JDBC | the same text through Diesel's `sql_query`; the table name must be an identifier (perhaps `schema.table`) | the name is chosen at run time, which Diesel's typed tables do not allow; the check keeps the text safe to build |
+| `JdbcCustomization` is an interface, with Oracle, SQL Server, SQLite and HSQLDB forms | a closed enum: PostgreSQL (the one-statement claim, or the generic one when told), MySQL before 8, MySQL 8 and later, MariaDB | the three databases ekbatan-rs supports; MariaDB's lock-and-fetch stays off, as in Java and ekbatan-py |
+| `persistTimestampInUTC`, `setInstant`/`getInstant`: times go through a calendar or the JVM's zone, and the MySQL forms warn when UTC is off | no such setting: a time is written and read as UTC (`timestamptz` on PostgreSQL, a zone-less UTC value on MySQL and MariaDB) | one rule, and nothing can shift a time; tested with the session in another zone |
+| `AutodetectJdbcCustomization` wraps the detected form and asks on first use | `JdbcCustomization::autodetect` asks (`SELECT VERSION()` on MySQL and MariaDB) when the repository is built without one | the answer, or the error, comes before the first statement |
+| `priority` is written only when ordering by priority, and read as 0 otherwise | always written and read; NULL reads as MEDIUM; a priority outside SMALLINT is refused | a row holds what it is whatever the reader's setting (as ekbatan-py); the column is a SMALLINT |
+| `replace` keeps the old row's priority | writes the new instance's | the new instance is what was asked for |
+| `createBatch` is a JDBC batch: after a failure some rows may be in | one transaction of multi-row INSERTs, 1000 rows each: all or nothing | a failed batch leaves nothing half-written; Java's log line and error are kept |
+| the summary counts with `SUM(CASE ...)` | `COUNT(CASE ...)`, ordered by task name | MySQL's `SUM` is a DECIMAL; the same numbers, in a stable order |
+| listings take a `Consumer`; `getScheduledExecutions(filter, taskName, consumer)` is an overload | they return a `Vec`; `get_scheduled_executions_for_task` | Rust has no overloads; a listing is bounded by its filter's limit |
+| `ScheduledExecutionsFilter.limit(0)` throws | returns a `Result` | a value from outside is an error, not a panic |
+| `picked_by` is the scheduler's name cut to 50 UTF-16 units | 50 characters | the column's limit counts characters |
+| `ExecutionTimeAndId.fromEncodedString` reads `(\d+),(\d+):(.*)`: a cursor before 1970, or with a line break in its id, does not read back | both read back; Java's form is written | a cursor it wrote reads back |
+| Hikari pools the connections | `PooledDataSource`: bb8 over diesel-async; no connection until one is asked for; one idle for more than half a second is checked before it is lent (Hikari's rule); a failed connect fails the call at once with the database's reason; the URL and the password are never shown | no TLS options yet (DECISIONS-TO-REVIEW) |
 
 ## Cron
 
@@ -166,3 +185,4 @@ Filled in as layers land.
 | 3: handlers (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 210 unit tests, 5 doc tests (one example, four refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
 | 4: tasks (2026-12-06) | `cargo test -p db-scheduler`; the doc tests with `RUSTC_BOOTSTRAP=1` (error codes checked); clippy `-D warnings`; fmt | 263 unit tests, 8 doc tests (two examples, six refusals that must not compile, each failing for the reason it states) and the 6 cron oracle suites pass; clippy and fmt clean |
 | 5: serializer (2026-12-06) | the same | 294 unit tests, 8 doc tests (error codes checked) and the 6 cron oracle suites pass; clippy and fmt clean |
+| 6 and 7: repository, resolution (2026-12-06) | the same, Docker running | 354 unit tests, among them the 68 repository cases on each of PostgreSQL 17, MySQL 8.4, MySQL 26.7 and MariaDB 11.8 (a version check removed from `pick` on purpose made one fail, as it should); 8 doc tests (error codes checked) and the 6 cron oracle suites pass; clippy and fmt clean |

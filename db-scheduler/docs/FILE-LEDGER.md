@@ -11,23 +11,23 @@ is given).
 | Java file | lines | Rust | status |
 | --- | --- | --- | --- |
 | **`jdbc`** | | | |
-| BatchPreparedStatementSetter | 22 | - | todo |
-| ConnectionSupplier | 25 | - | todo |
-| DataSourceConnectionSupplier | 43 | - | todo |
-| DoInTransaction | 20 | - | todo |
-| ExternallyManagedConnection | 40 | - | todo |
-| IntegrityConstraintViolation | 22 | - | todo |
-| JdbcRunner | 317 | - | todo |
-| Mappers | 68 | - | todo |
-| PreparedStatementExecutor | 38 | - | todo |
-| PreparedStatementSetter | 28 | - | todo |
-| ResultSetMapper | 22 | - | todo |
-| RowMapper | 22 | - | todo |
-| SQLRuntimeException | 35 | - | todo |
-| ThreadLocalTransactionContextProvider | 33 | - | todo |
-| TransactionContext | 28 | - | todo |
-| TransactionContextProvider | 23 | - | todo |
-| TransactionManager | 113 | - | todo |
+| BatchPreparedStatementSetter | 22 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel: a batch is multi-row INSERTs (`JdbcTaskRepository::create_batch`) |
+| ConnectionSupplier | 25 | `jdbc::DataSource` | done |
+| DataSourceConnectionSupplier | 43 | `jdbc::DataSource`, `jdbc::PooledDataSource` | done - the crate's own pool, bb8 over diesel-async, with Hikari's half-second rule |
+| DoInTransaction | 20 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel: diesel-async's `transaction` |
+| ExternallyManagedConnection | 40 | - | n/a - for scheduling inside the caller's transaction, which is not built (scheduling only, decided 2026-09-07) |
+| IntegrityConstraintViolation | 22 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel: as Java's repository, `create_if_not_exists` reads the row again after a failed insert |
+| JdbcRunner | 317 | `jdbc::sql::execute`, `jdbc::sql::load` | done - statements as text through `diesel::sql_query` |
+| Mappers | 68 | `jdbc::sql::Row`, `SummaryRow`, `TextRow` (Diesel's `QueryableByName`) | done |
+| PreparedStatementExecutor | 38 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel |
+| PreparedStatementSetter | 28 | `jdbc::sql::Value`, `Statement` | done |
+| ResultSetMapper | 22 | `jdbc::sql::Row` (Diesel's `QueryableByName`) | done |
+| RowMapper | 22 | `jdbc::sql::Row` (Diesel's `QueryableByName`) | done |
+| SQLRuntimeException | 35 | `error`: `Error::Database` (`From<diesel::result::Error>`) | done |
+| ThreadLocalTransactionContextProvider | 33 | - | n/a - for scheduling inside the caller's transaction, which is not built (scheduling only, decided 2026-09-07) |
+| TransactionContext | 28 | - | n/a - for scheduling inside the caller's transaction, which is not built (scheduling only, decided 2026-09-07) |
+| TransactionContextProvider | 23 | - | n/a - for scheduling inside the caller's transaction, which is not built (scheduling only, decided 2026-09-07) |
+| TransactionManager | 113 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel: diesel-async's `transaction` (`create_batch`, the generic claim) |
 | **`scheduler`** | | | |
 | ClientEvent | 61 | - | todo |
 | Clock | 20 | `clock::Clock` | done |
@@ -35,7 +35,7 @@ is given).
 | DueExecutionsBatch | 80 | - | todo |
 | ExceptionUtils | 29 | - | todo |
 | ExecutePicked | 177 | - | todo |
-| ExecutionTimeAndId | 60 | - | todo |
+| ExecutionTimeAndId | 60 | `repository::ExecutionTimeAndId` | done - a cursor before 1970, or with a line break in its id, reads back (PORTING.md) |
 | Executor | 110 | - | todo |
 | ExecutorUtils | 71 | - | todo |
 | FetchCandidates | 167 | - | todo |
@@ -45,11 +45,11 @@ is given).
 | LockAndFetchCandidates | 125 | - | todo |
 | PollStrategy | 16 | - | todo |
 | PollingStrategyConfig | 65 | - | todo |
-| Resolvable | 39 | - | todo |
+| Resolvable | 39 | `resolver::Resolvable`, `SimpleResolvable` | done |
 | RunAndLogErrors | 40 | - | todo |
 | RunUntilShutdown | 63 | - | todo |
 | ScheduledExecution | 101 | - | todo |
-| ScheduledExecutionsFilter | 84 | - | todo |
+| ScheduledExecutionsFilter | 84 | `repository::ScheduledExecutionsFilter` | done - `limit` returns a `Result` (PORTING.md) |
 | Scheduler | 484 | - | todo |
 | SchedulerBuilder | 368 | - | todo |
 | SchedulerClient | 655 | - | todo |
@@ -58,9 +58,9 @@ is given).
 | StreamUtils | 39 | - | todo |
 | StringUtils | 29 | - | todo |
 | SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
-| TaskRepository | 110 | `repository::TaskRepository` | partial - `remove`, `replace`, `reschedule`; the rest with layer 6 |
-| TaskResolver | 110 | - | todo |
-| TaskSummary | 27 | - | todo |
+| TaskRepository | 110 | `repository::TaskRepository` | done - async; listings return a `Vec` (PORTING.md) |
+| TaskResolver | 110 | `resolver::TaskResolver`, `UnresolvedTask` | done - as in Java, two tasks with one name are refused |
+| TaskSummary | 27 | `repository::TaskSummary` | done |
 | Waiter | 105 | - | todo |
 | **`scheduler/concurrent`** | | | |
 | LoggingRunnable | 32 | - | todo |
@@ -68,8 +68,8 @@ is given).
 | AbstractSchedulerListener | 44 | `event::SchedulerListener` (its methods do nothing unless overridden) | partial - with `SchedulerListener` |
 | ExecutionChain | 45 | - | todo |
 | ExecutionInterceptor | 23 | - | todo |
-| SchedulerListener | 128 | `event::SchedulerListener` | partial - `on_execution_scheduled`; the rest with layer 11 |
-| SchedulerListeners | 123 | `event::SchedulerListeners` | partial - `on_execution_scheduled`; the rest with layer 11 |
+| SchedulerListener | 128 | `event::SchedulerListener`, `SchedulerEventType` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
+| SchedulerListeners | 123 | `event::SchedulerListeners` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
 | **`scheduler/exceptions`** | | | |
 | DataClassMismatchException | 30 | `error`: `Error::DataClassMismatch` | done |
 | DbSchedulerException | 28 | `error`: the `Error` enum itself | done |
@@ -81,24 +81,24 @@ is given).
 | TaskInstanceException | 44 | `error`: `Error::TaskInstance` | done |
 | TaskInstanceNotFoundException | 24 | `error`: `Error::TaskInstanceNotFound` | done |
 | **`scheduler/jdbc`** | | | |
-| AndCondition | 23 | - | todo |
-| AutodetectJdbcCustomization | 171 | - | todo |
-| DefaultJdbcCustomization | 142 | - | todo |
-| ExecutionUpdate | 212 | - | todo |
-| JdbcConfig | 18 | - | todo |
-| JdbcCustomization | 51 | - | todo |
-| JdbcTaskRepository | 1137 | - | todo |
-| JdbcTaskRepositoryContext | 43 | - | todo |
-| MariaDBJdbcCustomization | 47 | - | todo |
-| MssqlJdbcCustomization | 73 | - | todo |
-| MySQL8JdbcCustomization | 46 | - | todo |
-| MySQLBaseJdbcCustomization | 59 | - | todo |
-| MySQLJdbcCustomization | 26 | - | todo |
-| OracleJdbcCustomization | 47 | - | todo |
-| PostgreSqlJdbcCustomization | 105 | - | todo |
-| Queries | 53 | - | todo |
-| QueryBuilder | 85 | - | todo |
-| SqliteJdbcCustomization | 33 | - | todo |
+| AndCondition | 23 | `jdbc::query_builder::AndCondition` | done - a struct of the text and its values |
+| AutodetectJdbcCustomization | 171 | `JdbcCustomization::autodetect`, `for_database` | done - asks `SELECT VERSION()` on MySQL and MariaDB; the repository's builder asks when no customization is given |
+| DefaultJdbcCustomization | 142 | `jdbc::JdbcCustomization` (what the three share) | done - no `setInstant`/`getInstant`: times are always UTC (PORTING.md) |
+| ExecutionUpdate | 212 | `jdbc::execution_update::ExecutionUpdate` | done |
+| JdbcConfig | 18 | - | n/a - three fields the repository holds itself |
+| JdbcCustomization | 51 | `jdbc::JdbcCustomization` | done - a closed enum of the three databases (PORTING.md) |
+| JdbcTaskRepository | 1137 | `jdbc::JdbcTaskRepository`, `JdbcTaskRepositoryBuilder` | done - the differences are in PORTING.md |
+| JdbcTaskRepositoryContext | 43 | - | n/a - the one-statement claim is a method of the repository |
+| MariaDBJdbcCustomization | 47 | `JdbcCustomization::MariaDb` | done |
+| MssqlJdbcCustomization | 73 | - | n/a - SQL Server is not ported |
+| MySQL8JdbcCustomization | 46 | `JdbcCustomization::MySql8` | done |
+| MySQLBaseJdbcCustomization | 59 | `JdbcCustomization::MySql`, `MySql8`, `MariaDb` | done |
+| MySQLJdbcCustomization | 26 | `JdbcCustomization::MySql` | done |
+| OracleJdbcCustomization | 47 | - | n/a - Oracle is not ported |
+| PostgreSqlJdbcCustomization | 105 | `JdbcCustomization::PostgreSql` | done |
+| Queries | 53 | `JdbcCustomization::generic_select_for_update_query`, `query_limit_part`, `order_part` | done - no SQL Server or Oracle forms, no ANSI limit |
+| QueryBuilder | 85 | `jdbc::query_builder::QueryBuilder` | done |
+| SqliteJdbcCustomization | 33 | - | n/a - SQLite is not ported |
 | **`scheduler/logging`** | | | |
 | ConfigurableLogger | 85 | - | todo |
 | LogLevel | 23 | - | todo |
@@ -148,7 +148,7 @@ is given).
 | SchedulableTaskInstance | 41 | `task::SchedulableTaskInstance` | done |
 | ScheduledTaskInstance | 52 | `task::ScheduledTaskInstance` | done |
 | StateReturningExecutionHandler | 27 | the closure given to `execute_stateful` / `execute_stateful_blocking` | done |
-| Task | 50 | `task::Task` | done - the instance makers are each task kind's own methods; `getDataClass` is the type parameter |
+| Task | 50 | `task::Task`; `task::AnyTask` is Java's `Task<?>` | done - the instance makers are each task kind's own methods; `getDataClass` is the type parameter |
 | TaskDescriptor | 58 | `task::TaskDescriptor`, `SimpleTaskDescriptor` | done |
 | TaskInstance | 135 | `task::TaskInstance`, `TaskInstanceBuilder` | done |
 | TaskInstanceId | 60 | `task::TaskInstanceId`, `StandardTaskInstanceId` | done |

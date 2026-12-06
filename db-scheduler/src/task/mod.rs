@@ -1,6 +1,7 @@
 //! The task model: Java's `task` package.
 //!
-//! A [`Task`] is what runs; the shipped kinds and their builders are in [`helper`]. A
+//! A [`Task`] is what runs; the shipped kinds and their builders are in [`helper`]; an
+//! [`AnyTask`] is a task whatever its data type, as the scheduler holds the tasks it knows. A
 //! [`TaskInstance`] is a task's name, an instance id, its data and priority; an [`Execution`]
 //! is a row of `scheduled_tasks`; an [`ExecutionComplete`] is how a run ended, and an
 //! [`ExecutionFailed`] how one failed. A [`SchedulableInstance`] is what the client schedules: an
@@ -10,6 +11,7 @@
 //! to change. The schedules are in [`schedule`]; the pieces tasks are built from, in [`helper`].
 
 mod abstract_task;
+mod any_task;
 mod descriptor;
 mod execution;
 pub mod handler;
@@ -21,6 +23,7 @@ mod schedulable;
 pub mod schedule;
 
 pub use abstract_task::{AbstractTask, ExecuteFuture, ExecutionContext, Task, TaskResult};
+pub use any_task::AnyTask;
 pub use descriptor::{SimpleTaskDescriptor, TaskDescriptor};
 pub use execution::{Execution, ExecutionComplete, ExecutionFailed, ExecutionResult, FailureCause};
 pub use handler::{

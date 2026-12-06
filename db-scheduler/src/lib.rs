@@ -3,6 +3,9 @@
 //! Tasks are rows in one table, `scheduled_tasks`; any number of instances share it, and each due
 //! execution runs on exactly one of them.
 //!
+//! The table lives on PostgreSQL, MySQL or MariaDB, reached through `jdbc::JdbcTaskRepository`
+//! (Diesel underneath; `jdbc::schema` has the table for each database).
+//!
 //! The Java names are kept: `Scheduler`, `SchedulerClient`, `Tasks`, `Schedules`, `TaskInstance`,
 //! `Execution`, ... in modules shaped like Java's packages. `docs/PORTING.md` has the plan and
 //! every deliberate difference from Java; `docs/FILE-LEDGER.md` and `docs/TEST-LEDGER.md` account
@@ -12,7 +15,9 @@ pub mod clock;
 pub mod error;
 pub mod event;
 mod java_fmt;
+pub mod jdbc;
 pub mod repository;
+pub mod resolver;
 pub mod serializer;
 pub mod task;
 #[cfg(test)]

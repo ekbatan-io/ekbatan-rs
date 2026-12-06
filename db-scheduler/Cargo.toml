@@ -15,10 +15,19 @@ iana-time-zone = "0.1.65"
 # The cron engine. Pinned: tests/cron_oracle.rs holds it to Java's recorded answers, and a new
 # version is taken only when those tests say what it changes.
 croner = "=5.0.1"
+# The database, as in the rest of ekbatan-rs: Diesel's statements over diesel-async's
+# connections, pooled with bb8 (the crate's own pool, for use without ekbatan).
+bb8 = { workspace = true }
+diesel = { workspace = true }
+diesel-async = { workspace = true }
 # Async trait methods as boxed futures, as in ekbatan.
 futures-util = { workspace = true }
+# A listing's cursor in Java's form (`ExecutionTimeAndId::to_encoded_string`); already built for
+# the PostgreSQL driver.
+base64 = "0.23.1"
 # The runtime: blocking task bodies run on its blocking threads (and, later, the scheduler on it).
-tokio = { workspace = true }
+# `sync`: the pool's connect-failure signal.
+tokio = { workspace = true, features = ["sync"] }
 regex = "1.13.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,7 +35,11 @@ thiserror = "2.0.21"
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The database tests: PostgreSQL, MySQL (8.4 and the current one) and MariaDB, in containers.
+testcontainers-modules = { workspace = true }
 # Reads what the code logs, in tests that check a warning is written.
 tracing-subscriber = { workspace = true }
 # Reads the recorded Java answers in tests/cron_cases/*.jsonl.gz.
 flate2 = "1.1.10"
+# `time`: the database tests wait out the pool's half second.
+tokio = { workspace = true, features = ["time"] }
