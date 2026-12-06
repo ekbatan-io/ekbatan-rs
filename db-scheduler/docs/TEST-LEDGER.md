@@ -122,32 +122,32 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_equals` | - | todo |
-| `test_data_class_type_equals` | - | todo |
-| `test_data_class_type_not_equals` | - | todo |
+| `test_equals` | `client::tests::test_equals` | done |
+| `test_data_class_type_equals` | `client::tests::test_data_class_type_equals` | done |
+| `test_data_class_type_not_equals` | `client::tests::test_data_class_type_not_equals` | done - a type the data does not read into is an `Error::Serialization` (Java's `DataClassMismatchException` is gone, PORTING.md) |
 
 ## Java `scheduler/SchedulerClientExceptionsTest.java` (4)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `failsToRescheduleWhenTaskIsNotFound` | - | todo |
-| `failsToRescheduleWhenATaskIsPickedAndExecuting` | - | todo |
-| `failsToCancelWhenTaskIsNotFound` | - | todo |
-| `failsToCancelWhenATaskIsPickedAndExecuting` | - | todo |
+| `failsToRescheduleWhenTaskIsNotFound` | `client::tests::fails_to_reschedule_when_task_is_not_found` (four databases) | done - Java's mocked repository is a real table |
+| `failsToRescheduleWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (four databases) | done - the row is really picked |
+| `failsToCancelWhenTaskIsNotFound` | `client::tests::fails_to_cancel_when_task_is_not_found` (four databases) | done |
+| `failsToCancelWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (four databases) | done |
 
 ## Java `scheduler/SchedulerClientTest.java` (9)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `client_should_be_able_to_schedule_executions` | - | todo |
-| `client_should_be_able_to_schedule_batch_executions` | - | todo |
-| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | - | todo |
-| `client_should_be_able_to_fetch_executions_for_task` | - | todo |
-| `client_should_be_able_to_fetch_single_scheduled_execution` | - | todo |
-| `client_should_be_able_to_reschedule_executions` | - | todo |
-| `client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` | - | todo |
-| `client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` | - | todo |
-| `raw_client_should_be_able_to_fetch_executions` | - | todo |
+| `client_should_be_able_to_schedule_executions` | `client::tests::client_should_be_able_to_schedule_executions` (four databases) | partial - the client's half (the rows); running them comes with the manual scheduler (layer 12); the deprecated `schedule` is not ported |
+| `client_should_be_able_to_schedule_batch_executions` | `client::tests::client_should_be_able_to_schedule_batch_executions` (four databases) | partial - the client's half; running them with layer 12 |
+| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | - | todo - layer 10: a running task's client comes with the scheduler |
+| `client_should_be_able_to_fetch_executions_for_task` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (four databases) | done - listings return a `Vec` (no consumer form) |
+| `client_should_be_able_to_fetch_single_scheduled_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
+| `client_should_be_able_to_reschedule_executions` | `client::tests::client_should_be_able_to_reschedule_executions` (four databases) | partial - the rows' times and data; running them with layer 12 |
+| `client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | partial - the rows; running them with layer 12 |
+| `client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (four databases) | partial - the rows; running them with layer 12 |
+| `raw_client_should_be_able_to_fetch_executions` | `client::tests::raw_client_should_be_able_to_fetch_executions` (four databases) | done - JSON bytes where Java has Java-serialized ones |
 
 ## Java `scheduler/SchedulerTest.java` (10)
 
@@ -227,7 +227,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `onstartup_should_always_commit` | - | todo |
+| `onstartup_should_always_commit` | - | todo - layer 10: the scheduler runs the startup scheduling (a statement outside a transaction commits on its own here) |
 
 ## Java `scheduler/concurrent/MssqlClusterTest.java` (3)
 
@@ -387,7 +387,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_scrolling` | `jdbc::tests::scrolling_through_one_task_s_executions` (four databases) (on the repository; through the client with layer 8) | done |
+| `test_scrolling` | `client::tests::test_scrolling` (four databases), and on the repository `jdbc::tests::scrolling_through_one_task_s_executions` (four databases) | done |
 
 ## Java `scheduler/serializer/gson/GsonSerializerTest.java` (5)
 
@@ -510,10 +510,10 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `checkForNewExecutionTime_no_new_execution_time_if_execution_imminent` | - | todo |
-| `checkForNewExecutionTime_updated_if_deterministic_schedule_change` | - | todo |
-| `checkForNewExecutionTime_updated_if_non_deterministic_schedule_change_to_sooner` | - | todo |
-| `test_differenceGreaterThan` | - | todo |
+| `checkForNewExecutionTime_no_new_execution_time_if_execution_imminent` | `task::helper::startup::tests::check_for_new_execution_time_no_new_execution_time_if_execution_imminent` | done - UTC where Java uses the machine's zone |
+| `checkForNewExecutionTime_updated_if_deterministic_schedule_change` | `task::helper::startup::tests::check_for_new_execution_time_updated_if_deterministic_schedule_change` | done |
+| `checkForNewExecutionTime_updated_if_non_deterministic_schedule_change_to_sooner` | `task::helper::startup::tests::check_for_new_execution_time_updated_if_non_deterministic_schedule_change_to_sooner` | done |
+| `test_differenceGreaterThan` | `task::helper::startup::tests::test_difference_greater_than` | done |
 
 ## Java `scheduler/task/schedule/CompositeParserTest.java` (6)
 
@@ -571,46 +571,46 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_writes_a_row` | - | todo |
-| `test_a_schedulable_instance_carries_its_own_time` | - | todo |
-| `test_scheduling_the_same_instance_twice_is_declined` | - | todo |
-| `test_it_says_what_it_scheduled` | - | todo |
-| `test_and_says_nothing_when_it_declined` | - | todo |
-| `test_data_goes_with_it` | - | todo |
-| `test_with_no_options_it_is_schedule_if_not_exists` | - | todo |
-| `test_do_nothing_keeps_the_existing_time` | - | todo |
-| `test_reschedule_moves_it` | - | todo |
-| `test_reschedule_carries_the_new_data` | - | todo |
-| `test_the_options_object_reads_back` | - | todo |
-| `test_a_batch_shares_one_execution_time` | - | todo |
-| `test_a_batch_of_schedulable_instances_keeps_its_own_times` | - | todo |
-| `test_a_collision_fails_the_whole_batch` | - | todo |
-| `test_a_lazy_iterable_is_chunked` | - | todo |
-| `test_it_says_what_it_scheduled` | - | todo |
-| `test_it_moves_the_execution` | - | todo |
-| `test_it_resets_the_failure_history` | - | todo |
-| `test_new_data_can_be_given` | - | todo |
-| `test_a_schedulable_instance_says_it_all_at_once` | - | todo |
-| `test_rescheduling_something_that_is_not_there_says_so` | - | todo |
-| `test_rescheduling_something_that_is_running_is_refused` | - | todo |
-| `test_it_says_what_it_rescheduled` | - | todo |
-| `test_it_removes_the_row` | - | todo |
-| `test_cancelling_something_that_is_not_there_says_so` | - | todo |
-| `test_cancelling_something_that_is_running_is_refused` | - | todo |
-| `test_one_execution` | - | todo |
-| `test_one_that_is_not_there` | - | todo |
-| `test_the_default_listing_leaves_out_what_is_running` | - | todo |
-| `test_a_filter_can_ask_for_everything` | - | todo |
-| `test_by_task_name` | - | todo |
-| `test_a_data_class_can_be_named` | - | todo |
-| `test_fetching_hands_them_over_one_at_a_time` | - | todo |
-| `test_a_summary_by_task` | - | todo |
-| `test_it_names_itself` | - | todo |
-| `test_it_carries_what_happened` | - | todo |
-| `test_the_three_kinds` | - | todo |
-| `test_its_client_schedules_what_a_scheduler_over_the_same_table_runs` | - | todo |
-| `test_it_passes_on_every_setting_as_java_s_does` | - | todo |
-| `test_one_list_of_tasks_is_taken_as_the_tasks` | - | todo |
+| `test_it_writes_a_row` | `client::tests::it_writes_a_row` (four databases) | done |
+| `test_a_schedulable_instance_carries_its_own_time` | `client::tests::a_schedulable_instance_carries_its_own_time` (four databases) | done |
+| `test_scheduling_the_same_instance_twice_is_declined` | `client::tests::client_should_be_able_to_schedule_executions` (four databases) | done |
+| `test_it_says_what_it_scheduled` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (four databases) | done |
+| `test_and_says_nothing_when_it_declined` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (four databases) | done |
+| `test_data_goes_with_it` | `client::tests::data_goes_with_it` (four databases) | done |
+| `test_with_no_options_it_is_schedule_if_not_exists` | - | n/a - `schedule` always takes options; without them it is `schedule_if_not_exists` (PORTING.md) |
+| `test_do_nothing_keeps_the_existing_time` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (four databases) | done |
+| `test_reschedule_moves_it` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | done |
+| `test_reschedule_carries_the_new_data` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | done |
+| `test_the_options_object_reads_back` | `client::tests::the_options_object_reads_back` | done - no `default_options()` without a policy (PORTING.md) |
+| `test_a_batch_shares_one_execution_time` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (four databases) | done |
+| `test_a_batch_of_schedulable_instances_keeps_its_own_times` | `client::tests::a_batch_of_schedulable_instances_keeps_its_own_times` (four databases) | done |
+| `test_a_collision_fails_the_whole_batch` | `client::tests::a_collision_fails_the_whole_batch` (four databases) | done |
+| `test_a_lazy_iterable_is_chunked` | `client::tests::a_long_iterator_is_written_in_chunks` (four databases) | done - `schedule_batch_in_chunks` |
+| `test_it_says_what_it_scheduled` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (four databases) | done |
+| `test_it_moves_the_execution` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (four databases) | done |
+| `test_it_resets_the_failure_history` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (four databases) | done |
+| `test_new_data_can_be_given` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history`, `client::tests::client_should_be_able_to_reschedule_executions` (four databases) | done |
+| `test_a_schedulable_instance_says_it_all_at_once` | `client::tests::a_schedulable_instance_says_it_all_at_once` (four databases) | done |
+| `test_rescheduling_something_that_is_not_there_says_so` | `client::tests::fails_to_reschedule_when_task_is_not_found` (four databases) | done |
+| `test_rescheduling_something_that_is_running_is_refused` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (four databases) | done |
+| `test_it_says_what_it_rescheduled` | `client::tests::it_says_what_it_rescheduled` (four databases) | done |
+| `test_it_removes_the_row` | `client::tests::cancel_removes_the_row` (four databases) | done |
+| `test_cancelling_something_that_is_not_there_says_so` | `client::tests::fails_to_cancel_when_task_is_not_found` (four databases) | done |
+| `test_cancelling_something_that_is_running_is_refused` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (four databases) | done |
+| `test_one_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
+| `test_one_that_is_not_there` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
+| `test_the_default_listing_leaves_out_what_is_running` | `client::tests::the_default_listing_leaves_out_what_is_running` (four databases) | done |
+| `test_a_filter_can_ask_for_everything` | `client::tests::a_filter_can_ask_for_everything` (four databases) | done |
+| `test_by_task_name` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (four databases) | done |
+| `test_a_data_class_can_be_named` | `client::tests::raw_client_should_be_able_to_fetch_executions`, `client::tests::data_goes_with_it` (four databases) | done - the type is named when reading: `data::<T>()` |
+| `test_fetching_hands_them_over_one_at_a_time` | - | n/a - listings return a `Vec`, as the repository's (no consumer form, PORTING.md) |
+| `test_a_summary_by_task` | `client::tests::a_summary_by_task` (four databases) | done |
+| `test_it_names_itself` | `client::tests::it_names_itself`; picking under it: `client::tests::the_builder_passes_on_every_setting` (four databases) | done |
+| `test_it_carries_what_happened` | `client::tests::a_client_event_carries_what_happened` | done |
+| `test_the_three_kinds` | `client::tests::the_three_kinds_of_client_event` | done |
+| `test_its_client_schedules_what_a_scheduler_over_the_same_table_runs` | `client::tests::test_scrolling`, `client::tests::the_builder_passes_on_every_setting` (four databases) | partial - a built client schedules and lists; a scheduler running its rows comes with layer 12 |
+| `test_it_passes_on_every_setting_as_java_s_does` | `client::tests::the_builder_passes_on_every_setting` (four databases) | done - each setting seen at work (table, priority, serializer, customization, name) |
+| `test_one_list_of_tasks_is_taken_as_the_tasks` | - | n/a - the builder takes one `Vec` of tasks |
 
 ## Python `integration/test_scheduler.py` (50)
 
@@ -1014,24 +1014,24 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_schedules_the_named_instance_at_now_by_default` | - | todo |
-| `test_it_carries_data` | - | todo |
-| `test_the_first_time_is_a_function_of_now` | - | todo |
-| `test_if_not_exists_is_what_it_calls` | - | todo |
-| `test_it_creates_the_initial_execution` | - | todo |
-| `test_a_daily_schedule_starts_at_its_next_time` | - | todo |
-| `test_it_carries_initial_data` | - | todo |
-| `test_it_removes_an_existing_execution` | - | todo |
-| `test_it_creates_nothing_when_there_is_nothing` | - | todo |
-| `test_a_failed_cancel_is_survivable` | - | todo |
-| `test_an_execution_due_within_ten_seconds_is_left_alone` | - | todo |
-| `test_a_deterministic_schedule_that_moved_reschedules_the_row` | - | todo |
-| `test_a_deterministic_schedule_that_agrees_changes_nothing` | - | todo |
-| `test_a_second_of_drift_is_not_a_changed_schedule` | - | todo |
-| `test_a_non_deterministic_schedule_only_ever_moves_earlier` | - | todo |
-| `test_a_non_deterministic_schedule_never_moves_later` | - | todo |
-| `test_rescheduling_leaves_the_data_alone` | - | todo |
-| `test_it_is_absolute` | - | todo |
+| `test_it_schedules_the_named_instance_at_now_by_default` | `client::tests::once_on_startup_schedules_the_named_instance_at_now` (four databases) | done - the real client, where ekbatan-py has a fake |
+| `test_it_carries_data` | `client::tests::once_on_startup_carries_data` (four databases) | done |
+| `test_the_first_time_is_a_function_of_now` | `client::tests::once_on_startup_first_time_is_a_function_of_now` (four databases) | done |
+| `test_if_not_exists_is_what_it_calls` | `client::tests::once_on_startup_leaves_an_existing_row` (four databases) | done |
+| `test_it_creates_the_initial_execution` | `client::tests::recurring_on_startup_creates_the_initial_execution` (four databases) | done |
+| `test_a_daily_schedule_starts_at_its_next_time` | `client::tests::recurring_on_startup_daily_starts_at_its_next_time` (four databases) | done |
+| `test_it_carries_initial_data` | `client::tests::recurring_on_startup_carries_initial_data` (four databases) | done |
+| `test_it_removes_an_existing_execution` | `client::tests::a_disabled_schedule_removes_an_existing_execution` (four databases) | done |
+| `test_it_creates_nothing_when_there_is_nothing` | `client::tests::a_disabled_schedule_creates_nothing` (four databases) | done |
+| `test_a_failed_cancel_is_survivable` | `client::tests::a_failed_cancel_is_survivable` (four databases) | done - the cancel fails for real: the row is running |
+| `test_an_execution_due_within_ten_seconds_is_left_alone` | `client::tests::an_execution_due_within_ten_seconds_is_left_alone` (four databases) | done |
+| `test_a_deterministic_schedule_that_moved_reschedules_the_row` | `client::tests::a_deterministic_schedule_that_moved_reschedules_the_row` (four databases) | done |
+| `test_a_deterministic_schedule_that_agrees_changes_nothing` | `client::tests::a_deterministic_schedule_that_agrees_changes_nothing` (four databases) | done |
+| `test_a_second_of_drift_is_not_a_changed_schedule` | `client::tests::a_second_of_drift_is_not_a_changed_schedule` (four databases) | done |
+| `test_a_non_deterministic_schedule_only_ever_moves_earlier` | `client::tests::a_non_deterministic_schedule_only_ever_moves_earlier` (four databases) | done |
+| `test_a_non_deterministic_schedule_never_moves_later` | `client::tests::a_non_deterministic_schedule_never_moves_later` (four databases) | done |
+| `test_rescheduling_leaves_the_data_alone` | `client::tests::rescheduling_on_startup_leaves_the_data_alone` (four databases) | done |
+| `test_it_is_absolute` | `task::helper::startup::tests::the_difference_is_absolute_and_in_whole_milliseconds` | done |
 
 ## Python `unit/test_scheduled_execution.py` (24)
 
@@ -1040,13 +1040,13 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_it_pairs_an_instance_with_a_decided_time` | `schedulable::tests::it_takes_a_fixed_instant` | done |
 | `test_fix_execution_time_reads_the_clock_once` | `schedulable::tests::fixing_the_time_asks_the_clock_once` | done |
 | `test_equality_and_repr` | `schedulable::tests::a_settled_instance_is_equal_by_instance_and_time` | done |
-| `test_it_exposes_the_row` | - | todo |
-| `test_typed_data_comes_back_typed` | - | todo |
-| `test_no_data_is_no_data` | - | todo |
-| `test_data_of_the_wrong_type_is_refused` | - | todo |
-| `test_raw_data_when_the_bytes_were_never_deserialized` | - | todo |
-| `test_raw_data_is_refused_once_the_data_is_typed` | - | todo |
-| `test_equality_is_the_execution` | - | todo |
+| `test_it_exposes_the_row` | `client::tests::it_exposes_the_row` | done |
+| `test_typed_data_comes_back_typed` | `client::tests::test_data_class_type_equals` | done |
+| `test_no_data_is_no_data` | `client::tests::no_data_is_no_data` | done |
+| `test_data_of_the_wrong_type_is_refused` | `client::tests::test_data_class_type_not_equals` | done |
+| `test_raw_data_when_the_bytes_were_never_deserialized` | `client::tests::raw_client_should_be_able_to_fetch_executions` (four databases), `it_exposes_the_row` | done - the bytes are always there |
+| `test_raw_data_is_refused_once_the_data_is_typed` | - | n/a - an execution carries its stored bytes, typed or not, so there is nothing to refuse (PORTING.md) |
+| `test_equality_is_the_execution` | `client::tests::test_equals`, `a_scheduled_execution_shows_as_java_s` | done |
 | `test_it_round_trips_through_its_encoded_form` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` | done |
 | `test_microseconds_survive` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` (nanoseconds too) | done |
 | `test_an_id_with_a_colon_in_it_survives` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` | done |
@@ -1207,16 +1207,16 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_its_single_instance_is_called_recurring` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
 | `test_its_default_priority_is_high` | `helper::tests::a_recurring_task_s_default_priority_is_high` | done |
 | `test_a_failure_leaves_the_schedule_alone` | `helper::tests::a_recurring_task_s_failure_leaves_the_schedule_alone` | done |
-| `test_it_schedules_itself_on_startup` | - | todo - layer 8: scheduling on startup goes through the client |
-| `test_initial_data_reaches_the_scheduled_instance` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_it_schedules_itself_on_startup` | `client::tests::a_recurring_task_schedules_itself_on_startup` (four databases) | done |
+| `test_initial_data_reaches_the_scheduled_instance` | `client::tests::initial_data_reaches_the_scheduled_instance` (four databases) | done |
 | `test_the_single_instance_has_a_name` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
-| `test_do_not_schedule_on_startup_does_exactly_that` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_do_not_schedule_on_startup_does_exactly_that` | `client::tests::do_not_schedule_on_startup_does_exactly_that` (four databases) | done |
 | `test_execute_stateful_carries_data_to_the_next_run` | `helper::tests::execute_stateful_carries_data_to_the_next_run` | done |
 | `test_the_handler_decides_what_happens_next` | `helper::tests::a_custom_task_s_body_decides_what_happens_next` | done |
 | `test_its_default_execution_time_can_be_set` | `helper::tests::a_custom_task_s_default_execution_time_can_be_set` | done |
-| `test_it_can_schedule_one_execution_on_startup` | - | todo - layer 8: scheduling on startup goes through the client |
-| `test_schedule_on_startup_can_take_a_schedule` | - | todo - layer 8: scheduling on startup goes through the client |
-| `test_nothing_happens_on_startup_when_none_was_asked_for` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_it_can_schedule_one_execution_on_startup` | `client::tests::a_custom_task_can_schedule_one_execution_on_startup` (four databases) | done |
+| `test_schedule_on_startup_can_take_a_schedule` | `client::tests::schedule_on_startup_can_take_a_schedule` (four databases) | done |
+| `test_nothing_happens_on_startup_when_none_was_asked_for` | `client::tests::nothing_happens_on_startup_when_none_was_asked_for` (four databases) | done |
 | `test_a_task_makes_instances_of_itself` | `helper::tests::a_task_makes_instances_of_itself` | done |
 | `test_an_instance_inherits_the_task_default_priority` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |
 | `test_a_priority_can_be_set_per_instance` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |

@@ -679,3 +679,53 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    `UnresolvedTask`; the other listener callbacks wait for layer 11.
 5. **A poisoned lock is used as it is**: the maps hold plain data, and a panic elsewhere must not stop
    resolving.
+
+## db-scheduler port, layer 8: the client (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **`SchedulerClient` is one struct**, where Java has an interface and `StandardSchedulerClient`. Its methods
+   take each task's data type, which a trait object cannot offer, and layer 4 item 1 already settled that
+   the startup code takes the real client. `SchedulerClient::new(repository, serializer, listeners, clock)`
+   is public, so a client can sit over any repository. Dropped: a trait with a byte-level core and typed
+   extension methods (two types to learn for the same thing).
+2. **Overloads became named methods**: `schedule_if_not_exists` / `schedule_if_not_exists_schedulable`,
+   `schedule` / `schedule_schedulable`, `reschedule` / `reschedule_with_data` / `reschedule_schedulable`,
+   `schedule_batch` / `schedule_batch_schedulable` and their `_in_chunks` forms (Java's stream overloads,
+   100 at a time). Instances are taken by reference, so the caller keeps them.
+3. **Not ported: Java's two deprecated `schedule` forms** (`schedule_if_not_exists` does it and returns what
+   they drop) **and `ScheduleOptions.defaultOptions()`**, whose missing policy fails only when the row is
+   already there. ekbatan-py keeps both. Easy to add if wanted.
+4. **`ScheduledExecution` is untyped and carries the stored bytes**: `data::<T>()` reads them,
+   `raw_data()` gives them. Java's `DataClassMismatchException` and `MissingRawDataException` cannot happen,
+   so `Error::DataClassMismatch` and `Error::MissingRawData` (layer 2) were removed. A type the bytes do not
+   read into is an `Error::Serialization`, as a task gets. Dropped: `ScheduledExecution<T>` with the type
+   fixed at fetch time (no gain: the bytes are read on demand either way).
+5. **A batch holds one data type.** Mixed tasks go in one batch with their data as `serde_json::Value`
+   (tested). Dropped: a type-erased instance type for batches.
+6. **Java's `enablePriority()` comment is wrong**: it says listings come in priority order; Java's listing
+   orders by time, and only fetching due executions uses priority. The port does what Java's code does, and
+   its comment says so. Found by a test written from Java's comment.
+7. **Rescheduling with data that serializes to null leaves the data**, as Java's null new data does (so
+   `WHEN_EXISTS_RESCHEDULE` with an instance without data keeps the row's data). Tested.
+8. **A recurring task with data and no `initial_data` starts with NULL data**, as Java's null. A data type
+   that refuses null (`i32`) then fails each run until data is set; the builder's doc says to give
+   `initial_data` or use `Option`. Dropped: requiring `initial_data` by type (a type-state builder for a rare
+   case).
+9. **`ClientEvent` is ported as data**: Java defines it and raises it nowhere; ekbatan-py keeps it too.
+10. **`SchedulerName` moves to layer 10**, with the scheduler that names itself (the hostname needs a way to
+    read it: decided there). The client's name is `SchedulerClient::NAME` ("SchedulerClient").
+11. **`OnStartup` is a trait of its own**, as Java's interface, implemented by the recurring and custom
+    tasks; which tasks the scheduler starts (Java's `startTasks`, typed `Task & OnStartup`) comes with layer
+    10.
+12. **The database test harness moved to `db_tests.rs`**, shared by the repository's and the client's cases,
+    so the four containers start once for both. `DB_SCHEDULER_CASE=<name>` still runs one case.
+13. **Java's client tests run the scheduled work with a manual scheduler**; until layer 12 the cases check
+    the rows the client wrote (marked partial in the test ledger). The startup cases use the real client
+    on the four databases where ekbatan-py uses a fake one, so a refused cancel is a really running row.
+14. **One untested path**: `schedule(..., WHEN_EXISTS_RESCHEDULE)` finding the row gone between the refused
+    insert and the read (Java's "must have been processed and deleted" warning). It needs a repository that
+    fails on cue; left for layer 12, whose tests may want one anyway.
+15. **A flaky test fixed at its cause**: with exactly one log capture live, tracing decides a callsite's
+    interest by asking the subscriber of the thread that first reaches it; a test thread with none caches
+    "never", and the capture misses the line (a resolver test failed about one run in four once the client's
+    database cases captured logs too). The tests now set a global subscriber that logs nothing and answers
+    "sometimes", so each event asks its own thread's subscriber. Twelve full runs after the fix, all clean.

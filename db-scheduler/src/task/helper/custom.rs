@@ -4,23 +4,33 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
-use crate::Instant;
+use futures_util::future::BoxFuture;
+use serde::Serialize;
+
+use super::startup::{OnStartup, ScheduleOnStartup, ScheduleOnceOnStartup};
+use crate::client::SchedulerClient;
+use crate::clock::Clock;
 use crate::task::abstract_task::{AbstractTask, Body, async_body, blocking_body, task_basics};
 use crate::task::handler::{OnFailureReschedule, OnFailureRetryLater, ReviveDeadExecution};
 use crate::task::schedule::IntoSchedule;
 use crate::task::{
-    CompletionHandler, DeadExecutionHandler, ExecuteFuture, ExecutionContext, FailureHandler,
-    NextExecutionTime, Priority, SchedulableTaskInstance, Task, TaskInstance, TaskResult,
+    CompletionHandler, DeadExecutionHandler, ExecuteFuture, ExecutionComplete, ExecutionContext,
+    FailureHandler, NextExecutionTime, Priority, SchedulableTaskInstance, Task, TaskInstance,
+    TaskResult,
 };
+use crate::{Error, Instant};
 
 use super::Tasks;
 
 /// A task whose body decides what happens after each run, by returning a completion handler:
 /// Java's `CustomTask`. A failure is retried five minutes later; a dead execution is revived.
-/// Built with [`Tasks::custom`](super::Tasks::custom).
+/// It can schedule an instance when the scheduler starts
+/// ([`schedule_on_startup`](TaskBuilder::schedule_on_startup)). Built with
+/// [`Tasks::custom`](super::Tasks::custom).
 pub struct CustomTask<T> {
     core: AbstractTask<T>,
     default_execution_time: NextExecutionTime,
+    schedule_on_startup: Option<Arc<dyn ScheduleOnStartup<T>>>,
     body: Body<T, Box<dyn CompletionHandler<T>>>,
 }
 
@@ -84,6 +94,21 @@ impl<T: Send + Sync + 'static> Task<T> for CustomTask<T> {
     }
 }
 
+impl<T: Send + Sync + 'static> OnStartup for CustomTask<T> {
+    /// Schedules the instance asked for with
+    /// [`schedule_on_startup`](TaskBuilder::schedule_on_startup), if any (Java's `onStartup`).
+    fn on_startup<'a>(
+        &'a self,
+        scheduler: &'a SchedulerClient,
+        clock: &'a dyn Clock,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        match &self.schedule_on_startup {
+            Some(schedule_on_startup) => schedule_on_startup.apply(scheduler, clock, self),
+            None => Box::pin(async { Ok(()) }),
+        }
+    }
+}
+
 impl<T> fmt::Display for CustomTask<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "CustomTask name={}", self.core.name())
@@ -103,6 +128,7 @@ pub struct TaskBuilder<T> {
     on_dead_execution: Arc<dyn DeadExecutionHandler<T>>,
     default_execution_time: NextExecutionTime,
     default_priority: i32,
+    schedule_on_startup: Option<Arc<dyn ScheduleOnStartup<T>>>,
 }
 
 impl<T: 'static> TaskBuilder<T> {
@@ -113,6 +139,7 @@ impl<T: 'static> TaskBuilder<T> {
             on_dead_execution: Arc::new(ReviveDeadExecution),
             default_execution_time: NextExecutionTime::from_fn(Ok),
             default_priority: CustomTask::<T>::DEFAULT_PRIORITY,
+            schedule_on_startup: None,
         }
     }
 
@@ -157,6 +184,51 @@ impl<T: 'static> TaskBuilder<T> {
         self
     }
 
+    /// When the scheduler starts, schedule the instance `instance` with `initial_data` (`()` for
+    /// none) at `first_execution_time` of the time it starts, unless the instance is already
+    /// there: Java's `scheduleOnStartup(instance, initialData, firstExecutionTime)`.
+    pub fn schedule_on_startup(
+        mut self,
+        instance: impl Into<String>,
+        initial_data: T,
+        first_execution_time: impl Fn(Instant) -> Instant + Send + Sync + 'static,
+    ) -> Self
+    where
+        T: Serialize + Send + Sync,
+    {
+        self.schedule_on_startup =
+            Some(Arc::new(ScheduleOnceOnStartup::with_first_execution_time(
+                instance,
+                Some(initial_data),
+                NextExecutionTime::from_fn(move |now| Ok(first_execution_time(now))),
+            )));
+        self
+    }
+
+    /// As [`schedule_on_startup`](Self::schedule_on_startup), at the first time `schedule`
+    /// gives after the scheduler starts: Java's `scheduleOnStartup(instance, initialData,
+    /// schedule)`.
+    pub fn schedule_on_startup_with_schedule(
+        mut self,
+        instance: impl Into<String>,
+        initial_data: T,
+        schedule: impl IntoSchedule,
+    ) -> Self
+    where
+        T: Serialize + Send + Sync,
+    {
+        let schedule = schedule.into_schedule();
+        self.schedule_on_startup =
+            Some(Arc::new(ScheduleOnceOnStartup::with_first_execution_time(
+                instance,
+                Some(initial_data),
+                NextExecutionTime::from_fn(move |now| {
+                    schedule.next_execution_time(&ExecutionComplete::simulated_success(now))
+                }),
+            )));
+        self
+    }
+
     /// The task, running `body` (async), which returns what happens next.
     pub fn execute<F, Fut>(self, body: F) -> CustomTask<T>
     where
@@ -187,6 +259,7 @@ impl<T: 'static> TaskBuilder<T> {
                 self.default_priority,
             ),
             default_execution_time: self.default_execution_time,
+            schedule_on_startup: self.schedule_on_startup,
             body,
         }
     }

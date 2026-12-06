@@ -1,6 +1,6 @@
 //! Java's AbstractTaskTest, OneTimeTaskTest, RecurringTaskTest, CustomTaskTest and
 //! RecurringTaskWithPersistentScheduleTest; ekbatan-py's test_tasks.py (but scheduling on
-//! startup, which comes with the client); then what Rust adds. A task is run for real: its body,
+//! startup, which runs through the client: its cases are in `client::tests`); then what Rust adds. A task is run for real: its body,
 //! then the handler it returns, against a recording repository.
 
 use std::sync::atomic::{AtomicUsize, Ordering};

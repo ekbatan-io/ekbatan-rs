@@ -29,13 +29,13 @@ is given).
 | TransactionContextProvider | 23 | - | n/a - for scheduling inside the caller's transaction, which is not built (scheduling only, decided 2026-09-07) |
 | TransactionManager | 113 | - | n/a - micro-jdbc (Java's JDBC helper) is replaced by Diesel: diesel-async's `transaction` (`create_batch`, the generic claim) |
 | **`scheduler`** | | | |
-| ClientEvent | 61 | - | todo |
+| ClientEvent | 61 | `client::ClientEvent`, `ClientEventContext`, `ClientEventType` | done - Java raises it nowhere; kept as data, as ekbatan-py keeps it |
 | Clock | 20 | `clock::Clock` | done |
 | CurrentlyExecuting | 55 | - | todo |
 | DueExecutionsBatch | 80 | - | todo |
 | ExceptionUtils | 29 | - | todo |
 | ExecutePicked | 177 | - | todo |
-| ExecutionTimeAndId | 60 | `repository::ExecutionTimeAndId` | done - a cursor before 1970, or with a line break in its id, reads back (PORTING.md) |
+| ExecutionTimeAndId | 60 | `repository::ExecutionTimeAndId` (`From<&ScheduledExecution>` is Java's `from`) | done - a cursor before 1970, or with a line break in its id, reads back (PORTING.md) |
 | Executor | 110 | - | todo |
 | ExecutorUtils | 71 | - | todo |
 | FetchCandidates | 167 | - | todo |
@@ -48,14 +48,14 @@ is given).
 | Resolvable | 39 | `resolver::Resolvable`, `SimpleResolvable` | done |
 | RunAndLogErrors | 40 | - | todo |
 | RunUntilShutdown | 63 | - | todo |
-| ScheduledExecution | 101 | - | todo |
+| ScheduledExecution | 101 | `client::ScheduledExecution` | done - `data::<T>()` reads the stored bytes into the type asked for, and `raw_data()` always gives them, so Java's two refusals are gone (PORTING.md) |
 | ScheduledExecutionsFilter | 84 | `repository::ScheduledExecutionsFilter` | done - `limit` returns a `Result` (PORTING.md) |
 | Scheduler | 484 | - | todo |
 | SchedulerBuilder | 368 | - | todo |
-| SchedulerClient | 655 | - | todo |
-| SchedulerName | 63 | - | todo |
+| SchedulerClient | 655 | `client::SchedulerClient` (with `StandardSchedulerClient`), `SchedulerClientBuilder`, `ScheduleOptions`, `WhenExists`, `DEFAULT_BATCH_SIZE`, `SchedulerClient::NAME` (`SchedulerClientName`) | done - a struct, not an interface; overloads became named methods; listings return a `Vec`; the deprecated forms and `defaultOptions()` are not ported (PORTING.md) |
+| SchedulerName | 63 | - | todo - layer 10, with the scheduler that names itself (the client's name is `SchedulerClient::NAME`) |
 | SchedulerState | 65 | - | todo |
-| StreamUtils | 39 | - | todo |
+| StreamUtils | 39 | `SchedulerClient::schedule_batch_in_chunks` | done - the chunking is in the two `_in_chunks` methods |
 | StringUtils | 29 | - | todo |
 | SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
 | TaskRepository | 110 | `repository::TaskRepository` | done - async; listings return a `Vec` (PORTING.md) |
@@ -71,11 +71,11 @@ is given).
 | SchedulerListener | 128 | `event::SchedulerListener`, `SchedulerEventType` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
 | SchedulerListeners | 123 | `event::SchedulerListeners` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
 | **`scheduler/exceptions`** | | | |
-| DataClassMismatchException | 30 | `error`: `Error::DataClassMismatch` | done |
+| DataClassMismatchException | 30 | - | n/a - `ScheduledExecution::data` reads the stored bytes into the type asked for; a type they do not read into is an `Error::Serialization` (layer 8, PORTING.md) |
 | DbSchedulerException | 28 | `error`: the `Error` enum itself | done |
 | ExecutionException | 41 | `error`: `Error::TaskInstance` with `version` | done |
 | FailedToScheduleBatchException | 28 | `error`: `Error::FailedToScheduleBatch` | done |
-| MissingRawDataException | 26 | `error`: `Error::MissingRawData` | done |
+| MissingRawDataException | 26 | - | n/a - `ScheduledExecution::raw_data` always has the stored bytes (layer 8, PORTING.md) |
 | SerializationException | 24 | `error`: `Error::Serialization` | done |
 | TaskInstanceCurrentlyExecutingException | 27 | `error`: `Error::TaskInstanceCurrentlyExecuting` | done |
 | TaskInstanceException | 44 | `error`: `Error::TaskInstance` | done |
@@ -141,7 +141,7 @@ is given).
 | MaxRetriesExceededListener | 39 | `task::handler`: `MaxRetriesExceededListener`, `OnMaxRetriesLogWarn` | done |
 | NewValue | 18 | `task::NewValue` | done |
 | NextExecutionTime | 26 | `task::NextExecutionTime` | done |
-| OnStartup | 21 | - | todo - layer 8: scheduling on startup goes through the client |
+| OnStartup | 21 | `task::OnStartup` (in `task::helper`) | done - async, returning a `Result`; the scheduler's start-task list comes with layer 10 |
 | Priority | 21 | `task::Priority` | done |
 | RescheduleUpdate | 75 | `task::RescheduleUpdate`, `RescheduleUpdateBuilder` | done |
 | SchedulableInstance | 74 | `task::SchedulableInstance` (its `Builder` is `TaskInstanceBuilder`) | done |
@@ -156,16 +156,16 @@ is given).
 | TaskWithoutDataDescriptor | 41 | - | n/a - deprecated in Java; `SimpleTaskDescriptor::<()>` does it |
 | VoidExecutionHandler | 18 | the closure given to `execute` / `execute_blocking` | done |
 | **`scheduler/task/helper`** | | | |
-| CustomTask | 86 | `task::helper::CustomTask` | done |
+| CustomTask | 86 | `task::helper::CustomTask` | done - its startup scheduling with layer 8 |
 | OneTimeTask | 78 | `task::helper::OneTimeTask` | done |
 | PlainScheduleAndData | 69 | `task::helper::PlainScheduleAndData` | done |
-| RecurringTask | 130 | `task::helper::RecurringTask` | partial - an instance it makes gets the task's default priority (PORTING.md); its startup scheduling (`initialData`, `doNotScheduleOnStartup`) comes with layer 8 |
+| RecurringTask | 130 | `task::helper::RecurringTask` | done - an instance it makes gets the task's default priority (PORTING.md); its startup scheduling with layer 8 |
 | RecurringTaskWithPersistentSchedule | 78 | `task::helper::RecurringTaskWithPersistentSchedule` | done - no instance without data, by not compiling (PORTING.md) |
 | ScheduleAndData | 27 | `task::helper::ScheduleAndData` | done |
-| ScheduleOnStartup | 22 | - | todo - layer 8, with the client |
-| ScheduleOnceOnStartup | 54 | - | todo - layer 8, with the client |
-| ScheduleRecurringOnStartup | 165 | - | todo - layer 8, with the client |
-| Tasks | 387 | `task::helper::Tasks`; `OneTimeTaskBuilder`, `RecurringTaskBuilder`, `RecurringTaskWithPersistentScheduleBuilder`, `TaskBuilder` | partial - the startup methods (`initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup`) come with layer 8 |
+| ScheduleOnStartup | 22 | `task::helper::ScheduleOnStartup` | done - async, returning a `Result` |
+| ScheduleOnceOnStartup | 54 | `task::helper::ScheduleOnceOnStartup` | done - public (Java's is package-private), as ekbatan-py's |
+| ScheduleRecurringOnStartup | 165 | `task::helper::ScheduleRecurringOnStartup` | done - public, as ekbatan-py's; `differenceGreaterThan` counts whole milliseconds as Java's |
+| Tasks | 387 | `task::helper::Tasks`; `OneTimeTaskBuilder`, `RecurringTaskBuilder`, `RecurringTaskWithPersistentScheduleBuilder`, `TaskBuilder` | done - `scheduleOnStartup`'s two forms are `schedule_on_startup` and `schedule_on_startup_with_schedule` |
 | **`scheduler/task/schedule`** | | | |
 | CompositeParser | 46 | `parser::CompositeParser` | done |
 | CronSchedule | 207 | `cron::CronSchedule` | done - patterns read here, times found by the `croner` crate; differences measured (PORTING.md "Cron") |

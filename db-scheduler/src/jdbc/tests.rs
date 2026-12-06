@@ -1,31 +1,20 @@
-//! The repository on real databases: PostgreSQL 17, MySQL 8.4, the current MySQL (26.7) and
-//! MariaDB 11.8, each in a container (Docker must be running). One test per database runs every
-//! case against it, each case on a table of its own, and reports all the failing cases together.
-//! `DB_SCHEDULER_CASE=<name>` runs one case only.
-//!
-//! The cases are Java's `JdbcTaskRepositoryTest`, `ExecutionUpdateTest`,
-//! `JdbcTaskRepositoryExceptionsTest`, `CustomTableNameTest`, the repository half of
-//! `CompatibilityTest` and `MssqlCompatibilityTest`'s odd-length data, then the port's own.
+//! The repository's database cases (run by [`crate::db_tests`] on each database): Java's
+//! `JdbcTaskRepositoryTest`, `ExecutionUpdateTest`, `JdbcTaskRepositoryExceptionsTest`,
+//! `CustomTableNameTest`, the repository half of `CompatibilityTest` and
+//! `MssqlCompatibilityTest`'s odd-length data, then the port's own.
 
-use std::any::Any;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{TimeDelta, TimeZone, Utc};
 use diesel_async::SimpleAsyncConnection;
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, join_all};
+use futures_util::future::join_all;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use testcontainers_modules::mariadb::Mariadb;
-use testcontainers_modules::mysql::Mysql;
-use testcontainers_modules::postgres::Postgres;
-use testcontainers_modules::testcontainers::ImageExt;
-use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
 use super::*;
 use crate::SettableClock;
+use crate::db_tests::{Case, Ctx, SCHEDULER_NAME, cases, now};
 use crate::event::tests::RecordingListener;
 use crate::event::{SchedulerEventType, SchedulerListener, SchedulerListeners};
 use crate::repository::{ExecutionTimeAndId, get_execution_of};
@@ -39,119 +28,9 @@ const ALTERNATIVE_ONE_TIME: &str = "AlternativeOneTime";
 const ONE_TIME_WITH_DATA: &str = "OneTimeWithData";
 const UNKNOWN_ONE_TIME: &str = "UnknownOneTime";
 const UNKNOWN_SECOND_ONE_TIME: &str = "UnknownAlternativeOneTime";
-const SCHEDULER_NAME: &str = "scheduler1";
 const POLLING_LIMIT: usize = 10_000;
 
-#[tokio::test]
-async fn on_postgresql() {
-    run_all(Server::Postgresql).await;
-}
-
-#[tokio::test]
-async fn on_mysql_8_4() {
-    run_all(Server::Mysql84).await;
-}
-
-#[tokio::test]
-async fn on_the_current_mysql() {
-    run_all(Server::MysqlCurrent).await;
-}
-
-#[tokio::test]
-async fn on_mariadb() {
-    run_all(Server::Mariadb).await;
-}
-
-// ---------------------------------------------------------------- the servers and the cases
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Server {
-    Postgresql,
-    Mysql84,
-    MysqlCurrent,
-    Mariadb,
-}
-
-/// A database server in a container; the container stops when this is dropped.
-struct Db {
-    database: Database,
-    url: String,
-    _container: Box<dyn Any + Send + Sync>,
-}
-
-/// The image tag, unless the environment names another (`DB_SCHEDULER_<NAME>_TAG`).
-fn tag(variable: &str, default: &str) -> String {
-    std::env::var(variable).unwrap_or_else(|_| default.to_owned())
-}
-
-async fn start(server: Server) -> Db {
-    match server {
-        Server::Postgresql => {
-            let container = Postgres::default()
-                .with_tag(tag("DB_SCHEDULER_POSTGRES_TAG", "17-alpine"))
-                .start()
-                .await
-                .expect("PostgreSQL starts");
-            let port = container.get_host_port_ipv4(5432).await.expect("a port");
-            Db {
-                database: Database::Postgresql,
-                url: format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"),
-                _container: Box::new(container),
-            }
-        }
-        Server::Mysql84 | Server::MysqlCurrent => {
-            let image_tag = if server == Server::Mysql84 {
-                tag("DB_SCHEDULER_MYSQL_TAG", "8.4")
-            } else {
-                tag("DB_SCHEDULER_MYSQL_CURRENT_TAG", "26.7")
-            };
-            let container = Mysql::default()
-                .with_tag(image_tag)
-                .start()
-                .await
-                .expect("MySQL starts");
-            let port = container.get_host_port_ipv4(3306).await.expect("a port");
-            Db {
-                database: Database::Mysql,
-                url: format!("mysql://root@127.0.0.1:{port}/test"),
-                _container: Box::new(container),
-            }
-        }
-        Server::Mariadb => {
-            let container = Mariadb::default()
-                .with_tag(tag("DB_SCHEDULER_MARIADB_TAG", "11.8"))
-                .start()
-                .await
-                .expect("MariaDB starts");
-            let port = container.get_host_port_ipv4(3306).await.expect("a port");
-            Db {
-                database: Database::Mariadb,
-                url: format!("mariadb://root@127.0.0.1:{port}/test"),
-                _container: Box::new(container),
-            }
-        }
-    }
-}
-
-/// What a case gets: the database, a pool, and a table of its own (already created).
-#[derive(Clone)]
-struct Ctx {
-    server: Server,
-    database: Database,
-    url: String,
-    data_source: Arc<PooledDataSource>,
-    table: String,
-}
-
-type Case = fn(Ctx) -> BoxFuture<'static, ()>;
-
-macro_rules! cases {
-    ($($name:ident),* $(,)?) => {
-        vec![$((stringify!($name), (|ctx| Box::pin($name(ctx))) as Case)),*]
-    };
-}
-
-fn all_cases() -> Vec<(&'static str, Case)> {
+pub(crate) fn cases() -> Vec<(&'static str, Case)> {
     cases![
         // Java's JdbcTaskRepositoryTest
         create_if_not_exists,
@@ -196,7 +75,7 @@ fn all_cases() -> Vec<(&'static str, Case)> {
         compatibility_without_data,
         compatibility_with_data,
         limit_before_after,
-        // Java's ScrollingPostgresTest (on the repository; the client comes with layer 8)
+        // Java's ScrollingPostgresTest (on the repository; through the client in client::tests)
         scrolling_through_one_task_s_executions,
         summary_by_task,
         select_for_update_compatibility,
@@ -231,110 +110,7 @@ fn all_cases() -> Vec<(&'static str, Case)> {
     ]
 }
 
-async fn run_all(server: Server) {
-    let only = std::env::var("DB_SCHEDULER_CASE").ok();
-    let db = start(server).await;
-    let data_source = Arc::new(PooledDataSource::connect(&db.url, 8).await.expect("a pool"));
-    let cases = all_cases();
-    let total = cases.len();
-    let mut failures = Vec::new();
-    let mut ran = 0;
-    for (index, (name, case)) in cases.into_iter().enumerate() {
-        if only.as_deref().is_some_and(|only| only != name) {
-            continue;
-        }
-        ran += 1;
-        let ctx = Ctx {
-            server,
-            database: db.database,
-            url: db.url.clone(),
-            data_source: data_source.clone(),
-            table: format!("t{index}"),
-        };
-        let outcome = AssertUnwindSafe(async move {
-            ctx.create_table().await;
-            case(ctx).await;
-        })
-        .catch_unwind()
-        .await;
-        if let Err(panic) = outcome {
-            let message = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                .unwrap_or_default();
-            failures.push(format!("{name}: {message}"));
-        }
-    }
-    assert!(ran > 0, "no case is named {only:?}");
-    eprintln!("{ran} of {total} cases ran on {server:?}");
-    assert!(
-        failures.is_empty(),
-        "{} of {ran} cases failed on {server:?}:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
-}
-
-impl Ctx {
-    /// Runs SQL as it is (several statements are fine).
-    async fn sql(&self, sql: &str) {
-        let mut lent = self.data_source.connection().await.expect("a connection");
-        let result = match lent.get() {
-            DbConnection::Postgresql(c) => c.batch_execute(sql).await,
-            DbConnection::Mysql(c) => c.batch_execute(sql).await,
-            DbConnection::Mariadb(c) => c.batch_execute(sql).await,
-        };
-        result.unwrap_or_else(|e| panic!("{sql}: {e}"));
-    }
-
-    async fn create_table_named(&self, table: &str) {
-        for statement in schema::statements(self.database, table).unwrap() {
-            self.sql(&statement).await;
-        }
-    }
-
-    async fn create_table(&self) {
-        self.create_table_named(&self.table).await;
-    }
-
-    fn supports_lock_and_fetch(&self) -> bool {
-        self.database != Database::Mariadb
-    }
-
-    fn customization(&self) -> JdbcCustomization {
-        match self.server {
-            Server::Postgresql => JdbcCustomization::POSTGRESQL,
-            Server::Mysql84 | Server::MysqlCurrent => JdbcCustomization::MySql8,
-            Server::Mariadb => JdbcCustomization::MariaDb,
-        }
-    }
-
-    fn builder(&self, resolver: Arc<TaskResolver>) -> JdbcTaskRepositoryBuilder {
-        JdbcTaskRepository::builder(self.data_source.clone(), resolver, SCHEDULER_NAME)
-            .table_name(&self.table)
-            .customization(self.customization())
-    }
-
-    async fn repository(
-        &self,
-        resolver: Arc<TaskResolver>,
-        order_by_priority: bool,
-    ) -> JdbcTaskRepository {
-        self.builder(resolver)
-            .order_by_priority(order_by_priority)
-            .build()
-            .await
-            .unwrap()
-    }
-}
-
 // ---------------------------------------------------------------- fixtures
-
-/// 2026-03-01T12:00:00.123456Z: a time with microseconds, which every column keeps.
-fn now() -> Instant {
-    Utc.with_ymd_and_hms(2026, 3, 1, 12, 0, 0).unwrap() + TimeDelta::microseconds(123_456)
-}
 
 fn task(name: &str) -> AnyTask {
     AnyTask::of(Tasks::one_time(name).execute(|_, _| async { TaskResult::Ok(()) }))

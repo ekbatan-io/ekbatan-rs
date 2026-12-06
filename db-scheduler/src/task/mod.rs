@@ -29,6 +29,7 @@ pub use execution::{Execution, ExecutionComplete, ExecutionFailed, ExecutionResu
 pub use handler::{
     CompletionHandler, DeadExecutionHandler, FailureHandler, MaxRetriesExceededListener,
 };
+pub use helper::OnStartup;
 pub use instance::{BuilderData, NoData, TaskInstance, TaskInstanceBuilder, WithData};
 pub use operations::ExecutionOperations;
 pub use reschedule::{NewValue, RescheduleUpdate, RescheduleUpdateBuilder};

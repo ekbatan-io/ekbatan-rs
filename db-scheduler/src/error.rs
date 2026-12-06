@@ -77,21 +77,6 @@ pub enum Error {
         cause: Option<Cause>,
     },
 
-    /// Java's `DataClassMismatchException`: the data is not of the type asked for.
-    #[error(
-        "Task data mismatch. If actual data-class is byte[], it might have been fetched without \
-         knowledge of task-data types, and is thus not deserialized. Use getRawData() to get \
-         non-deserialized data in that case. Expected class : {expected}, actual : {actual}"
-    )]
-    DataClassMismatch { expected: String, actual: String },
-
-    /// Java's `MissingRawDataException`.
-    #[error(
-        "Scheduled execution has typed data, use getData() to read the deserialized object. \
-         Data-class : {data_class}"
-    )]
-    MissingRawData { data_class: String },
-
     /// A statement failed: Java's `SQLRuntimeException` (micro-jdbc). The message is the
     /// database's, which carries no login detail.
     #[error("{message}")]

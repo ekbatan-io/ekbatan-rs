@@ -1,11 +1,12 @@
 //! Java's `task.helper` package: the shipped kinds of task and their builders
-//! ([`Tasks`]), and the schedule a task can keep in its own data ([`ScheduleAndData`]).
-//! Scheduling a task's instances when the scheduler starts comes with the client (layer 8).
+//! ([`Tasks`]), the schedule a task can keep in its own data ([`ScheduleAndData`]), and
+//! scheduling a task's instance when the scheduler starts ([`ScheduleOnStartup`]).
 
 mod custom;
 mod one_time;
 mod persistent;
 mod recurring;
+mod startup;
 mod tasks;
 
 pub use custom::{CustomTask, TaskBuilder};
@@ -14,6 +15,9 @@ pub use persistent::{
     RecurringTaskWithPersistentSchedule, RecurringTaskWithPersistentScheduleBuilder,
 };
 pub use recurring::{RecurringTask, RecurringTaskBuilder};
+pub use startup::{
+    OnStartup, ScheduleOnStartup, ScheduleOnceOnStartup, ScheduleRecurringOnStartup,
+};
 pub use tasks::Tasks;
 
 #[cfg(test)]

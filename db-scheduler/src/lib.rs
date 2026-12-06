@@ -4,14 +4,18 @@
 //! execution runs on exactly one of them.
 //!
 //! The table lives on PostgreSQL, MySQL or MariaDB, reached through `jdbc::JdbcTaskRepository`
-//! (Diesel underneath; `jdbc::schema` has the table for each database).
+//! (Diesel underneath; `jdbc::schema` has the table for each database). A process that only
+//! schedules work uses a `client::SchedulerClient`.
 //!
 //! The Java names are kept: `Scheduler`, `SchedulerClient`, `Tasks`, `Schedules`, `TaskInstance`,
 //! `Execution`, ... in modules shaped like Java's packages. `docs/PORTING.md` has the plan and
 //! every deliberate difference from Java; `docs/FILE-LEDGER.md` and `docs/TEST-LEDGER.md` account
 //! for every Java file and test.
 
+pub mod client;
 pub mod clock;
+#[cfg(test)]
+mod db_tests;
 pub mod error;
 pub mod event;
 mod java_fmt;

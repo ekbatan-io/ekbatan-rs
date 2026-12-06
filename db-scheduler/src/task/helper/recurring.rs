@@ -4,7 +4,13 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
+use futures_util::future::BoxFuture;
 use serde::Serialize;
+
+use super::startup::{OnStartup, ScheduleOnStartup, ScheduleRecurringOnStartup};
+use crate::Error;
+use crate::client::SchedulerClient;
+use crate::clock::Clock;
 
 use crate::task::abstract_task::{AbstractTask, Body, async_body, blocking_body, task_basics};
 use crate::task::handler::{OnCompleteReschedule, OnFailureReschedule, ReviveDeadExecution};
@@ -15,13 +21,16 @@ use crate::task::{
 };
 
 /// A task that runs on a schedule, rescheduling itself after each run: Java's `RecurringTask`.
-/// It has one instance, [`INSTANCE`](Self::INSTANCE), cluster-wide. A failure waits for the
-/// next scheduled time; a dead execution is revived. Built with
+/// It has one instance, [`INSTANCE`](Self::INSTANCE), cluster-wide, which it schedules when the
+/// scheduler starts (see [`ScheduleRecurringOnStartup`]) unless built with
+/// [`do_not_schedule_on_startup`](RecurringTaskBuilder::do_not_schedule_on_startup). A failure
+/// waits for the next scheduled time; a dead execution is revived. Built with
 /// [`Tasks::recurring`](super::Tasks::recurring).
 pub struct RecurringTask<T> {
     core: AbstractTask<T>,
     schedule: Arc<dyn Schedule>,
     on_complete: Arc<OnCompleteReschedule<T>>,
+    schedule_on_startup: Option<ScheduleRecurringOnStartup<T>>,
     body: RecurringBody<T>,
 }
 
@@ -124,6 +133,20 @@ impl<T: Serialize + Send + Sync + 'static> Task<T> for RecurringTask<T> {
     }
 }
 
+impl<T: Serialize + Send + Sync + 'static> OnStartup for RecurringTask<T> {
+    /// Schedules the one instance, or moves it to match the schedule (Java's `onStartup`).
+    fn on_startup<'a>(
+        &'a self,
+        scheduler: &'a SchedulerClient,
+        clock: &'a dyn Clock,
+    ) -> BoxFuture<'a, Result<(), Error>> {
+        match &self.schedule_on_startup {
+            Some(schedule_on_startup) => schedule_on_startup.apply(scheduler, clock, self),
+            None => Box::pin(async { Ok(()) }),
+        }
+    }
+}
+
 impl<T> fmt::Display for RecurringTask<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -148,6 +171,7 @@ pub struct RecurringTaskBuilder<T> {
     on_failure: Arc<dyn FailureHandler<T>>,
     on_dead_execution: Arc<dyn DeadExecutionHandler<T>>,
     default_priority: i32,
+    schedule_on_startup: Option<ScheduleRecurringOnStartup<T>>,
 }
 
 impl<T: 'static> RecurringTaskBuilder<T> {
@@ -156,10 +180,35 @@ impl<T: 'static> RecurringTaskBuilder<T> {
         RecurringTaskBuilder {
             name: name.into(),
             on_failure: Arc::new(OnFailureReschedule::new(schedule.clone())),
+            schedule_on_startup: Some(ScheduleRecurringOnStartup::new(
+                RecurringTask::<T>::INSTANCE,
+                None,
+                schedule.clone(),
+            )),
             schedule,
             on_dead_execution: Arc::new(ReviveDeadExecution),
             default_priority: RecurringTask::<T>::DEFAULT_PRIORITY,
         }
+    }
+
+    /// The data the instance starts with, when the scheduler starts and finds no row: Java's
+    /// `initialData`. Without it the row starts with no data (NULL, as Java's null), which a
+    /// data type must accept (`Option`, `()`) or each run fails to read it.
+    pub fn initial_data(mut self, initial_data: T) -> Self {
+        self.schedule_on_startup = Some(ScheduleRecurringOnStartup::new(
+            RecurringTask::<T>::INSTANCE,
+            Some(initial_data),
+            self.schedule.clone(),
+        ));
+        self
+    }
+
+    /// The scheduler does not schedule the instance when it starts, nor keep it in step with the
+    /// schedule: Java's `doNotScheduleOnStartup` ("not really recommended"). The instance is
+    /// then scheduled with a client.
+    pub fn do_not_schedule_on_startup(mut self) -> Self {
+        self.schedule_on_startup = None;
+        self
     }
 
     /// A failure waits for the next scheduled time (the default).
@@ -239,6 +288,7 @@ impl<T: 'static> RecurringTaskBuilder<T> {
             ),
             on_complete: Arc::new(OnCompleteReschedule::new(self.schedule.clone())),
             schedule: self.schedule,
+            schedule_on_startup: self.schedule_on_startup,
             body,
         }
     }
