@@ -78,7 +78,7 @@ is given).
 | MissingRawDataException | 26 | - | n/a - `ScheduledExecution::raw_data` always has the stored bytes (layer 8, PORTING.md) |
 | SerializationException | 24 | `error`: `Error::Serialization` | done |
 | TaskInstanceCurrentlyExecutingException | 27 | `error`: `Error::TaskInstanceCurrentlyExecuting` | done |
-| TaskInstanceException | 44 | `error`: `Error::TaskInstance` | done |
+| TaskInstanceException | 44 | `error`: `Error::TaskInstance`; its getters are `Error::task_name()` and `Error::instance_id()` | done |
 | TaskInstanceNotFoundException | 24 | `error`: `Error::TaskInstanceNotFound` | done |
 | **`scheduler/jdbc`** | | | |
 | AndCondition | 23 | `jdbc::query_builder::AndCondition` | done - a struct of the text and its values |

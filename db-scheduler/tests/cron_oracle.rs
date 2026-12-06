@@ -825,3 +825,39 @@ fn the_calendar_specials_match_java() {
 fn random_patterns_match_java() {
     check("fuzz", 53883);
 }
+
+/// A guard on the case files themselves: every kind of answer Java gives is well represented, in
+/// every style. ekbatan-py's `test_the_cases_cover_every_outcome`.
+#[test]
+fn the_cases_cover_every_kind_of_java_answer() {
+    let mut counts: std::collections::HashMap<(CronStyle, String), usize> =
+        std::collections::HashMap::new();
+    for suite in ["catalogue", "zones", "clocks", "sweeps", "calendar", "fuzz"] {
+        for case in load(suite) {
+            *counts.entry((case.style, case.java)).or_default() += 1;
+        }
+    }
+    let count =
+        |style: CronStyle, java: &str| counts.get(&(style, java.to_owned())).copied().unwrap_or(0);
+    for style in [
+        CronStyle::Quartz,
+        CronStyle::Spring,
+        CronStyle::Spring53,
+        CronStyle::Unix,
+        CronStyle::Cron4j,
+    ] {
+        assert!(count(style, "OK") > 10_000, "{style:?} times: {counts:?}");
+        assert!(
+            count(style, "ERR") > 8_000,
+            "{style:?} refusals: {counts:?}"
+        );
+        assert!(count(style, "END") >= 50, "{style:?} endings: {counts:?}");
+    }
+    // Java throws while finding a time (`31W` reaching a short month, a range with a step that
+    // wraps) only in the styles that have `W` and such ranges
+    for style in [CronStyle::Quartz, CronStyle::Spring, CronStyle::Spring53] {
+        assert!(count(style, "RUNERR") > 300, "{style:?} throws: {counts:?}");
+    }
+    // QUARTZ's last year, 2099, ends many of its chains
+    assert!(count(CronStyle::Quartz, "END") > 10_000, "{counts:?}");
+}

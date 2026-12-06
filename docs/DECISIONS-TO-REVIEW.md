@@ -894,3 +894,25 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
     (on purpose since layer 6, so a database that is down fails at once, not after 30 s); (b) in this
     case a completion that fails to delete its row only logs; the row is then found dead, and handling
     it can fail again at every check. Java runs its cluster tests only on PostgreSQL and SQL Server.
+
+## db-scheduler port: the older ledger rows (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+The rows of ekbatan-py's Quartz, oracle, error and persistent-cron tests, and two small ones, that no
+layer had mapped.
+
+1. **`Error::task_name()` and `Error::instance_id()` added.** They are Java's getters on
+   `TaskInstanceException`, which the not-found, currently-executing and execution exceptions
+   extend. With one error enum, they let a caller handle every error about one task instance in one
+   place, as Java's `catch (TaskInstanceException e)` does; None for any other error. Java's
+   `ExecutionException.getVersion()` was not added: only the `TaskInstance` variant has a version,
+   and it is a field there.
+2. **ekbatan-py's Quartz tests where this port differs from Java** (the table in PORTING.md, "Cron")
+   check this port's answer and say what Java does. ekbatan-py refuses `31W`; this port skips the
+   months without a 31st, as written down in layer 1.
+3. **What croner is given is pinned for QUARTZ**, as ekbatan-py pins croniter's input: the
+   day-of-week numbers, the specials, the steps written out. A change to how fields are handed over
+   breaks it even when the times stay right.
+4. **The oracle's coverage guard** pins floors under the current counts of each kind of Java answer,
+   per style: more than 10,000 with times, more than 8,000 refused, at least 50 that end, and more
+   than 300 where Java throws in the styles that have `W`. Case files written again with fewer
+   cases of a kind fail it.

@@ -1957,4 +1957,533 @@ mod tests {
         assert_eq!(java_split_whitespace(" a  b "), ["", "a", "b"]);
         assert!(java_split_whitespace("   ").is_empty());
     }
+
+    /// ekbatan-py's test_quartz.py: QUARTZ, rule by rule, each with the answer Java gives
+    /// (cron-utils 9.2.1, through ekbatan-py's oracle). Where the port differs on purpose (the
+    /// "Cron" section of PORTING.md), the test says so and checks the port's answer.
+    mod quartz {
+        use super::*;
+
+        /// A Monday afternoon: 2026-10-12T13:00:00Z.
+        const MONDAY: &str = "2026-10-12T13:00:00Z";
+
+        fn runs(pattern: &str, start: &str, count: usize) -> Vec<String> {
+            let schedule =
+                CronSchedule::with_style(pattern, ZoneId::utc(), CronStyle::Quartz).unwrap();
+            let mut t = at(start);
+            let mut found = Vec::new();
+            for _ in 0..count {
+                t = next_of(&schedule, t);
+                if t == *NEVER {
+                    break;
+                }
+                found.push(java_fmt::instant(t));
+            }
+            found
+        }
+
+        fn refused(pattern: &str) -> String {
+            refusal(pattern, CronStyle::Quartz)
+        }
+
+        // ------------------------------------------------------------ day-of-week numbers
+
+        #[test]
+        fn one_is_sunday() {
+            for (day, expected) in [
+                ("1", "2026-10-18"), // Sunday
+                ("2", "2026-10-19"), // Monday, not Tuesday
+                ("3", "2026-10-13"),
+                ("4", "2026-10-14"),
+                ("5", "2026-10-15"),
+                ("6", "2026-10-16"),
+                ("7", "2026-10-17"), // Saturday
+            ] {
+                assert_eq!(
+                    runs(&format!("0 0 12 ? * {day}"), MONDAY, 1),
+                    [format!("{expected}T12:00:00Z")],
+                    "{day}"
+                );
+            }
+        }
+
+        #[test]
+        fn names_mean_what_the_numbers_mean() {
+            for (name, number) in [
+                ("SUN", 1),
+                ("MON", 2),
+                ("TUE", 3),
+                ("WED", 4),
+                ("THU", 5),
+                ("FRI", 6),
+                ("SAT", 7),
+            ] {
+                assert_eq!(
+                    runs(&format!("0 0 12 ? * {name}"), MONDAY, 3),
+                    runs(&format!("0 0 12 ? * {number}"), MONDAY, 3),
+                    "{name}"
+                );
+            }
+        }
+
+        #[test]
+        fn names_are_read_in_any_case() {
+            assert_eq!(
+                runs("0 0 12 ? * mon", MONDAY, 3),
+                runs("0 0 12 ? * MON", MONDAY, 3)
+            );
+        }
+
+        #[test]
+        fn zero_and_eight_are_refused() {
+            for day in ["0", "8"] {
+                let reason = refused(&format!("0 0 12 ? * {day}"));
+                assert!(reason.contains("out of range"), "{day}: {reason}");
+            }
+        }
+
+        #[test]
+        fn a_range() {
+            assert_eq!(
+                runs("0 0 12 ? * MON-FRI", "2026-10-16T13:00:00Z", 2),
+                ["2026-10-19T12:00:00Z", "2026-10-20T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn a_range_that_wraps_over_the_weekend() {
+            assert_eq!(
+                runs("0 0 12 ? * FRI-MON", MONDAY, 5),
+                [
+                    "2026-10-16T12:00:00Z",
+                    "2026-10-17T12:00:00Z",
+                    "2026-10-18T12:00:00Z",
+                    "2026-10-19T12:00:00Z",
+                    "2026-10-23T12:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn a_step_counts_from_its_start() {
+            // 2/3: Monday, then every third day of the Quartz week (2, 5): Monday, Thursday
+            assert_eq!(
+                runs("0 0 12 ? * 2/3", MONDAY, 3),
+                [
+                    "2026-10-15T12:00:00Z",
+                    "2026-10-19T12:00:00Z",
+                    "2026-10-22T12:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn a_question_mark_in_a_list_is_refused() {
+            // Java drops it from the day of week (`2,?` reads as `2`); refused here
+            assert!(!refused("0 0 12 ? * 2,?").is_empty());
+        }
+
+        // ------------------------------------------------------------ day-of-week specials
+
+        #[test]
+        fn hash_is_the_kth_such_day_of_the_month() {
+            assert_eq!(
+                runs("0 0 12 ? * 6#3", MONDAY, 2),
+                ["2026-10-16T12:00:00Z", "2026-11-20T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn a_fifth_one_only_in_months_that_have_one() {
+            assert_eq!(
+                runs("0 0 12 ? * 2#5", MONDAY, 2),
+                ["2026-11-30T12:00:00Z", "2027-03-29T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn a_sixth_one_is_refused() {
+            // Java takes `6#6` and never runs it; refused here, when the task is made
+            assert!(!refused("0 0 12 ? * 6#6").is_empty());
+        }
+
+        #[test]
+        fn a_second_hash_is_refused() {
+            // Java reads only the first (`6#3#2` runs as `6#3`)
+            assert!(!refused("0 0 12 ? * 6#3#2").is_empty());
+        }
+
+        #[test]
+        fn nl_is_the_last_such_day_of_the_month() {
+            assert_eq!(
+                runs("0 0 12 ? * 6L", MONDAY, 2),
+                ["2026-10-30T12:00:00Z", "2026-11-27T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn l_alone_means_every_saturday() {
+            // cron-utils: "L by itself simply means 7 or SAT"
+            assert_eq!(
+                runs("0 0 12 ? * L", MONDAY, 2),
+                ["2026-10-17T12:00:00Z", "2026-10-24T12:00:00Z"]
+            );
+            // Java reads `L-2` in the day of week the same; refused here
+            assert!(!refused("0 0 12 ? * L-2").is_empty());
+        }
+
+        #[test]
+        fn a_list_is_a_true_union_specials_included() {
+            assert_eq!(
+                runs("0 0 12 ? * 6L,2", MONDAY, 3),
+                [
+                    "2026-10-19T12:00:00Z",
+                    "2026-10-26T12:00:00Z",
+                    "2026-10-30T12:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn a_wrapping_range_with_a_step_is_refused() {
+            // cron-utils throws "Collection is empty" the first time it computes a day from it
+            assert!(!refused("0 0 12 ? * 6-2/2").is_empty());
+        }
+
+        // ------------------------------------------------------------ day-of-month specials
+
+        #[test]
+        fn l_is_the_last_day() {
+            assert_eq!(
+                runs("0 0 12 L * ?", "2027-02-01T00:00:00Z", 2),
+                ["2027-02-28T12:00:00Z", "2027-03-31T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn l_in_february_follows_the_leap_years() {
+            assert_eq!(
+                runs("0 0 12 L 2 ?", "2027-03-01T00:00:00Z", 2),
+                ["2028-02-29T12:00:00Z", "2029-02-28T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn l_minus_n_counts_back_from_the_last_day() {
+            assert_eq!(
+                runs("0 0 12 L-3 * ?", MONDAY, 2),
+                ["2026-10-28T12:00:00Z", "2026-11-27T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn l_minus_n_before_the_first_does_not_run_that_month() {
+            // `L-30` exists only in 31-day months, where it is the 1st
+            assert_eq!(
+                runs("0 0 12 L-30 * ?", MONDAY, 3),
+                [
+                    "2026-12-01T12:00:00Z",
+                    "2027-01-01T12:00:00Z",
+                    "2027-03-01T12:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn l_minus_31_is_refused() {
+            // Java takes it and never runs it
+            assert!(!refused("0 0 12 L-31 * ?").is_empty());
+        }
+
+        #[test]
+        fn nl_in_the_day_of_month_is_refused() {
+            // Java reads `15L` in the day of month as `L`
+            assert!(!refused("0 0 12 15L * ?").is_empty());
+        }
+
+        #[test]
+        fn lw_is_the_last_weekday() {
+            // October 2026 ends on a Saturday, so Friday the 30th
+            assert_eq!(
+                runs("0 0 12 LW * ?", "2026-10-01T00:00:00Z", 3),
+                [
+                    "2026-10-30T12:00:00Z",
+                    "2026-11-30T12:00:00Z",
+                    "2026-12-31T12:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn w_moves_a_sunday_to_monday() {
+            // 15 November 2026 is a Sunday
+            assert_eq!(
+                runs("0 0 12 15W * ?", "2026-11-01T00:00:00Z", 2),
+                ["2026-11-16T12:00:00Z", "2026-12-15T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn one_w_on_a_saturday_moves_forward_to_monday_the_3rd() {
+            // 1 August 2026 is a Saturday; the Friday before is in another month
+            assert_eq!(
+                runs("0 0 12 1W * ?", "2026-08-01T00:00:00Z", 1),
+                ["2026-08-03T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn w_on_a_sunday_that_ends_the_month_moves_back_to_the_friday() {
+            // cron-utils leaves it on the Sunday, and Java runs it then; Quartz's rule, kept here,
+            // is that W stays in the month and on a weekday
+            assert_eq!(
+                runs("0 0 12 31W 1,3,5,7,8,10,12 ?", "2025-08-01T00:00:00Z", 1),
+                ["2025-08-29T12:00:00Z"]
+            );
+            assert_eq!(
+                runs("0 0 12 30W 4,6,9,11 ?", "2025-11-01T00:00:00Z", 1),
+                ["2025-11-28T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn w_past_the_end_of_a_month_skips_that_month() {
+            // Java takes `31W`, runs it in October, and throws on reaching November
+            assert_eq!(
+                runs("0 0 12 31W * ?", "2026-10-01T00:00:00Z", 2),
+                ["2026-10-30T12:00:00Z", "2026-12-31T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn w_past_the_end_is_fine_when_no_short_month_is_in_range() {
+            assert_eq!(
+                runs("0 0 12 29W 2 ? 2028", "2026-01-01T00:00:00Z", 1),
+                ["2028-02-29T12:00:00Z"]
+            );
+        }
+
+        // ------------------------------------------------- readings that surprise, refused here
+
+        #[test]
+        fn l_in_a_day_of_month_list_is_refused() {
+            // Java drops it: `L,15` runs on the 15th
+            assert!(!refused("0 0 12 L,15 * ?").is_empty());
+        }
+
+        #[test]
+        fn w_in_a_day_of_month_list_is_refused() {
+            // Java reads `15W,1` as `15,1`, on a Sunday too
+            assert!(!refused("0 0 12 15W,1 * ?").is_empty());
+        }
+
+        #[test]
+        fn a_wrapping_range_is_refused() {
+            // Java reads `22-2` as `22`, and `22-2,5` as `5`, and `NOV-FEB` as `NOV`
+            for pattern in ["0 0 22-2 * * ?", "0 0 22-2,5 * * ?", "0 0 12 1 NOV-FEB ?"] {
+                assert!(!refused(pattern).is_empty(), "{pattern}");
+            }
+        }
+
+        #[test]
+        fn a_second_step_is_refused() {
+            // Java ignores it: `1-5/2/3` runs as `1-5/2`
+            assert!(!refused("1-5/2/3 * * * * ?").is_empty());
+        }
+
+        #[test]
+        fn lwlw_is_refused() {
+            // Java reads it as `LW`
+            assert!(!refused("0 0 12 LWLW * ?").is_empty());
+        }
+
+        // -------------------------------------------------------------------- the search
+
+        #[test]
+        fn the_next_time_is_a_whole_second() {
+            // Java keeps a fraction when the next second matches (12:00:01.300, 12:00:02.300)
+            assert_eq!(
+                runs("* * * * * ?", "2026-10-12T12:00:00.300Z", 2),
+                ["2026-10-12T12:00:01Z", "2026-10-12T12:00:02Z"]
+            );
+            assert_eq!(
+                runs("0 0 12 * * ?", "2026-10-12T12:00:00.300Z", 1),
+                ["2026-10-13T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn a_start_on_a_match_moves_on() {
+            assert_eq!(
+                runs("0 0 12 * * ?", "2026-10-12T12:00:00Z", 1),
+                ["2026-10-13T12:00:00Z"]
+            );
+        }
+
+        #[test]
+        fn nothing_after_2099() {
+            assert!(runs("0 0 12 * * ?", "2099-12-31T12:00:00Z", 1).is_empty());
+            assert!(runs("0 0 12 31 12 ? 2099", "2099-12-31T12:00:00Z", 1).is_empty());
+        }
+
+        #[test]
+        fn nothing_more_than_100_years_ahead() {
+            let start = "1985-06-15T00:00:00Z";
+            assert_eq!(
+                runs("0 0 12 1 1 ? 2085", start, 1),
+                ["2085-01-01T12:00:00Z"]
+            );
+            assert!(runs("0 0 12 1 1 ? 2086", start, 1).is_empty());
+        }
+
+        // ------------------------------------------------------------- several patterns
+
+        #[test]
+        fn double_bar_takes_the_earliest() {
+            assert_eq!(
+                runs("0 0 12 ? * MON || 0 30 18 ? * FRI", MONDAY, 3),
+                [
+                    "2026-10-16T18:30:00Z",
+                    "2026-10-19T12:00:00Z",
+                    "2026-10-23T18:30:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn a_bar_inside_fields_makes_one_pattern_per_column() {
+            // `12|18 ... MON|FRI` is `12 ... MON` and `18 ... FRI`, not every pairing
+            assert_eq!(
+                runs("0 0 12|18 ? * MON|FRI", MONDAY, 3),
+                [
+                    "2026-10-16T18:00:00Z",
+                    "2026-10-19T12:00:00Z",
+                    "2026-10-23T18:00:00Z"
+                ]
+            );
+        }
+
+        #[test]
+        fn each_part_gives_a_whole_second() {
+            // Java: the every-second part alone gives 12:00:01.300, the other 12:00:01, the
+            // earlier wins; here both give whole seconds
+            assert_eq!(
+                runs("* * * * * ? || 1 0 12 * * ?", "2026-10-12T12:00:00.300Z", 1),
+                ["2026-10-12T12:00:01Z"]
+            );
+        }
+
+        // ------------------------------------------------------------------- refused
+
+        #[test]
+        fn where_java_refuses() {
+            for pattern in [
+                "0 0 12 * * *",           // both day fields set
+                "0 0 12 ? * ?",           // neither
+                "0 0 12 1 * ? 2030-2027", // a year range that wraps
+                "0 0 12 * * ?,",          // a trailing comma
+                "0 0 12 * *",             // five fields
+                "@daily",                 // no nicknames in QUARTZ
+                "0 0 12 ? * #3",
+                "0 0 12 L-0 * ?",
+                "5L * * * * ?",   // L outside the day fields
+                "0 0 12 6#3 * ?", // # outside the day of week
+            ] {
+                assert!(!refused(pattern).is_empty(), "{pattern}");
+            }
+        }
+
+        #[test]
+        fn digits_that_are_not_ascii_are_refused() {
+            // Java would read some of them; nobody writes them on purpose
+            assert!(!refused("0 0 12 ? * \u{0662}").is_empty());
+        }
+
+        #[test]
+        fn the_reason_is_in_the_message() {
+            assert!(refused("0 0 12 * * *").contains("exactly one of the day of month"));
+        }
+
+        // ------------------------------------------------------------------- the years
+
+        #[test]
+        fn the_years_a_year_field_names_are_the_years_it_runs_in() {
+            // ekbatan-py checks that its year search's "does it match" and "what comes next"
+            // agree. Here the year goes to croner as a list of years, like any field, so this
+            // checks the end result: chained from the end of 1969, the runs fall on exactly the
+            // years named, within 1970-2099
+            let years = |expression: &str, start: &str| -> Vec<i32> {
+                runs(&format!("0 0 0 1 1 ? {expression}"), start, 200)
+                    .iter()
+                    .map(|time| time[..4].parse().unwrap())
+                    .collect()
+            };
+            let from_1970 = |expression: &str| years(expression, "1969-12-31T00:00:00Z");
+            assert_eq!(from_1970("*"), (1970..=2099).collect::<Vec<_>>());
+            assert_eq!(from_1970("2026"), [2026]);
+            assert_eq!(from_1970("2026-2030"), (2026..=2030).collect::<Vec<_>>());
+            assert_eq!(
+                from_1970("2026/4"),
+                (2026..=2099).step_by(4).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                from_1970("*/10"),
+                (1970..=2099).step_by(10).collect::<Vec<_>>()
+            );
+            // Java reads `/7` as `*/7` (the oracle's sweeps hold its answer)
+            assert_eq!(
+                from_1970("/7"),
+                (1970..=2099).step_by(7).collect::<Vec<_>>()
+            );
+            assert_eq!(from_1970("1970/130"), [1970]);
+            assert_eq!(from_1970("2026,2028,2031"), [2026, 2028, 2031]);
+            assert_eq!(from_1970("2026-2040/3"), [2026, 2029, 2032, 2035, 2038]);
+            assert_eq!(
+                from_1970("2026-2030,2050"),
+                [2026, 2027, 2028, 2029, 2030, 2050]
+            );
+            // more than 100 years after the end of 1969, so from closer
+            assert_eq!(years("2099", "1999-12-31T00:00:00Z"), [2099]);
+            // a year range that runs backwards: Java refuses it too
+            assert!(!refused("0 0 0 1 1 ? 2040-2026/3").is_empty());
+        }
+
+        // ------------------------------------------------------------ what croner is given
+
+        #[test]
+        fn what_croner_is_given() {
+            // Explicit values where cron-utils' reading and croner's could differ, as ekbatan-py
+            // pins what croniter is given. The day-of-week numbers go to croner unchanged: it is
+            // set to count from Sunday = 1, as QUARTZ does. One day field is always `?`, so
+            // croner's rule for two set day fields never applies. The year is left out here.
+            let given = |pattern: &str| {
+                text(pattern, CronStyle::Quartz)
+                    .split(' ')
+                    .take(6)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            assert_eq!(given("0 0 12 ? * 2"), "0 0 12 ? * 2");
+            assert_eq!(given("0 0 12 ? * MON"), "0 0 12 ? * 2");
+            assert_eq!(given("0 0 12 ? * 1,7"), "0 0 12 ? * 1,7");
+            assert_eq!(given("0 0 12 ? * 6#3"), "0 0 12 ? * 6#3");
+            assert_eq!(given("0 0 12 ? * 6L"), "0 0 12 ? * 6L");
+            assert_eq!(given("0 0 12 ? * 6L,2"), "0 0 12 ? * 2,6L");
+            assert_eq!(
+                given("*/15 0 12 1/10 * ? 2027"),
+                "0,15,30,45 0 12 1,11,21,31 * ?"
+            );
+            assert_eq!(
+                text("*/15 0 12 1/10 * ? 2027", CronStyle::Quartz)
+                    .split(' ')
+                    .nth(6),
+                Some("2027")
+            );
+            // croner knows `L` and `W`; `L-n` goes as the days it can be, and the month's own
+            // length is checked around croner
+            assert_eq!(given("0 0 12 L * ?"), "0 0 12 L * ?");
+            assert_eq!(given("0 0 12 15W * ?"), "0 0 12 15W * ?");
+            assert_eq!(given("0 0 12 L-3 * ?"), "0 0 12 25,26,27,28 * ?");
+        }
+    }
 }

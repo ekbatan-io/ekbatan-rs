@@ -165,6 +165,27 @@ mod tests {
             (in_rome.cron_pattern(), in_rome.zone()),
             ("0 0 8 * * ?", &rome)
         );
+        assert_eq!(
+            in_rome.cron_schedule(),
+            &CronSchedule::with_zone("0 0 8 * * ?", rome.clone()).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_instance_can_be_scheduled_by_it() {
+        // it is a ScheduleAndData, so `scheduled_according_to_data` takes it, and the time comes
+        // from the stored pattern
+        use crate::task::SchedulableInstance;
+        let at_noon = PersistentCronSchedule::with_zone("0 0 12 * * ?", ZoneId::utc()).unwrap();
+        let schedulable = crate::task::TaskInstance::builder("t", "i")
+            .data(at_noon)
+            .scheduled_according_to_data();
+        assert_eq!(
+            schedulable
+                .next_execution_time(Utc.with_ymd_and_hms(2026, 1, 1, 13, 0, 0).unwrap())
+                .unwrap(),
+            Utc.with_ymd_and_hms(2026, 1, 2, 12, 0, 0).unwrap()
+        );
     }
 
     #[test]

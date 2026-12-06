@@ -285,6 +285,33 @@ mod tests {
         assert_eq!(read, system_now);
     }
 
+    #[test]
+    fn a_time_in_task_data_is_written_as_it_is() {
+        // ekbatan-py's test_task_data_writes_a_time_as_it_is: no zone added to a time without
+        // one, and a time with an offset keeps it, rather than being moved to UTC
+        use chrono::{FixedOffset, NaiveDate, TimeZone};
+        let naive = NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_micro_opt(12, 0, 0, 123_456)
+            .unwrap();
+        let tehran = FixedOffset::east_opt(3 * 3600 + 1800)
+            .unwrap()
+            .with_ymd_and_hms(2026, 1, 1, 15, 30, 0)
+            .unwrap()
+            + chrono::TimeDelta::microseconds(654_321);
+        let stored = json()
+            .serialize_data(&serde_json::json!({ "naive": naive, "tehran": tehran }))
+            .unwrap();
+        assert_eq!(
+            stored.as_deref(),
+            Some(&br#"{"naive":"2026-01-01T12:00:00.123456","tehran":"2026-01-01T15:30:00.654321+03:30"}"#[..])
+        );
+        let read: chrono::DateTime<FixedOffset> = json()
+            .deserialize_data(Some(&br#""2026-01-01T15:30:00.654321+03:30""#[..]))
+            .unwrap();
+        assert_eq!((read, read.offset()), (tehran, tehran.offset()));
+    }
+
     // ------------------------------------------------- SerializerWithFallbackDeserializers
 
     /// JSON behind a prefix: an "old format" the JSON serializer cannot read.

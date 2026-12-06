@@ -557,10 +557,6 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 | --- | --- | --- |
 | `contains_correct_message` | `error::an_unrecognizable_schedule_names_the_input_and_the_examples` | done |
 
-| test | Rust | status |
-| --- | --- | --- |
-| `contains_correct_message` | - | todo |
-
 ---
 
 # ekbatan-py's port: 556 test functions
@@ -735,13 +731,13 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_the_five_styles` | `cron::styles_read_and_write_java_names` | done |
 | `test_the_default_is_spring53` | `cron::spring53_is_the_default_and_puts_seconds_first` | done |
 | `test_none_falls_back_to_spring53` | - | n/a - no None in Rust: `CronStyle::default()` is SPRING53 (`cron::spring53_is_the_default_and_puts_seconds_first`) |
-| `test_it_builds_a_cron_schedule_from_what_it_stored` | - | todo |
-| `test_it_keeps_the_zone_by_name` | - | todo |
-| `test_the_zone_defaults_to_the_system_one` | - | todo |
-| `test_it_carries_data_alongside` | - | todo |
-| `test_it_is_a_schedule_and_data` | - | todo |
-| `test_scheduling_according_to_it_uses_the_stored_pattern` | - | todo |
-| `test_repr_names_the_pattern` | - | todo |
+| `test_it_builds_a_cron_schedule_from_what_it_stored` | `task::schedule::persistent_cron::tests::its_schedule_is_the_cron_pattern_in_its_zone` | done |
+| `test_it_keeps_the_zone_by_name` | `task::schedule::persistent_cron::tests::its_schedule_is_the_cron_pattern_in_its_zone`, `task::schedule::persistent_cron::tests::it_is_stored_with_java_s_field_names_and_read_back` | done |
+| `test_the_zone_defaults_to_the_system_one` | `task::schedule::persistent_cron::tests::without_a_zone_it_takes_the_machine_s` | done |
+| `test_it_carries_data_alongside` | `task::schedule::persistent_cron::tests::it_carries_data`, `task::schedule::persistent_cron::tests::without_a_zone_it_takes_the_machine_s` | done |
+| `test_it_is_a_schedule_and_data` | `task::schedule::persistent_cron::tests::an_instance_can_be_scheduled_by_it` | done - it compiles only because the schedule is a `ScheduleAndData` |
+| `test_scheduling_according_to_it_uses_the_stored_pattern` | `task::schedule::persistent_cron::tests::an_instance_can_be_scheduled_by_it` | done |
+| `test_repr_names_the_pattern` | `task::schedule::persistent_cron::tests::it_reads_as_java_writes_it` | done |
 
 ## Python `unit/test_customization.py` (20)
 
@@ -796,17 +792,17 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_everything_is_a_db_scheduler_exception` | - | todo |
-| `test_the_instance_scoped_ones_share_a_base` | - | todo |
-| `test_a_data_class_mismatch_is_not_a_serialization_failure` | - | todo |
-| `test_the_message_names_the_row` | - | todo |
-| `test_not_found` | - | todo |
-| `test_currently_executing_says_what_to_do_about_it` | - | todo |
+| `test_everything_is_a_db_scheduler_exception` | - | n/a - one error type: every failure the crate returns is a `db_scheduler::Error`, so one match catches the library and nothing else |
+| `test_the_instance_scoped_ones_share_a_base` | `error::tests::the_task_instance_errors_share_their_task_and_instance` | done - Java's getters on the base, as `Error::task_name()` and `Error::instance_id()` |
+| `test_a_data_class_mismatch_is_not_a_serialization_failure` | `client::tests::test_data_class_type_not_equals` | n/a - data read into a type it does not fit is an `Error::Serialization` here; there is no `DataClassMismatchException` (FILE-LEDGER) |
+| `test_the_message_names_the_row` | `error::tests::the_task_instance_errors_share_their_task_and_instance`, `error::tests::an_execution_error_is_a_task_instance_error_that_keeps_the_version` | done |
+| `test_not_found` | `error::tests::task_instance_errors_name_the_task_and_instance_as_java_does` | done |
+| `test_currently_executing_says_what_to_do_about_it` | `error::tests::task_instance_errors_name_the_task_and_instance_as_java_does` | done - Java's whole message |
 | `test_it_takes_an_execution_and_keeps_its_version` | `error::tests::an_execution_error_is_a_task_instance_error_that_keeps_the_version` | done |
 | `test_it_can_be_given_the_parts_instead` | `error::tests::an_execution_error_is_a_task_instance_error_that_keeps_the_version` (`Error::execution` takes the parts) | done |
 | `test_it_needs_one_or_the_other` | - | n/a - `Error::execution` takes every part; nothing can be left out |
-| `test_a_mismatch_says_what_to_use_instead` | - | todo |
-| `test_missing_raw_data_points_the_other_way` | - | todo |
+| `test_a_mismatch_says_what_to_use_instead` | `client::tests::test_data_class_type_not_equals` | n/a - no `DataClassMismatchException`: the serialization error names the type asked for |
+| `test_missing_raw_data_points_the_other_way` | `client::tests::no_data_is_no_data`, `client::tests::it_exposes_the_row` | n/a - `raw_data` always gives the stored bytes; there is no `MissingRawDataException` |
 
 ## Python `unit/test_executor.py` (36)
 
@@ -889,7 +885,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_importing_the_schedules_does_not_import_croniter` | - | todo |
+| `test_importing_the_schedules_does_not_import_croniter` | - | n/a - Python's import cost; a Rust crate is linked whole, and using a module loads nothing |
 
 ## Python `unit/test_pool.py` (27)
 
@@ -927,68 +923,68 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_one_is_sunday` | - | todo |
-| `test_names_mean_what_the_numbers_mean` | - | todo |
-| `test_names_are_read_in_any_case` | - | todo |
-| `test_zero_and_eight_are_refused` | - | todo |
-| `test_a_range` | - | todo |
-| `test_a_range_that_wraps_over_the_weekend` | - | todo |
-| `test_a_step_counts_from_its_start` | - | todo |
-| `test_a_question_mark_in_a_list_adds_nothing` | - | todo |
-| `test_hash_is_the_kth_such_day_of_the_month` | - | todo |
-| `test_a_fifth_one_only_in_months_that_have_one` | - | todo |
-| `test_a_sixth_one_never_comes` | - | todo |
-| `test_java_reads_only_the_first_hash` | - | todo |
-| `test_nl_is_the_last_such_day_of_the_month` | - | todo |
-| `test_l_alone_means_every_saturday` | - | todo |
-| `test_a_list_is_a_true_union_specials_included` | - | todo |
-| `test_a_wrapping_range_with_a_step_is_refused` | - | todo |
-| `test_l_is_the_last_day` | - | todo |
-| `test_l_in_february_follows_the_leap_years` | - | todo |
-| `test_l_minus_n_counts_back_from_the_last_day` | - | todo |
-| `test_l_minus_n_before_the_first_does_not_run_that_month` | - | todo |
-| `test_l_minus_31_never_runs` | - | todo |
-| `test_nl_in_day_of_month_is_just_l` | - | todo |
-| `test_lw_is_the_last_weekday` | - | todo |
-| `test_w_moves_a_sunday_to_monday` | - | todo |
-| `test_1w_on_a_saturday_moves_forward_to_monday_the_3rd` | - | todo |
-| `test_w_on_a_sunday_that_ends_the_month_stays_on_that_sunday` | - | todo |
-| `test_w_past_the_end_of_a_month_is_refused` | - | todo |
-| `test_w_past_the_end_is_fine_when_no_short_month_is_in_range` | - | todo |
-| `test_l_in_a_day_of_month_list_is_dropped` | - | todo |
-| `test_w_in_a_day_of_month_list_is_a_plain_day` | - | todo |
-| `test_a_wrapping_range_is_only_its_first_value` | - | todo |
-| `test_a_wrapping_range_inside_a_list_is_nothing` | - | todo |
-| `test_a_wrapping_month_range_too` | - | todo |
-| `test_java_ignores_a_second_step` | - | todo |
-| `test_java_reads_lwlw_as_lw` | - | todo |
-| `test_a_fraction_is_kept_when_the_next_second_matches` | - | todo |
-| `test_otherwise_the_next_time_is_a_whole_second` | - | todo |
-| `test_a_start_on_a_match_moves_on` | - | todo |
-| `test_nothing_after_2099` | - | todo |
-| `test_nothing_more_than_100_years_ahead` | - | todo |
-| `test_double_bar_takes_the_earliest` | - | todo |
-| `test_a_bar_inside_fields_makes_one_pattern_per_column` | - | todo |
-| `test_each_part_keeps_or_drops_the_fraction_on_its_own` | - | todo |
-| `test_where_java_refuses` | - | todo |
-| `test_text_that_is_not_printable_ascii` | - | todo |
-| `test_the_reason_is_in_the_message` | - | todo |
-| `test_it_is_refused_when_built_not_when_run` | - | todo |
-| `test_patterns` | - | todo |
-| `test_l_becomes_explicit_days_by_month_length` | - | todo |
-| `test_the_other_day_field_is_always_a_star` | - | todo |
-| `test_matches_and_next_agree` | - | todo |
+| `test_one_is_sunday` | `cron::quartz::one_is_sunday` | done |
+| `test_names_mean_what_the_numbers_mean` | `cron::quartz::names_mean_what_the_numbers_mean` | done |
+| `test_names_are_read_in_any_case` | `cron::quartz::names_are_read_in_any_case` | done |
+| `test_zero_and_eight_are_refused` | `cron::quartz::zero_and_eight_are_refused` | done |
+| `test_a_range` | `cron::quartz::a_range` | done |
+| `test_a_range_that_wraps_over_the_weekend` | `cron::quartz::a_range_that_wraps_over_the_weekend` | done |
+| `test_a_step_counts_from_its_start` | `cron::quartz::a_step_counts_from_its_start` | done |
+| `test_a_question_mark_in_a_list_adds_nothing` | `cron::quartz::a_question_mark_in_a_list_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java drops it |
+| `test_hash_is_the_kth_such_day_of_the_month` | `cron::quartz::hash_is_the_kth_such_day_of_the_month` | done |
+| `test_a_fifth_one_only_in_months_that_have_one` | `cron::quartz::a_fifth_one_only_in_months_that_have_one` | done |
+| `test_a_sixth_one_never_comes` | `cron::quartz::a_sixth_one_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused when made, where Java takes it and never runs it |
+| `test_java_reads_only_the_first_hash` | `cron::quartz::a_second_hash_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads `6#3#2` as `6#3` |
+| `test_nl_is_the_last_such_day_of_the_month` | `cron::quartz::nl_is_the_last_such_day_of_the_month` | done |
+| `test_l_alone_means_every_saturday` | `cron::quartz::l_alone_means_every_saturday` | done (`L-2` in the day of week: differs, as PORTING.md "Cron" writes down: refused, where Java reads it as `L`) |
+| `test_a_list_is_a_true_union_specials_included` | `cron::quartz::a_list_is_a_true_union_specials_included` | done |
+| `test_a_wrapping_range_with_a_step_is_refused` | `cron::quartz::a_wrapping_range_with_a_step_is_refused` | done |
+| `test_l_is_the_last_day` | `cron::quartz::l_is_the_last_day` | done |
+| `test_l_in_february_follows_the_leap_years` | `cron::quartz::l_in_february_follows_the_leap_years` | done |
+| `test_l_minus_n_counts_back_from_the_last_day` | `cron::quartz::l_minus_n_counts_back_from_the_last_day` | done |
+| `test_l_minus_n_before_the_first_does_not_run_that_month` | `cron::quartz::l_minus_n_before_the_first_does_not_run_that_month` | done |
+| `test_l_minus_31_never_runs` | `cron::quartz::l_minus_31_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused when made, where Java takes it and never runs it |
+| `test_nl_in_day_of_month_is_just_l` | `cron::quartz::nl_in_the_day_of_month_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads `15L` as `L` |
+| `test_lw_is_the_last_weekday` | `cron::quartz::lw_is_the_last_weekday` | done |
+| `test_w_moves_a_sunday_to_monday` | `cron::quartz::w_moves_a_sunday_to_monday` | done |
+| `test_1w_on_a_saturday_moves_forward_to_monday_the_3rd` | `cron::quartz::one_w_on_a_saturday_moves_forward_to_monday_the_3rd` | done |
+| `test_w_on_a_sunday_that_ends_the_month_stays_on_that_sunday` | `cron::quartz::w_on_a_sunday_that_ends_the_month_moves_back_to_the_friday` | done - differs, as PORTING.md "Cron" writes down: the Friday before, Quartz's rule, where Java stays on the Sunday |
+| `test_w_past_the_end_of_a_month_is_refused` | `cron::quartz::w_past_the_end_of_a_month_skips_that_month` | done - differs, as PORTING.md "Cron" writes down: a month without that day is skipped, where Java throws on reaching it (ekbatan-py refuses the pattern) |
+| `test_w_past_the_end_is_fine_when_no_short_month_is_in_range` | `cron::quartz::w_past_the_end_is_fine_when_no_short_month_is_in_range` | done |
+| `test_l_in_a_day_of_month_list_is_dropped` | `cron::quartz::l_in_a_day_of_month_list_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java drops it |
+| `test_w_in_a_day_of_month_list_is_a_plain_day` | `cron::quartz::w_in_a_day_of_month_list_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads `15W` as 15 |
+| `test_a_wrapping_range_is_only_its_first_value` | `cron::quartz::a_wrapping_range_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads only its first value |
+| `test_a_wrapping_range_inside_a_list_is_nothing` | `cron::quartz::a_wrapping_range_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads it as nothing |
+| `test_a_wrapping_month_range_too` | `cron::quartz::a_wrapping_range_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads `NOV-FEB` as `NOV` |
+| `test_java_ignores_a_second_step` | `cron::quartz::a_second_step_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java ignores the second step |
+| `test_java_reads_lwlw_as_lw` | `cron::quartz::lwlw_is_refused` | done - differs, as PORTING.md "Cron" writes down: refused, where Java reads it as `LW` |
+| `test_a_fraction_is_kept_when_the_next_second_matches` | `cron::quartz::the_next_time_is_a_whole_second` | done - differs, as PORTING.md "Cron" writes down: the whole second, where Java keeps the fraction |
+| `test_otherwise_the_next_time_is_a_whole_second` | `cron::quartz::the_next_time_is_a_whole_second` | done |
+| `test_a_start_on_a_match_moves_on` | `cron::quartz::a_start_on_a_match_moves_on` | done |
+| `test_nothing_after_2099` | `cron::quartz::nothing_after_2099` | done |
+| `test_nothing_more_than_100_years_ahead` | `cron::quartz::nothing_more_than_100_years_ahead` | done |
+| `test_double_bar_takes_the_earliest` | `cron::quartz::double_bar_takes_the_earliest` | done |
+| `test_a_bar_inside_fields_makes_one_pattern_per_column` | `cron::quartz::a_bar_inside_fields_makes_one_pattern_per_column` | done |
+| `test_each_part_keeps_or_drops_the_fraction_on_its_own` | `cron::quartz::each_part_gives_a_whole_second` | done - differs, as PORTING.md "Cron" writes down: every part gives a whole second |
+| `test_where_java_refuses` | `cron::quartz::where_java_refuses` | done |
+| `test_text_that_is_not_printable_ascii` | `cron::quartz::digits_that_are_not_ascii_are_refused` | done |
+| `test_the_reason_is_in_the_message` | `cron::quartz::the_reason_is_in_the_message` | done |
+| `test_it_is_refused_when_built_not_when_run` | `cron::quartz::w_past_the_end_of_a_month_skips_that_month`, `cron::quartz::where_java_refuses` | done - `31W` is not refused here (months without a 31st are skipped); what is refused is refused when the schedule is made, as every refusal test shows |
+| `test_patterns` | `cron::quartz::what_croner_is_given` | done - what croner is given, as ekbatan-py pins what croniter is given |
+| `test_l_becomes_explicit_days_by_month_length` | `cron::quartz::what_croner_is_given`, `cron::quartz::l_is_the_last_day`, `cron::quartz::l_in_february_follows_the_leap_years` | done - croner knows `L`, so it goes as `L`; `L-n` goes as the days it can be, checked against the month around croner |
+| `test_the_other_day_field_is_always_a_star` | `cron::quartz::what_croner_is_given` | done - the other day field is always `?` in QUARTZ, so croner's rule for two set day fields never applies |
+| `test_matches_and_next_agree` | `cron::quartz::the_years_a_year_field_names_are_the_years_it_runs_in` | done - no year search of its own here (the year goes to croner as a list), so the end result is checked |
 
 ## Python `unit/test_quartz_oracle.py` (6)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_the_catalogue` | - | todo |
-| `test_zones` | - | todo |
-| `test_every_value_range_and_step_of_every_field` | - | todo |
-| `test_every_day_special_over_a_full_calendar_cycle` | - | todo |
-| `test_random_patterns` | - | todo |
-| `test_the_cases_cover_every_outcome` | - | todo |
+| `test_the_catalogue` | `cron_oracle::the_catalogue_of_each_style_matches_java` | done - every style's catalogue, QUARTZ's among them |
+| `test_zones` | `cron_oracle::zones_with_odd_offsets_match_java` | done |
+| `test_every_value_range_and_step_of_every_field` | `cron_oracle::every_field_swept_matches_java` | done |
+| `test_every_day_special_over_a_full_calendar_cycle` | `cron_oracle::the_calendar_specials_match_java` | done - over a full 28-year calendar cycle, as `scripts/cron-oracle/` writes them |
+| `test_random_patterns` | `cron_oracle::random_patterns_match_java` | done |
+| `test_the_cases_cover_every_outcome` | `cron_oracle::the_cases_cover_every_kind_of_java_answer` | done - per style |
 
 ## Python `unit/test_resolver.py` (15)
 
@@ -1243,7 +1239,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | --- | --- | --- |
 | `test_the_system_clock_is_utc_with_no_zone_attached` | `clock::the_system_clock_reads_whole_microseconds` (UTC by its type, `DateTime<Utc>`) | done |
 | `test_a_settable_clock_keeps_what_it_is_given` | `clock::a_settable_clock_moves_only_when_told` | done |
-| `test_task_data_writes_a_time_as_it_is` | - | todo |
+| `test_task_data_writes_a_time_as_it_is` | `serializer::tests::a_time_in_task_data_is_written_as_it_is` | done |
 | `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
 | `test_no_conversion_in_the_persistence_path` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): Python scans its sources; here the type is UTC and the round trips are run | done |
 | `test_the_allow_list_is_still_true` | - | n/a - the allow-list of Python's source scan |

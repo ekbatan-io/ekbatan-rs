@@ -96,6 +96,29 @@ impl Error {
         Error::IllegalState(message.into())
     }
 
+    /// The task an error is about, when it is about one task instance: Java's
+    /// `TaskInstanceException.getTaskName()`, which the not-found, currently-executing and
+    /// execution exceptions inherit. None for every other error.
+    pub fn task_name(&self) -> Option<&str> {
+        match self {
+            Error::TaskInstance { task_name, .. }
+            | Error::TaskInstanceNotFound { task_name, .. }
+            | Error::TaskInstanceCurrentlyExecuting { task_name, .. } => Some(task_name),
+            _ => None,
+        }
+    }
+
+    /// The instance an error is about: Java's `TaskInstanceException.getInstanceId()`. None
+    /// for an error not about one task instance.
+    pub fn instance_id(&self) -> Option<&str> {
+        match self {
+            Error::TaskInstance { instance_id, .. }
+            | Error::TaskInstanceNotFound { instance_id, .. }
+            | Error::TaskInstanceCurrentlyExecuting { instance_id, .. } => Some(instance_id),
+            _ => None,
+        }
+    }
+
     /// Java's `new TaskInstanceException(message, taskName, instanceId[, cause])`.
     pub fn task_instance(
         message: impl Into<String>,
@@ -195,16 +218,59 @@ mod tests {
             task_name: "report".to_owned(),
             instance_id: "daily".to_owned(),
         };
-        assert!(
-            executing
-                .to_string()
-                .starts_with("Cannot use SchedulerClient to modify a task-instance")
+        assert_eq!(
+            executing.to_string(),
+            "Cannot use SchedulerClient to modify a task-instance that is currently executing. If \
+             this occurs often, consider only modifying executions not picked that has the next \
+             execution-time a certain time into the future. (task name: report, instance id: daily)"
         );
-        assert!(
-            executing
-                .to_string()
-                .ends_with("(task name: report, instance id: daily)")
+    }
+
+    #[test]
+    fn the_task_instance_errors_share_their_task_and_instance() {
+        // Java's TaskInstanceException is the base of the not-found, currently-executing and
+        // execution exceptions, and its getters name the task and instance for each of them
+        let errors = [
+            Error::task_instance("could not do the thing", "a-task", "an-id", None),
+            Error::execution("lost the race", "a-task", "an-id", 7),
+            Error::TaskInstanceNotFound {
+                task_name: "a-task".to_owned(),
+                instance_id: "an-id".to_owned(),
+            },
+            Error::TaskInstanceCurrentlyExecuting {
+                task_name: "a-task".to_owned(),
+                instance_id: "an-id".to_owned(),
+            },
+        ];
+        for error in &errors {
+            assert_eq!(
+                (error.task_name(), error.instance_id()),
+                (Some("a-task"), Some("an-id")),
+                "{error:?}"
+            );
+        }
+        assert_eq!(
+            errors[0].to_string(),
+            "could not do the thing (task name: a-task, instance id: an-id)"
         );
+        for error in [
+            Error::illegal_argument("x"),
+            Error::unrecognizable_schedule("x", None),
+            Error::Serialization {
+                message: "x".to_owned(),
+                cause: None,
+            },
+            Error::FailedToScheduleBatch {
+                message: "x".to_owned(),
+                cause: None,
+            },
+        ] {
+            assert_eq!(
+                (error.task_name(), error.instance_id()),
+                (None, None),
+                "{error:?}"
+            );
+        }
     }
 
     #[test]
