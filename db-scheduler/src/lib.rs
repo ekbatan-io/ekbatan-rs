@@ -10,10 +10,13 @@
 
 pub mod clock;
 pub mod error;
+mod java_fmt;
 pub mod task;
+pub mod zone;
 
 pub use clock::{Clock, SettableClock, SystemClock};
 pub use error::Error;
+pub use zone::ZoneId;
 
 /// A point in time, in UTC: Java's `Instant`.
 pub type Instant = chrono::DateTime<chrono::Utc>;

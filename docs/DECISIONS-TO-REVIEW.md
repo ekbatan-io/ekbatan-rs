@@ -460,3 +460,34 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    list with the new policy; the pools stay shared.
 7. **`DatabaseRegistry` and `TransactionManager` stay at the crate root** (Java's names), not moved into
    `ekbatan::blocking`; the async ones are in `ekbatan::aio`, as every async name is.
+
+## db-scheduler port, layer 1: schedules (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Cron times come from the `croner` crate, not from a port of cron-utils.** The user asked whether a crate
+   would do; after the measurements they said to continue as I judged. croner is pinned (`=5.0.1`): its
+   parser options are its API, and a minor version could change what a pattern means. What croner lacks or
+   reads differently is handled in front of it: `cron.rs` reads each pattern the way cron-utils does and
+   hands croner plain value lists; `L-n`, the 100-year limit and QUARTZ's 2099 are done around it. Dropped:
+   porting cron-utils itself. `tests/cron_oracle.rs` holds the result to 131,914 answers the real cron-utils
+   gave; every difference is a named, checked kind, listed in PORTING.md "Cron".
+2. **Patterns Java silently misreads are refused, with the reason**: backwards ranges outside the day of week
+   (`22-2`, which Java reads as 22), specials inside lists of days of the month (`L,15`, which Java reads as
+   the 15th), malformed pieces (`1-5/2/3`, `+5`, `15WW`, ...). The pattern is checked when the task is made,
+   so the refusal names the task and the piece; Java would run the task at times nobody wrote.
+3. **Pieces that can never match are refused** (`L-31`, `n#0`, `n#6` and up, CRON4J day 0, both day fields
+   `?`); Java accepts them and the task never runs. Fields that only happen never to meet
+   (`0 0 0 29 2 MON#1`) still give NEVER, as Java's own test expects.
+4. **On clock changes, croner's rules are kept.** A time the clocks skip runs when they reach the new time
+   (Java skips that day); the times that exist on that day run (Java also skips those in the hour of the
+   change, e.g. Lord Howe's 02:45); a pattern sparser than hourly runs on both passes of a repeated hour
+   (Java once); in Chatham a fixed time in the repeated hour takes the first pass (Java the second).
+   Matching Java would mean copying cron-utils' hour stepping, for behaviour that loses runs.
+5. **`nW` on a month-end Sunday is the Friday before** (croner, and Quartz's rule); Java keeps the Sunday.
+   `29W`-`31W` skip months without that day, where Java throws.
+6. **No fraction is carried** from a run that ended mid-second (Java gives 13:00:01.300; here 13:00:01).
+7. **The Java answers are stored in full** (the gaps between consecutive times, gzipped: 1.2 MB for the six
+   suites), not as a digest as in ekbatan-py, so a failure shows the times. They are regenerated only with
+   Java (`scripts/cron-oracle/generate_fixtures.py`; `--check` compares).
+8. **Smaller differences** (PORTING.md table): `Schedule` returns `Result`; `DisabledSchedule::is_deterministic`
+   is `false`; `FixedDelay` refuses zero in every constructor; `SystemClock` truncates to microseconds;
+   `SettableClock` starts at 2024-01-01 12:00 UTC.

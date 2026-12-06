@@ -167,20 +167,20 @@ is given).
 | ScheduleRecurringOnStartup | 165 | - | todo |
 | Tasks | 387 | - | todo |
 | **`scheduler/task/schedule`** | | | |
-| CompositeParser | 46 | - | todo |
-| CronSchedule | 207 | - | todo |
-| CronStyle | 24 | - | todo |
-| Daily | 98 | - | todo |
-| DailyParser | 51 | - | todo |
-| DisabledSchedule | 45 | - | todo |
-| DisabledScheduleParser | 33 | - | todo |
-| FixedDelay | 100 | - | todo |
-| FixedDelayParser | 33 | - | todo |
-| Parser | 23 | - | todo |
-| PersistentCronSchedule | 58 | - | todo |
-| RegexBasedParser | 53 | - | todo |
-| Schedule | 35 | `task::schedule::Schedule`, `NEVER` | partial - the contract; the schedules are layer 1 |
-| Schedules | 73 | - | todo |
+| CompositeParser | 46 | `parser::CompositeParser` | done |
+| CronSchedule | 207 | `cron::CronSchedule` | done - patterns read here, times found by the `croner` crate; differences measured (PORTING.md "Cron") |
+| CronStyle | 24 | `cron::CronStyle` | done |
+| Daily | 98 | `daily::Daily` | done |
+| DailyParser | 51 | `parser::DailyParser` | done |
+| DisabledSchedule | 45 | `disabled::DisabledSchedule` | done - `is_deterministic` is false (PORTING.md) |
+| DisabledScheduleParser | 33 | `parser::DisabledScheduleParser` | done |
+| FixedDelay | 100 | `fixed_delay::FixedDelay` | done - zero refused by every constructor (PORTING.md) |
+| FixedDelayParser | 33 | `parser::FixedDelayParser` | done |
+| Parser | 23 | `parser::Parser` | done |
+| PersistentCronSchedule | 58 | - | todo - layer 4, with the tasks that keep their schedule in their data |
+| RegexBasedParser | 53 | `parser::RegexBasedParser` | done |
+| Schedule | 35 | `task::schedule::Schedule`, `NEVER` | done - returns `Result` (PORTING.md) |
+| Schedules | 73 | `schedules::Schedules` | done |
 | **`scheduler/testhelper`** | | | |
 | ManualScheduler | 102 | - | todo |
 | SettableClock | 41 | `clock::SettableClock` | done - starts at 2024-01-01 12:00 UTC (PORTING.md) |

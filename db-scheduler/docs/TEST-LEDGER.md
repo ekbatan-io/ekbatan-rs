@@ -434,47 +434,47 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_validate_pattern` | - | todo |
-| `should_validate_zone` | - | todo |
-| `should_generate_next_date_correctly` | - | todo |
-| `should_generate_next_date_correctly_with_quartz_cron` | - | todo |
-| `should_generate_next_date_correctly_with_unix_cron` | - | todo |
-| `should_take_time_zone_into_account` | - | todo |
-| `should_always_use_time_zone` | - | todo |
-| `should_mark_schedule_as_disabled` | - | todo |
-| `should_not_fail_on_cronschedule_without_next_execution_time` | - | todo |
-| `validate_cron_schedule_equals` | - | todo |
-| `equals_and_hash_code` | - | todo |
+| `should_validate_pattern` | `cron::should_validate_pattern` | done |
+| `should_validate_zone` | - | n/a - no null in Rust: a `ZoneId` is valid once made (`zone::ids_java_refuses_are_refused`) |
+| `should_generate_next_date_correctly` | `cron::should_generate_next_date_correctly` | done |
+| `should_generate_next_date_correctly_with_quartz_cron` | `cron::should_generate_next_date_correctly_with_quartz_cron` | done |
+| `should_generate_next_date_correctly_with_unix_cron` | `cron::should_generate_next_date_correctly_with_unix_cron` | done |
+| `should_take_time_zone_into_account` | `cron::should_take_time_zone_into_account` | done |
+| `should_always_use_time_zone` | `cron::should_always_use_time_zone` | done |
+| `should_mark_schedule_as_disabled` | `cron::should_mark_schedule_as_disabled` | done |
+| `should_not_fail_on_cronschedule_without_next_execution_time` | `cron::should_not_fail_on_cronschedule_without_next_execution_time` | done |
+| `validate_cron_schedule_equals` | `cron::validate_cron_schedule_equals` | done |
+| `equals_and_hash_code` | `cron::equals_and_hash_code` | done |
 
 ## Java `scheduler/task/DailyTest.java` (13)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_not_allow_empty_times` | - | todo |
-| `should_not_allow_null_zone_id` | - | todo |
-| `should_generate_next_date_correctly` | - | todo |
-| `should_generate_next_date_correctly_during_standard_time` | - | todo |
-| `should_generate_next_date_correctly_during_daylight_saving_time` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_daylight_saving` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_standard` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard_exists_twice_should_run_once` | - | todo |
-| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving_time_doesnt_exists_should_run_later_then_recover` | - | todo |
-| `equals_and_hash_code` | - | todo |
-| `to_string` | - | todo |
+| `should_not_allow_empty_times` | `daily::should_not_allow_empty_times` | done |
+| `should_not_allow_null_zone_id` | - | n/a - no null in Rust: the zone is a required `ZoneId` |
+| `should_generate_next_date_correctly` | `daily::should_generate_next_date_correctly` | done |
+| `should_generate_next_date_correctly_during_standard_time` | `daily::should_generate_next_date_correctly_during_standard_time` | done |
+| `should_generate_next_date_correctly_during_daylight_saving_time` | `daily::should_generate_next_date_correctly_during_daylight_saving_time` | done |
+| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_daylight_saving` | `daily::should_generate_next_date_correctly_on_the_day_before_time_changes_to_daylight_saving` | done |
+| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_standard` | `daily::should_generate_next_date_correctly_on_the_day_before_time_changes_to_standard` | done |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving` | `daily::should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving` | done |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard` | `daily::should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard` | done |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard_exists_twice_should_run_once` | `daily::a_time_that_happens_twice_runs_once` | done |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving_time_doesnt_exists_should_run_later_then_recover` | `daily::a_time_that_does_not_exist_runs_later_then_recovers` | done |
+| `equals_and_hash_code` | `daily::equal_when_the_times_and_the_zone_are` | done |
+| `to_string` | `daily::it_reads_as_java_writes_it` | done |
 
 ## Java `scheduler/task/SchedulesTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_validate_pattern` | - | todo |
+| `should_validate_pattern` | `schedules::strings_that_are_no_schedule_are_refused_with_the_examples` | done |
 
 ## Java `scheduler/task/SerializableSchedulesTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `cron_schedule` | - | todo |
+| `cron_schedule` | - | n/a - Java serialization is not ported (PORTING.md) |
 
 ## Java `scheduler/task/helper/CustomTaskTest.java` (2)
 
@@ -519,39 +519,43 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `returns_schedule_from_the_first_matching_parser` | - | todo |
-| `fails_when_no_successful_parsers` | - | todo |
-| `fails_when_one_required_delegate_fails` | - | todo |
-| `cannot_create_from_null_or_empty_list` | - | todo |
-| `examples_should_be_parsable` | - | todo |
-| `examples_should_come_from_delegates` | - | todo |
+| `returns_schedule_from_the_first_matching_parser` | `parser::the_schedule_comes_from_the_first_parser_that_matches` | done |
+| `fails_when_no_successful_parsers` | `parser::nothing_when_no_parser_matches` | done |
+| `fails_when_one_required_delegate_fails` | `parser::a_failing_parser_before_any_match_fails_the_parse` | done |
+| `cannot_create_from_null_or_empty_list` | `parser::a_composite_needs_at_least_one_parser` | done |
+| `examples_should_be_parsable` | `parser::every_example_is_parsable` | done |
+| `examples_should_come_from_delegates` | `parser::the_examples_come_from_the_delegates` | done |
 
 ## Java `scheduler/task/schedule/DailyParserTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_return_empty_for_non_matching_string` | - | todo |
-| `should_fail_when_unable_to_parse_timezone` | - | todo |
-| `should_recognize_correct_schedule_string_without_timezone` | - | todo |
-| `should_recognize_correct_schedule_with_timezone_string` | - | todo |
-| `examples_should_be_parsable` | - | todo |
+| `should_return_empty_for_non_matching_string` | `parser::daily_returns_nothing_for_strings_that_are_not_its_kind` | done |
+| `should_fail_when_unable_to_parse_timezone` | `parser::daily_fails_when_the_zone_cannot_be_read` | done |
+| `should_recognize_correct_schedule_string_without_timezone` | `parser::daily_without_a_zone` | done |
+| `should_recognize_correct_schedule_with_timezone_string` | `parser::daily_with_a_zone` | done |
+| `examples_should_be_parsable` | `parser::every_example_is_parsable` | done |
 
 ## Java `scheduler/task/schedule/FixedDelayParserTest.java` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_fail_on_unrecognizable_schedule_string` | - | todo |
-| `should_recognize_correct_schedule_string` | - | todo |
-| `examples_should_be_parsable` | - | todo |
+| `should_fail_on_unrecognizable_schedule_string` | `parser::fixed_delay_returns_nothing_for_strings_that_are_not_its_kind` | done |
+| `should_recognize_correct_schedule_string` | `parser::fixed_delay_recognises_its_strings` | done |
+| `examples_should_be_parsable` | `parser::every_example_is_parsable` | done |
 
 ## Java `scheduler/task/schedule/FixedDelayTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `equals_and_hash_code` | - | todo |
-| `to_string` | - | todo |
+| `equals_and_hash_code` | `fixed_delay::equal_when_the_delays_are` | done |
+| `to_string` | `fixed_delay::it_reads_as_java_writes_it` | done |
 
 ## Java `scheduler/task/schedule/UnrecognizableScheduleTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `contains_correct_message` | `error::an_unrecognizable_schedule_names_the_input_and_the_examples` | done |
 
 | test | Rust | status |
 | --- | --- | --- |
@@ -706,31 +710,31 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_validates_the_pattern` | - | todo |
-| `test_it_validates_the_zone` | - | todo |
-| `test_the_default_style_is_spring53` | - | todo |
-| `test_the_default_style_over_a_month_and_a_year` | - | todo |
-| `test_quartz_takes_a_seventh_field` | - | todo |
-| `test_quartz_pins_the_year` | - | todo |
-| `test_unix_has_five_fields_and_no_seconds` | - | todo |
-| `test_unix_over_a_month_and_a_year` | - | todo |
-| `test_it_takes_the_zone_into_account` | - | todo |
-| `test_the_zone_wins_even_when_the_completion_is_in_another` | - | todo |
-| `test_two_times_a_day_in_new_york` | - | todo |
-| `test_a_dash_marks_it_disabled` | - | todo |
-| `test_a_disabled_schedule_refuses_to_be_asked_for_a_time` | - | todo |
-| `test_a_pattern_that_never_matches_parks_at_never_rather_than_hanging` | - | todo |
-| `test_equal_when_pattern_zone_and_style_match` | - | todo |
-| `test_the_pattern_is_part_of_it` | - | todo |
-| `test_the_zone_is_part_of_it` | - | todo |
-| `test_the_style_is_part_of_it` | - | todo |
-| `test_hashing_matches_equality` | - | todo |
-| `test_a_cron_schedule_is_deterministic` | - | todo |
-| `test_it_exposes_what_it_was_built_with` | - | todo |
-| `test_repr_names_the_three` | - | todo |
-| `test_the_five_styles` | - | todo |
-| `test_the_default_is_spring53` | - | todo |
-| `test_none_falls_back_to_spring53` | - | todo |
+| `test_it_validates_the_pattern` | `cron::should_validate_pattern` | done |
+| `test_it_validates_the_zone` | `zone::ids_java_refuses_are_refused` (a `ZoneId` is valid once made) | done |
+| `test_the_default_style_is_spring53` | `cron::spring53_is_the_default_and_puts_seconds_first` | done |
+| `test_the_default_style_over_a_month_and_a_year` | `cron::should_generate_next_date_correctly` | done |
+| `test_quartz_takes_a_seventh_field` | `cron::should_generate_next_date_correctly_with_quartz_cron` | done |
+| `test_quartz_pins_the_year` | `cron::should_generate_next_date_correctly_with_quartz_cron`, `cron::quartz_has_no_years_after_2099` | done |
+| `test_unix_has_five_fields_and_no_seconds` | `cron::each_style_has_its_number_of_fields` | done |
+| `test_unix_over_a_month_and_a_year` | `cron::should_generate_next_date_correctly_with_unix_cron` | done |
+| `test_it_takes_the_zone_into_account` | `cron::should_take_time_zone_into_account` | done |
+| `test_the_zone_wins_even_when_the_completion_is_in_another` | `cron::should_always_use_time_zone` | done |
+| `test_two_times_a_day_in_new_york` | `cron::should_always_use_time_zone` | done |
+| `test_a_dash_marks_it_disabled` | `cron::should_mark_schedule_as_disabled` | done |
+| `test_a_disabled_schedule_refuses_to_be_asked_for_a_time` | `cron::a_disabled_cron_refuses_to_give_a_time` | done |
+| `test_a_pattern_that_never_matches_parks_at_never_rather_than_hanging` | `cron::should_not_fail_on_cronschedule_without_next_execution_time` | done |
+| `test_equal_when_pattern_zone_and_style_match` | `cron::validate_cron_schedule_equals` | done |
+| `test_the_pattern_is_part_of_it` | `cron::validate_cron_schedule_equals` | done |
+| `test_the_zone_is_part_of_it` | `cron::validate_cron_schedule_equals` | done |
+| `test_the_style_is_part_of_it` | `cron::validate_cron_schedule_equals` | done |
+| `test_hashing_matches_equality` | `cron::equals_and_hash_code` | done |
+| `test_a_cron_schedule_is_deterministic` | `cron::it_is_deterministic` | done |
+| `test_it_exposes_what_it_was_built_with` | `cron::it_exposes_what_it_was_built_with` | done |
+| `test_repr_names_the_three` | `cron::it_reads_as_java_writes_it` | done |
+| `test_the_five_styles` | `cron::styles_read_and_write_java_names` | done |
+| `test_the_default_is_spring53` | `cron::spring53_is_the_default_and_puts_seconds_first` | done |
+| `test_none_falls_back_to_spring53` | - | n/a - no None in Rust: `CronStyle::default()` is SPRING53 (`cron::spring53_is_the_default_and_puts_seconds_first`) |
 | `test_it_builds_a_cron_schedule_from_what_it_stored` | - | todo |
 | `test_it_keeps_the_zone_by_name` | - | todo |
 | `test_the_zone_defaults_to_the_system_one` | - | todo |
@@ -1080,27 +1084,27 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_next_is_the_delay_after_completion` | - | todo |
-| `test_the_first_run_is_now_not_now_plus_the_delay` | - | todo |
-| `test_the_convenience_constructors_agree` | - | todo |
-| `test_a_non_positive_delay_is_refused` | - | todo |
-| `test_it_is_not_deterministic` | - | todo |
-| `test_equality_and_hashing` | - | todo |
-| `test_empty_times_are_refused` | - | todo |
-| `test_a_null_zone_is_refused` | - | todo |
-| `test_next_date` | - | todo |
-| `test_times_are_sorted_however_they_were_given` | - | todo |
-| `test_during_standard_time` | - | todo |
-| `test_during_daylight_saving_time` | - | todo |
-| `test_it_is_deterministic` | - | todo |
-| `test_equality_ignores_the_order_times_were_given_in` | - | todo |
-| `test_it_reports_disabled_and_refuses_everything_else` | - | todo |
-| `test_recognised` | - | todo |
-| `test_the_dash_parses_to_a_disabled_schedule` | - | todo |
-| `test_unrecognised` | - | todo |
-| `test_an_unknown_zone_is_refused` | - | todo |
-| `test_never_is_the_shared_far_future_sentinel` | - | todo |
-| `test_the_initial_time_of_a_non_fixed_delay_schedule_comes_from_a_simulated_success` | - | todo |
+| `test_next_is_the_delay_after_completion` | `fixed_delay::the_next_run_is_the_delay_after_the_last_one_ended` | done |
+| `test_the_first_run_is_now_not_now_plus_the_delay` | `fixed_delay::the_first_run_is_now_not_now_plus_the_delay` | done |
+| `test_the_convenience_constructors_agree` | `fixed_delay::the_constructors_agree` | done |
+| `test_a_non_positive_delay_is_refused` | `fixed_delay::a_zero_delay_is_refused_by_every_constructor` | done |
+| `test_it_is_not_deterministic` | `fixed_delay::it_is_not_deterministic` | done |
+| `test_equality_and_hashing` | `fixed_delay::equal_when_the_delays_are` | done |
+| `test_empty_times_are_refused` | `daily::should_not_allow_empty_times` | done |
+| `test_a_null_zone_is_refused` | - | n/a - no null in Rust: the zone is a required `ZoneId` |
+| `test_next_date` | `daily::should_generate_next_date_correctly` | done |
+| `test_times_are_sorted_however_they_were_given` | `daily::should_generate_next_date_correctly` (its last case) | done |
+| `test_during_standard_time` | `daily::should_generate_next_date_correctly_during_standard_time` | done |
+| `test_during_daylight_saving_time` | `daily::should_generate_next_date_correctly_during_daylight_saving_time` | done |
+| `test_it_is_deterministic` | `daily::it_is_deterministic` | done |
+| `test_equality_ignores_the_order_times_were_given_in` | `daily::equal_when_the_times_and_the_zone_are` | done |
+| `test_it_reports_disabled_and_refuses_everything_else` | `disabled::it_reports_disabled_and_refuses_everything_else` | done |
+| `test_recognised` | `schedules::schedules_are_recognised` | done |
+| `test_the_dash_parses_to_a_disabled_schedule` | `schedules::schedules_are_recognised` | done |
+| `test_unrecognised` | `schedules::strings_that_are_no_schedule_are_refused_with_the_examples` | done |
+| `test_an_unknown_zone_is_refused` | `schedules::a_zone_that_does_not_exist_is_the_zone_error_not_unrecognizable` | done |
+| `test_never_is_the_shared_far_future_sentinel` | `schedule::never_is_the_far_future_sentinel` | done |
+| `test_the_initial_time_of_a_non_fixed_delay_schedule_comes_from_a_simulated_success` | `schedule::the_initial_time_of_a_schedule_comes_from_a_simulated_success` | done |
 
 ## Python `unit/test_serializer.py` (24)
 
@@ -1237,9 +1241,18 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_the_system_clock_is_utc_with_no_zone_attached` | - | todo |
-| `test_a_settable_clock_keeps_what_it_is_given` | - | todo |
+| `test_the_system_clock_is_utc_with_no_zone_attached` | `clock::the_system_clock_reads_whole_microseconds` (UTC by its type, `DateTime<Utc>`) | done |
+| `test_a_settable_clock_keeps_what_it_is_given` | `clock::a_settable_clock_moves_only_when_told` | done |
 | `test_task_data_writes_a_time_as_it_is` | - | todo |
-| `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | todo |
+| `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
 | `test_no_conversion_in_the_persistence_path` | - | todo |
 | `test_the_allow_list_is_still_true` | - | todo |
+
+## Rust only (layer 1)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `tests/cron_oracle.rs` (6 suites) | 131,914 answers Java's cron-utils gave, replayed; any difference outside the written-down ones fails (PORTING.md "Cron") | done |
+| `cron::` per-style rule tests (30) | fields, day numbering and names, steps, ranges, specials, `L-n`, `a \|\| b` and `a\|b`, nicknames, years, refusals, clock changes; every expected time checked against Java | done |
+| `zone::` (7), `java_fmt::` (3), `error::` (2), `schedule::` (3) | zone ids and clock-change rules as Java's `ZoneId`; Java's text for durations and times; error texts | done |
+

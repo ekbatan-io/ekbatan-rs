@@ -12,8 +12,15 @@ chrono = { workspace = true }
 # the system's zone.
 chrono-tz = "0.10.4"
 iana-time-zone = "0.1.65"
+# The cron engine. Pinned: tests/cron_oracle.rs holds it to Java's recorded answers, and a new
+# version is taken only when those tests say what it changes.
+croner = "=5.0.1"
 regex = "1.13.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2.0.21"
 tracing = { workspace = true }
+
+[dev-dependencies]
+# Reads the recorded Java answers in tests/cron_cases/*.jsonl.gz.
+flate2 = "1.1.10"

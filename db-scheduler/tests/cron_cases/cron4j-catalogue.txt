@@ -1,0 +1,95 @@
+# CRON4J patterns (five fields, minutes first; days of the week 0-6; a day must match the day of
+# month AND the day of week; L for the last day of the month), one feature per section. Each is
+# run from every start in scripts/cron-oracle/generate_fixtures.py (CATALOGUE_STARTS), twelve
+# runs chained. Lines starting with # are comments; everything else is a pattern, verbatim.
+
+# --- the day-of-week numbers: 0 is Sunday, there is no 7 -------------------------------------
+0 12 * * 0
+0 12 * * 1
+0 12 * * 6
+0 12 * * 7
+0 12 * * SUN
+0 12 * * MON
+0 12 * * SAT
+0 12 * * mon
+0 12 * * 0,6
+0 12 * * MON,WED,FRI
+0 12 * * */1
+
+# --- day-of-week ranges and steps ---------------------------------------------------------------
+0 12 * * 1-5
+0 12 * * MON-FRI
+0 12 * * 0-6
+0 12 * * 5-1
+0 12 * * FRI-MON
+0 12 * * 6-0
+0 12 * * 1/2
+0 12 * * */2
+0 12 * * 1-5/2
+0 12 * * 5-1/2
+
+# --- day-of-month, and L -----------------------------------------------------------------------
+0 12 1 * *
+0 12 15 * *
+0 12 29 * *
+0 12 31 * *
+0 12 0 * *
+0 12 32 * *
+0 12 L * *
+0 12 L 2 *
+0 12 L,15 * *
+0 12 1,15 * *
+0 12 25-31 * *
+0 12 28-3 * *
+0 12 1/10 * *
+0 12 */10 * *
+0 12 30 2 *
+0 12 15W * *
+0 12 LW * *
+
+# --- both day fields: a day must match both ----------------------------------------------------
+0 12 1 * MON
+0 12 1-7 * MON
+0 12 * * MON
+0 12 1 * *
+0 12 13 * FRI
+0 12 L * FRI
+0 12 */1 * MON
+0 12 1 * */1
+
+# --- minutes and hours -------------------------------------------------------------------------
+* * * * *
+30 * * * *
+55-5 * * * *
+*/7 * * * *
+5/15 * * * *
+59/2 * * * *
+0/60 * * * *
+1-5/2/3 * * * *
+0/5 14,18 * * *
+0 22-2 * * *
+50-10 * * * *
+60 * * * *
+0 24 * * *
+*/20 9-17 * * MON-FRI
+
+# --- months ------------------------------------------------------------------------------------
+0 12 1 JAN *
+0 12 1 JAN-MAR/2 *
+0 12 1 NOV-FEB *
+0 12 1 2/3 *
+0 12 1 13 *
+
+# --- special characters this style does not have, the shape of the text, and garbage --------
+0 12 ? * MON
+0 12 * * 5L
+0 12 * * 5#3
+@daily
+  0 12 * * *
+0 12 * *
+0 0 12 * * *
+0 12 1, * *
+0 12 * * MON || 30 18 * * FRI
+0 12 +5 * *
+0 12 05 * *
+0 12 X * *

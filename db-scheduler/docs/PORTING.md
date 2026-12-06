@@ -23,8 +23,8 @@ starts from what it learned.
 
 | # | Layer | Java classes | State |
 | --- | --- | --- | --- |
-| 1 | Clock | `Clock`, `SystemClock`, `SettableClock` | todo |
-| 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `PersistentCronSchedule`, `Schedules`, the parsers | todo |
+| 1 | Clock | `Clock`, `SystemClock`, `SettableClock` | done |
+| 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `Schedules`, the parsers | done (`PersistentCronSchedule` moves to layer 4) |
 | 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `Priority`, `SchedulableInstance`, ... | todo |
 | 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener` | todo |
 | 4 | Tasks | `AbstractTask`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks` | todo |
@@ -59,6 +59,55 @@ Recorded as they are made, not at the end.
 | `DataSource` (JDBC) | `DataSource` lending a Diesel async connection | Rust has no JDBC; Diesel is ekbatan-rs's database layer |
 | `Serializable` / `JavaSerializer` | not ported | as ekbatan-py: no Rust counterpart, and Java-native serialization is a deserialization risk. JSON (serde) is the default |
 | Oracle, SQL Server, HSQLDB, SQLite customizations | not ported | ekbatan-rs supports PostgreSQL, MySQL and MariaDB only |
+| `Schedule.getNextExecutionTime` returns an `Instant` and may throw | returns `Result<Instant, Error>` | Rust has no exceptions; asking a disabled schedule for a time is an error value |
+| `DisabledSchedule.isDeterministic()` throws | `false` | a `bool` has no room for an error, and nothing asks: a disabled schedule is checked for being disabled first |
+| `FixedDelay.of(Duration.ZERO)` is allowed (the task runs back to back); `ofSeconds(0)` and the others refuse it | every constructor refuses zero | one rule for all; a zero delay is a mistake |
+| `SystemClock` gives nanoseconds where the platform has them | truncated to microseconds | the precision of every database column it is written to, so a time read back equals the one held |
+| `SettableClock` starts at 2024-01-01 12:00 in the machine's zone | at 2024-01-01 12:00 UTC | the same instant on every machine |
+| cron-utils finds the cron times | `cron.rs` reads the patterns as cron-utils does; the `croner` crate finds the times | see "Cron" below |
+
+## Cron
+
+Java reads cron patterns with cron-utils 9.2.1. Here `task/schedule/cron.rs` reads them itself, the
+way cron-utils reads them: the fields of each style, the values and special characters each field
+takes, how the days of the week are numbered and named, what a step or a range covers, and how
+`a || b` and `a|b` patterns split. It hands the `croner` crate (pinned, `=5.0.1`) each field as a
+plain list of values, plus the special days croner knows (`L`, `W`, `LW`, `#`, `nL`); croner finds
+the times. `L-n`, cron-utils' 100-year search limit and QUARTZ's last year, 2099, are done around
+croner.
+
+`tests/cron_oracle.rs` replays 131,914 answers Java gave (`tests/cron_cases/*.jsonl.gz`, written by
+`scripts/cron-oracle/`, which runs the real cron-utils): the five styles' pattern catalogues, every
+field swept, zones with odd offsets, the clock changes of ten zones, the calendar specials, and
+60,000 random patterns. A case must give Java's answer or differ in one of the ways below, each
+checked by a rule (for a refused pattern, the reading Java uses must give exactly Java's times here);
+the count of cases that match Java exactly is pinned per suite. Currently 117,023 match exactly; the
+rest are the differences below.
+
+Where Java and this port differ, and why:
+
+| case | Java | here | why |
+| --- | --- | --- | --- |
+| A range that runs backwards, outside the days of the week: `22-2`, `NOV-FEB`, `20-10/3` | reads only its first value (with a step, in the day of month, not in months where that day is the last); in a list, nothing | refused, with the reason | a silent misreading: the task would run at times nobody wrote |
+| `L`, `LW`, `L-n` or `nW` in a list of days of the month (`L,15`) | drops `L`, `LW`, `L-n`; reads `15W` as 15 | refused | the same |
+| `?` in a list (`?,2`) | drops it from the day of week; throws on it in the day of month | refused | the same |
+| Malformed pieces: `1-5/2/3`, `6#3#2`, `+5`, `15WW`, `LWLW`, `5LL`, `15L` (day of month), `L-2` (day of week), `1-5/MON` | reads part of it | refused | the same |
+| A piece that can never match: `L-31`, `n#0`, `n#6` and up, CRON4J's day of month 0, both day fields `?` (SPRING, SPRING53) | accepts it; the task never runs | refused | a mistake, said when the task is made rather than found later. Fields that only happen never to meet (`0 0 0 29 2 MON#1`, `30W` in February) give NEVER, as in Java |
+| A time in the hour the clocks skip: 02:30 when 02:00 becomes 03:00 | skips that day | runs at 03:00 | a daily task should not lose a day |
+| On that day, the times in the same hour that do exist: 02:45 on Lord Howe (02:00 becomes 02:30); 02:00 and 02:30 in Pacific/Chatham (02:45 becomes 03:45) | skipped | run | they exist |
+| A pattern that runs less often than hourly, in the hour the clocks repeat (`0 0 */2 * * *`) | runs once in it (when the run before ended exactly on time) | runs on both passes | croner's rule: the pattern matches both |
+| A fixed time in the hour the clocks repeat, in Pacific/Chatham (03:00, 03:15) | the second pass | the first pass | croner's rule, the same in every zone |
+| `nW` when the n-th is the month's last day and a Sunday (`31W` in January 2027) | that Sunday | the Friday before | Quartz's rule: `W` stays in the month and on a weekday |
+| `29W`, `30W`, `31W` reaching a month without that day | throws | skips that month | |
+| A run that ended part-way through a second | the next time keeps the fraction (13:00:01.300) | the whole second (13:00:01) | |
+
+The same as Java, and tested: the fields of each style; days of the week numbered and named per
+style (`SUN` is 7 in SPRING, SPRING53 and UNIX, so `MON-SUN` is the whole week; 0 in CRON4J; 1 in
+QUARTZ); week ranges wrapping past Saturday (QUARTZ, SPRING, SPRING53; refused in UNIX and CRON4J, as
+Java refuses them); `7/2` read as `0/2`; the step limits; `L` alone in the day of week (7); `FRIL`
+for the last Friday; `L-n`; CRON4J's day of month counting from 0; UNIX's day-of-month-or-week rule;
+`a || b` and `a|b`; SPRING53's nicknames; QUARTZ's years 1970-2099; and NEVER for a pattern with no
+time in the next 100 years.
 
 ## Verification
 
@@ -74,3 +123,7 @@ ekbatan-py's do.
 ## Verification status
 
 Filled in as layers land.
+
+| layer | run | result |
+| --- | --- | --- |
+| 1: clock, schedules (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 105 unit tests and the 6 cron oracle suites (131,914 Java answers, about 12 s in a debug build) pass; clippy and fmt clean |

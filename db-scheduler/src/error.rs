@@ -18,6 +18,11 @@ pub enum Error {
     #[error("{0}")]
     IllegalState(String),
 
+    /// A call this value does not support: Java's `UnsupportedOperationException` (a disabled
+    /// schedule asked for a time).
+    #[error("{0}")]
+    UnsupportedOperation(String),
+
     /// A schedule string no parser reads: Java's `Schedules.UnrecognizableSchedule`.
     #[error("{0}")]
     UnrecognizableSchedule(String),
@@ -105,6 +110,18 @@ impl Error {
     pub fn illegal_state(message: impl Into<String>) -> Self {
         Error::IllegalState(message.into())
     }
+
+    /// Java's `new UnrecognizableSchedule(input)` and `new UnrecognizableSchedule(input,
+    /// examples)`.
+    pub fn unrecognizable_schedule(input: &str, examples: Option<&[String]>) -> Self {
+        match examples {
+            None => Error::UnrecognizableSchedule(format!("Unrecognized schedule: '{input}'")),
+            Some(examples) => Error::UnrecognizableSchedule(format!(
+                "Unrecognized schedule: '{input}'. Parsable examples: {}",
+                crate::java_fmt::list(examples)
+            )),
+        }
+    }
 }
 
 /// Java's `TASK_NAME_INSTANCE_MESSAGE_PART`: ` (task name: %s, instance id: %s)`.
@@ -119,6 +136,20 @@ impl fmt::Display for TaskAndInstance<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unrecognizable_schedule_names_the_input_and_the_examples() {
+        // Java's UnrecognizableScheduleTest (its `null` input has no Rust counterpart).
+        assert_eq!(
+            Error::unrecognizable_schedule("Wrong", None).to_string(),
+            "Unrecognized schedule: 'Wrong'"
+        );
+        let examples = ["PARSABLE 1".to_owned(), "PARSABLE 2".to_owned()];
+        assert_eq!(
+            Error::unrecognizable_schedule("Wrong", Some(&examples)).to_string(),
+            "Unrecognized schedule: 'Wrong'. Parsable examples: [PARSABLE 1, PARSABLE 2]"
+        );
+    }
 
     #[test]
     fn task_instance_errors_name_the_task_and_instance_as_java_does() {
