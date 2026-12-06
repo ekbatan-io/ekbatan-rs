@@ -146,7 +146,7 @@ if handler_config.handling_enabled {
         .with_job(handler_config.fanout_job(EventFanoutJob::new(registry.clone(), handlers()?)))
         .with_job(handler_config.handling_job(EventHandlingJob::new(registry.clone(), handlers()?)));
 }
-let jobs = jobs.build()?;
+let jobs = jobs.build().await?;
 jobs.start().await?;
 ```
 
@@ -350,8 +350,9 @@ GROUP BY state;
 
 On PostgreSQL, MySQL and MariaDB (`wallet-example/tests/local_event_handler.rs`): one
 notification per event and handler, typed delivery, a failing handler retried after its backoff,
-a hopeless one expired, an old event expired without calling its handler, unique names, and both
-jobs running end to end in a `JobRegistry`, ended by `stop()`.
+a hopeless one expired, an old event expired without calling its handler, unique names, both
+jobs running end to end in a `JobRegistry`, ended by `stop()`, and both jobs waiting on a
+30-second poll delay seeing `stop()` at once.
 
 ## See also
 

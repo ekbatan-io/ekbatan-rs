@@ -15,11 +15,32 @@ use super::notification::{EventNotification, EventNotificationRepository, EventN
 use crate::action::EventEntityRepository;
 use crate::aio::AsyncDatabaseRegistry;
 use crate::aio::AsyncDistributedJob;
-use crate::distributed_jobs::{ExecutionContext, Schedule};
+use crate::distributed_jobs::{ExecutionContext, FixedDelay, IntoSchedule};
 use crate::telemetry::local_event_handler_meter;
 use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
 
 const BASE: Duration = Duration::from_secs(30);
+
+/// How finely an idle wait is cut, so a stopping scheduler is noticed within this long. Java's
+/// wait ends when the scheduler interrupts the thread; ekbatan-py cuts its wait the same way.
+const SLEEP_SLICE: Duration = Duration::from_millis(100);
+
+/// Java's `shouldStop(ctx)`: the scheduler is stopping.
+fn should_stop(ctx: &ExecutionContext) -> bool {
+    ctx.scheduler_state().is_shutting_down()
+}
+
+/// Waits `delay`, or until the scheduler starts stopping, whichever comes first.
+async fn idle(ctx: &ExecutionContext, delay: Duration) {
+    let until = tokio::time::Instant::now() + delay;
+    while !should_stop(ctx) {
+        let now = tokio::time::Instant::now();
+        if now >= until {
+            return;
+        }
+        tokio::time::sleep((until - now).min(SLEEP_SLICE)).await;
+    }
+}
 
 /// Java's `Backoff.delay`: 30s doubled per attempt (attempts >= 1), capped at `cap`.
 pub fn backoff_delay(attempts: u32, cap: Duration) -> Duration {
@@ -177,16 +198,16 @@ impl AsyncDistributedJob for EventFanoutJob {
         self.name.clone()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(self.poll_delay)
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(FixedDelay::of(self.poll_delay)?)
     }
 
     /// Loops until the registry stops, as Java's: drains, and waits only when there was nothing.
     async fn execute(&self, ctx: &ExecutionContext) -> Result<(), Error> {
-        while !ctx.is_shutting_down() {
+        while !should_stop(ctx) {
             match self.drain_one_round().await {
                 Ok(true) => {}
-                Ok(false) => ctx.sleep(self.poll_delay).await,
+                Ok(false) => idle(ctx, self.poll_delay).await,
                 Err(e) => {
                     error!("Event fan-out failed: {e}");
                     return Err(e);
@@ -455,15 +476,15 @@ impl AsyncDistributedJob for EventHandlingJob {
         self.name.clone()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(self.poll_delay)
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(FixedDelay::of(self.poll_delay)?)
     }
 
     async fn execute(&self, ctx: &ExecutionContext) -> Result<(), Error> {
-        while !ctx.is_shutting_down() {
+        while !should_stop(ctx) {
             match self.drain_one_round().await {
                 Ok(true) => {}
-                Ok(false) => ctx.sleep(self.poll_delay).await,
+                Ok(false) => idle(ctx, self.poll_delay).await,
                 Err(e) => {
                     error!("Event handling failed: {e}");
                     return Err(e);

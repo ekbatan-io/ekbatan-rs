@@ -1,8 +1,7 @@
-//! A job that panics is a failed run, as a job that returns an error is: the panic is caught,
-//! the run is recorded as failed, the job's next slot is scheduled, and it runs again. (Java's
-//! scheduler catches every `Throwable` from a job.) Without that, the panicking run stayed
-//! "running" on its instance for good, its heartbeat kept the claim alive, and the job never
-//! ran again until the process restarted.
+//! A job that panics is a failed run, as a job that returns an error is: the scheduler catches
+//! the panic, records the run as failed, schedules the job's next slot, and it runs again.
+//! (Java's scheduler catches every `Throwable` from a job.) Uncaught, the panicking run would
+//! stay "running" on its instance for good, its heartbeat keeping the claim alive.
 //!
 //! A handler that panics is a failed delivery, as one that returns an error is: retried with
 //! backoff, then expired. Uncaught, it took the whole handling job down with it.
@@ -15,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use ekbatan::action::ActionRegistry;
 use ekbatan::aio::{AsyncActionExecutor, AsyncDistributedJob, AsyncEventHandler};
-use ekbatan::distributed_jobs::{ExecutionContext, JobRegistry, Schedule};
+use ekbatan::distributed_jobs::{ExecutionContext, IntoSchedule, JobRegistry, Schedules};
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob,
     EventNotificationRepository, EventNotificationState,
@@ -40,8 +39,8 @@ impl AsyncDistributedJob for PanicsOnce {
         "panics-once".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_millis(200))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_millis(200))?)
     }
 
     async fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {
@@ -62,8 +61,8 @@ impl ekbatan::blocking::DistributedJob for BlockingPanicsOnce {
         "blocking-panics-once".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_millis(200))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_millis(200))?)
     }
 
     fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {
@@ -88,6 +87,7 @@ async fn a_panicking_job_runs_again() {
             runs: blocking_runs.clone(),
         })
         .build()
+        .await
         .unwrap();
     jobs.start().await.unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);

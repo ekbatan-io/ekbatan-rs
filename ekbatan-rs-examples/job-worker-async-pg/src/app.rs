@@ -104,7 +104,7 @@ impl Worker {
                         .handling_job(EventHandlingJob::new(registry.clone(), handlers()?)),
                 );
         }
-        let jobs = jobs.build()?;
+        let jobs = jobs.build().await?;
         jobs.start().await?;
         Ok(Worker {
             registry,

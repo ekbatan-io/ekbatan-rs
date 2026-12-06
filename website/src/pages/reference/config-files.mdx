@@ -174,7 +174,7 @@ Read by `JobsConfig::from_value`, applied with `JobRegistry::builder().jobs_conf
 | --- | --- | --- |
 | `pollingInterval` | `PT10S` | how often each instance asks for due jobs. Not zero |
 | `heartbeatInterval` | `PT10S` | how often a running job stamps its heartbeat. Not zero |
-| `shutdownMaxWait` | `PT30M` | how long `stop()` waits for running jobs |
+| `shutdownMaxWait` | `PT30M` | how long `stop()` waits for running jobs, in each of its two steps. Zero is allowed |
 
 See [Distributed jobs](/reference/jobs/distributed-jobs/).
 

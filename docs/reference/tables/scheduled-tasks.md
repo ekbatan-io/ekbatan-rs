@@ -10,9 +10,9 @@ Optional. One row per distributed job: the slot, the claim, the heartbeat. Neede
 fixed.
 
 The table's layout is **[db-scheduler](https://github.com/kagkarlsson/db-scheduler)'s**, the
-scheduling library Ekbatan for Java runs its jobs on. This framework has its own scheduler, which
-works the way db-scheduler does, on db-scheduler's table, unchanged. So copy db-scheduler's
-schema for your database as it is.
+scheduling library Ekbatan for Java runs its jobs on. This framework runs its jobs on
+`db-scheduler`, this repository's port of that library, on db-scheduler's table, unchanged. So
+copy db-scheduler's schema for your database as it is.
 
 ## DDL
 
@@ -94,10 +94,12 @@ instance at a time across the cluster: a job is one row, so only one instance ca
 
 ## What happens to a row
 
-1. **`start()` writes it**, if there is none: due now for a fixed-delay job, at the next time of
-   day for a daily one. A row already there keeps its time and state, so a restart does not reset
-   the schedule - and a schedule changed between deploys takes effect only after the next run.
-   A job whose schedule is `Disabled` writes no row.
+1. **`start()` writes it**, if there is none: due now for a fixed-delay job, at the next time
+   for a daily or cron one. A row already there keeps its state, so a restart does not reset the
+   schedule. A schedule changed between deploys is applied when an instance starts: a daily or
+   cron job's next run moves to the new schedule (unless it is less than 10 seconds away), and a
+   fixed delay only ever moves it earlier. A job whose schedule is disabled writes no row, and
+   the row it had is deleted.
 2. **An instance claims it** when it is due: `picked = true`, `picked_by`, `last_heartbeat`, and
    `version + 1`, all in one `UPDATE ... WHERE version = <what it read>`. Only one instance's
    update matches.
@@ -106,10 +108,14 @@ instance at a time across the cluster: a job is one row, so only one instance ca
 4. **When the job returns**, the row is let go: `picked = false`, the next `execution_time` from
    the schedule, `last_success` or `last_failure`, and `consecutive_failures`. Only if the row is
    still at the version this instance wrote; otherwise the result is not recorded.
-5. **A claimed row whose heartbeat is older than** heartbeat interval x 6 (60 seconds by default)
-   is dead: an instance that polls makes it due now, and the next poll claims it.
+5. **A claimed row whose heartbeat is older than** heartbeat interval x missed-heartbeats limit
+   (10 seconds x 6 by default) is dead: an instance makes it due now, and the next poll claims
+   it.
 
-A job removed from the code leaves its row behind. Delete it by hand if you want it gone.
+A job removed from the code leaves its row behind. The scheduler logs a warning when it finds
+it, and deletes it once an instance has seen it there, unknown, for 14 days in a row
+(`delete_unresolved_after`, settable through `customize_scheduler`). Delete it by hand to be rid
+of it sooner.
 
 ## The heartbeat is why the jobs pool is separate
 

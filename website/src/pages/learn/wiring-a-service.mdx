@@ -356,7 +356,7 @@ if handler_config.handling_enabled {
         .with_job(handler_config.fanout_job(EventFanoutJob::new(registry.clone(), handlers()?)))
         .with_job(handler_config.handling_job(EventHandlingJob::new(registry.clone(), handlers()?)));
 }
-let jobs = jobs.build()?;
+let jobs = block_on(jobs.build())?;
 block_on(jobs.start())?;
 ```
 
@@ -385,7 +385,7 @@ if handler_config.handling_enabled {
         .with_job(handler_config.fanout_job(EventFanoutJob::new(registry.clone(), handlers()?)))
         .with_job(handler_config.handling_job(EventHandlingJob::new(registry.clone(), handlers()?)));
 }
-let jobs = jobs.build()?;
+let jobs = jobs.build().await?;
 jobs.start().await?;
 ```
 
@@ -395,9 +395,9 @@ jobs.start().await?;
 `ekbatan.jobs` and `ekbatan.local-event-handler` are read here, by the app, not by ekbatan on
 its own. The event handler stays off until `local-event-handler.handling.enabled` is `true`.
 
-`jobs.start()` writes a row in `scheduled_tasks` for each job that has none, and fails if it
-cannot - a missing table, or a pool without write access - rather than leaving jobs that never
-run. Then it starts polling. [Consuming events](/learn/consuming-events/), next in this path,
+`jobs.start()` writes a row in `scheduled_tasks` for each job that has none and starts
+polling, then checks that every job has its row: a missing table, or a pool without write
+access, fails it rather than leaving jobs that never run. [Consuming events](/learn/consuming-events/), next in this path,
 is about the handler itself.
 
 ## Start and stop
@@ -470,9 +470,10 @@ Three things to know before you copy this:
   SIGTERM, and a Rust program that does not handle it is ended at once: no graceful shutdown,
   and `jobs.stop()` never runs. Wait for SIGTERM as well, as the worker does.
 - **`shutdownMaxWait` is 30 minutes unless you set it** (`ekbatan.jobs.shutdownMaxWait`, an
-  ISO-8601 duration such as `"PT20S"`). Set it below the time your platform gives a stopping
-  program. A job still running after that is abandoned, and its slot is run again on another
-  instance once its heartbeat is a minute old.
+  ISO-8601 duration such as `"PT20S"`). `stop()` waits that long, cancels the jobs still
+  running, and waits as long again, so set twice the wait below the time your platform gives a
+  stopping program. A cancelled job's slot is run again on another instance once its heartbeat is
+  a minute old.
 - **The lock and jobs pools are not closed by these examples.** They end with the process. To
   close them yourself, keep a clone of each `ConnectionProvider` (a clone shares the same pool)
   and call `close().await` on it after `jobs.stop()`.

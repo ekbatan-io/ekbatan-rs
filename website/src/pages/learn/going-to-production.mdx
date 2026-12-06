@@ -138,21 +138,22 @@ tokio::select! {
 ```
 
 **Set `shutdownMaxWait` below the grace period.** `jobs.stop()` lets running jobs finish, for
-up to `ekbatan.jobs.shutdownMaxWait`. **It is 30 minutes unless you set it.** Set it so that
-stopping the jobs and closing the pools fits in the grace period:
+up to `ekbatan.jobs.shutdownMaxWait`, then cancels those still running and waits as long again:
+it can take twice that. **It is 30 minutes unless you set it.** Set it so that twice the wait,
+plus closing the pools, fits in the grace period:
 
 ```json
 "jobs": { "shutdownMaxWait": "PT20S" }
 ```
 
 **Write jobs that are safe to run twice.** A job still running when the wait ends is
-abandoned. Its row keeps the last heartbeat, and once that is 60 seconds old (a heartbeat every
+cancelled. Its row keeps the last heartbeat, and once that is 60 seconds old (a heartbeat every
 10 seconds, dead after 6 missed) another copy runs the slot again. The same happens after a
 crash, or when a copy stalls long enough to miss its heartbeats while still running.
 
 The local event handler's jobs end on their own when the registry stops: they check between
-rounds. A handler in the middle of a delivery finishes it, or is cut off and delivered again
-later. Handlers are at least once anyway.
+rounds, and while they wait for work. A handler in the middle of a delivery finishes it, or is
+cut off and delivered again later. Handlers are at least once anyway.
 
 ## What to watch
 
@@ -210,13 +211,14 @@ databases run with `TZ: UTC`.
 - **Keyed locks are not re-entrant.** A task that takes a key it already holds waits for itself.
 - **No connection leak detection.** `leakDetectionThreshold` is accepted, so Java's config files
   load, but it does nothing.
-- **No cron schedules.** A job runs at a fixed delay, or daily at set times in UTC.
-- **A changed schedule does not move a job's next run.** When a job's schedule changes between
-  deploys, its row keeps the next run time it already had; the new schedule applies from the
-  run after.
+- **`Schedules::daily` and `Schedules::cron` follow the machine's zone.** Use
+  `daily_in_zone` and `cron_in_zone` with `ZoneId::utc()` so every machine runs a job at the same
+  moment.
+- **A changed schedule applies when an instance starts.** A daily or cron job's next run moves
+  to the new schedule; a fixed delay only ever moves its next run earlier, never later.
 - **No sharding strategy of your own.** `NoSharding` and `EmbeddedBits` are the two there are.
-- **Some calls are async only.** Migrations, starting and stopping the `JobRegistry`, and a
-  few event-log functions have no blocking twin; blocking code runs them with
+- **Some calls are async only.** Migrations, building, starting and stopping the `JobRegistry`,
+  and a few event-log functions have no blocking twin; blocking code runs them with
   `ekbatan::blocking::block_on`.
 - **A panic in a job or a handler is caught** and counts as a failure: a job's run is recorded
   as failed and its next slot is scheduled; a handler's delivery is retried with backoff. Still,

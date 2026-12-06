@@ -52,9 +52,12 @@
   `EkbatanConfig` (Java's `ekbatan:` section from a JSON file or a parsed tree, `${VAR}`),
   `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (sqlx's names), Java's checks,
   `DatabaseRegistry::from_sharding_config`, `Migrator::targets`. Open: YAML/TOML reader choice.
-- Distributed jobs and keyed locks (item 9): `distributed_jobs` (db-scheduler's claim and
-  heartbeat on `scheduled_tasks`, `JobRegistry`, `Schedule`, `JobsConfig`), `keyed_lock`
-  (in-process, PostgreSQL advisory, MySQL/MariaDB `GET_LOCK`). No Redis lock provider yet.
+- Distributed jobs and keyed locks (item 9): `distributed_jobs` (`JobRegistry` on the
+  `db-scheduler` crate, as Java's on db-scheduler: each job a recurring task on
+  `scheduled_tasks`, db-scheduler's schedules and `ExecutionContext`; `build_manual` for tests;
+  `JobsConfig`), `keyed_lock` (in-process, PostgreSQL advisory, MySQL/MariaDB `GET_LOCK`). No
+  Redis lock provider yet. The first version had its own claim code; db-scheduler port layer 13
+  replaced it (`db-scheduler/docs/LAYER-13.md`).
 - Local event handler (item 8): `EventHandler` / `EventEnvelope` / `EventHandlerRegistry`,
   `EventFanoutJob`, `EventHandlingJob` (backoff, retention, expiry),
   `EventNotificationRepository` on `eventlog.event_notifications`, `LocalEventHandlerConfig`.
@@ -77,7 +80,7 @@ the database), linted, and committed before the next starts.
 | 6 | Code generation: schemagen from a test database with the migrations applied | jOOQ codegen; py `schemagen/` | done (EKB-0009) |
 | 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); file format open |
 | 8 | Local event handler: listen to our own events | `ekbatan-events/local-event-handler`; py `events/` | done (EKB-0014) |
-| 9 | Distributed jobs and keyed locks (locks on a held `Connection`, own pool) | `ekbatan-distributed-jobs`, `concurrent/`; py `distributedjobs/`, `locks/` | done (EKB-0012, EKB-0013); Redis lock open |
+| 9 | Distributed jobs and keyed locks (locks on a held `Connection`, own pool) | `ekbatan-distributed-jobs`, `concurrent/`; py `distributedjobs/`, `locks/` | done (EKB-0012, EKB-0013; on the db-scheduler crate since EKB-0066); Redis lock open |
 | 9b | Blocking and async APIs side by side: `ekbatan::blocking` (`Action`, `ActionExecutor`, `Repository`, `Db`, `Transaction`, locks, jobs, handlers, `ActionSpec`) and `ekbatan::aio` (`Async*`) | py sync API and `ekbatan.aio` | done (EKB-0015..0017) |
 | 10 | OpenTelemetry tracing and metrics | `TRACER` spans; py `_tracing.py`, `_metrics.py` | done (EKB-0019) |
 | 11 | Example apps (`ekbatan-rs-examples`), web framework integration | `ekbatan-examples`; `ekbatan-py-examples` | done (EKB-0022..0027) |

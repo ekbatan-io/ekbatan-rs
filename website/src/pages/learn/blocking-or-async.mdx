@@ -182,8 +182,8 @@ So even in a blocking program, some things are async underneath:
   start it with `block_on(jobs.start())`, which puts it on ekbatan's runtime. That includes
   the two jobs of the local event handler ([Consuming events](/learn/consuming-events/), later
   in this path);
-- **calls with no blocking twin.** Migrations (`Migrator::migrate`), `JobRegistry::start` and
-  `stop`, `ConnectionProvider::acquire` and `close`, the event log's own repository functions,
+- **calls with no blocking twin.** Migrations (`Migrator::migrate`), building the
+  `JobRegistry`, its `start` and `stop`, `ConnectionProvider::acquire` and `close`, the event log's own repository functions,
   and the event jobs' `drain_one_round` are async only. From blocking code, run them with
   `ekbatan::blocking::block_on`:
 

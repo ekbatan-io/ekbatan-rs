@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ekbatan::blocking::{ActionExecutor, DistributedJob, KeyedLockProvider, Repository};
-use ekbatan::distributed_jobs::{ExecutionContext, Schedule};
+use ekbatan::distributed_jobs::{ExecutionContext, IntoSchedule, Schedules};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::{Error, Persistable};
 use rust_decimal::Decimal;
@@ -32,8 +32,8 @@ impl DistributedJob for WalletReportJob {
         "wallet-report".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_secs(5))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_secs(5))?)
     }
 
     fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {
@@ -82,8 +82,8 @@ impl DistributedJob for WalletStipendJob {
         "wallet-stipend".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_secs(2))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_secs(2))?)
     }
 
     fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {

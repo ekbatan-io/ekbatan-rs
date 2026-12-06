@@ -37,6 +37,9 @@ pub use config::{
     DataSourceConfig, EkbatanConfig, MYSQL_PROPERTIES, POSTGRES_PROPERTIES, ShardGroupConfig,
     ShardMemberConfig, ShardingConfig, canonical_key,
 };
+/// The port of db-scheduler the distributed jobs run on, for what `distributed_jobs` does not
+/// re-export (its client, listeners, other task kinds).
+pub use db_scheduler;
 pub use domain::{
     AnyModelEvent, Entity, EntityBase, EntityBuilderBase, GenericState, Id, Model, ModelBase,
     ModelBuilderBase, ModelEvent, ModelId, Persistable, event_type_name,

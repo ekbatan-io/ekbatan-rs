@@ -879,6 +879,11 @@ async fn the_builder_and_the_scheduler_say_what_they_are() {
     assert!(shown.contains("nightly"), "{shown}");
     assert!(shown.contains("start_tasks: 1, threads: 10"), "{shown}");
     assert!(shown.contains("polling_interval: \"PT10S\""), "{shown}");
+    assert!(
+        shown.contains("jdbc_customization: Some(PostgreSql"),
+        "{shown}"
+    );
+    assert!(shown.contains("shutdown_max_wait: \"PT30M\""), "{shown}");
     let scheduler = builder.build().await.unwrap();
     assert_eq!(
         format!("{scheduler:?}"),

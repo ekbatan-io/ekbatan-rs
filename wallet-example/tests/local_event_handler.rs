@@ -327,6 +327,7 @@ async fn run(dialect: Dialect) {
                 .poll_delay(Duration::from_millis(100)),
         )
         .build()
+        .await
         .unwrap();
     jobs.start().await.unwrap();
     let other = executor
@@ -369,4 +370,38 @@ async fn run(dialect: Dialect) {
     say(
         "end to end in a JobRegistry: a deposit on the global shard reached the handler; stop() ended the loops",
     );
+
+    // A long poll delay does not hold up stop(): an idle job waits in short steps and sees the
+    // stop at once (ekbatan-py's `test_a_shutdown_is_noticed_without_waiting_out_the_whole_poll_delay`).
+    let idle = JobRegistry::builder()
+        .connection_provider(
+            ConnectionProvider::from_config(&cluster.config(common::GLOBAL)).unwrap(),
+        )
+        .poll_interval(Duration::from_millis(100))
+        .heartbeat_interval(Duration::from_millis(500))
+        .with_job(
+            EventFanoutJob::new(registry.clone(), handlers()).poll_delay(Duration::from_secs(30)),
+        )
+        .with_job(
+            EventHandlingJob::new(registry.clone(), handlers()).poll_delay(Duration::from_secs(30)),
+        )
+        .build()
+        .await
+        .unwrap();
+    idle.start().await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while idle.scheduler().currently_executing().len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "both jobs running");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Past their first round, with nothing to do: both are idling on the 30s delay.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let stopping = std::time::Instant::now();
+    idle.stop().await;
+    let took = stopping.elapsed();
+    assert!(took < Duration::from_secs(1), "{took:?}");
+    say(&format!(
+        "both jobs idling on a 30s poll delay saw stop() at once ({}ms)",
+        took.as_millis()
+    ));
 }

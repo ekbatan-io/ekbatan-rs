@@ -13,6 +13,8 @@ use crate::{AnyConnection, AsyncDb, DataSourceConfig, Dialect, Error};
 pub struct ConnectionProvider {
     pool: DieselPool,
     dialect: Dialect,
+    /// The most connections the pool opens (`maximum_pool_size`).
+    max_size: u32,
 }
 
 impl ConnectionProvider {
@@ -37,6 +39,7 @@ impl ConnectionProvider {
         Ok(ConnectionProvider {
             pool: diesel_pool(config)?,
             dialect: config.dialect,
+            max_size: config.maximum_pool_size,
         })
     }
 
@@ -58,6 +61,11 @@ impl ConnectionProvider {
     /// over the data source does.
     pub fn db(&self) -> AsyncDb<'_> {
         AsyncDb::on_pool(&self.pool, self.dialect)
+    }
+
+    /// The most connections the pool opens: the config's `maximum_pool_size`.
+    pub fn max_size(&self) -> u32 {
+        self.max_size
     }
 
     /// How many connections are open now.
@@ -138,5 +146,49 @@ impl Connection {
     pub(crate) async fn scalar_generated(&mut self, sql: String) -> Result<Option<i64>, Error> {
         let row: Scalar = diesel::sql_query(sql).get_result(&mut *self.inner).await?;
         Ok(row.value)
+    }
+}
+
+/// The pool lends its connections to the scheduler under the distributed jobs (the db-scheduler
+/// port), as Java's `ConnectionProvider` gives db-scheduler its `DataSource`. Each call holds one
+/// connection, `acquire()`'s, and gives it back when done.
+///
+/// What the scheduler needs of a connection, ekbatan's have: MySQL and MariaDB ones count the
+/// rows an UPDATE matched, and their sessions are in UTC unless the config's `timezone` says
+/// otherwise (keep the jobs pool in UTC: ekbatan's `scheduled_tasks` columns are `TIMESTAMP(6)`
+/// there, which a session's zone shifts).
+impl db_scheduler::jdbc::DataSource for ConnectionProvider {
+    fn connection(
+        &self,
+    ) -> futures_util::future::BoxFuture<
+        '_,
+        Result<Box<dyn db_scheduler::jdbc::LentConnection + '_>, db_scheduler::Error>,
+    > {
+        Box::pin(async move {
+            let connection = self
+                .acquire()
+                .await
+                .map_err(|e| db_scheduler::Error::Database {
+                    message: format!("could not open a database connection: {e}"),
+                    cause: Some(Box::new(e)),
+                })?;
+            let lent: Box<dyn db_scheduler::jdbc::LentConnection + '_> = Box::new(connection);
+            Ok(lent)
+        })
+    }
+
+    fn max_connections(&self) -> Option<u32> {
+        Some(self.max_size)
+    }
+}
+
+impl db_scheduler::jdbc::LentConnection for Connection {
+    fn get(&mut self) -> db_scheduler::jdbc::DbConnection<'_> {
+        use db_scheduler::jdbc::DbConnection;
+        match self.connection() {
+            AnyConnection::Postgresql(connection) => DbConnection::Postgresql(connection),
+            AnyConnection::Mysql(connection) => DbConnection::Mysql(connection),
+            AnyConnection::Mariadb(connection) => DbConnection::Mariadb(connection),
+        }
     }
 }

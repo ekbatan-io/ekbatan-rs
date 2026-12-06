@@ -444,9 +444,14 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
 fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     let base = mysql_async::Opts::from_url(&config.url)
         .map_err(|_| Error::Config("jdbcUrl is not a MySQL URL mysql_async can read".to_owned()))?;
+    // `client_found_rows`: an UPDATE reports the rows it matched, not only those it changed, as
+    // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
+    // own connections do. The scheduler's heartbeat relies on it (it can write the time already
+    // there), and every count then means the same on all three databases.
     let mut builder = mysql_async::OptsBuilder::from_opts(base)
         .user(config.username.clone())
-        .pass(config.password.clone());
+        .pass(config.password.clone())
+        .client_found_rows(true);
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
     let (mut charset, mut collation) = (None, None);
     let mut timezone = "+00:00".to_owned();

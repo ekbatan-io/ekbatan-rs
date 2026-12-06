@@ -16,6 +16,8 @@ tokio-postgres.workspace = true
 tokio-postgres-rustls.workspace = true
 webpki-roots.workspace = true
 ekbatan-macros = { path = "../ekbatan-macros" }
+# The distributed jobs run on the port of db-scheduler, as Java's ekbatan runs on db-scheduler.
+db-scheduler = { path = "../db-scheduler" }
 futures-util = { workspace = true, features = ["std"] }
 opentelemetry.workspace = true
 rust_decimal = { workspace = true, features = ["db-diesel-postgres", "db-diesel-mysql"] }

@@ -127,7 +127,7 @@ impl App {
                         .handling_job(EventHandlingJob::new(registry.clone(), handlers()?)),
                 );
         }
-        let jobs = jobs.build()?;
+        let jobs = block_on(jobs.build())?;
         block_on(jobs.start())?;
 
         let router = router(AppState {

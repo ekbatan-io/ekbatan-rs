@@ -998,3 +998,102 @@ layer had mapped.
     run what they schedule on a manual scheduler, as Java's do; DeleteUnresolvedTest moves a
     manual scheduler's clock 30 days, as Java's; ekbatan-py's built-client case runs its row with
     one. Java's random retry limit (1 to 9) is tried at 1, 5 and 9.
+
+## db-scheduler port, layer 13: the distributed jobs on the crate (2026-12-06, the user's request; plan in db-scheduler/docs/LAYER-13.md)
+
+`ekbatan::distributed_jobs` now runs on the `db-scheduler` crate, as Java's ekbatan runs on
+db-scheduler: a `JobRegistry` is one `Scheduler`, each job a recurring task. The earlier claim
+code (`store.rs`, `schedule.rs`, `context.rs`) is gone.
+
+1. **`TIMESTAMP(6)` stays** in ekbatan-rs's own `scheduled_tasks` migrations (layer 6, item 9).
+   Java's ekbatan examples ship the same file, on purpose ("db-scheduler owns the schema", their
+   comment says). It ends in 2038, as Java's does, and needs the jobs pool's MySQL sessions in
+   UTC, ekbatan's default. The alternative: `DATETIME(6)`, as db-scheduler's current files.
+2. **Every MySQL and MariaDB connection now counts the rows an UPDATE finds, not only those it
+   changes** (`client_found_rows` in `connect.rs`; layer 6, item 10). PostgreSQL, Java's drivers
+   and diesel-async's own connections already count this way, and the scheduler's heartbeat needs
+   it (it can write the time already there). It applies to the whole framework, not only the
+   jobs pool, so every count means the same on all three databases; the full suite passes with
+   it. Proven by turning it off and on (`diesel_framework_types.rs`). The alternative: set it only
+   on the jobs pool.
+3. **`Error::Scheduler(db_scheduler::Error)`**, a new variant, for what the scheduler refuses or
+   fails at (a missed-heartbeats limit below 4, ...). The alternative: fold those into
+   `Error::Config` / `Error::Unexpected` as text, losing the type.
+4. **`ConnectionProvider` is the scheduler's `DataSource`**, publicly, with a new `max_size()`
+   (the pool's `maximum_pool_size`, which the scheduler's pool-size warning reads). So any ekbatan
+   pool can back a db-scheduler `Scheduler` directly. The alternative: a private adapter.
+5. **A job's `schedule()` returns `Result<impl IntoSchedule, Error>`**: any of db-scheduler's
+   schedules, boxed ones from `Schedules::parse_schedule` too. The `Result` stands for Java's
+   `schedule()` throwing: a cron pattern that does not parse fails `build()`, naming the job
+   (Java refuses a null schedule there). The alternative: return the schedule bare and check
+   elsewhere.
+6. **A job gets db-scheduler's `ExecutionContext`, as Java's does; ekbatan-rs's own context is
+   gone.** This changes the job API: `ctx.is_shutting_down()` is now
+   `ctx.scheduler_state().is_shutting_down()`, `ctx.heartbeat_state()` is
+   `ctx.currently_executing().heartbeat_state()`, `ctx.execution_time()` is
+   `ctx.execution().execution_time()`, and `ctx.sleep(d)` (a sleep that woke on stop) has no
+   counterpart. The event jobs now wait in 100 ms steps, checking for a stop between them
+   (tested: two jobs waiting on a 30-second delay see `stop()` within 100 ms). This replaces the
+   earlier item "`ExecutionContext` gained `is_shutting_down()` and `sleep()`" (local event
+   handler, item 3). The alternative: wrap db-scheduler's context in an ekbatan one that keeps
+   `sleep`.
+7. **`JobRegistryBuilder::build()` is async**, as the crate's `SchedulerBuilder::build` is; from
+   blocking code, `block_on(jobs.build())`. The examples and docs say so.
+8. **Each job's name and schedule are asked once, at `build()`** (Java's), not when the job is
+   added. A blank name's error names the job's type (`std::any::type_name`), as Java names the
+   class.
+9. **Errors.** The builder's checks give `Error::Config` (Java throws `IllegalArgumentException`
+   or `NullPointerException`); the check in `start()` gives `Error::Unexpected` (Java's
+   `IllegalStateException`), with Java's two messages ("could not verify ..." and "N of M job(s)
+   were not registered ..."). When that check fails the scheduler is left running, as in Java;
+   the docs tell the caller to `stop()` it. The alternative: stop it before returning the error.
+10. **The database type is set from the pool's dialect** (PostgreSQL, MySQL 8 and later,
+    MariaDB), so `build()` opens no connection (Java's `jdbcCustomizationFor(url)`). MySQL before
+    8 is never assumed: ekbatan supports 8 and later. Java's and ekbatan-py's "unknown database"
+    fallback cannot happen here (three dialects), so there is none.
+11. **A job's start and end are logged at DEBUG; Java logs them at INFO.** Kept from the earlier
+    Rust code: a job on a one-second delay would write two INFO lines a second. A failure is
+    logged at ERROR with its error, and a panic at ERROR with its message and then carried on, so
+    the scheduler records the run as failed. The alternative: Java's INFO.
+12. **`build_manual(clock)` and `ManualJobRegistry`** (ekbatan-py's; Java's tests use db-scheduler's
+    `TestHelper` directly): a registry on a manual scheduler. It does not use the polling
+    interval, the shutdown wait, the missed-heartbeats limit, `clock` or the customizer (the
+    manual builder is another type). The alternative: a second customizer for the manual builder.
+13. **`missed_heartbeats_limit`, `clock` and `with_jobs` stay** from the earlier Rust builder.
+    Java has `withJobs`, reaches the limit through `customizeScheduler`, and has no clock setting.
+    Kept because they existed and are tested (the clock: a scheduler ten years ahead writes and
+    runs its first slot then). The alternative: drop the two Java lacks.
+14. **No shutdown hook**, as before this layer: the app calls `stop()`; the examples do on Ctrl-C
+    (and SIGTERM in the worker). Java's registry adds a JVM shutdown hook unless told not to
+    (`registerShutdownHook(false)`), and ekbatan-py's takes SIGTERM where nothing else handles it.
+    The alternative: a `register_shutdown_hook` that stops the registry on SIGTERM and Ctrl-C.
+15. **`ekbatan` re-exports the crate** (`ekbatan::db_scheduler`), and `distributed_jobs`
+    re-exports what a job needs (the schedules, `ExecutionContext`, `HeartbeatState`,
+    `Scheduler`, `SchedulerBuilder`, `SettableClock`, `ZoneId`, `ManualScheduler`), so an app needs
+    no db-scheduler dependency of its own. The alternative: apps depend on the crate.
+16. **As many threads as jobs** (Java's `threads(jobs.size())`). ekbatan-py's `workers(n)` is not
+    added: `customize_scheduler(|b| b.threads(n))` does the same (tested).
+17. **`Schedules::daily` and `Schedules::cron` follow the machine's zone** (db-scheduler's and
+    Java's rule); ekbatan-rs's earlier `Schedule::daily` was UTC. The docs recommend the
+    `_in_zone` forms with `ZoneId::utc()`, and `ZoneId` is re-exported. The alternative: an
+    ekbatan-only helper that defaults to UTC.
+18. **Two row rules change with db-scheduler's**: a changed schedule now applies when an
+    instance starts (a daily or cron job moves to the new time; a fixed delay only ever moves
+    earlier), where the earlier code waited for the next run; and a job switched off (disabled
+    schedule) has its row deleted at start, where the earlier code left it (tested). A row whose
+    job is gone is deleted after 14 days unknown to a running instance. Docs updated.
+19. **`JobsConfig` gives Java's messages** ("ekbatan.jobs.polling-interval must be positive, but
+    was PT0S. ... tight loop."), reads negative durations (`PT-1S`) to refuse them with those
+    messages, and treats a null value as unset (Java's `Optional.ofNullable`). Before, a negative
+    value was "not an ISO-8601 duration" and a null was refused.
+20. **The crate's `SchedulerBuilder` `Debug` now shows the database type and the shutdown wait**,
+    so a test can see what the registry set (Java's test reads the field by reflection).
+21. **The wallet-example test helper can start the newest MySQL** (`start_current_mysql`, 26.7),
+    and the jobs test runs on all four servers; the other wallet-example tests stay on three.
+22. **The "no row" case uses a real read-only database user** (`jobs_reader`, a fixed test
+    password, inside the throwaway test container, never printed), where ekbatan-py uses a stand-in
+    scheduler: its write fails and its read works, which is the case to catch.
+23. **Job metrics stay off unless asked for**: db-scheduler's `OpenTelemetryStatsRegistry`, added
+    through `customize_scheduler`, reports each job's finished runs (tested). ekbatan does not add
+    it by default, as Java's ekbatan does not add Micrometer's. The alternative: on by default,
+    under ekbatan's meter.

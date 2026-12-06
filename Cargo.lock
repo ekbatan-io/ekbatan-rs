@@ -1122,6 +1122,7 @@ version = "0.0.0"
 dependencies = [
  "bb8",
  "chrono",
+ "db-scheduler",
  "diesel",
  "diesel-async",
  "ekbatan-macros",

@@ -212,6 +212,24 @@ async fn round_trips(dialect: Dialect) {
     assert_eq!(read, task);
     say("scheduled_tasks: instants, binary data, BOOLEAN and NULLs read back equal");
 
+    // An UPDATE that matches a row and writes what is already there counts the row, on every
+    // database (MySQL and MariaDB count only changed rows unless the connection asks otherwise).
+    let matched = diesel::update(scheduled_tasks::table)
+        .filter(scheduled_tasks::task_name.eq("wallet-report"))
+        .set(scheduled_tasks::version.eq(3_i64))
+        .execute(conn.connection())
+        .await
+        .unwrap();
+    assert_eq!(matched, 1, "an unchanged but matched row");
+    let none = diesel::update(scheduled_tasks::table)
+        .filter(scheduled_tasks::task_name.eq("no-such-task"))
+        .set(scheduled_tasks::version.eq(3_i64))
+        .execute(conn.connection())
+        .await
+        .unwrap();
+    assert_eq!(none, 0, "no row matched");
+    say("an UPDATE counts the rows it matched, changed or not");
+
     if dialect != Dialect::Postgres {
         let zone: Value = diesel::sql_query("SELECT @@session.time_zone AS value")
             .get_result(conn.connection())

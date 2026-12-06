@@ -8,7 +8,7 @@ use std::time::Duration;
 use ekbatan::aio::{
     AsyncActionExecutor, AsyncDistributedJob, AsyncKeyedLockProvider, AsyncRepository,
 };
-use ekbatan::distributed_jobs::{ExecutionContext, Schedule};
+use ekbatan::distributed_jobs::{ExecutionContext, IntoSchedule, Schedules};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::{Error, Persistable, ShardedId};
 use rust_decimal::Decimal;
@@ -35,8 +35,8 @@ impl AsyncDistributedJob for WalletReportJob {
         "wallet-report".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_secs(5))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_secs(5))?)
     }
 
     async fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {
@@ -85,8 +85,8 @@ impl AsyncDistributedJob for WalletStipendJob {
         "wallet-stipend".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::fixed_delay(Duration::from_secs(2))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_secs(2))?)
     }
 
     async fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {

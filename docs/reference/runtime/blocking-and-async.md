@@ -87,7 +87,8 @@ let applied = block_on(
 )?;
 ```
 
-Calls with no blocking twin: migrations (`Migrator::migrate`), `JobRegistry::start` and `stop`,
+Calls with no blocking twin: migrations (`Migrator::migrate`), `JobRegistryBuilder::build`,
+`JobRegistry::start` and `stop`,
 `ConnectionProvider::acquire` and `close`, the event log's `EventEntityRepository` and the
 notification repository's functions, and the event jobs' `drain_one_round`. None of them is on
 the path of a request.

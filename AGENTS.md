@@ -29,9 +29,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `migration.rs` `Migrator`: Java's `FlywayMigrator` on sqlx's migrator (Flyway file names).
   - `keyed_lock/` `lock_key_hash`, `InProcessKeyedLockProvider`, `SqlKeyedLockProvider`;
     `blocking.rs` (`KeyedLockProvider`, `Lease`), `aio.rs` (`AsyncKeyedLockProvider`, `AsyncLease`).
-  - `distributed_jobs/` `JobRegistry` (`registry.rs`), `ExecutionContext` (`context.rs`),
-    `Schedule`, the `scheduled_tasks` SQL (`store.rs`); `blocking.rs` (`DistributedJob`), `aio.rs`
-    (`AsyncDistributedJob`). db-scheduler's design, our code.
+  - `distributed_jobs/` `JobRegistry`, `JobRegistryBuilder` and `ManualJobRegistry`
+    (`registry.rs`) on the `db-scheduler` crate: one scheduler, each job a recurring task;
+    `JobsConfig` (`config.rs`); `blocking.rs` (`DistributedJob`), `aio.rs`
+    (`AsyncDistributedJob`). The schedules and `ExecutionContext` are db-scheduler's, re-exported.
   - `local_event_handler/` handlers for our own events: fan-out and handling jobs on
     `eventlog.event_notifications`; `blocking.rs` (`EventHandler`), `aio.rs` (`AsyncEventHandler`).
   - `telemetry.rs` OpenTelemetry spans and metrics under Java's scopes, names and attributes
@@ -46,6 +47,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   (Java's `super(..., databaseRegistry, shardingStrategy)`); the row mapping stays hand-written.
 - `ekbatan-schemagen/` - generates the app's `schema.rs` in `build.rs` from a Docker database
   with the migrations applied (Java's jOOQ codegen). Building `wallet-example` needs Docker.
+- `db-scheduler/` - the port of db-scheduler (kagkarlsson/db-scheduler), a crate of its own that
+  the distributed jobs run on; `ekbatan::db_scheduler` re-exports it. Its plan and ledgers are in
+  `db-scheduler/docs` (`PORTING.md` first). Its tests start PostgreSQL 17, MySQL 8.4 and 26.7, and
+  MariaDB 11.8.
 - `ekbatan-test-support/` - what tests of an app use: `VirtualClock`, `ActionAssert`,
   `blocking::ActionSpec`, `aio::AsyncActionSpec`.
 - `wallet-example/` - the wallet model, schema, repositories, actions, migrations

@@ -18,7 +18,7 @@ use ekbatan::blocking::{
     self, Action, ActionExecutor, DistributedJob, EventHandler, KeyedLockProvider, Repository,
     block_on,
 };
-use ekbatan::distributed_jobs::{ExecutionContext, JobRegistry, Schedule};
+use ekbatan::distributed_jobs::{ExecutionContext, IntoSchedule, JobRegistry, Schedules};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob,
@@ -116,8 +116,8 @@ impl DistributedJob for SyncCounter {
         "sync-counter".to_owned()
     }
 
-    fn schedule(&self) -> Schedule {
-        Schedule::FixedDelay(Duration::from_millis(200))
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(Schedules::fixed_delay(Duration::from_millis(200))?)
     }
 
     fn execute(&self, _ctx: &ExecutionContext) -> Result<(), Error> {
@@ -451,8 +451,8 @@ fn run(dialect: Dialect) {
             EventHandlingJob::new(registry.clone(), handlers())
                 .poll_delay(Duration::from_millis(100)),
         )
-        .build()
-        .unwrap();
+        .build();
+    let jobs = block_on(jobs).unwrap();
     block_on(jobs.start()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while (seen.lock().unwrap().len() < 3 || runs.load(Ordering::SeqCst) < 3)

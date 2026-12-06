@@ -57,6 +57,9 @@ pub enum Error {
     /// An action's own failure: what a Java action throws. Carries the app's error, which
     /// `ExecutionConfiguration` can retry by type.
     Action(Box<dyn std::error::Error + Send + Sync>),
+    /// What the scheduler under the distributed jobs refused or failed at (the db-scheduler
+    /// port's error): a schedule that can't be built, a setting it refuses, a failed poll.
+    Scheduler(db_scheduler::Error),
 }
 
 impl Error {
@@ -94,6 +97,12 @@ impl From<serde_json::Error> for Error {
 impl From<diesel::result::Error> for Error {
     fn from(error: diesel::result::Error) -> Self {
         Error::Database(error)
+    }
+}
+
+impl From<db_scheduler::Error> for Error {
+    fn from(error: db_scheduler::Error) -> Self {
+        Error::Scheduler(error)
     }
 }
 
@@ -146,6 +155,7 @@ impl fmt::Display for Error {
                 write!(f, "migrating {target} failed: {source}")
             }
             Error::Action(error) => write!(f, "{error}"),
+            Error::Scheduler(error) => write!(f, "{error}"),
         }
     }
 }
@@ -157,6 +167,7 @@ impl std::error::Error for Error {
             Error::Json(error) => Some(error),
             Error::Migration { source, .. } => Some(source),
             Error::Action(error) => Some(&**error),
+            Error::Scheduler(error) => Some(error),
             _ => None,
         }
     }

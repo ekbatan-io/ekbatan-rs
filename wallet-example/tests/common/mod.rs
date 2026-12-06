@@ -48,11 +48,25 @@ pub struct Cluster {
     pub shards: Vec<ShardDatabase>,
 }
 
+/// The MySQL release `start` runs; `start_current_mysql` runs the newest one.
+pub const MYSQL_TAG: &str = "8.4";
+/// The newest MySQL, which the db-scheduler port is tested on too.
+pub const CURRENT_MYSQL_TAG: &str = "26.7";
+
 /// Starts the servers for `dialect`'s two shards (empty databases, nothing migrated yet).
 pub async fn start(dialect: Dialect) -> Cluster {
+    start_tagged(dialect, MYSQL_TAG).await
+}
+
+/// `start(Dialect::MySql)` on the newest MySQL.
+pub async fn start_current_mysql() -> Cluster {
+    start_tagged(Dialect::MySql, CURRENT_MYSQL_TAG).await
+}
+
+async fn start_tagged(dialect: Dialect, mysql_tag: &str) -> Cluster {
     let shards = match dialect {
         Dialect::Postgres => {
-            let server = Arc::new(start_server(dialect).await);
+            let server = Arc::new(start_server(dialect, mysql_tag).await);
             server
                 .run_sql(server.first_database, "CREATE DATABASE shard_1_0")
                 .await;
@@ -70,7 +84,10 @@ pub async fn start(dialect: Dialect) -> Cluster {
             ]
         }
         Dialect::MySql | Dialect::MariaDb => {
-            let (global, mexico) = tokio::join!(start_server(dialect), start_server(dialect));
+            let (global, mexico) = tokio::join!(
+                start_server(dialect, mysql_tag),
+                start_server(dialect, mysql_tag)
+            );
             [(GLOBAL, global), (MEXICO, mexico)]
                 .into_iter()
                 .map(|(shard, server)| ShardDatabase {
@@ -84,7 +101,7 @@ pub async fn start(dialect: Dialect) -> Cluster {
     Cluster { dialect, shards }
 }
 
-async fn start_server(dialect: Dialect) -> Server {
+async fn start_server(dialect: Dialect, mysql_tag: &str) -> Server {
     match dialect {
         Dialect::Postgres => {
             let container = Postgres::default()
@@ -104,7 +121,7 @@ async fn start_server(dialect: Dialect) -> Server {
         }
         Dialect::MySql => {
             let container = Mysql::default()
-                .with_tag("8.4")
+                .with_tag(mysql_tag)
                 .start()
                 .await
                 .expect("MySQL starts");

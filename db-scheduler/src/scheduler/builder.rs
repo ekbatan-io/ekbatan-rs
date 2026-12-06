@@ -417,6 +417,11 @@ impl fmt::Debug for SchedulerBuilder {
                 &self.enable_immediate_execution,
             )
             .field("enable_priority", &self.enable_priority)
+            .field("jdbc_customization", &self.jdbc_customization)
+            .field(
+                "shutdown_max_wait",
+                &java_fmt::duration(self.shutdown_max_wait),
+            )
             .finish_non_exhaustive()
     }
 }

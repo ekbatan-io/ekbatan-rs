@@ -169,13 +169,15 @@ only thing known is whether it failed. Whether that becomes a retry or an expiry
 
 The framework logs through the `tracing` crate. To see the lines, install a subscriber in your app,
 such as `tracing-subscriber`. Each line's target is the module it comes from, so a filter on
-`ekbatan` covers them all (`RUST_LOG=ekbatan=info` with tracing-subscriber's `EnvFilter`).
+`ekbatan` covers them all (`RUST_LOG=ekbatan=info` with tracing-subscriber's `EnvFilter`), but for
+the scheduler under the jobs, which logs as `db_scheduler`.
 
 | target | logs |
 | --- | --- |
 | `ekbatan::action::aio::executor` | each action: executing, completed (INFO), retrying, cross-shard (WARN), failed, rejected cross-shard, `CRITICAL:` partial commit (ERROR); shards and row counts (DEBUG). Both executors log here |
 | `ekbatan::migration` | each database migrated, and a failed migration |
-| `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run (DEBUG); a failed run, a lost heartbeat, a revived dead run, a job abandoned at shutdown |
+| `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run (DEBUG); a failed or panicking run (ERROR) |
+| `db_scheduler` | the scheduler under the jobs: a row it could not write at start, a failed heartbeat, a revived dead run, a job cancelled at shutdown, a row whose job is unknown |
 | `ekbatan::local_event_handler::jobs` | a failed fan-out or handling round; a handler that failed or is missing (WARN); `DISCARDED` notifications (ERROR) |
 | `ekbatan::keyed_lock::aio` | a lock force-released because it was held past its max hold |
 
@@ -191,7 +193,13 @@ and sqlx, which runs the migrations, under `sqlx`.
 - **Reads** make no spans: they run inside `perform()`, which already has one, and a span per
   lookup would be noise. Add spans in your own repository methods if you need them.
 - **Single writes** (`add`, `update` and their `_no_result` forms) make no spans.
-- **Keyed locks and distributed jobs** make no spans or metrics; they log.
+- **Keyed locks** make no spans or metrics; they log.
+- **Distributed jobs** make no spans, and no metrics unless you ask: the scheduler's
+  `OpenTelemetryStatsRegistry` reports each job's finished runs (`dbscheduler_task_completions`
+  by `result`, `dbscheduler_task_duration`, and the last run's duration and time), with the job's
+  name as the `task` attribute. Add it with
+  `customize_scheduler(|b| b.stats_registry(Arc::new(OpenTelemetryStatsRegistry::new(&meter, &[]))))`;
+  it is `ekbatan::db_scheduler::stats::OpenTelemetryStatsRegistry`.
 
 ## See also
 
