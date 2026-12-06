@@ -117,8 +117,8 @@ async fn connection_structs_on_postgres() {
     assert!(!handed_out.contains(&doomed_pid));
     println!("4. evicted {doomed_pid}; the pool now hands out {handed_out:?}");
 
-    // 5. A connection the server closed while it sat in the pool is not handed out: each one is
-    //    checked first, and a dead one is replaced.
+    // 5. A connection the server closed while it sat in the pool is not handed out: one unused
+    //    for more than half a second is asked `SELECT 1` first, and a dead one is replaced.
     let idle_pid: i32 = provider.db().get_result(pid()).await.unwrap();
     let pids = pids_in_pool(&provider, 3).await;
     for pid in &pids {
@@ -128,6 +128,7 @@ async fn connection_structs_on_postgres() {
             .await
             .unwrap();
     }
+    tokio::time::sleep(Duration::from_millis(700)).await;
     let after: i32 = provider.db().get_result(pid()).await.unwrap();
     assert!(!pids.contains(&after));
     println!(

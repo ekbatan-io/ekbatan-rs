@@ -24,7 +24,7 @@ pub(crate) mod aio;
 pub(crate) mod blocking;
 
 pub use any_connection::{AnyConnection, MultiBackend};
-pub use connect::PooledAnyConnection;
+pub(crate) use connect::PooledAnyConnection;
 pub(crate) use connect::{DieselPool, diesel_pool};
 pub use connection::{Connection, ConnectionProvider};
 pub use db::Dialect;

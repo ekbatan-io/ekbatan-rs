@@ -13,13 +13,15 @@
 //! TLS is rustls with the `ring` backend; roots are `webpki-roots` unless `sslrootcert` /
 //! `sslca` names a file. No error message repeats a property's value or the password.
 
+use std::ops::{Deref, DerefMut};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use diesel::ConnectionError;
 use diesel::connection::CacheSize;
 use diesel_async::pooled_connection::{
-    AsyncDieselConnectionManager, ManagerConfig, RecyclingMethod,
+    AsyncDieselConnectionManager, ManagerConfig, PoolError, PoolableConnection, RecyclingMethod,
 };
 use diesel_async::{
     AsyncConnection, AsyncMariadbConnection, AsyncMysqlConnection, AsyncPgConnection, RunQueryDsl,
@@ -44,11 +46,90 @@ pub(crate) struct DieselPool {
     errors: ConnectErrors,
 }
 
-type Bb8Pool = bb8::Pool<AsyncDieselConnectionManager<AnyConnection>>;
+type Bb8Pool = bb8::Pool<ConnectionManager>;
 
 /// A connection lent by a pool; dropping it gives it back.
-pub type PooledAnyConnection =
-    bb8::PooledConnection<'static, AsyncDieselConnectionManager<AnyConnection>>;
+pub(crate) type PooledAnyConnection = bb8::PooledConnection<'static, ConnectionManager>;
+
+/// How long after a connection was given back the pool lends it again without asking the
+/// database `SELECT 1`: HikariCP's `aliveBypassWindowMs`, 500 ms. One that sat unused longer is
+/// asked first, as the server may have closed it meanwhile.
+const CHECK_AFTER_IDLE: Duration = Duration::from_millis(500);
+
+/// A pooled connection, and when it was last given back (or opened).
+pub(crate) struct TrackedConnection {
+    connection: AnyConnection,
+    returned_at: Instant,
+}
+
+impl Deref for TrackedConnection {
+    type Target = AnyConnection;
+
+    fn deref(&self) -> &AnyConnection {
+        &self.connection
+    }
+}
+
+impl DerefMut for TrackedConnection {
+    fn deref_mut(&mut self) -> &mut AnyConnection {
+        &mut self.connection
+    }
+}
+
+/// bb8's manager: diesel-async's (which opens connections and asks `SELECT 1`), plus Java's
+/// half-second rule and each driver's own check of a connection's health.
+pub(crate) struct ConnectionManager {
+    diesel: AsyncDieselConnectionManager<AnyConnection>,
+}
+
+impl bb8::ManageConnection for ConnectionManager {
+    type Connection = TrackedConnection;
+    type Error = PoolError;
+
+    async fn connect(&self) -> Result<TrackedConnection, PoolError> {
+        let connection = bb8::ManageConnection::connect(&self.diesel).await?;
+        Ok(TrackedConnection {
+            connection,
+            returned_at: Instant::now(),
+        })
+    }
+
+    /// Before lending: a connection its driver knows is broken is thrown away (no round trip);
+    /// one given back within the last half second is lent as it is; any other is asked
+    /// `SELECT 1` first. A failed check makes bb8 throw the connection away and lend another.
+    async fn is_valid(&self, conn: &mut TrackedConnection) -> Result<(), PoolError> {
+        if is_broken(&mut conn.connection) {
+            return Err(PoolError::QueryError(
+                diesel::result::Error::BrokenTransactionManager,
+            ));
+        }
+        if conn.returned_at.elapsed() < CHECK_AFTER_IDLE {
+            return Ok(());
+        }
+        bb8::ManageConnection::is_valid(&self.diesel, &mut conn.connection).await
+    }
+
+    /// When a connection comes back (bb8 asks on every return): note the time, and keep it
+    /// only if it isn't broken.
+    fn has_broken(&self, conn: &mut TrackedConnection) -> bool {
+        conn.returned_at = Instant::now();
+        std::thread::panicking() || is_broken(&mut conn.connection)
+    }
+}
+
+/// Whether a connection must not be lent again, from checks that need no round trip: its
+/// transaction state (a failed rollback, an `evict`), and its driver's own view: PostgreSQL's
+/// client closed, or MySQL's / MariaDB's connection left mid-command (a query cut off halfway, a
+/// connection the server closed). `AnyConnection`'s own check, as Diesel derives it, looks only at
+/// the transaction state, so the driver's is asked here.
+fn is_broken(connection: &mut AnyConnection) -> bool {
+    PoolableConnection::is_broken(connection)
+        || match connection {
+            AnyConnection::Postgresql(c) => PoolableConnection::is_broken(c),
+            AnyConnection::Mysql(c) => PoolableConnection::is_broken(c),
+            AnyConnection::Mariadb(c) => PoolableConnection::is_broken(c),
+        }
+}
 
 impl DieselPool {
     fn handle(&self) -> Option<Bb8Pool> {
@@ -147,18 +228,20 @@ impl bb8::ErrorSink<diesel_async::pooled_connection::PoolError> for ConnectError
 pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
     let setup = Arc::new(Setup::from_config(config)?);
     let mut manager_config = ManagerConfig::default();
-    // Each connection is checked (`SELECT 1`) before it is lent, so one the server closed while
-    // it sat in the pool is replaced instead of failing the caller's statement.
+    // What "check" means when a connection that sat unused is lent (see `ConnectionManager`):
+    // `SELECT 1`, so one the server closed meanwhile is replaced, not lent.
     manager_config.recycling_method = RecyclingMethod::Verified;
     manager_config.custom_setup = Box::new(move |_url| {
         let setup = setup.clone();
         Box::pin(async move { setup.connect().await })
     });
     // The manager keeps a URL for its own use only; ours is never handed to it.
-    let manager = AsyncDieselConnectionManager::<AnyConnection>::new_with_config(
-        "set-up-by-ekbatan",
-        manager_config,
-    );
+    let manager = ConnectionManager {
+        diesel: AsyncDieselConnectionManager::<AnyConnection>::new_with_config(
+            "set-up-by-ekbatan",
+            manager_config,
+        ),
+    };
     let errors = ConnectErrors::new();
     // A failed connect is reported (see `get`), not retried until the timeout.
     let mut builder = bb8::Pool::builder()

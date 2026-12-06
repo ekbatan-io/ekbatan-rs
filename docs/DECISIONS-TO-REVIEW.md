@@ -423,3 +423,9 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 6. **The blocking REST service runs each request's work in `spawn_blocking`**: axum is async only, and that is
    how blocking code runs under it (Python's sync FastAPI uses a thread pool the same way). The app is built
    before the HTTP runtime starts, so its pools live on the blocking API's runtime.
+11. **The pool's connection check: Java's half-second rule** (the user's decision, 2026-12-06). A connection given
+    back within half a second is lent with no `SELECT 1`; one unused longer is checked; one its driver knows is
+    broken is thrown away on return and before lending. The drivers' checks were missing because Diesel derives
+    an empty pool check for multi-connections (its blocking twin, for r2d2, delegates to each connection):
+    worth reporting to Diesel. Left as in Java: a connection the server closes within half a second of its
+    last use can fail one query.

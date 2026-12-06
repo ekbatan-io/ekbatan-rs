@@ -40,9 +40,20 @@ start empty and keep the pool's defaults.
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
 | `leak_detection_threshold` | `None` | accepted so config files written for Ekbatan for Java load unchanged: 0 or at least 2 seconds. It does nothing; the pool has no leak detection |
 
-The defaults in the table are the pool's. Two more of its settings apply and cannot be changed
-here: a connection is closed after 30 minutes however busy it is, and each connection is checked
-(`SELECT 1`) before it is handed out, so one the server has closed is replaced, not lent.
+The defaults in the table are the pool's. Two more rules apply and cannot be changed here. A
+connection is closed after 30 minutes however busy it is. And a connection is checked before it
+is handed out, the way Java's HikariCP does it:
+
+- one its driver knows is broken - closed, or left mid-command by a query cut off halfway (a
+  timeout) - is thrown away, without asking the database. The same check runs when a connection
+  comes back, so one that failed is never lent again;
+- one given back within the last half second is handed out as it is;
+- one unused for longer is asked `SELECT 1` first, so one the server closed meanwhile is
+  replaced, not lent.
+
+So a busy service pays no extra round trip per call. The price, as in Java: if the server closes
+a connection within half a second of its last use, the next query on it can fail once, and the
+connection is thrown away when it comes back.
 
 **The pool opens no connection when it is built.** The first use opens one (with
 `minimum_idle` set, it starts opening those in the background, without waiting). So a service

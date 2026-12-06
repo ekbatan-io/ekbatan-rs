@@ -183,3 +183,19 @@ Each step leaves the build green and its tests passing on all three databases.
   executor, observability and scheduled-tasks pages; the home page, footer and page description); MySQL's
   login without TLS is described as it is now (DECISIONS, Diesel item 9). AGENTS.md and docs/LEDGER.md
   updated. Site: `npm run build` (50 pages) and `npm run check` pass; `check-twins.py`: 39 pairs.
+- 2026-12-06, the pool's connection check (the user's decision: Java's half-second rule, built safely):
+  - Found (measured on the three databases): Diesel derives `AnyConnection`'s pool check as an empty impl, so
+    bb8's "is this connection broken?" saw only the transaction state, never the drivers' own checks
+    (PostgreSQL's client closed; MySQL's / MariaDB's connection left mid-command). A connection the server had
+    closed, after a query failed on it, and a MySQL / MariaDB connection whose query a timeout cut off halfway,
+    were given back as healthy. Until now the `SELECT 1` before every lend hid it; a plain half-second rule
+    would have lent such a connection again at once, over and over on a busy pool.
+  - Now our own bb8 manager wraps diesel-async's: on return and before lending it asks each driver's own check
+    (no round trip) and throws a broken connection away; one given back within half a second is lent as it is;
+    one unused for longer is asked `SELECT 1`. `PooledAnyConnection` is crate-private now (nothing used it).
+  - Tests: `pool_health.rs` on each database: a connection closed while unused is replaced; one that failed a
+    query is never lent again, even at once; after a query cut off halfway the next one gets its own answer
+    (MySQL / MariaDB replace the connection, PostgreSQL keeps it); 20 calls in a row send no `SELECT 1`, one
+    after 0.7 s unused sends one (counted in MySQL's / MariaDB's general log; PostgreSQL counted once from its
+    statement log: 0 and 1). Breaking each part on purpose made the tests fail: without the drivers' check,
+    step 2 fails on all three; without the half-second skip, step 4 counts 20 checks.
