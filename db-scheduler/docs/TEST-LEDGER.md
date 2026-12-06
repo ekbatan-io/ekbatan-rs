@@ -426,9 +426,9 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_default_priority_with_data` | - | todo |
-| `test_default_priority_without_data` | - | todo |
-| `test_default_priority_with_instance_builder` | - | todo |
+| `test_default_priority_with_data` | `helper::tests::default_priority_with_data` | done |
+| `test_default_priority_without_data` | `helper::tests::default_priority_without_data` | done |
+| `test_default_priority_with_instance_builder` | `helper::tests::default_priority_with_instance_builder` | done |
 
 ## Java `scheduler/task/CronTest.java` (11)
 
@@ -480,31 +480,31 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_default_priority` | - | todo |
-| `should_override_default_priority` | - | todo |
+| `should_have_default_priority` | `helper::tests::a_custom_task_s_default_priority` | done |
+| `should_override_default_priority` | `helper::tests::a_custom_task_s_default_priority` | done |
 
 ## Java `scheduler/task/helper/OneTimeTaskTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_default_priority` | - | todo |
-| `should_override_default_priority` | - | todo |
+| `should_have_default_priority` | `helper::tests::a_one_time_task_s_default_priority_is_medium` | done |
+| `should_override_default_priority` | `helper::tests::a_one_time_task_s_default_priority_can_be_set` | done |
 
 ## Java `scheduler/task/helper/RecurringTaskTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_default_priority` | - | todo |
-| `should_override_default_priority` | - | todo |
+| `should_have_default_priority` | `helper::tests::a_recurring_task_s_default_priority_is_high` | done |
+| `should_override_default_priority` | `helper::tests::a_recurring_task_s_default_priority_can_be_set` | done |
 
 ## Java `scheduler/task/helper/RecurringTaskWithPersistentScheduleTest.java` (4)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_default_priority` | - | todo |
-| `should_override_default_priority` | - | todo |
-| `should_have_ReviveDeadExecution_as_default_DeadExecutionHandler` | - | todo |
-| `should_overwrite_DeadExecutionHandler` | - | todo |
+| `should_have_default_priority` | `helper::tests::its_default_priority_matches_a_recurring_task` | done |
+| `should_override_default_priority` | `helper::tests::its_default_priority_matches_a_recurring_task` | done |
+| `should_have_ReviveDeadExecution_as_default_DeadExecutionHandler` | `helper::tests::it_revives_a_dead_execution_by_default_and_the_handler_can_be_replaced` (by what the handler does, as Rust has no class to compare) | done |
+| `should_overwrite_DeadExecutionHandler` | `helper::tests::it_revives_a_dead_execution_by_default_and_the_handler_can_be_replaced` | done |
 
 ## Java `scheduler/task/helper/ScheduleRecurringOnStartupTest.java` (4)
 
@@ -1197,45 +1197,45 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_removes_itself_when_it_completes` | - | todo |
-| `test_its_default_priority_is_medium` | - | todo |
-| `test_it_retries_after_five_minutes_by_default` | - | todo |
-| `test_it_revives_a_dead_execution_by_default` | - | todo |
-| `test_its_schedulable_instance_runs_now` | - | todo |
-| `test_the_handlers_can_be_replaced` | - | todo |
-| `test_it_reschedules_itself_when_it_completes` | - | todo |
-| `test_its_single_instance_is_called_recurring` | - | todo |
-| `test_its_default_priority_is_high` | - | todo |
-| `test_a_failure_leaves_the_schedule_alone` | - | todo |
-| `test_it_schedules_itself_on_startup` | - | todo |
-| `test_initial_data_reaches_the_scheduled_instance` | - | todo |
-| `test_the_single_instance_has_a_name` | - | todo |
-| `test_do_not_schedule_on_startup_does_exactly_that` | - | todo |
-| `test_execute_stateful_carries_data_to_the_next_run` | - | todo |
-| `test_the_handler_decides_what_happens_next` | - | todo |
-| `test_its_default_execution_time_can_be_set` | - | todo |
-| `test_it_can_schedule_one_execution_on_startup` | - | todo |
-| `test_schedule_on_startup_can_take_a_schedule` | - | todo |
-| `test_nothing_happens_on_startup_when_none_was_asked_for` | - | todo |
-| `test_a_task_makes_instances_of_itself` | - | todo |
-| `test_an_instance_inherits_the_task_default_priority` | - | todo |
-| `test_a_priority_can_be_set_per_instance` | - | todo |
-| `test_a_blank_name_is_refused` | - | todo |
-| `test_two_tasks_are_equal_when_they_have_the_same_name` | - | todo |
-| `test_it_reschedules_by_the_schedule_in_its_data` | - | todo |
-| `test_execute_stateful_reschedules_by_the_new_data_s_schedule` | - | todo |
-| `test_it_cannot_be_instantiated_without_data` | - | todo |
-| `test_its_schedulable_instance_starts_at_the_data_s_first_time` | - | todo |
-| `test_a_failure_also_goes_by_the_data_s_schedule` | - | todo |
-| `test_its_default_priority_matches_a_recurring_task` | - | todo |
-| `test_it_defaults_to_the_shipped_schedule_type` | - | todo |
-| `test_a_custom_schedule_type_is_kept` | - | todo |
-| `test_data_that_lost_its_type_says_what_to_do` | - | todo |
-| `test_data_that_is_not_a_schedule_is_refused` | - | todo |
-| `test_a_task_can_be_declared_from_a_descriptor` | - | todo |
-| `test_the_data_class_reaches_the_task` | - | todo |
-| `test_a_descriptor_builds_instances_and_ids` | - | todo |
-| `test_it_is_a_has_task_name` | - | todo |
+| `test_it_removes_itself_when_it_completes` | `helper::tests::a_one_time_task_removes_itself_when_it_completes` | done |
+| `test_its_default_priority_is_medium` | `helper::tests::a_one_time_task_s_default_priority_is_medium` | done |
+| `test_it_retries_after_five_minutes_by_default` | `helper::tests::a_one_time_task_retries_after_five_minutes_by_default` | done |
+| `test_it_revives_a_dead_execution_by_default` | `helper::tests::a_one_time_task_revives_a_dead_execution_by_default` | done |
+| `test_its_schedulable_instance_runs_now` | `helper::tests::a_one_time_task_s_schedulable_instance_runs_when_scheduled` | done |
+| `test_the_handlers_can_be_replaced` | `helper::tests::a_one_time_task_s_handlers_can_be_replaced` | done |
+| `test_it_reschedules_itself_when_it_completes` | `helper::tests::a_recurring_task_reschedules_itself_when_it_completes` | done |
+| `test_its_single_instance_is_called_recurring` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
+| `test_its_default_priority_is_high` | `helper::tests::a_recurring_task_s_default_priority_is_high` | done |
+| `test_a_failure_leaves_the_schedule_alone` | `helper::tests::a_recurring_task_s_failure_leaves_the_schedule_alone` | done |
+| `test_it_schedules_itself_on_startup` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_initial_data_reaches_the_scheduled_instance` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_the_single_instance_has_a_name` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
+| `test_do_not_schedule_on_startup_does_exactly_that` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_execute_stateful_carries_data_to_the_next_run` | `helper::tests::execute_stateful_carries_data_to_the_next_run` | done |
+| `test_the_handler_decides_what_happens_next` | `helper::tests::a_custom_task_s_body_decides_what_happens_next` | done |
+| `test_its_default_execution_time_can_be_set` | `helper::tests::a_custom_task_s_default_execution_time_can_be_set` | done |
+| `test_it_can_schedule_one_execution_on_startup` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_schedule_on_startup_can_take_a_schedule` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_nothing_happens_on_startup_when_none_was_asked_for` | - | todo - layer 8: scheduling on startup goes through the client |
+| `test_a_task_makes_instances_of_itself` | `helper::tests::a_task_makes_instances_of_itself` | done |
+| `test_an_instance_inherits_the_task_default_priority` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |
+| `test_a_priority_can_be_set_per_instance` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |
+| `test_a_blank_name_is_refused` | - | n/a - Java takes any name, and so does this port (DECISIONS-TO-REVIEW, layer 4) |
+| `test_two_tasks_are_equal_when_they_have_the_same_name` | - | n/a - Java compares tasks by identity; a Rust task has no equality, the scheduler will find tasks by name |
+| `test_it_reschedules_by_the_schedule_in_its_data` | `helper::tests::it_reschedules_by_the_schedule_in_its_data` | done |
+| `test_execute_stateful_reschedules_by_the_new_data_s_schedule` | `helper::tests::execute_stateful_reschedules_by_the_new_data_s_schedule` | done |
+| `test_it_cannot_be_instantiated_without_data` | doc test on `RecurringTaskWithPersistentSchedule`: `instance(id)` does not compile (E0599) | done |
+| `test_its_schedulable_instance_starts_at_the_data_s_first_time` | `helper::tests::its_schedulable_instance_starts_at_the_data_s_first_time` | done |
+| `test_a_failure_also_goes_by_the_data_s_schedule` | `helper::tests::a_failure_also_goes_by_the_data_s_schedule` | done |
+| `test_its_default_priority_matches_a_recurring_task` | `helper::tests::its_default_priority_matches_a_recurring_task` | done |
+| `test_it_defaults_to_the_shipped_schedule_type` | - | n/a - the data type is the type parameter, always given; the compiler refuses a missing one |
+| `test_a_custom_schedule_type_is_kept` | `helper::tests::execute_stateful_reschedules_by_the_new_data_s_schedule` (the type parameter is the data type) | done |
+| `test_data_that_lost_its_type_says_what_to_do` | `helper::tests::stored_data_that_does_not_read_is_an_error_and_no_statement` | done |
+| `test_data_that_is_not_a_schedule_is_refused` | doc test on `RecurringTaskWithPersistentScheduleBuilder`: data without a schedule does not compile (E0277) | done |
+| `test_a_task_can_be_declared_from_a_descriptor` | `helper::tests::a_task_can_be_declared_from_a_descriptor` | done |
+| `test_the_data_class_reaches_the_task` | `helper::tests::a_task_can_be_declared_from_a_descriptor` (the body reads the descriptor's data type) | done |
+| `test_a_descriptor_builds_instances_and_ids` | `descriptor::tests::it_builds_instances_of_its_task_with_its_data_type`, `it_makes_instance_ids` | done |
+| `test_it_is_a_has_task_name` | `descriptor::tests::a_descriptor_names_the_task` | done |
 
 ## Python `unit/test_time_kept_as_given.py` (6)
 
@@ -1275,3 +1275,11 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | doc test on `handler_fn` | a closure as a final handler compiles and builds | done |
 | `serializer::tests` (8) | round trip, null as NULL both ways, refusals with their messages, plain JSON | done |
 | `event::tests` (3) | each listener is told; one that panics doesn't stop the rest; a listener need not override anything | done |
+
+## Rust only (layer 4)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `helper::tests` (16 more) | a recurring task revives a dead execution and its handlers can be replaced; its instances start at the schedule's first time, at the task's priority; it takes its schedule as a value, an `Arc` or what parsing gives; Java's text for each task; a custom task's handlers; the body sees the execution; a failing body's error comes back; errors convert with `?`; a blocking body runs on a blocking thread, its error and its panic come through; the blocking and stateful forms of every builder; a shared task is a task; any type can be a task; ids line up | done |
+| `persistent_cron::tests` (8) | the pattern in its zone; the machine's zone by default; data; a bad pattern refused when made and when read from a row; Java's text; stored with Java's field names and read back; equality | done |
+| doc test on `Tasks` | a recurring and a one-time task, as a user writes them | done |

@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::helper::ScheduleAndData;
-use super::schedule::Schedule;
+use super::schedule::{IntoSchedule, Schedule};
 use super::{
     ExecutionComplete, ExecutionOperations, NextExecutionTime, SchedulableTaskInstance,
     TaskDescriptor, TaskInstance, TaskInstanceId,
@@ -179,17 +179,17 @@ pub struct OnCompleteReschedule<T> {
 }
 
 impl<T> OnCompleteReschedule<T> {
-    pub fn new(schedule: Arc<dyn Schedule>) -> Self {
+    pub fn new(schedule: impl IntoSchedule) -> Self {
         OnCompleteReschedule {
-            schedule,
+            schedule: schedule.into_schedule(),
             new_data: None,
         }
     }
 
     /// With new data for the next run (for data that may be null, make `T` an `Option`).
-    pub fn with_data(schedule: Arc<dyn Schedule>, new_data: T) -> Self {
+    pub fn with_data(schedule: impl IntoSchedule, new_data: T) -> Self {
         OnCompleteReschedule {
-            schedule,
+            schedule: schedule.into_schedule(),
             new_data: Some(new_data),
         }
     }
@@ -400,8 +400,10 @@ pub struct OnFailureReschedule {
 }
 
 impl OnFailureReschedule {
-    pub fn new(schedule: Arc<dyn Schedule>) -> Self {
-        OnFailureReschedule { schedule }
+    pub fn new(schedule: impl IntoSchedule) -> Self {
+        OnFailureReschedule {
+            schedule: schedule.into_schedule(),
+        }
     }
 }
 

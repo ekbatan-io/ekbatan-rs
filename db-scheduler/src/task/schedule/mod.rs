@@ -2,11 +2,12 @@
 //!
 //! `Schedule` is the contract. `FixedDelay`, `Daily`, `CronSchedule` and `DisabledSchedule` are
 //! the schedules Java ships; `Schedules` builds them and parses schedule strings such as
-//! `FIXED_DELAY|120s` and `DAILY|12:00,13:45|Europe/Rome`.
+//! `FIXED_DELAY|120s` and `DAILY|12:00,13:45|Europe/Rome`. `PersistentCronSchedule` is a cron
+//! schedule kept in a task's data.
 
 use std::any::Any;
 use std::fmt;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use chrono::{TimeZone, Utc};
 
@@ -18,12 +19,14 @@ mod daily;
 mod disabled;
 mod fixed_delay;
 mod parser;
+mod persistent_cron;
 mod schedules;
 
 pub use cron::{CronSchedule, CronStyle};
 pub use daily::Daily;
 pub use disabled::DisabledSchedule;
 pub use fixed_delay::FixedDelay;
+pub use persistent_cron::PersistentCronSchedule;
 pub use schedules::Schedules;
 
 /// "Never": a time no execution reaches (Java's `Schedule.NEVER`, 2500-01-01T12:00:00Z).
@@ -63,6 +66,36 @@ impl dyn Schedule {
     /// Whether the schedule is a `T`: Java's `instanceof`.
     pub fn is<T: Schedule>(&self) -> bool {
         (self as &dyn Any).is::<T>()
+    }
+}
+
+/// Anything a task or handler takes as its schedule: a schedule, or one already shared or boxed
+/// (what [`Schedules::parse_schedule`] returns).
+pub trait IntoSchedule {
+    fn into_schedule(self) -> Arc<dyn Schedule>;
+}
+
+impl<S: Schedule> IntoSchedule for S {
+    fn into_schedule(self) -> Arc<dyn Schedule> {
+        Arc::new(self)
+    }
+}
+
+impl<S: Schedule> IntoSchedule for Arc<S> {
+    fn into_schedule(self) -> Arc<dyn Schedule> {
+        self
+    }
+}
+
+impl IntoSchedule for Arc<dyn Schedule> {
+    fn into_schedule(self) -> Arc<dyn Schedule> {
+        self
+    }
+}
+
+impl IntoSchedule for Box<dyn Schedule> {
+    fn into_schedule(self) -> Arc<dyn Schedule> {
+        Arc::from(self)
     }
 }
 

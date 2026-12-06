@@ -542,3 +542,38 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 8. **`ExecutionOperations::task_instance()` reads the data only when asked**, as Java's supplier does, so a
    dead execution whose data no longer reads can still be revived or cancelled.
 
+
+## db-scheduler port, layer 4: tasks (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Scheduling on startup moves to layer 8**, with the client it runs through (`ScheduleOnStartup`,
+   `ScheduleOnceOnStartup`, `ScheduleRecurringOnStartup`, and the builders' `initialData`,
+   `doNotScheduleOnStartup`, `scheduleOnStartup`). ekbatan-py passes a small client interface into the
+   startup code; in Rust the client's typed methods cannot sit behind `dyn`, so the startup code is written
+   with the real client. The six startup tests in `test_tasks.py` wait in the ledger as todo.
+2. **`RecurringTask::schedulable_instance` uses the task's default priority** (HIGH unless set), where Java
+   uses MEDIUM. Java's own `OneTimeTask` and `CustomTask` use the default priority there, and Java's
+   `AbstractTaskTest` says an instance gets it. ekbatan-py kept MEDIUM so its rows match Java's; this port
+   shares nothing with Java at run time, so that reason does not apply. Dropped: keeping Java's MEDIUM.
+3. **A task's body runs async, or on tokio's blocking threads** (`execute` / `execute_blocking`, also
+   `execute_stateful` / `execute_stateful_blocking`). tokio became a normal dependency (it was a test one);
+   the scheduler will run on it anyway. A panic in a blocking body comes back as a panic, so the executor
+   (layer 9) treats both kinds alike. The body takes the instance by value (`'static` futures, no borrows to
+   manage); dropped: passing `&TaskInstance`, which forces boxed futures with lifetimes on every user.
+4. **After a plain run, `RecurringTaskWithPersistentSchedule` reads the schedule again from the execution's
+   stored bytes**, since the body took the instance. The alternative, keeping a copy, needs `T: Clone` on
+   every such task. Same answer, one more read of the data per run.
+5. **Builders take any schedule form** through a small `IntoSchedule` trait: a schedule, an `Arc` of one, or
+   the `Box<dyn Schedule>` that parsing a schedule string gives. The handlers that take a schedule
+   (`OnCompleteReschedule`, `OnFailureReschedule`) take it the same way now. Dropped: `Arc<dyn Schedule>`
+   only, which makes every caller write `Arc::new(...)`.
+6. **A blank task name is accepted**, as Java does. ekbatan-py refuses one ("the name is the primary key
+   half of every row"); here refusing would make every builder's `execute` return a `Result` for a rare
+   mistake. Easy to add if wanted.
+7. **`PersistentCronSchedule` reads its pattern when made** (and when read back from a row), where Java
+   reads it each time the schedule is asked for. A bad pattern is found at once instead of failing every
+   run. Its stored form keeps Java's field names (`cronPattern`, `zoneId`, `data`).
+8. **Stable rustdoc does not check a must-not-compile doc test's error code.** Found when a new test
+   carried E0599 for an E0277 error and still passed. `RUSTC_BOOTSTRAP=1 cargo test -p db-scheduler --doc`
+   makes rustdoc check the codes; it is now in PORTING.md's verification steps. The four earlier tests had
+   the right codes, and each of the six was compiled by hand to see it fails for the reason it states.
+   Dropped: the `trybuild` crate (a new dependency, with compiler-version-specific expected output).

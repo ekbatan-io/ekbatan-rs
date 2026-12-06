@@ -1,5 +1,23 @@
-//! Java's `task.helper` package: the pieces tasks are built from. So far the schedule a task can
-//! keep in its own data; the tasks themselves come with layer 4.
+//! Java's `task.helper` package: the shipped kinds of task and their builders
+//! ([`Tasks`]), and the schedule a task can keep in its own data ([`ScheduleAndData`]).
+//! Scheduling a task's instances when the scheduler starts comes with the client (layer 8).
+
+mod custom;
+mod one_time;
+mod persistent;
+mod recurring;
+mod tasks;
+
+pub use custom::{CustomTask, TaskBuilder};
+pub use one_time::{OneTimeTask, OneTimeTaskBuilder};
+pub use persistent::{
+    RecurringTaskWithPersistentSchedule, RecurringTaskWithPersistentScheduleBuilder,
+};
+pub use recurring::{RecurringTask, RecurringTaskBuilder};
+pub use tasks::Tasks;
+
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 
@@ -66,7 +84,7 @@ impl<S: fmt::Display, D: fmt::Debug> fmt::Display for PlainScheduleAndData<S, D>
 }
 
 #[cfg(test)]
-mod tests {
+mod schedule_and_data_tests {
     use super::*;
     use crate::task::schedule::FixedDelay;
 

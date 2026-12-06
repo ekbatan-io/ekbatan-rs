@@ -127,45 +127,45 @@ is given).
 | StatsRegistry | 68 | - | todo |
 | StatsRegistryAdapter | 74 | - | todo |
 | **`scheduler/task`** | | | |
-| AbstractTask | 92 | - | todo |
+| AbstractTask | 92 | `task::AbstractTask` (what each shipped task holds) | done |
 | CompletionHandler | 125 | `task::handler`: `CompletionHandler`, `OnCompleteRemove`, `OnCompleteReschedule`, `OnCompleteReplace` | done |
 | DeadExecutionHandler | 46 | `task::handler`: `DeadExecutionHandler`, `ReviveDeadExecution`, `CancelDeadExecution` | done |
 | Execution | 122 | `task::Execution` | done |
 | ExecutionComplete | 91 | `task::ExecutionComplete` | done |
-| ExecutionContext | 57 | - | todo |
+| ExecutionContext | 57 | `task::ExecutionContext` | partial - the execution only; the scheduler's client, state and currently-executing come with layers 8-10 |
 | ExecutionFailed | 41 | `task::ExecutionFailed` | done |
-| ExecutionHandler | 18 | - | todo |
+| ExecutionHandler | 18 | `task::Task::execute`; a custom task's body is the closure given to `TaskBuilder::execute` | done - async, returning a `Result` (PORTING.md) |
 | ExecutionOperations | 89 | `task::ExecutionOperations` | done |
 | FailureHandler | 246 | `task::handler`: `FailureHandler`, `MaxRetriesBuilder`, `MaxRetries`, `ExponentialBackoffFailureHandler`, `OnFailureRetryLater`, `OnFailureReschedule`, `OnFailureRescheduleUsingTaskDataSchedule` | done (the deprecated `MaxRetriesFailureHandler` is not ported) |
 | HasTaskName | 36 | `task::HasTaskName`, `SimpleTaskName` | done |
 | MaxRetriesExceededListener | 39 | `task::handler`: `MaxRetriesExceededListener`, `OnMaxRetriesLogWarn` | done |
 | NewValue | 18 | `task::NewValue` | done |
 | NextExecutionTime | 26 | `task::NextExecutionTime` | done |
-| OnStartup | 21 | - | todo |
+| OnStartup | 21 | - | todo - layer 8: scheduling on startup goes through the client |
 | Priority | 21 | `task::Priority` | done |
 | RescheduleUpdate | 75 | `task::RescheduleUpdate`, `RescheduleUpdateBuilder` | done |
 | SchedulableInstance | 74 | `task::SchedulableInstance` (its `Builder` is `TaskInstanceBuilder`) | done |
 | SchedulableTaskInstance | 41 | `task::SchedulableTaskInstance` | done |
 | ScheduledTaskInstance | 52 | `task::ScheduledTaskInstance` | done |
-| StateReturningExecutionHandler | 27 | - | todo |
-| Task | 50 | - | todo |
+| StateReturningExecutionHandler | 27 | the closure given to `execute_stateful` / `execute_stateful_blocking` | done |
+| Task | 50 | `task::Task` | done - the instance makers are each task kind's own methods; `getDataClass` is the type parameter |
 | TaskDescriptor | 58 | `task::TaskDescriptor`, `SimpleTaskDescriptor` | done |
 | TaskInstance | 135 | `task::TaskInstance`, `TaskInstanceBuilder` | done |
 | TaskInstanceId | 60 | `task::TaskInstanceId`, `StandardTaskInstanceId` | done |
 | TaskWithDataDescriptor | 43 | - | n/a - deprecated in Java; `SimpleTaskDescriptor::<T>` does it |
 | TaskWithoutDataDescriptor | 41 | - | n/a - deprecated in Java; `SimpleTaskDescriptor::<()>` does it |
-| VoidExecutionHandler | 18 | - | todo |
+| VoidExecutionHandler | 18 | the closure given to `execute` / `execute_blocking` | done |
 | **`scheduler/task/helper`** | | | |
-| CustomTask | 86 | - | todo |
-| OneTimeTask | 78 | - | todo |
+| CustomTask | 86 | `task::helper::CustomTask` | done |
+| OneTimeTask | 78 | `task::helper::OneTimeTask` | done |
 | PlainScheduleAndData | 69 | `task::helper::PlainScheduleAndData` | done |
-| RecurringTask | 130 | - | todo |
-| RecurringTaskWithPersistentSchedule | 78 | - | todo |
+| RecurringTask | 130 | `task::helper::RecurringTask` | partial - an instance it makes gets the task's default priority (PORTING.md); its startup scheduling (`initialData`, `doNotScheduleOnStartup`) comes with layer 8 |
+| RecurringTaskWithPersistentSchedule | 78 | `task::helper::RecurringTaskWithPersistentSchedule` | done - no instance without data, by not compiling (PORTING.md) |
 | ScheduleAndData | 27 | `task::helper::ScheduleAndData` | done |
-| ScheduleOnStartup | 22 | - | todo |
-| ScheduleOnceOnStartup | 54 | - | todo |
-| ScheduleRecurringOnStartup | 165 | - | todo |
-| Tasks | 387 | - | todo |
+| ScheduleOnStartup | 22 | - | todo - layer 8, with the client |
+| ScheduleOnceOnStartup | 54 | - | todo - layer 8, with the client |
+| ScheduleRecurringOnStartup | 165 | - | todo - layer 8, with the client |
+| Tasks | 387 | `task::helper::Tasks`; `OneTimeTaskBuilder`, `RecurringTaskBuilder`, `RecurringTaskWithPersistentScheduleBuilder`, `TaskBuilder` | partial - the startup methods (`initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup`) come with layer 8 |
 | **`scheduler/task/schedule`** | | | |
 | CompositeParser | 46 | `parser::CompositeParser` | done |
 | CronSchedule | 207 | `cron::CronSchedule` | done - patterns read here, times found by the `croner` crate; differences measured (PORTING.md "Cron") |
@@ -177,7 +177,7 @@ is given).
 | FixedDelay | 100 | `fixed_delay::FixedDelay` | done - zero refused by every constructor (PORTING.md) |
 | FixedDelayParser | 33 | `parser::FixedDelayParser` | done |
 | Parser | 23 | `parser::Parser` | done |
-| PersistentCronSchedule | 58 | - | todo - layer 4, with the tasks that keep their schedule in their data |
+| PersistentCronSchedule | 58 | `task::schedule::PersistentCronSchedule` | done - the pattern is read when made (PORTING.md) |
 | RegexBasedParser | 53 | `parser::RegexBasedParser` | done |
 | Schedule | 35 | `task::schedule::Schedule`, `NEVER` | done - returns `Result` (PORTING.md) |
 | Schedules | 73 | `schedules::Schedules` | done |

@@ -7,8 +7,8 @@ use std::marker::PhantomData;
 
 use super::{HasTaskName, StandardTaskInstanceId, TaskInstanceBuilder};
 
-/// A task's name and the type of its data: Java's `TaskDescriptor<T>`. The tasks are descriptors
-/// too. Java's `getDataClass()` is the type parameter `T` here.
+/// A task's name and the type of its data: Java's `TaskDescriptor<T>`. Java's `getDataClass()`
+/// is the type parameter `T` here.
 pub trait TaskDescriptor<T>: HasTaskName {
     /// A builder for the instance `id`: Java's `instance(id)`.
     fn instance(&self, id: impl Into<String>) -> TaskInstanceBuilder<T>

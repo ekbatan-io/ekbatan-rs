@@ -24,14 +24,14 @@ starts from what it learned.
 | # | Layer | Java classes | State |
 | --- | --- | --- | --- |
 | 1 | Clock | `Clock`, `SystemClock`, `SettableClock` | done |
-| 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `Schedules`, the parsers | done (`PersistentCronSchedule` moves to layer 4) |
+| 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `Schedules`, the parsers | done (`PersistentCronSchedule` came with layer 4) |
 | 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `ExecutionFailed`, `Priority`, `SchedulableInstance`, `TaskDescriptor`, `RescheduleUpdate`, `ScheduleAndData` | done |
 | 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener`, `ExecutionOperations` | done (with the parts of `Serializer`, `TaskRepository` and `SchedulerListener` they use) |
-| 4 | Tasks | `AbstractTask`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks` | todo |
+| 4 | Tasks | `Task`, `AbstractTask`, `ExecutionContext`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks`, `PersistentCronSchedule` | done (scheduling on startup moves to layer 8; `ExecutionContext` holds the execution until the scheduler exists) |
 | 5 | Serializer | `Serializer`, `JsonSerializer` | partial: the trait and JSON for plain data came with layer 3; schedules in data, and the fallback serializer, to do |
 | 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema | partial: the three statements handlers use, as a trait, came with layer 3 |
 | 7 | Resolution | `TaskResolver`, `Resolvable` | todo |
-| 8 | Client | `SchedulerClient`, `ScheduledExecution`, `ScheduledExecutionsFilter`, `TaskSummary` | todo |
+| 8 | Client | `SchedulerClient`, `ScheduledExecution`, `ScheduledExecutionsFilter`, `TaskSummary`; scheduling on startup: `OnStartup`, `ScheduleOnStartup`, `ScheduleOnceOnStartup`, `ScheduleRecurringOnStartup` and the builders' `initialData`, `doNotScheduleOnStartup`, `scheduleOnStartup` | todo |
 | 9 | Execution | `Executor`, `DueExecutionsBatch`, `FetchCandidates`, `LockAndFetchCandidates`, `ExecutePicked`, `PollingStrategyConfig` | todo |
 | 10 | Scheduler | `Scheduler`, `SchedulerBuilder`, `SchedulerState`, `Waiter`, `HeartbeatConfig`, `HeartbeatState`, `CurrentlyExecuting` | todo |
 | 11 | Events | `SchedulerListener`, `SchedulerListeners`, `ExecutionInterceptor`, `ExecutionChain`, `StatsRegistry` | partial: `on_execution_scheduled` came with layer 3 |
@@ -79,6 +79,14 @@ Recorded as they are made, not at the end.
 | `consecutiveFailures + 1` wraps past `Integer.MAX_VALUE` | stops at `i32::MAX` | a negative count is nonsense |
 | `TaskRepository` has three `reschedule` forms | one, taking a `RescheduleUpdate` | Java's two shorter forms only build one |
 | `SchedulerListeners` catches what a listener throws | catches a listener's panic | the Rust form of a throw |
+| `Task.execute` returns a `CompletionHandler` and may throw | async, returning `Result<Box<dyn CompletionHandler<T>>, _>`; a body returns `Result`, so errors convert with `?` | as the handlers |
+| a task's body (`VoidExecutionHandler`, `StateReturningExecutionHandler`) is a lambda run on the scheduler's threads | `execute(async closure)`, or `execute_blocking(closure)`, run on tokio's blocking threads; the body takes the instance by value | blocking work on the async threads would hold up the scheduler. A panic in a blocking body comes through as a panic, as in an async one |
+| `Tasks.oneTime(name, Class<T>)`, `recurring(name, schedule, Class<T>)`, `recurringWithPersistentSchedule(name, Class<T>)`, `custom(name, Class<T>)` | `one_time_with_data::<T>`, `recurring_with_data::<T>`, `recurring_with_persistent_schedule::<T>`, `custom::<T>` | Rust has no class objects; the type parameter is the data class |
+| `RecurringTask.schedulableInstance(id)` makes the instance at MEDIUM | at the task's default priority (HIGH unless set) | Java's `OneTimeTask` and `CustomTask` already do so, and Java's own `AbstractTaskTest` says an instance gets the task's default priority. ekbatan-py keeps MEDIUM so its rows match Java's; this port shares nothing with Java at run time |
+| `RecurringTaskWithPersistentSchedule.instance(id)` and `schedulableInstance(id)` throw | not there | a mistake found by the compiler (a doc test proves it); so is data that carries no schedule |
+| after a plain run, `RecurringTaskWithPersistentSchedule` reads the schedule from the instance it ran | reads it again from the execution's stored data | the body takes the instance by value, and keeping a copy would need `T: Clone`. The bytes are the ones the instance was made from, so the time is the same; it costs one more read of the data per run |
+| `RecurringTaskWithPersistentSchedule.toString()` starts with the class's package (`com.github...RecurringTaskWithPersistentSchedule name=t`) | `RecurringTaskWithPersistentSchedule name=t` | the package path is Java's; the other tasks' texts are Java's exactly |
+| `PersistentCronSchedule` reads its pattern each time the schedule is asked for, so a bad pattern fails each run | reads it when made, and when read from a row | a mistake found at once |
 
 ## Cron
 
@@ -128,8 +136,15 @@ time in the next 100 years.
 Every layer, on every commit:
 
     cargo test -p db-scheduler          # unit and database tests (Docker for the databases)
+    RUSTC_BOOTSTRAP=1 cargo test -p db-scheduler --doc
     cargo clippy -p db-scheduler --all-targets
     cargo fmt --check
+
+The second line is for the doc tests that must not compile: stable rustdoc does not check the error
+code written on them (`compile_fail,E0599`), so one failing for a different reason would pass;
+`RUSTC_BOOTSTRAP=1` makes rustdoc check it. Found in layer 4, when a new one carried the wrong code;
+the earlier ones had the right codes, and each was then compiled by hand to see it fails for the
+reason it states.
 
 The database tests run on PostgreSQL, MySQL 8.4 (the LTS), the current MySQL, and MariaDB, as
 ekbatan-py's do.
@@ -143,3 +158,4 @@ Filled in as layers land.
 | 1: clock, schedules (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 105 unit tests and the 6 cron oracle suites (131,914 Java answers, about 12 s in a debug build) pass; clippy and fmt clean |
 | 2: task model (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 151 unit tests, 2 doc tests (two refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
 | 3: handlers (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 210 unit tests, 5 doc tests (one example, four refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
+| 4: tasks (2026-12-06) | `cargo test -p db-scheduler`; the doc tests with `RUSTC_BOOTSTRAP=1` (error codes checked); clippy `-D warnings`; fmt | 263 unit tests, 8 doc tests (two examples, six refusals that must not compile, each failing for the reason it states) and the 6 cron oracle suites pass; clippy and fmt clean |

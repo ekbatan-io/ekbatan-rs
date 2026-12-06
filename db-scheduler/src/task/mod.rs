@@ -1,6 +1,7 @@
 //! The task model: Java's `task` package.
 //!
-//! A [`TaskInstance`] is a task's name, an instance id, its data and priority; an [`Execution`]
+//! A [`Task`] is what runs; the shipped kinds and their builders are in [`helper`]. A
+//! [`TaskInstance`] is a task's name, an instance id, its data and priority; an [`Execution`]
 //! is a row of `scheduled_tasks`; an [`ExecutionComplete`] is how a run ended, and an
 //! [`ExecutionFailed`] how one failed. A [`SchedulableInstance`] is what the client schedules: an
 //! instance and when it should run. A [`TaskDescriptor`] names a task and the type of its data,
@@ -8,6 +9,7 @@
 //! execution, through [`ExecutionOperations`]; a [`RescheduleUpdate`] is a move with the columns
 //! to change. The schedules are in [`schedule`]; the pieces tasks are built from, in [`helper`].
 
+mod abstract_task;
 mod descriptor;
 mod execution;
 pub mod handler;
@@ -18,6 +20,7 @@ mod reschedule;
 mod schedulable;
 pub mod schedule;
 
+pub use abstract_task::{AbstractTask, ExecuteFuture, ExecutionContext, Task, TaskResult};
 pub use descriptor::{SimpleTaskDescriptor, TaskDescriptor};
 pub use execution::{Execution, ExecutionComplete, ExecutionFailed, ExecutionResult, FailureCause};
 pub use handler::{
@@ -43,6 +46,12 @@ impl Priority {
 /// Something that names a task: Java's `HasTaskName`.
 pub trait HasTaskName {
     fn task_name(&self) -> &str;
+}
+
+impl<H: HasTaskName + ?Sized> HasTaskName for std::sync::Arc<H> {
+    fn task_name(&self) -> &str {
+        (**self).task_name()
+    }
 }
 
 /// A bare task name: Java's `HasTaskName.SimpleTaskName`, made by `HasTaskName.of(name)`.
