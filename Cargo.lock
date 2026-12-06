@@ -880,12 +880,15 @@ dependencies = [
  "chrono-tz",
  "croner",
  "flate2",
+ "futures-util",
  "iana-time-zone",
  "regex",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

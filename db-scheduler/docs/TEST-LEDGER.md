@@ -304,8 +304,8 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 | --- | --- | --- |
 | `maxRetries_thenRemove_should_remove_after_max_failures` | - | todo |
 | `maxRetries_then_callback_should_run_when_max_exceeded` | - | todo |
-| `deprecated_MaxRetriesFailureHandler_should_still_work` | - | todo |
-| `builder_should_throw_when_no_retry_strategy_set` | - | todo |
+| `deprecated_MaxRetriesFailureHandler_should_still_work` | - (deprecated in Java, not ported) | n/a |
+| `builder_should_throw_when_no_retry_strategy_set` | doc test on `MaxRetriesBuilder`: does not compile (E0599) | done |
 
 ## Java `scheduler/functional/PriorityExecutionTest.java` (2)
 
@@ -773,10 +773,10 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | test | Rust | status |
 | --- | --- | --- |
 | `test_every_callback_reaches_every_listener` | - | todo |
-| `test_a_listener_that_raises_does_not_stop_the_others` | - | todo |
-| `test_listeners_can_be_added_afterwards` | - | todo |
-| `test_the_noop_ones_do_nothing_and_raise_nothing` | - | todo |
-| `test_it_is_itself_a_listener` | - | todo |
+| `test_a_listener_that_raises_does_not_stop_the_others` | `event::tests::a_listener_that_panics_does_not_stop_the_rest` (`on_execution_scheduled` so far; layer 11 adds the other callbacks) | todo |
+| `test_listeners_can_be_added_afterwards` | `event::tests::each_listener_is_told_in_turn` (layer 11: the other callbacks) | todo |
+| `test_the_noop_ones_do_nothing_and_raise_nothing` | `event::tests::a_listener_need_not_override_anything` (layer 11: the other callbacks) | todo |
+| `test_it_is_itself_a_listener` | `event::tests::each_listener_is_told_in_turn` (layer 11: the other callbacks) | todo |
 | `test_every_scheduler_event_maps_to_a_stats_event` | - | todo |
 | `test_every_candidate_event_maps_to_a_stats_event` | - | todo |
 | `test_the_names_line_up` | - | todo |
@@ -853,37 +853,37 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_on_complete_remove_deletes_the_row` | - | todo |
-| `test_on_complete_reschedule_uses_the_schedule` | - | todo |
-| `test_on_complete_reschedule_can_replace_the_data` | - | todo |
-| `test_a_completion_handler_is_a_protocol_anything_can_satisfy` | - | todo |
-| `test_retry_later_adds_a_fixed_delay` | - | todo |
-| `test_reschedule_on_failure_follows_the_schedule` | - | todo |
-| `test_exponential_backoff_grows_with_the_failure_count` | - | todo |
-| `test_the_backoff_multiplier_can_be_set` | - | todo |
-| `test_it_retries_until_the_cap_then_removes` | - | todo |
-| `test_it_can_back_off_rather_than_retry_at_a_fixed_delay` | - | todo |
-| `test_the_listener_is_told_when_the_cap_is_reached` | - | todo |
-| `test_a_terminal_operation_without_a_retry_behaviour_is_refused` | - | todo |
-| `test_then_takes_an_arbitrary_terminal_handler` | - | todo |
-| `test_revive_reschedules_to_now` | - | todo |
-| `test_cancel_removes_the_row` | - | todo |
-| `test_the_protocols_are_structural` | - | todo |
-| `test_it_delegates_while_under_the_cap` | - | todo |
-| `test_it_stops_once_the_cap_is_passed` | - | todo |
-| `test_the_exceeded_handler_runs_after_the_stop` | - | todo |
-| `test_the_exceeded_handler_defaults_to_doing_nothing` | - | todo |
-| `test_it_reads_the_schedule_off_the_instance_data` | - | todo |
-| `test_it_says_so_when_the_data_carries_no_schedule` | - | todo |
-| `test_it_is_what_then_remove_uses_when_none_is_given` | - | todo |
-| `test_it_can_be_passed_explicitly` | - | todo |
-| `test_it_hands_over_a_schedulable_instance` | - | todo |
-| `test_the_next_step_keeps_the_same_instance_id` | - | todo |
-| `test_data_can_be_handed_to_the_next_step` | - | todo |
-| `test_its_time_comes_from_the_clock_it_is_given` | - | todo |
-| `test_it_accepts_a_task_to_describe_the_next_step` | - | todo |
-| `test_it_accepts_a_function_when_the_next_step_depends_on_this_one` | - | todo |
-| `test_repr_names_the_next_task` | - | todo |
+| `test_on_complete_remove_deletes_the_row` | `handler::tests::on_complete_remove_deletes_the_row` | done |
+| `test_on_complete_reschedule_uses_the_schedule` | `handler::tests::on_complete_reschedule_uses_the_schedule` | done |
+| `test_on_complete_reschedule_can_replace_the_data` | `handler::tests::on_complete_reschedule_can_replace_the_data` | done |
+| `test_a_completion_handler_is_a_protocol_anything_can_satisfy` | `handler::tests::a_completion_handler_is_anything_that_implements_it` | done |
+| `test_retry_later_adds_a_fixed_delay` | `handler::tests::retry_later_adds_a_fixed_delay` | done |
+| `test_reschedule_on_failure_follows_the_schedule` | `handler::tests::reschedule_on_failure_follows_the_schedule` | done |
+| `test_exponential_backoff_grows_with_the_failure_count` | `handler::tests::exponential_backoff_grows_with_the_failure_count` | done |
+| `test_the_backoff_multiplier_can_be_set` | `handler::tests::the_backoff_multiplier_can_be_set` | done |
+| `test_it_retries_until_the_cap_then_removes` | `handler::tests::it_retries_until_the_cap_then_removes` | done |
+| `test_it_can_back_off_rather_than_retry_at_a_fixed_delay` | `handler::tests::it_can_back_off_rather_than_retry_at_a_fixed_delay` | done |
+| `test_the_listener_is_told_when_the_cap_is_reached` | `handler::tests::the_listener_is_told_when_the_cap_is_reached` | done |
+| `test_a_terminal_operation_without_a_retry_behaviour_is_refused` | doc test on `MaxRetriesBuilder`: does not compile (E0599) | done |
+| `test_then_takes_an_arbitrary_terminal_handler` | `handler::tests::then_takes_an_arbitrary_final_handler` | done |
+| `test_revive_reschedules_to_now` | `handler::tests::revive_reschedules_to_now` | done |
+| `test_cancel_removes_the_row` | `handler::tests::cancel_removes_the_row` | done |
+| `test_the_protocols_are_structural` | `handler::tests::a_completion_handler_is_anything_that_implements_it` (traits are nominal in Rust) | done |
+| `test_it_delegates_while_under_the_cap` | - (the deprecated `MaxRetriesFailureHandler` is not ported; `max_retries(...)` does it) | n/a |
+| `test_it_stops_once_the_cap_is_passed` | - (the deprecated `MaxRetriesFailureHandler` is not ported; `max_retries(...)` does it) | n/a |
+| `test_the_exceeded_handler_runs_after_the_stop` | - (the deprecated `MaxRetriesFailureHandler` is not ported; `max_retries(...)` does it) | n/a |
+| `test_the_exceeded_handler_defaults_to_doing_nothing` | - (the deprecated `MaxRetriesFailureHandler` is not ported; `max_retries(...)` does it) | n/a |
+| `test_it_reads_the_schedule_off_the_instance_data` | `handler::tests::it_reads_the_schedule_off_the_instance_data` | done |
+| `test_it_says_so_when_the_data_carries_no_schedule` | doc test on `OnFailureRescheduleUsingTaskDataSchedule`: does not compile (E0599) | done |
+| `test_it_is_what_then_remove_uses_when_none_is_given` | `handler::tests::the_default_listener_warns` | done |
+| `test_it_can_be_passed_explicitly` | `handler::tests::it_can_be_passed_explicitly` | done |
+| `test_it_hands_over_a_schedulable_instance` | `handler::tests::the_next_step_keeps_the_same_instance_id` (`remove_and_schedule_new` takes only a `SchedulableInstance`) | done |
+| `test_the_next_step_keeps_the_same_instance_id` | `handler::tests::the_next_step_keeps_the_same_instance_id` | done |
+| `test_data_can_be_handed_to_the_next_step` | `handler::tests::data_can_be_handed_to_the_next_step` | done |
+| `test_its_time_comes_from_the_clock_it_is_given` | `handler::tests::its_time_comes_from_the_clock_it_is_given` | done |
+| `test_it_accepts_a_task_to_describe_the_next_step` | `handler::tests::it_accepts_a_task_to_describe_the_next_step` | done |
+| `test_it_accepts_a_function_when_the_next_step_depends_on_this_one` | `handler::tests::it_accepts_a_function_when_the_next_step_depends_on_this_one` | done |
+| `test_repr_names_the_next_task` | `handler::tests::it_reads_as_java_writes_it` | done |
 
 ## Python `unit/test_import_side_effects.py` (1)
 
@@ -1110,16 +1110,16 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_json_serializer_is_a_serializer` | - | todo |
-| `test_none_survives_both_ways` | - | todo |
-| `test_repr` | - | todo |
+| `test_json_serializer_is_a_serializer` | `serializer::tests::data_round_trips` (through `&dyn Serializer`) | done |
+| `test_none_survives_both_ways` | `serializer::tests::null_data_is_stored_as_null`, `serializer::tests::null_reads_back_as_unit_or_none_and_is_refused_by_other_types` | done |
+| `test_repr` | `serializer::tests::it_names_itself` | done |
 | `test_the_plain_json_types` | - | todo |
 | `test_an_instant` | - | todo |
 | `test_a_decimal_goes_as_a_string` | - | todo |
 | `test_a_uuid` | - | todo |
-| `test_the_bytes_are_stable` | - | todo |
-| `test_something_it_cannot_encode_says_so` | - | todo |
-| `test_bytes_that_are_not_json_say_so` | - | todo |
+| `test_the_bytes_are_stable` | `serializer::tests::data_round_trips` (compact, keys sorted) | done |
+| `test_something_it_cannot_encode_says_so` | `serializer::tests::data_serde_cannot_write_is_refused` | done |
+| `test_bytes_that_are_not_json_say_so` | `serializer::tests::bytes_that_are_not_json_are_refused` | done |
 | `test_a_cron_schedule` | - | todo |
 | `test_a_cron_schedule_keeps_its_style_and_zone` | - | todo |
 | `test_daily` | - | todo |
@@ -1130,10 +1130,10 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_plain_schedule_and_data` | - | todo |
 | `test_plain_schedule_and_data_without_data` | - | todo |
 | `test_a_persistent_cron_schedule` | - | todo |
-| `test_a_dataclass_comes_back_as_itself` | - | todo |
-| `test_without_a_data_class_it_stays_a_dict` | - | todo |
-| `test_a_data_class_the_json_does_not_fit_says_so` | - | todo |
-| `test_a_data_class_that_json_already_satisfies_is_left_alone` | - | todo |
+| `test_a_dataclass_comes_back_as_itself` | `serializer::tests::data_round_trips` | done |
+| `test_without_a_data_class_it_stays_a_dict` | `serializer::tests::data_can_stay_plain_json` (as `serde_json::Value`) | done |
+| `test_a_data_class_the_json_does_not_fit_says_so` | `serializer::tests::data_of_the_wrong_shape_is_refused` | done |
+| `test_a_data_class_that_json_already_satisfies_is_left_alone` | - (Python objects; Rust always reads into the declared type) | n/a |
 
 ## Python `unit/test_state.py` (22)
 
@@ -1265,3 +1265,13 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `execution::tests` (8 more) | other columns don't count for equality; a new execution; picking moves the version on and keeps the rest; Java's text; success and failure; zero duration when the clock went backwards; Java's simulated success | done |
 | `schedulable::tests` (4 more) | a time is a next execution time; an error working out the time comes through; fixing the time asks the clock once; a settled instance's equality and text | done |
 | `descriptor::tests` (2 more), `reschedule::tests` (4), `helper::tests` (1 more), `task::tests` (3) | descriptors name the task and make ids; reschedule updates change only what they are told, can clear data, reset failures; a schedule kept in data is a schedule; priorities, names and ids | done |
+
+## Rust only (layer 3)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `operations::tests` (12) | removing; a success records the success and zeroes the failures; a failure records it and counts one more; the empty columns stay empty; new data is serialized, null data clears the column; the data is read only when asked; replacing fixes the time from the clock once and serializes the data; a time that cannot be worked out replaces nothing; a failing statement comes back and nothing is hinted; the count stops at `i32::MAX`; its text | done |
+| `handler::tests` (16 more) | clearing data on reschedule; a disabled schedule gives an error and no statement; Java's text for `OnCompleteReschedule`; backoff rounds half up to the millisecond; a backoff past the latest time is an error; a doubling backoff; the listener is not told when the final handler fails; the failure count cannot overflow; the policy's text; reviving and cancelling log as Java does; data that does not read is an error and no statement (twice); a repository error comes back from every handler | done |
+| doc test on `handler_fn` | a closure as a final handler compiles and builds | done |
+| `serializer::tests` (8) | round trip, null as NULL both ways, refusals with their messages, plain JSON | done |
+| `event::tests` (3) | each listener is told; one that panics doesn't stop the rest; a listener need not override anything | done |

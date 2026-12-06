@@ -4,20 +4,27 @@
 //! is a row of `scheduled_tasks`; an [`ExecutionComplete`] is how a run ended, and an
 //! [`ExecutionFailed`] how one failed. A [`SchedulableInstance`] is what the client schedules: an
 //! instance and when it should run. A [`TaskDescriptor`] names a task and the type of its data,
-//! enough to make its instances. A [`RescheduleUpdate`] is how a handler moves an execution. The
-//! schedules are in [`schedule`]; the pieces tasks are built from, in [`helper`].
+//! enough to make its instances. After a run, a handler ([`handler`]) decides what happens to the
+//! execution, through [`ExecutionOperations`]; a [`RescheduleUpdate`] is a move with the columns
+//! to change. The schedules are in [`schedule`]; the pieces tasks are built from, in [`helper`].
 
 mod descriptor;
 mod execution;
+pub mod handler;
 pub mod helper;
 mod instance;
+mod operations;
 mod reschedule;
 mod schedulable;
 pub mod schedule;
 
 pub use descriptor::{SimpleTaskDescriptor, TaskDescriptor};
 pub use execution::{Execution, ExecutionComplete, ExecutionFailed, ExecutionResult, FailureCause};
+pub use handler::{
+    CompletionHandler, DeadExecutionHandler, FailureHandler, MaxRetriesExceededListener,
+};
 pub use instance::{BuilderData, NoData, TaskInstance, TaskInstanceBuilder, WithData};
+pub use operations::ExecutionOperations;
 pub use reschedule::{NewValue, RescheduleUpdate, RescheduleUpdateBuilder};
 pub use schedulable::{
     NextExecutionTime, SchedulableInstance, SchedulableTaskInstance, ScheduledTaskInstance,

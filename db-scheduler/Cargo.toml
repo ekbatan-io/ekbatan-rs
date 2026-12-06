@@ -15,6 +15,8 @@ iana-time-zone = "0.1.65"
 # The cron engine. Pinned: tests/cron_oracle.rs holds it to Java's recorded answers, and a new
 # version is taken only when those tests say what it changes.
 croner = "=5.0.1"
+# Async trait methods as boxed futures, as in ekbatan.
+futures-util = { workspace = true }
 regex = "1.13.1"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -22,5 +24,9 @@ thiserror = "2.0.21"
 tracing = { workspace = true }
 
 [dev-dependencies]
+# The async tests (handlers, operations).
+tokio = { workspace = true }
+# Reads what the code logs, in tests that check a warning is written.
+tracing-subscriber = { workspace = true }
 # Reads the recorded Java answers in tests/cron_cases/*.jsonl.gz.
 flate2 = "1.1.10"

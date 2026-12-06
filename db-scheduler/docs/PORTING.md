@@ -26,15 +26,15 @@ starts from what it learned.
 | 1 | Clock | `Clock`, `SystemClock`, `SettableClock` | done |
 | 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `Schedules`, the parsers | done (`PersistentCronSchedule` moves to layer 4) |
 | 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `ExecutionFailed`, `Priority`, `SchedulableInstance`, `TaskDescriptor`, `RescheduleUpdate`, `ScheduleAndData` | done |
-| 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener` | todo |
+| 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener`, `ExecutionOperations` | done (with the parts of `Serializer`, `TaskRepository` and `SchedulerListener` they use) |
 | 4 | Tasks | `AbstractTask`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks` | todo |
-| 5 | Serializer | `Serializer`, `JsonSerializer` | todo |
-| 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema | todo |
+| 5 | Serializer | `Serializer`, `JsonSerializer` | partial: the trait and JSON for plain data came with layer 3; schedules in data, and the fallback serializer, to do |
+| 6 | Repository | `TaskRepository`, `JdbcTaskRepository`, `JdbcCustomization` per database, the schema | partial: the three statements handlers use, as a trait, came with layer 3 |
 | 7 | Resolution | `TaskResolver`, `Resolvable` | todo |
 | 8 | Client | `SchedulerClient`, `ScheduledExecution`, `ScheduledExecutionsFilter`, `TaskSummary` | todo |
 | 9 | Execution | `Executor`, `DueExecutionsBatch`, `FetchCandidates`, `LockAndFetchCandidates`, `ExecutePicked`, `PollingStrategyConfig` | todo |
 | 10 | Scheduler | `Scheduler`, `SchedulerBuilder`, `SchedulerState`, `Waiter`, `HeartbeatConfig`, `HeartbeatState`, `CurrentlyExecuting` | todo |
-| 11 | Events | `SchedulerListener`, `SchedulerListeners`, `ExecutionInterceptor`, `ExecutionChain`, `StatsRegistry` | todo |
+| 11 | Events | `SchedulerListener`, `SchedulerListeners`, `ExecutionInterceptor`, `ExecutionChain`, `StatsRegistry` | partial: `on_execution_scheduled` came with layer 3 |
 | 12 | Test helpers | `TestHelper`, `ManualScheduler` | todo |
 | 13 | ekbatan | `distributed_jobs` on this crate (Java's `JobRegistry` over db-scheduler) | todo |
 
@@ -70,6 +70,15 @@ Recorded as they are made, not at the end.
 | `SchedulableInstance.Builder` | `TaskInstanceBuilder` (same methods) | one builder |
 | `TaskWithDataDescriptor`, `TaskWithoutDataDescriptor` (deprecated) | not ported | `SimpleTaskDescriptor::<T>` / `::<()>` do the same |
 | `PlainScheduleAndData.toString()` uses the data's `toString()` | the data's `Debug` form | data types rarely implement `Display` |
+| `Serializer`: `byte[] serialize(Object)`, `<T> T deserialize(Class<T>, byte[])` | data goes through a `serde_json::Value`; the trait turns `Value`s into bytes and back | object-safe without a new dependency, so the scheduler holds any serializer; a custom one deals only in `Value`s. Null data is NULL both ways. JSON object keys come out sorted, where Jackson keeps field order |
+| handlers return `void` and may throw | async, returning `Result` | they run statements; the scheduler logs an error as Java logs a throw |
+| a handler can be a lambda | `handler_fn(closure)` | Rust infers a closure's signature only from a direct `Fn` bound |
+| `ReviveDeadExecution` and `OnCompleteReplace` read `Instant.now()` | the scheduler's clock (the completion's time, the operations' clock) | as ekbatan-py: a test clock moves them too |
+| `MaxRetriesBuilder` throws when no retry behaviour was chosen | does not compile | a mistake found by the compiler |
+| `MaxRetriesFailureHandler` (deprecated) | not ported | `max_retries(...)` does it |
+| `consecutiveFailures + 1` wraps past `Integer.MAX_VALUE` | stops at `i32::MAX` | a negative count is nonsense |
+| `TaskRepository` has three `reschedule` forms | one, taking a `RescheduleUpdate` | Java's two shorter forms only build one |
+| `SchedulerListeners` catches what a listener throws | catches a listener's panic | the Rust form of a throw |
 
 ## Cron
 
@@ -133,3 +142,4 @@ Filled in as layers land.
 | --- | --- | --- |
 | 1: clock, schedules (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 105 unit tests and the 6 cron oracle suites (131,914 Java answers, about 12 s in a debug build) pass; clippy and fmt clean |
 | 2: task model (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 151 unit tests, 2 doc tests (two refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |
+| 3: handlers (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 210 unit tests, 5 doc tests (one example, four refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |

@@ -126,7 +126,7 @@ pub enum ExecutionResult {
 pub type FailureCause = Arc<dyn std::error::Error + Send + Sync + 'static>;
 
 /// A finished run: Java's `ExecutionComplete`. A successful one has no cause; Java checks that
-/// in its constructor, here the two constructors make it so.
+/// in its constructor, here the constructors make it so.
 #[derive(Clone, Debug)]
 pub struct ExecutionComplete {
     execution: Execution,
@@ -147,18 +147,19 @@ impl ExecutionComplete {
         }
     }
 
+    /// A failed run; a dead execution has no cause.
     pub fn failure(
         execution: Execution,
         time_started: Instant,
         time_done: Instant,
-        cause: FailureCause,
+        cause: Option<FailureCause>,
     ) -> Self {
         ExecutionComplete {
             execution,
             time_started,
             time_done,
             result: ExecutionResult::Failed,
-            cause: Some(cause),
+            cause,
         }
     }
 
@@ -379,7 +380,14 @@ mod tests {
         assert_eq!((ok.time_started(), ok.time_done()), (now(), done));
         assert_eq!(ok.execution(), &execution);
 
-        let failed = ExecutionComplete::failure(execution, now(), done, Arc::new(Boom));
+        let failed =
+            ExecutionComplete::failure(execution.clone(), now(), done, Some(Arc::new(Boom)));
+        assert_eq!(failed.result(), ExecutionResult::Failed);
+        assert_eq!(failed.cause().unwrap().to_string(), "boom");
+        let dead = ExecutionComplete::failure(execution, done, done, None);
+        assert_eq!(dead.result(), ExecutionResult::Failed);
+        assert!(dead.cause().is_none());
+        let failed = failed;
         assert_eq!(failed.result(), ExecutionResult::Failed);
         assert_eq!(failed.cause().unwrap().to_string(), "boom");
     }

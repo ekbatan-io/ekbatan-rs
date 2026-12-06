@@ -58,18 +58,18 @@ is given).
 | StreamUtils | 39 | - | todo |
 | StringUtils | 29 | - | todo |
 | SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
-| TaskRepository | 110 | - | todo |
+| TaskRepository | 110 | `repository::TaskRepository` | partial - `remove`, `replace`, `reschedule`; the rest with layer 6 |
 | TaskResolver | 110 | - | todo |
 | TaskSummary | 27 | - | todo |
 | Waiter | 105 | - | todo |
 | **`scheduler/concurrent`** | | | |
 | LoggingRunnable | 32 | - | todo |
 | **`scheduler/event`** | | | |
-| AbstractSchedulerListener | 44 | - | todo |
+| AbstractSchedulerListener | 44 | `event::SchedulerListener` (its methods do nothing unless overridden) | partial - with `SchedulerListener` |
 | ExecutionChain | 45 | - | todo |
 | ExecutionInterceptor | 23 | - | todo |
-| SchedulerListener | 128 | - | todo |
-| SchedulerListeners | 123 | - | todo |
+| SchedulerListener | 128 | `event::SchedulerListener` | partial - `on_execution_scheduled`; the rest with layer 11 |
+| SchedulerListeners | 123 | `event::SchedulerListeners` | partial - `on_execution_scheduled`; the rest with layer 11 |
 | **`scheduler/exceptions`** | | | |
 | DataClassMismatchException | 30 | `error`: `Error::DataClassMismatch` | done |
 | DbSchedulerException | 28 | `error`: the `Error` enum itself | done |
@@ -103,11 +103,11 @@ is given).
 | ConfigurableLogger | 85 | - | todo |
 | LogLevel | 23 | - | todo |
 | **`scheduler/serializer`** | | | |
-| GsonSerializer | 74 | - | todo |
+| GsonSerializer | 74 | `serializer::JsonSerializer` | partial - plain data; schedules in data come with layer 5 |
 | Jackson3Serializer | 77 | - | todo |
-| JacksonSerializer | 79 | - | todo |
-| JavaSerializer | 46 | - | todo |
-| Serializer | 23 | - | todo |
+| JacksonSerializer | 79 | `serializer::JsonSerializer` | partial - plain data; schedules in data come with layer 5 |
+| JavaSerializer | 46 | - | n/a - Java-native serialization (PORTING.md) |
+| Serializer | 23 | `serializer::Serializer` | done |
 | SerializerWithFallbackDeserializers | 46 | - | todo |
 | **`scheduler/serializer/gson`** | | | |
 | DurationAdapter | 33 | - | todo |
@@ -128,17 +128,17 @@ is given).
 | StatsRegistryAdapter | 74 | - | todo |
 | **`scheduler/task`** | | | |
 | AbstractTask | 92 | - | todo |
-| CompletionHandler | 125 | - | todo |
-| DeadExecutionHandler | 46 | - | todo |
+| CompletionHandler | 125 | `task::handler`: `CompletionHandler`, `OnCompleteRemove`, `OnCompleteReschedule`, `OnCompleteReplace` | done |
+| DeadExecutionHandler | 46 | `task::handler`: `DeadExecutionHandler`, `ReviveDeadExecution`, `CancelDeadExecution` | done |
 | Execution | 122 | `task::Execution` | done |
 | ExecutionComplete | 91 | `task::ExecutionComplete` | done |
 | ExecutionContext | 57 | - | todo |
 | ExecutionFailed | 41 | `task::ExecutionFailed` | done |
 | ExecutionHandler | 18 | - | todo |
-| ExecutionOperations | 89 | - | todo |
-| FailureHandler | 246 | - | todo |
+| ExecutionOperations | 89 | `task::ExecutionOperations` | done |
+| FailureHandler | 246 | `task::handler`: `FailureHandler`, `MaxRetriesBuilder`, `MaxRetries`, `ExponentialBackoffFailureHandler`, `OnFailureRetryLater`, `OnFailureReschedule`, `OnFailureRescheduleUsingTaskDataSchedule` | done (the deprecated `MaxRetriesFailureHandler` is not ported) |
 | HasTaskName | 36 | `task::HasTaskName`, `SimpleTaskName` | done |
-| MaxRetriesExceededListener | 39 | - | todo |
+| MaxRetriesExceededListener | 39 | `task::handler`: `MaxRetriesExceededListener`, `OnMaxRetriesLogWarn` | done |
 | NewValue | 18 | `task::NewValue` | done |
 | NextExecutionTime | 26 | `task::NextExecutionTime` | done |
 | OnStartup | 21 | - | todo |

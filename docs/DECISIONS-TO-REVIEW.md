@@ -513,3 +513,32 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    `of(schedule, Some(x))` with an `Option` type. Its text writes the data in its `Debug` form (Java uses
    `toString()`), since data types rarely implement `Display`.
 
+## db-scheduler port, layer 3: handlers (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Task data goes through `serde_json::Value`.** The handlers write new data, so the serializer's shape
+   was settled now (layer 5 adds schedules in data). The type serializes into a `Value` with serde, and the
+   `Serializer` trait turns `Value`s into bytes and back. That keeps the trait object-safe
+   (`Arc<dyn Serializer>`, as Java's builder takes any serializer) with no new dependency, and a custom
+   serializer (compressed, encrypted) only deals in `Value`s. Dropped: `erased-serde` (a new dependency, and
+   a custom serializer would be much harder to write); making the scheduler generic over a format. The cost:
+   one extra conversion, numbers wider than 64 bits refused, and JSON keys written sorted (Jackson keeps
+   field order; ekbatan-py sorts too). Null data is NULL both ways.
+2. **Handlers are async and return `Result`**, as boxed futures (`BoxFuture`, as ekbatan's own traits). A
+   closure becomes a handler through `handler_fn(...)`, not through a blanket impl: Rust infers a closure's
+   signature only from a direct `Fn` bound, and a blanket impl would clash with the `Arc`/`Box` impls.
+3. **"Now" is the scheduler's clock** in `ReviveDeadExecution` (the time the death was found) and in
+   `OnCompleteReplace` (the operations' clock), where Java reads the system clock. As ekbatan-py: otherwise a
+   test clock cannot move them.
+4. **Java's `thenRemove(listener)` also logs its warning** after telling the listener (the default listener
+   is attached one call further in). Kept as Java does; ekbatan-py only tells the listener.
+5. **`MaxRetriesBuilder` without a retry behaviour does not compile** (Java throws when the final handler is
+   given). The deprecated `MaxRetriesFailureHandler` is not ported (as the deprecated descriptors in layer 2).
+6. **The failure count stops at `i32::MAX`** (Java's `int` wraps to negative). Found by a test: the Rust
+   code panicked there in debug builds.
+7. **Interfaces from later layers came forward, partly**: `TaskRepository` with the three statements a
+   handler runs (one `reschedule` taking a `RescheduleUpdate`, which is what Java's two shorter forms build),
+   `SchedulerListener` with `on_execution_scheduled` (its methods do nothing unless overridden, so the rest
+   can be added), and `Serializer` with `JsonSerializer`. Each grows in its own layer.
+8. **`ExecutionOperations::task_instance()` reads the data only when asked**, as Java's supplier does, so a
+   dead execution whose data no longer reads can still be revived or cancelled.
+
