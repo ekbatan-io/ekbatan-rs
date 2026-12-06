@@ -7,12 +7,16 @@
 //! executor takes no more work and waits for what it has; if that takes too long, it cancels
 //! what is left (Java interrupts its threads; a cancelled task stops at its next `.await`) and
 //! waits once more.
+//!
+//! The manual scheduler's executor runs no tasks: it holds the work, and the poll that handed it
+//! over runs it, one piece after another, before the poll ends (Java's `DirectExecutorService`
+//! runs each piece as it is handed over).
 
 #[cfg(test)]
 mod tests;
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error as StdError;
 use std::fmt;
 use std::future::Future;
@@ -22,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::AbortHandle;
 
@@ -110,6 +115,16 @@ pub(crate) struct Executor {
     queue: Mutex<Queue>,
     idle: Notify,
     clock: Arc<dyn Clock>,
+    /// The work handed over, when the executor runs it where it is asked to rather than as tokio
+    /// tasks: held in the order it came, for [`run_held_work`](Self::run_held_work).
+    held: Option<Mutex<VecDeque<Held>>>,
+}
+
+/// A piece of work held for [`Executor::run_held_work`].
+struct Held {
+    id: u64,
+    work: BoxFuture<'static, ()>,
+    after_done: Box<dyn FnOnce() + Send>,
 }
 
 /// The work handed to the executor and not finished yet.
@@ -123,6 +138,21 @@ struct Queue {
 impl Executor {
     /// An executor running at most `threads` executions at once.
     pub(crate) fn new(threads: usize, clock: Arc<dyn Clock>) -> Result<Arc<Self>, Error> {
+        Self::make(threads, clock, None)
+    }
+
+    /// An executor that runs nothing by itself: it holds the work handed over until
+    /// [`run_held_work`](Self::run_held_work) runs it, there and in order (the manual
+    /// scheduler's, Java's `DirectExecutorService`). `threads` is still what the polls fetch by.
+    pub(crate) fn direct(threads: usize, clock: Arc<dyn Clock>) -> Result<Arc<Self>, Error> {
+        Self::make(threads, clock, Some(Mutex::default()))
+    }
+
+    fn make(
+        threads: usize,
+        clock: Arc<dyn Clock>,
+        held: Option<Mutex<VecDeque<Held>>>,
+    ) -> Result<Arc<Self>, Error> {
         if threads == 0 {
             return Err(Error::illegal_argument(
                 "The executor needs at least one thread",
@@ -136,6 +166,7 @@ impl Executor {
             queue: Mutex::default(),
             idle: Notify::new(),
             clock,
+            held,
         }))
     }
 
@@ -148,7 +179,9 @@ impl Executor {
         A: FnOnce() + Send + 'static,
     {
         let mut queue = lock(&self.queue);
-        if queue.shut_down {
+        // The manual scheduler's takes work after a stop too, as Java's does: a fetched execution
+        // is then skipped when its turn comes, as the scheduler is shutting down.
+        if queue.shut_down && self.held.is_none() {
             return Err(Error::illegal_state(
                 "The executor is stopping and takes no more work",
             ));
@@ -157,6 +190,14 @@ impl Executor {
             .fetch_add(1, Ordering::SeqCst);
         let id = queue.next_id;
         queue.next_id += 1;
+        if let Some(held) = &self.held {
+            lock(held).push_back(Held {
+                id,
+                work: Box::pin(work),
+                after_done: Box::new(after_done),
+            });
+            return Ok(());
+        }
         // Moved into the task, so it is dropped (and counts the work done) however the task
         // ends: finished, panicked, or cancelled before it ever ran.
         let done = Done {
@@ -173,6 +214,44 @@ impl Executor {
         });
         queue.unfinished.insert(id, handle.abort_handle());
         Ok(())
+    }
+
+    /// Runs the held work here, one piece after another in the order it was handed over, until
+    /// none is left: what Java's `DirectExecutorService` does with each piece as it comes. Each
+    /// piece is counted done, and its callback run, as a task's is. A piece that panics is
+    /// logged and the next one runs (a task that panics ends the same way). Nothing to do for an
+    /// executor that runs tokio tasks.
+    pub(crate) async fn run_held_work(self: &Arc<Self>) {
+        let Some(held) = &self.held else {
+            return;
+        };
+        loop {
+            let next = lock(held).pop_front();
+            let Some(Held {
+                id,
+                work,
+                after_done,
+            }) = next
+            else {
+                return;
+            };
+            let _done = Done {
+                executor: self.clone(),
+                id,
+                after_done: Some(after_done),
+            };
+            if let Err(panic) = AssertUnwindSafe(work).catch_unwind().await {
+                tracing::error!(
+                    "Unhandled exception in an execution. Will keep running. ({})",
+                    Panicked::from_payload(panic)
+                );
+            }
+        }
+    }
+
+    /// Whether it holds its work for the caller rather than running tasks.
+    pub(crate) fn is_direct(&self) -> bool {
+        self.held.is_some()
     }
 
     pub(crate) fn currently_executing(&self) -> Vec<Arc<CurrentlyExecuting>> {

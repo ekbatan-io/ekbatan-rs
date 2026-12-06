@@ -297,6 +297,8 @@ impl PollStrategy for FetchCandidates {
                     move || batch.one_execution_done(|| trigger()),
                 )?;
             }
+            // The manual scheduler's executor runs them only now (Java's, as each is handed over).
+            dependencies.executor.run_held_work().await;
             dependencies
                 .scheduler_listeners
                 .on_scheduler_event(SchedulerEventType::RanExecuteDue);
@@ -438,6 +440,8 @@ impl PollStrategy for LockAndFetchCandidates {
                     },
                 )?;
             }
+            // The manual scheduler's executor runs them only now (Java's, as each is handed over).
+            dependencies.executor.run_held_work().await;
             dependencies
                 .scheduler_listeners
                 .on_scheduler_event(SchedulerEventType::RanExecuteDue);

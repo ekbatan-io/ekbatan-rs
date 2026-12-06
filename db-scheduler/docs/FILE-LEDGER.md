@@ -36,7 +36,7 @@ is given).
 | ExceptionUtils | 29 | `executor::describe` | done - the message in quotes, without the type's name (Rust cannot name it); a panic is `panic: '...'` |
 | ExecutePicked | 177 | `executor::ExecutePicked` | done - the data is read before the body runs; a panic is a failure; a completion handler for another data type is a completion error (PORTING.md) |
 | ExecutionTimeAndId | 60 | `repository::ExecutionTimeAndId` (`From<&ScheduledExecution>` is Java's `from`) | done - a cursor before 1970, or with a line break in its id, reads back (PORTING.md) |
-| Executor | 110 | `executor::Executor` | done - a tokio task per execution, a permit per thread; work cancelled by a stop still runs its callback (PORTING.md) |
+| Executor | 110 | `executor::Executor` | done - a tokio task per execution, a permit per thread; work cancelled by a stop still runs its callback; the manual scheduler's holds the work for the poll to run (PORTING.md) |
 | ExecutorUtils | 71 | `Executor::stop`, `shutdown_and_await_termination`, `await_termination` | done - the thread-name prefix is n/a: there are no threads of its own |
 | FetchCandidates | 167 | `poll::FetchCandidates` | done |
 | HeartbeatConfig | 30 | `heartbeat::HeartbeatConfig` | done |
@@ -182,6 +182,6 @@ is given).
 | Schedule | 35 | `task::schedule::Schedule`, `NEVER` | done - returns `Result` (PORTING.md) |
 | Schedules | 73 | `schedules::Schedules` | done |
 | **`scheduler/testhelper`** | | | |
-| ManualScheduler | 102 | - | todo |
+| ManualScheduler | 102 | `testhelper::ManualScheduler` | done - derefs to the `Scheduler` (Java's extends it); its start marks it started, and the scheduler's own start is refused (PORTING.md) |
 | SettableClock | 41 | `clock::SettableClock` | done - starts at 2024-01-01 12:00 UTC (PORTING.md) |
-| TestHelper | 228 | - | todo |
+| TestHelper | 228 | `testhelper::TestHelper`, `testhelper::ManualSchedulerBuilder`, `executor::Executor::direct` | done - Java's `DirectExecutorService` is the executor's direct mode; the builder's listeners hear the scheduler too; a settable clock unless one is given (PORTING.md) |

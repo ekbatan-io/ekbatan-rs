@@ -901,6 +901,149 @@ fn a_running_execution_knows_how_long_it_has_run_and_its_heartbeats() {
     );
 }
 
+// ------------------------------------------------------- the manual scheduler's executor
+
+/// Work that writes `name` when it runs, and a callback that writes `name done`.
+fn note(
+    executor: &Arc<Executor>,
+    order: &Arc<Mutex<Vec<String>>>,
+    name: &'static str,
+) -> Result<(), Error> {
+    let (work_order, done_order) = (order.clone(), order.clone());
+    executor.add_to_queue(
+        async move { work_order.lock().unwrap().push(name.to_owned()) },
+        move || done_order.lock().unwrap().push(format!("{name} done")),
+    )
+}
+
+#[tokio::test]
+async fn a_direct_executor_holds_the_work_until_it_is_run_then_runs_it_in_order() {
+    let executor = Executor::direct(2, Arc::new(SettableClock::at(now()))).unwrap();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    for name in ["first", "second", "third"] {
+        note(&executor, &order, name).unwrap();
+    }
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert!(order.lock().unwrap().is_empty(), "nothing runs by itself");
+    assert_eq!(executor.number_in_queue_or_processing(), 3);
+    executor.run_held_work().await;
+    assert_eq!(
+        *order.lock().unwrap(),
+        [
+            "first",
+            "first done",
+            "second",
+            "second done",
+            "third",
+            "third done"
+        ],
+        "one after another, each callback before the next piece, as Java's runs them"
+    );
+    assert_eq!(executor.number_in_queue_or_processing(), 0);
+    assert!(executor.is_direct());
+}
+
+#[tokio::test]
+async fn held_work_runs_in_the_task_that_runs_it() {
+    // in a task, as a test's own body is not one and has no id
+    let (here, seen) = tokio::spawn(async {
+        let executor = Executor::direct(1, Arc::new(SettableClock::at(now()))).unwrap();
+        let seen = Arc::new(Mutex::new(None));
+        let record = seen.clone();
+        executor
+            .add_to_queue(
+                async move { *record.lock().unwrap() = tokio::task::try_id() },
+                || {},
+            )
+            .unwrap();
+        executor.run_held_work().await;
+        let seen = *seen.lock().unwrap();
+        (tokio::task::try_id(), seen)
+    })
+    .await
+    .unwrap();
+    assert!(here.is_some());
+    assert_eq!(seen, here, "not in a task of its own");
+}
+
+#[tokio::test]
+async fn a_held_piece_that_panics_is_logged_and_the_next_one_still_runs() {
+    let (logs, _guard) = Logs::capture();
+    let executor = Executor::direct(1, Arc::new(SettableClock::at(now()))).unwrap();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let done_order = order.clone();
+    executor
+        .add_to_queue(async { panic!("the work broke") }, move || {
+            done_order.lock().unwrap().push("broken done".to_owned())
+        })
+        .unwrap();
+    note(&executor, &order, "next").unwrap();
+    executor.run_held_work().await;
+    assert_eq!(*order.lock().unwrap(), ["broken done", "next", "next done"]);
+    assert_eq!(executor.number_in_queue_or_processing(), 0);
+    assert!(logs.text().contains(
+        "Unhandled exception in an execution. Will keep running. (panicked: the work broke)"
+    ));
+}
+
+#[tokio::test]
+async fn work_handed_over_while_held_work_runs_is_run_in_the_same_call() {
+    let executor = Executor::direct(1, Arc::new(SettableClock::at(now()))).unwrap();
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (inner_executor, inner_order) = (executor.clone(), order.clone());
+    executor
+        .add_to_queue(
+            async move {
+                inner_order.lock().unwrap().push("outer".to_owned());
+                note(&inner_executor, &inner_order, "inner").unwrap();
+            },
+            || {},
+        )
+        .unwrap();
+    executor.run_held_work().await;
+    assert_eq!(*order.lock().unwrap(), ["outer", "inner", "inner done"]);
+}
+
+#[tokio::test]
+async fn a_direct_executor_takes_work_after_a_stop_as_java_s_does() {
+    let (logs, _guard) = Logs::capture();
+    let executor = Executor::direct(1, Arc::new(SettableClock::at(now()))).unwrap();
+    executor.stop(Duration::ZERO).await;
+    assert!(logs.text().contains("Scheduler stopped."));
+    let order = Arc::new(Mutex::new(Vec::new()));
+    note(&executor, &order, "after the stop").unwrap();
+    executor.run_held_work().await;
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["after the stop", "after the stop done"]
+    );
+}
+
+#[tokio::test]
+async fn an_executor_that_runs_tasks_holds_nothing() {
+    let executor = Executor::new(1, Arc::new(SettableClock::at(now()))).unwrap();
+    assert!(!executor.is_direct());
+    let order = Arc::new(Mutex::new(Vec::new()));
+    note(&executor, &order, "spawned").unwrap();
+    executor.run_held_work().await;
+    assert!(executor.await_termination(Duration::from_secs(5)).await);
+    assert_eq!(*order.lock().unwrap(), ["spawned", "spawned done"]);
+    // and a stopped one still refuses work
+    executor.stop(Duration::ZERO).await;
+    assert!(matches!(
+        note(&executor, &order, "refused"),
+        Err(Error::IllegalState(_))
+    ));
+}
+
+#[test]
+fn a_direct_executor_needs_a_thread_too() {
+    let refused = Executor::direct(0, Arc::new(SettableClock::at(now())));
+    assert!(matches!(refused, Err(Error::IllegalArgument(_))));
+}
+
 // --------------------------------------------------------------------------------- describing
 
 #[test]

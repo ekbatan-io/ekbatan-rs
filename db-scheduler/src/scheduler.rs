@@ -155,6 +155,8 @@ pub(crate) struct Parts {
     pub(crate) on_startup: Vec<Arc<dyn OnStartup>>,
     pub(crate) serializer: Arc<dyn Serializer>,
     pub(crate) enable_immediate_execution: bool,
+    /// The executor holds the work for the caller to run (the manual scheduler's).
+    pub(crate) direct_execution: bool,
 }
 
 impl Scheduler {
@@ -186,7 +188,11 @@ impl Scheduler {
             parts.missed_heartbeats_limit,
             parts.heartbeat_interval * parts.missed_heartbeats_limit,
         );
-        let executor = Executor::new(parts.threadpool_size, clock.clone())?;
+        let executor = if parts.direct_execution {
+            Executor::direct(parts.threadpool_size, clock.clone())?
+        } else {
+            Executor::new(parts.threadpool_size, clock.clone())?
+        };
         let client = SchedulerClient::new(
             parts.task_repository.clone(),
             parts.serializer.clone(),
@@ -266,6 +272,13 @@ impl Scheduler {
     /// or one after [`stop`](Self::stop), only logs a warning (Java starts its loops again).
     pub async fn start(&self) {
         let inner = &self.inner;
+        if inner.executor.is_direct() {
+            // its executor would hold the work its loops hand over, and nothing would run it
+            tracing::warn!(
+                "A manual scheduler starts no loops. Use ManualScheduler::start. Ignored."
+            );
+            return;
+        }
         if inner.stop_called.load(Ordering::SeqCst)
             || inner.start_called.swap(true, Ordering::SeqCst)
         {
@@ -445,21 +458,24 @@ impl Scheduler {
     }
 
     /// One run of the dead-execution loop. Java's `detectDeadExecutions`.
-    #[cfg_attr(not(test), allow(dead_code))] // the tests', and the manual scheduler's (layer 12)
     pub(crate) async fn detect_dead_executions(&self) -> Result<(), Error> {
         self.inner.detect_dead_executions().await
     }
 
     /// One run of the heartbeat loop. Java's `updateHeartbeats`.
-    #[cfg_attr(not(test), allow(dead_code))] // the tests', and the manual scheduler's (layer 12)
+    #[cfg(test)]
     pub(crate) async fn update_heartbeats(&self) {
         self.inner.update_heartbeats().await;
     }
 
     /// One poll, as the polling loop runs it. Java's `executeDue`.
-    #[cfg_attr(not(test), allow(dead_code))] // the tests', and the manual scheduler's (layer 12)
     pub(crate) async fn execute_due(&self) -> Result<(), Error> {
         self.inner.execute_due_strategy.run().await
+    }
+
+    /// Marks the scheduler started, without its loops (the manual scheduler's start).
+    pub(crate) fn set_started(&self) {
+        self.inner.scheduler_state.set_started();
     }
 
     /// How long without a heartbeat makes an execution dead: the heartbeat interval times the

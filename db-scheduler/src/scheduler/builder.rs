@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::{Parts, Registered, Scheduler};
-use crate::clock::{Clock, SystemClock};
+use crate::clock::{Clock, SettableClock, SystemClock};
 use crate::error::Error;
 use crate::event::{ExecutionInterceptor, SchedulerListener, SchedulerListeners};
 use crate::java_fmt;
@@ -16,7 +16,7 @@ use crate::jdbc::{DataSource, JdbcCustomization, JdbcTaskRepository};
 use crate::logging::LogLevel;
 use crate::poll::{PollingStrategyConfig, PollingStrategyType};
 use crate::resolver::TaskResolver;
-use crate::scheduler_name::{Hostname, SchedulerName};
+use crate::scheduler_name::{Fixed, Hostname, SchedulerName};
 use crate::serializer::{JsonSerializer, Serializer};
 use crate::stats::{DefaultStatsRegistry, StatsRegistry, StatsRegistryAdapter};
 use crate::task::helper::OnStartup;
@@ -249,6 +249,35 @@ impl SchedulerBuilder {
     /// database without it; asks the database which it is when no customization was given.
     /// Warns when the data source lends no more connections than there are threads.
     pub async fn build(self) -> Result<Scheduler, Error> {
+        self.assemble(false).await
+    }
+
+    /// The scheduler a [`ManualSchedulerBuilder`](crate::testhelper::ManualSchedulerBuilder)
+    /// builds: Java's `ManualSchedulerBuilder.build()`. It runs on `clock` and writes `manual` as
+    /// the picker of what it runs; its executor holds the work for the
+    /// [`ManualScheduler`](crate::testhelper::ManualScheduler) to run; it waits for nothing when
+    /// stopped and logs a failed run at DEBUG (with its chain, the default), as Java's does. It
+    /// writes neither the configuration line nor the pool warning (Java's writes neither). The
+    /// missed-heartbeats limit and immediate execution stay the defaults, which the manual builder
+    /// has no way to change (Java's sets them to the same).
+    pub(crate) async fn build_manual(
+        mut self,
+        clock: Arc<SettableClock>,
+    ) -> Result<Scheduler, Error> {
+        self.clock = clock;
+        self.scheduler_name = Some(Arc::new(Fixed::new("manual")));
+        self.shutdown_max_wait = Duration::ZERO;
+        self.log_level = LogLevel::Debug;
+        self.assemble(true).await
+    }
+
+    /// Java's `pollingStrategy(config)`, for the manual builder.
+    pub(crate) fn polling_strategy(mut self, config: PollingStrategyConfig) -> Self {
+        self.polling_strategy_config = Ok(config);
+        self
+    }
+
+    async fn assemble(self, manual: bool) -> Result<Scheduler, Error> {
         if self.missed_heartbeats_limit < 4 {
             return Err(Error::illegal_argument(
                 "Heartbeat-limit must be at least 4",
@@ -264,7 +293,9 @@ impl SchedulerBuilder {
             ));
         }
         let polling_strategy_config = self.polling_strategy_config?;
-        warn_if_the_connection_pool_is_too_small(&*self.data_source, self.executor_threads);
+        if !manual {
+            warn_if_the_connection_pool_is_too_small(&*self.data_source, self.executor_threads);
+        }
         let scheduler_name = self
             .scheduler_name
             .unwrap_or_else(|| Arc::new(Hostname::new()));
@@ -293,18 +324,20 @@ impl SchedulerBuilder {
             repository = repository.customization(jdbc_customization);
         }
         let repository = repository.build().await?;
-        tracing::info!(
-            "Creating scheduler with configuration: threads={}, pollInterval={}s, \
-             heartbeat={}s, enable-immediate-execution={}, enable-priority={}, table-name={}, \
-             name={}",
-            self.executor_threads,
-            self.polling_interval.as_secs(),
-            self.heartbeat_interval.as_secs(),
-            self.enable_immediate_execution,
-            self.enable_priority,
-            self.table_name,
-            scheduler_name.name()
-        );
+        if !manual {
+            tracing::info!(
+                "Creating scheduler with configuration: threads={}, pollInterval={}s, \
+                 heartbeat={}s, enable-immediate-execution={}, enable-priority={}, table-name={}, \
+                 name={}",
+                self.executor_threads,
+                self.polling_interval.as_secs(),
+                self.heartbeat_interval.as_secs(),
+                self.enable_immediate_execution,
+                self.enable_priority,
+                self.table_name,
+                scheduler_name.name()
+            );
+        }
         Scheduler::new(Parts {
             clock: self.clock,
             task_repository: Arc::new(repository),
@@ -324,6 +357,7 @@ impl SchedulerBuilder {
             on_startup: self.start_tasks,
             serializer: self.serializer,
             enable_immediate_execution: self.enable_immediate_execution,
+            direct_execution: manual,
         })
     }
 }

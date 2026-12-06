@@ -5,7 +5,8 @@
 //!
 //! The table lives on PostgreSQL, MySQL or MariaDB, reached through `jdbc::JdbcTaskRepository`
 //! (Diesel underneath; `jdbc::schema` has the table for each database). A process that only
-//! schedules work uses a `client::SchedulerClient`.
+//! schedules work uses a `client::SchedulerClient`. A test drives a scheduler by hand with
+//! `testhelper::TestHelper`: its due executions run only when asked, on a clock the test moves.
 //!
 //! The Java names are kept: `Scheduler`, `SchedulerClient`, `Tasks`, `Schedules`, `TaskInstance`,
 //! `Execution`, ... in modules shaped like Java's packages. `docs/PORTING.md` has the plan and
@@ -34,6 +35,7 @@ pub mod stats;
 pub mod task;
 #[cfg(test)]
 mod test_support;
+pub mod testhelper;
 pub mod waiter;
 pub mod zone;
 

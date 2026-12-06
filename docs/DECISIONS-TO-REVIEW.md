@@ -950,3 +950,51 @@ layer had mapped.
    builder and before those registered later, as in Java. Tested without a database.
 7. **The cluster tests count through a stats registry**, Java's `SimpleStatsRegistry`, as Java's do;
    they counted through a listener before.
+
+## db-scheduler port, layer 12: the manual scheduler (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **How the executions run.** Java's manual scheduler hands each execution to a
+   `DirectExecutorService`, which runs it there and then, on the calling thread. Here handing
+   work over cannot wait for it (the executor takes it without awaiting), so the manual
+   scheduler's executor holds the work, and the poll runs it, in order, before it reports
+   `RAN_EXECUTE_DUE`. What is picked, what runs and the order of the events are Java's (tested:
+   fetching picks each execution at its turn, lock-and-fetch picks them all first, the poll is
+   reported after its runs). The alternative, making handing work over await, would change both
+   polling strategies for every scheduler.
+2. **The builder's listeners hear the scheduler too.** In Java, the manual builder's listeners
+   reach only the resolver (they hear an unknown task, nothing else), and the manual scheduler
+   tells only its stats registry. Here they hear everything, as on a real scheduler, and as
+   ekbatan-py's do: a test that adds a listener expects to hear the runs, and Java's
+   `List.of(new StatsRegistryAdapter(...))` looks like an accident. The alternative: Java's
+   exactly.
+3. **A settable clock unless one is given** (2024-01-01 12:00 UTC, the `SettableClock` default).
+   Java's builder has none until given, and fails where it is first used; ekbatan-py's gives one.
+   Only a settable clock is taken, as Java's signature says (a doc test shows another does not
+   compile).
+4. **`ManualScheduler::start` marks the scheduler started**, as ekbatan-py's does; Java's runs the
+   start tasks and leaves it not started. Its state then reads as a started scheduler's would.
+5. **It derefs to the `Scheduler`** (Java's extends it), so all of the scheduler's methods are
+   there. Java's `start()` override is reached however it is called; a deref is not, so the
+   scheduler's own `start()`, called on a manual scheduler, is refused with a warning (it would
+   start loops whose work nothing runs). No other type in the crate derefs; the alternative is a
+   `scheduler()` accessor.
+6. **It is in the crate itself, always compiled**, as Java ships it in its main jar. The
+   alternative: a cargo feature, off unless asked for.
+7. **Only the settings its build uses.** Java's manual builder inherits every setter of the real
+   one, and its build ignores the polling interval, immediate execution, the missed-heartbeats
+   limit, the shutdown wait and the failure logging. Here the manual builder has the clock, start
+   tasks, stats registry, listeners, interceptors, polling strategy, table name, customization,
+   serializer, priority, unresolved grace period, heartbeat interval and threads, each tested.
+8. **After a stop it still takes work**, as Java's direct executor does: a poll then fetches,
+   and each execution is skipped at its turn, the scheduler shutting down (tested). A real
+   scheduler's executor refuses work once stopped, as before.
+9. **A panic that escapes a held run is logged and the next one runs.** Nothing escapes a run in
+   practice (a run's panics are its failures), as in Java, where an exception escaping would reach
+   the caller of `runAnyDueExecutions`.
+10. **Java's SchedulerTest calls `executeDue()` on the manual scheduler**; here
+    `run_any_due_executions()` (the poll itself is not public), which does the same for a manual
+    scheduler.
+11. **The test rows waiting for this layer are done**: the client cases of SchedulerClientTest now
+    run what they schedule on a manual scheduler, as Java's do; DeleteUnresolvedTest moves a
+    manual scheduler's clock 30 days, as Java's; ekbatan-py's built-client case runs its row with
+    one. Java's random retry limit (1 to 9) is tried at 1, 5 and 9.

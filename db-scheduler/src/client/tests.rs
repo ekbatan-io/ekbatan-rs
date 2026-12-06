@@ -1,13 +1,15 @@
 //! The client: its database cases (run by [`crate::db_tests`] on each database) and the tests that
 //! need none.
 //!
-//! The cases are Java's `SchedulerClientTest` (the client's half: running what it scheduled comes
-//! with the manual scheduler, layer 12), `SchedulerClientExceptionsTest` (its mocked rows are real
-//! ones here) and `ScrollingPostgresTest` through the client; ekbatan-py's `test_client.py`; the
+//! The cases are Java's `SchedulerClientTest` (what the client schedules, and a manual scheduler
+//! running it, as Java's does), `SchedulerClientExceptionsTest` (its mocked rows are real ones
+//! here) and `ScrollingPostgresTest` through the client; ekbatan-py's `test_client.py`; the
 //! scheduling on startup of ekbatan-py's `test_schedule_on_startup.py` (its fake client is the real
 //! one here) and `test_tasks.py`; then the port's own.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use chrono::{NaiveTime, TimeDelta};
 use serde::de::DeserializeOwned;
@@ -28,6 +30,7 @@ use crate::task::{
     handler::CompletionHandler,
 };
 use crate::test_support::Logs;
+use crate::testhelper::{ManualScheduler, TestHelper};
 use crate::zone::ZoneId;
 
 const ONE_TIME_A: &str = "OneTimeA";
@@ -104,6 +107,7 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         the_builder_refuses_two_tasks_with_one_name_and_a_bad_table_name,
         a_task_of_each_data_type_in_one_batch,
         a_recurring_task_started_twice_keeps_one_row,
+        its_client_schedules_what_a_scheduler_over_the_same_table_runs,
     ]
 }
 
@@ -228,6 +232,60 @@ fn instance(task: &str, id: &str) -> TaskInstance<()> {
     TaskInstance::new(task, id, ())
 }
 
+/// Java's `SchedulerClientTest` scheduler: a manual one over the case's table, on the fixture's
+/// clock, started, that counts the runs of OneTimeA and keeps the data of SavingTask's last run.
+struct Runner {
+    scheduler: ManualScheduler,
+    one_time_a_runs: Arc<AtomicUsize>,
+    saved_data: Arc<Mutex<Option<String>>>,
+}
+
+impl Runner {
+    async fn new(ctx: &Ctx, fx: &Fixture) -> Runner {
+        let one_time_a_runs = Arc::new(AtomicUsize::new(0));
+        let counter = one_time_a_runs.clone();
+        let one_time_a = Tasks::one_time(ONE_TIME_A).execute(move |_, _| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            futures_util::future::ready(TaskResult::Ok(()))
+        });
+        let saved_data = Arc::new(Mutex::new(None));
+        let saving_into = saved_data.clone();
+        let saving =
+            Tasks::one_time_with_data::<String>(SAVING_TASK).execute(move |instance, _| {
+                *saving_into.lock().unwrap() = Some(instance.data().clone());
+                futures_util::future::ready(TaskResult::Ok(()))
+            });
+        let tasks = vec![
+            AnyTask::of(one_time_a),
+            AnyTask::of(one_time(ONE_TIME_B)),
+            AnyTask::of(saving),
+        ];
+        let scheduler = TestHelper::create_manual_scheduler(ctx.data_source.clone(), tasks)
+            .table_name(&ctx.table)
+            .clock(fx.clock.clone())
+            .start()
+            .await
+            .unwrap();
+        Runner {
+            scheduler,
+            one_time_a_runs,
+            saved_data,
+        }
+    }
+
+    async fn run_any_due_executions(&self) {
+        self.scheduler.run_any_due_executions().await.unwrap();
+    }
+
+    fn one_time_a_runs(&self) -> usize {
+        self.one_time_a_runs.load(Ordering::SeqCst)
+    }
+
+    fn saved_data(&self) -> Option<String> {
+        self.saved_data.lock().unwrap().clone()
+    }
+}
+
 fn saving(id: &str, data: &str) -> TaskInstance<String> {
     TaskInstance::new(SAVING_TASK, id, data.to_owned())
 }
@@ -312,6 +370,22 @@ async fn client_should_be_able_to_schedule_executions(ctx: Ctx) {
             .unwrap()
     );
     assert_eq!(fx.existing(ONE_TIME_A, "1").await.execution_time, now());
+    let runner = Runner::new(&ctx, &fx).await;
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.one_time_a_runs(), 1);
+    // once it has run, it can be scheduled again
+    assert!(
+        c.schedule_if_not_exists(&instance(ONE_TIME_A, "1"), now())
+            .await
+            .unwrap()
+    );
+    assert!(
+        !c.schedule_if_not_exists(&instance(ONE_TIME_A, "1"), now())
+            .await
+            .unwrap()
+    );
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.one_time_a_runs(), 2);
 }
 
 async fn client_should_be_able_to_schedule_batch_executions(ctx: Ctx) {
@@ -325,6 +399,9 @@ async fn client_should_be_able_to_schedule_batch_executions(ctx: Ctx) {
         .await
         .unwrap();
     assert_eq!(fx.ids().await, ["1", "2"]);
+    let runner = Runner::new(&ctx, &fx).await;
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.one_time_a_runs(), 2);
 }
 
 async fn client_should_be_able_to_fetch_executions_for_task(ctx: Ctx) {
@@ -405,6 +482,9 @@ async fn client_should_be_able_to_reschedule_executions(ctx: Ctx) {
     let first = fx.existing(SAVING_TASK, "1").await;
     assert_eq!(first.execution_time, now());
     assert_eq!(read::<String>(&first), "data1");
+    let runner = Runner::new(&ctx, &fx).await;
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data1"));
 
     c.schedule_if_not_exists(&saving("2", "none"), seconds(1))
         .await
@@ -417,6 +497,11 @@ async fn client_should_be_able_to_reschedule_executions(ctx: Ctx) {
     let second = fx.existing(SAVING_TASK, "2").await;
     assert_eq!(second.execution_time, now());
     assert_eq!(read::<String>(&second), "data2");
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data2"));
+    runner.scheduler.tick(Duration::from_secs(1));
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data2"));
 }
 
 async fn client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule(
@@ -434,6 +519,9 @@ async fn client_should_be_able_to_reschedule_executions_via_schedule_when_exists
         read::<String>(&fx.existing(SAVING_TASK, "1").await),
         "data1"
     );
+    let runner = Runner::new(&ctx, &fx).await;
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data1"));
 
     assert!(
         c.schedule(&saving("2", "data3"), seconds(1), reschedule)
@@ -448,6 +536,11 @@ async fn client_should_be_able_to_reschedule_executions_via_schedule_when_exists
     let moved = fx.existing(SAVING_TASK, "2").await;
     assert_eq!(moved.execution_time, now());
     assert_eq!(read::<String>(&moved), "data2");
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data2"));
+    runner.scheduler.tick(Duration::from_secs(1));
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data2"));
 }
 
 async fn client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing(
@@ -465,6 +558,9 @@ async fn client_should_do_nothing_when_task_instance_exists_and_schedule_with_wh
         .await
         .unwrap()
     );
+    let runner = Runner::new(&ctx, &fx).await;
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data1"));
     assert!(
         c.schedule(&saving("2", "data3"), seconds(1), do_nothing)
             .await
@@ -479,6 +575,15 @@ async fn client_should_do_nothing_when_task_instance_exists_and_schedule_with_wh
     let kept = fx.existing(SAVING_TASK, "2").await;
     assert_eq!(kept.execution_time, seconds(1));
     assert_eq!(read::<String>(&kept), "data3");
+    runner.run_any_due_executions().await;
+    assert_eq!(
+        runner.saved_data().as_deref(),
+        Some("data1"),
+        "nothing was due"
+    );
+    runner.scheduler.tick(Duration::from_secs(1));
+    runner.run_any_due_executions().await;
+    assert_eq!(runner.saved_data().as_deref(), Some("data3"));
 }
 
 async fn raw_client_should_be_able_to_fetch_executions(ctx: Ctx) {
@@ -1008,6 +1113,43 @@ impl Serializer for Marked {
         let json = bytes.strip_prefix(b"marked:").expect("marked");
         Ok(serde_json::from_slice(json).unwrap())
     }
+}
+
+async fn its_client_schedules_what_a_scheduler_over_the_same_table_runs(ctx: Ctx) {
+    // ekbatan-py's: a client built on its own, and a manual scheduler a minute later
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let record = ran.clone();
+    let send_receipt = Tasks::one_time("send-receipt").execute(move |instance, _| {
+        record.lock().unwrap().push(instance.id().to_owned());
+        futures_util::future::ready(TaskResult::Ok(()))
+    });
+    let send_receipt = AnyTask::of(send_receipt);
+    let client = SchedulerClient::builder(ctx.data_source.clone(), vec![send_receipt.clone()])
+        .table_name(&ctx.table)
+        .build()
+        .await
+        .unwrap();
+    let receipt = instance("send-receipt", "r-1");
+    assert!(
+        client
+            .schedule_if_not_exists(&receipt, now())
+            .await
+            .unwrap()
+    );
+    let listed = client.get_scheduled_executions().await.unwrap();
+    assert_eq!(scheduled_ids(&listed), ["r-1"]);
+
+    let a_minute_later = Arc::new(SettableClock::at(now() + TimeDelta::minutes(1)));
+    let scheduler =
+        TestHelper::create_manual_scheduler(ctx.data_source.clone(), vec![send_receipt])
+            .table_name(&ctx.table)
+            .clock(a_minute_later)
+            .start()
+            .await
+            .unwrap();
+    scheduler.run_any_due_executions().await.unwrap();
+    assert_eq!(*ran.lock().unwrap(), ["r-1"]);
+    assert!(client.get_scheduled_executions().await.unwrap().is_empty());
 }
 
 async fn the_builder_passes_on_every_setting(ctx: Ctx) {

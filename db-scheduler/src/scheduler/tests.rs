@@ -683,7 +683,7 @@ async fn nor_once_it_is_stopping() {
 
 /// A data source with no database behind it: a builder told which database it is needs none,
 /// and nothing here starts a scheduler.
-struct NoDatabase(Option<u32>);
+pub(crate) struct NoDatabase(pub(crate) Option<u32>);
 
 impl DataSource for NoDatabase {
     fn connection(&self) -> BoxFuture<'_, Result<Box<dyn LentConnection + '_>, Error>> {
@@ -1137,6 +1137,7 @@ async fn offline_scheduler(
         on_startup,
         serializer: Arc::new(JsonSerializer),
         enable_immediate_execution: false,
+        direct_execution: false,
     })
     .unwrap()
 }

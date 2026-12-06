@@ -5,8 +5,8 @@
 //! time is printed.
 //!
 //! The cases are the repository's ([`crate::jdbc`]'s tests), the client's ([`crate::client`]'s),
-//! the polling strategies' ([`crate::poll`]'s) and the scheduler's ([`crate::scheduler`]'s); each
-//! module lists its own.
+//! the polling strategies' ([`crate::poll`]'s), the scheduler's ([`crate::scheduler`]'s) and the
+//! manual scheduler's ([`crate::testhelper`]'s); each module lists its own.
 
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
@@ -151,6 +151,7 @@ async fn run_all(server: Server) {
     cases.extend(crate::client::tests::cases());
     cases.extend(crate::poll::tests::cases());
     cases.extend(crate::scheduler::tests::cases());
+    cases.extend(crate::testhelper::tests::cases());
     let total = cases.len();
     let mut failures = Vec::new();
     let mut ran = 0;
