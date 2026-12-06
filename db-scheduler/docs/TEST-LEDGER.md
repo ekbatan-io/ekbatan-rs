@@ -1,0 +1,1245 @@
+# Test ledger
+
+Every test method in kagkarlsson/db-scheduler@e2c911b, then every test in ekbatan-py's port (which
+added scenarios Java lacks: clock skew, a starved pool, ...). Each gets a Rust test, or **n/a** with
+the reason. Status: **done** (ported, and passing on every database it applies to), **todo**, **n/a**.
+
+**Java: 246 test methods.**
+
+## Java `jdbc/CommitWhenAutocommitDisabledTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_overridden_autocommit_behavior` | - | todo |
+| `test_transactions` | - | todo |
+
+## Java `jdbc/JdbcRunnerTest.java` (7)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_basics` | - | todo |
+| `test_map_multiple_rows` | - | todo |
+| `test_batch_insert` | - | todo |
+| `should_map_constraint_violations_to_custom_exception_for_primary_key_constraint` | - | todo |
+| `should_map_constraint_violations_to_custom_exception_for_unique_constraint_` | - | todo |
+| `test_in_transction` | - | todo |
+| `nested_in_transction_not_allowed` | - | todo |
+
+## Java `jdbc/TransactionManagerTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_commit_if_no_exceptions` | - | todo |
+| `should_rollback_if_exception` | - | todo |
+| `should_rollback_if_sql_exception_on_commit` | - | todo |
+| `should_close_on_exception_on_commit_and_rollback` | - | todo |
+| `should_restore_autocommit_if_enabled_on_connection_open` | - | todo |
+
+## Java `scheduler/CustomTableNameTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `can_customize_table_name` | - | todo |
+
+## Java `scheduler/DeadExecutionsTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `scheduler_should_handle_dead_executions` | - | todo |
+| `scheduler_should_detect_dead_execution_that_never_updated_heartbeat` | - | todo |
+
+## Java `scheduler/DueExecutionsBatchTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_trigger_check_for_more_due` | - | todo |
+
+## Java `scheduler/ExceptionUtilsTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `exceptionWithNoMessageDescribedAsItsClassSimpleName` | - | todo |
+| `exceptionDescribedAsClassSimpleNameAndMessage` | - | todo |
+| `describingNullIsNull` | - | todo |
+
+## Java `scheduler/ExecutionTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_equals` | - | todo |
+
+## Java `scheduler/HeartbeatStateTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `happy` | - | todo |
+| `success_resets_failing` | - | todo |
+| `not_stale_until_tolerance_passed` | - | todo |
+
+## Java `scheduler/JdbcTaskRepositoryTest.java` (30)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_createIfNotExists` | - | todo |
+| `test_createBatch` | - | todo |
+| `test_createBatch_fails_if_any_execution_already_exists` | - | todo |
+| `test_replace` | - | todo |
+| `get_due_should_only_include_due_executions` | - | todo |
+| `get_due_should_honor_max_results_limit` | - | todo |
+| `get_due_should_be_sorted` | - | todo |
+| `get_due_should_be_sorted_by_priority_when_enabled` | - | todo |
+| `get_due_should_not_include_previously_unresolved` | - | todo |
+| `picked_executions_should_not_be_returned_as_due` | - | todo |
+| `picked_execution_should_have_information_about_which_scheduler_processes_it` | - | todo |
+| `should_not_be_able_to_pick_execution_that_has_been_rescheduled` | - | todo |
+| `reschedule_should_move_execution_in_time` | - | todo |
+| `reschedule_should_persist_consecutive_failures` | - | todo |
+| `reschedule_should_update_data_if_specified` | - | todo |
+| `test_get_failing_executions` | - | todo |
+| `get_failing_executions_should_not_return_previously_failed_but_currently_successful` | - | todo |
+| `get_scheduled_executions` | - | todo |
+| `summary_by_task_name` | - | todo |
+| `get_scheduled_by_task_name` | - | todo |
+| `get_dead_executions_should_not_include_previously_unresolved` | - | todo |
+| `get_scheduled_executions_should_work_with_unresolved` | - | todo |
+| `lockAndGetDue_should_pick_due` | - | todo |
+| `lockAndGetDue_should_not_include_previously_unresolved` | - | todo |
+| `lockAndFetchGeneric_happy` | - | todo |
+| `should_release_unresolved_tasks` | - | todo |
+| `unpickPickedBatch_should_log_warn_if_one_of_tasks_is_not_picked` | - | todo |
+| `unpickPickedBatch_should_handle_empty_collection_gracefully` | - | todo |
+| `unpickPickedBatch_should_not_crash_when_Picked_batch_task_not_in_database` | - | todo |
+| `task_data_should_be_deserialized_once_and_shared_when_accessed_concurrently` | - | todo |
+
+## Java `scheduler/RunUntilShutdownTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_wait_on_ok_execution` | - | todo |
+| `should_wait_on_runtime_exception` | - | todo |
+
+## Java `scheduler/ScheduledExecutionTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_equals` | - | todo |
+| `test_data_class_type_equals` | - | todo |
+| `test_data_class_type_not_equals` | - | todo |
+
+## Java `scheduler/SchedulerClientExceptionsTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `failsToRescheduleWhenTaskIsNotFound` | - | todo |
+| `failsToRescheduleWhenATaskIsPickedAndExecuting` | - | todo |
+| `failsToCancelWhenTaskIsNotFound` | - | todo |
+| `failsToCancelWhenATaskIsPickedAndExecuting` | - | todo |
+
+## Java `scheduler/SchedulerClientTest.java` (9)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `client_should_be_able_to_schedule_executions` | - | todo |
+| `client_should_be_able_to_schedule_batch_executions` | - | todo |
+| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | - | todo |
+| `client_should_be_able_to_fetch_executions_for_task` | - | todo |
+| `client_should_be_able_to_fetch_single_scheduled_execution` | - | todo |
+| `client_should_be_able_to_reschedule_executions` | - | todo |
+| `client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` | - | todo |
+| `client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` | - | todo |
+| `raw_client_should_be_able_to_fetch_executions` | - | todo |
+
+## Java `scheduler/SchedulerTest.java` (10)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `scheduler_should_execute_task_when_exactly_due` | - | todo |
+| `scheduler_should_execute_rescheduled_task_when_exactly_due` | - | todo |
+| `scheduler_should_not_execute_canceled_tasks` | - | todo |
+| `scheduler_should_execute_recurring_task_and_reschedule` | - | todo |
+| `scheduler_should_track_duration` | - | todo |
+| `should_expose_cause_of_failure_to_completion_handler` | - | todo |
+| `should_only_attempt_task_when_max_retries_handler_used` | - | todo |
+| `should_reschedule_failure_on_exponential_backoff_with_default_rate` | - | todo |
+| `should_reschedule_failure_on_exponential_backoff_with_defined_rate` | - | todo |
+| `should_unpick_unresolved_tasks_during_rolling_update` | - | todo |
+
+## Java `scheduler/SerializerExceptionsTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `onDeserializeFailureWillThrowExpectedException` | - | todo |
+| `onSerializeFailureWillThrowExpectedException` | - | todo |
+
+## Java `scheduler/StringUtilsTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_truncate` | - | todo |
+
+## Java `scheduler/TaskResolverTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `shouldProduceUnresolvedTaskEventWhenTheTaskResolverIsUnableToResolveTheTask` | - | todo |
+| `shouldReturnUnresolvedTasksWhenRequested` | - | todo |
+| `shouldReturnUnresolvedTasksOlderThanSpecifiedDuration` | - | todo |
+| `shouldClearUnresolvedTaskWhenRequested` | - | todo |
+| `shouldNotClearOtherUnresolvedTasksWhenClearingOne` | - | todo |
+
+## Java `scheduler/WaiterTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_wait_at_least_duration` | - | todo |
+| `should_wait_until_woken` | - | todo |
+| `should_wait_for_duration_even_if_prematurely_notified` | - | todo |
+| `should_not_wait_if_instructed_to_skip_next` | - | todo |
+
+## Java `scheduler/compatibility/CompatibilityTest.java` (16)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_compatibility_fetch_and_lock_on_execute` | - | todo |
+| `test_compatibility_lock_and_fetch` | - | todo |
+| `test_jdbc_repository_compatibility` | - | todo |
+| `test_jdbc_limit_before_after_compatibility` | - | todo |
+| `test_jdbc_repository_summary_by_task` | - | todo |
+| `test_jdbc_repository_compatibility_with_data` | - | todo |
+| `test_jdbc_repository_select_for_update_compatibility` | - | todo |
+| `test_jdbc_repository_get_due_correct_order_with_priority` | - | todo |
+| `test_jdbc_repository_get_due_correct_order_without_priority` | - | todo |
+| `test_jdbc_repository_lock_and_get_due_correct_order_with_priority` | - | todo |
+| `test_jdbc_repository_lock_and_get_due_correct_order_without_priority` | - | todo |
+| `test_jdbc_repository_support_timestamps_in_far_future` | - | todo |
+| `test_has_peristent_time_zone` | - | todo |
+| `test_no_drift_when_storing_and_retrieving_instants` | - | todo |
+| `test_jdbc_repository_compatibility_set_data` | - | todo |
+| `test_compatibility_manual_scheduler` | - | todo |
+
+## Java `scheduler/compatibility/MssqlCompatibilityTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_task_data_byte_array_roundtrip_with_odd_length` | - | todo |
+
+## Java `scheduler/compatibility/NoAutocommitTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `onstartup_should_always_commit` | - | todo |
+
+## Java `scheduler/concurrent/MssqlClusterTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_concurrency_optimistic_locking` | - | todo |
+| `test_concurrency_select_for_update_generic` | - | todo |
+| `test_concurrency_recurring` | - | todo |
+
+## Java `scheduler/concurrent/PostgresClusterTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_concurrency_optimistic_locking` | - | todo |
+| `test_concurrency_select_for_update` | - | todo |
+| `test_concurrency_select_for_update_generic` | - | todo |
+| `test_concurrency_recurring` | - | todo |
+
+## Java `scheduler/event/ExecutionChainTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `happy` | - | todo |
+
+## Java `scheduler/functional/DeadExecutionTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_dead_execution` | - | todo |
+
+## Java `scheduler/functional/DeleteUnresolvedTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_delete_executions_with_old_unresolved_tasknames` | - | todo |
+
+## Java `scheduler/functional/DetectStaleHeartbeatTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_dead_execution` | - | todo |
+
+## Java `scheduler/functional/DisabledCronTaskTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_remove_existing_executions_for_tasks_with_disabled_schedule` | - | todo |
+
+## Java `scheduler/functional/DynamicRecurringTaskTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_schedule_multiple_instances_with_different_schedules` | - | todo |
+| `should_support_statechanging_tasks` | - | todo |
+
+## Java `scheduler/functional/ExecutorPoolTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_execute_until_none_left_happy` | - | todo |
+| `test_execute_until_none_left_low_polling_limit` | - | todo |
+| `test_execute_until_none_left_high_volume` | - | todo |
+
+## Java `scheduler/functional/ImmediateExecutionTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_immediate_execution` | - | todo |
+| `test_immediate_execution_by_completion_handler` | - | todo |
+
+## Java `scheduler/functional/MaxRetriesFailureHandlerTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `maxRetries_thenRemove_should_remove_after_max_failures` | - | todo |
+| `maxRetries_then_callback_should_run_when_max_exceeded` | - | todo |
+| `deprecated_MaxRetriesFailureHandler_should_still_work` | - | todo |
+| `builder_should_throw_when_no_retry_strategy_set` | - | todo |
+
+## Java `scheduler/functional/PriorityExecutionTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_when_priority_is_enabled` | - | todo |
+| `test_when_priority_is_disabled` | - | todo |
+
+## Java `scheduler/functional/RecurringTaskScheduleTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_have_starttime_according_to_schedule_by_default` | - | todo |
+| `should_have_starttime_now_if_overridden_by_schedule` | - | todo |
+| `should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` | - | todo |
+| `should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` | - | todo |
+| `should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` | - | todo |
+
+## Java `scheduler/jdbc/ExecutionUpdateTest.java` (8)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_update_execution_time` | - | todo |
+| `should_update_last_success` | - | todo |
+| `should_update_last_failed` | - | todo |
+| `should_update_picked` | - | todo |
+| `should_update_picked_by` | - | todo |
+| `should_update_consecutive_failures` | - | todo |
+| `should_update_last_heartbeat` | - | todo |
+| `should_update_task_data` | - | todo |
+
+## Java `scheduler/jdbc/JdbcTaskRepositoryExceptionsTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `createIfNotExistsFailsToAddNewTask` | - | todo |
+| `getExecutionIsMoreThanOne` | - | todo |
+| `removesUnexpectedNumberOfRows` | - | todo |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithoutNewData` | - | todo |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithNewData` | - | todo |
+
+## Java `scheduler/jdbc/PostgreSqlJdbcCustomizationTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test` | - | todo |
+
+## Java `scheduler/jdbc/QueryBuilderTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test` | - | todo |
+
+## Java `scheduler/logging/ConfigurableLoggerTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_log_using_correct_log_level` | - | todo |
+| `should_log_stack_trace_if_configured` | - | todo |
+| `should_log_nothing_with_log_level_OFF` | - | todo |
+
+## Java `scheduler/scrolling/ExecutionTimeAndIdTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `testNullValidation` | - | todo |
+| `testEncoding` | - | todo |
+| `testInvalidEncoding` | - | todo |
+| `testEqualsAndHashCode` | - | todo |
+
+## Java `scheduler/scrolling/ScheduledExecutionsFilterScrollTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `testScrollingAndLimiting` | - | todo |
+| `testValidation` | - | todo |
+
+## Java `scheduler/scrolling/ScrollingPostgresTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_scrolling` | - | todo |
+
+## Java `scheduler/serializer/gson/GsonSerializerTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `serialize_instant` | - | todo |
+| `serialize_cron` | - | todo |
+| `serialize_daily` | - | todo |
+| `serialize_fixed_delay` | - | todo |
+| `serialize_schedule_and_data` | - | todo |
+
+## Java `scheduler/serializer/jackson/JacksonSerializerTest.java` (7)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `serialize_instant` | - | todo |
+| `serialize_cron` | - | todo |
+| `serialize_daily` | - | todo |
+| `serialize_fixed_delay` | - | todo |
+| `serialize_plain_schedule_and_data` | - | todo |
+| `serialize_schedule_and_data` | - | todo |
+| `serialize_cron_schedule_with_unix_cron_style_and_custom_object_mapper` | - | todo |
+
+## Java `scheduler/serializer/jackson3/Jackson3SerializerTest.java` (6)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `serialize_instant` | - | todo |
+| `serialize_cron` | - | todo |
+| `serialize_daily` | - | todo |
+| `serialize_fixed_delay` | - | todo |
+| `serialize_plain_schedule_and_data` | - | todo |
+| `serialize_schedule_and_data` | - | todo |
+
+## Java `scheduler/task/AbstractTaskTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_default_priority_with_data` | - | todo |
+| `test_default_priority_without_data` | - | todo |
+| `test_default_priority_with_instance_builder` | - | todo |
+
+## Java `scheduler/task/CronTest.java` (11)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_validate_pattern` | - | todo |
+| `should_validate_zone` | - | todo |
+| `should_generate_next_date_correctly` | - | todo |
+| `should_generate_next_date_correctly_with_quartz_cron` | - | todo |
+| `should_generate_next_date_correctly_with_unix_cron` | - | todo |
+| `should_take_time_zone_into_account` | - | todo |
+| `should_always_use_time_zone` | - | todo |
+| `should_mark_schedule_as_disabled` | - | todo |
+| `should_not_fail_on_cronschedule_without_next_execution_time` | - | todo |
+| `validate_cron_schedule_equals` | - | todo |
+| `equals_and_hash_code` | - | todo |
+
+## Java `scheduler/task/DailyTest.java` (13)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_not_allow_empty_times` | - | todo |
+| `should_not_allow_null_zone_id` | - | todo |
+| `should_generate_next_date_correctly` | - | todo |
+| `should_generate_next_date_correctly_during_standard_time` | - | todo |
+| `should_generate_next_date_correctly_during_daylight_saving_time` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_daylight_saving` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_before_time_changes_to_standard` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_standard_exists_twice_should_run_once` | - | todo |
+| `should_generate_next_date_correctly_on_the_day_when_time_changes_to_daylight_saving_time_doesnt_exists_should_run_later_then_recover` | - | todo |
+| `equals_and_hash_code` | - | todo |
+| `to_string` | - | todo |
+
+## Java `scheduler/task/SchedulesTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_validate_pattern` | - | todo |
+
+## Java `scheduler/task/SerializableSchedulesTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `cron_schedule` | - | todo |
+
+## Java `scheduler/task/helper/CustomTaskTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_have_default_priority` | - | todo |
+| `should_override_default_priority` | - | todo |
+
+## Java `scheduler/task/helper/OneTimeTaskTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_have_default_priority` | - | todo |
+| `should_override_default_priority` | - | todo |
+
+## Java `scheduler/task/helper/RecurringTaskTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_have_default_priority` | - | todo |
+| `should_override_default_priority` | - | todo |
+
+## Java `scheduler/task/helper/RecurringTaskWithPersistentScheduleTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_have_default_priority` | - | todo |
+| `should_override_default_priority` | - | todo |
+| `should_have_ReviveDeadExecution_as_default_DeadExecutionHandler` | - | todo |
+| `should_overwrite_DeadExecutionHandler` | - | todo |
+
+## Java `scheduler/task/helper/ScheduleRecurringOnStartupTest.java` (4)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `checkForNewExecutionTime_no_new_execution_time_if_execution_imminent` | - | todo |
+| `checkForNewExecutionTime_updated_if_deterministic_schedule_change` | - | todo |
+| `checkForNewExecutionTime_updated_if_non_deterministic_schedule_change_to_sooner` | - | todo |
+| `test_differenceGreaterThan` | - | todo |
+
+## Java `scheduler/task/schedule/CompositeParserTest.java` (6)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `returns_schedule_from_the_first_matching_parser` | - | todo |
+| `fails_when_no_successful_parsers` | - | todo |
+| `fails_when_one_required_delegate_fails` | - | todo |
+| `cannot_create_from_null_or_empty_list` | - | todo |
+| `examples_should_be_parsable` | - | todo |
+| `examples_should_come_from_delegates` | - | todo |
+
+## Java `scheduler/task/schedule/DailyParserTest.java` (5)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_return_empty_for_non_matching_string` | - | todo |
+| `should_fail_when_unable_to_parse_timezone` | - | todo |
+| `should_recognize_correct_schedule_string_without_timezone` | - | todo |
+| `should_recognize_correct_schedule_with_timezone_string` | - | todo |
+| `examples_should_be_parsable` | - | todo |
+
+## Java `scheduler/task/schedule/FixedDelayParserTest.java` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `should_fail_on_unrecognizable_schedule_string` | - | todo |
+| `should_recognize_correct_schedule_string` | - | todo |
+| `examples_should_be_parsable` | - | todo |
+
+## Java `scheduler/task/schedule/FixedDelayTest.java` (2)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `equals_and_hash_code` | - | todo |
+| `to_string` | - | todo |
+
+## Java `scheduler/task/schedule/UnrecognizableScheduleTest.java` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `contains_correct_message` | - | todo |
+
+---
+
+# ekbatan-py's port: 556 test functions
+
+With their parametrised runs (databases, timestamp shapes) pytest collects 1,394.
+
+## Python `integration/test_client.py` (40)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_writes_a_row` | - | todo |
+| `test_a_schedulable_instance_carries_its_own_time` | - | todo |
+| `test_scheduling_the_same_instance_twice_is_declined` | - | todo |
+| `test_it_says_what_it_scheduled` | - | todo |
+| `test_and_says_nothing_when_it_declined` | - | todo |
+| `test_data_goes_with_it` | - | todo |
+| `test_with_no_options_it_is_schedule_if_not_exists` | - | todo |
+| `test_do_nothing_keeps_the_existing_time` | - | todo |
+| `test_reschedule_moves_it` | - | todo |
+| `test_reschedule_carries_the_new_data` | - | todo |
+| `test_the_options_object_reads_back` | - | todo |
+| `test_a_batch_shares_one_execution_time` | - | todo |
+| `test_a_batch_of_schedulable_instances_keeps_its_own_times` | - | todo |
+| `test_a_collision_fails_the_whole_batch` | - | todo |
+| `test_a_lazy_iterable_is_chunked` | - | todo |
+| `test_it_says_what_it_scheduled` | - | todo |
+| `test_it_moves_the_execution` | - | todo |
+| `test_it_resets_the_failure_history` | - | todo |
+| `test_new_data_can_be_given` | - | todo |
+| `test_a_schedulable_instance_says_it_all_at_once` | - | todo |
+| `test_rescheduling_something_that_is_not_there_says_so` | - | todo |
+| `test_rescheduling_something_that_is_running_is_refused` | - | todo |
+| `test_it_says_what_it_rescheduled` | - | todo |
+| `test_it_removes_the_row` | - | todo |
+| `test_cancelling_something_that_is_not_there_says_so` | - | todo |
+| `test_cancelling_something_that_is_running_is_refused` | - | todo |
+| `test_one_execution` | - | todo |
+| `test_one_that_is_not_there` | - | todo |
+| `test_the_default_listing_leaves_out_what_is_running` | - | todo |
+| `test_a_filter_can_ask_for_everything` | - | todo |
+| `test_by_task_name` | - | todo |
+| `test_a_data_class_can_be_named` | - | todo |
+| `test_fetching_hands_them_over_one_at_a_time` | - | todo |
+| `test_a_summary_by_task` | - | todo |
+| `test_it_names_itself` | - | todo |
+| `test_it_carries_what_happened` | - | todo |
+| `test_the_three_kinds` | - | todo |
+| `test_its_client_schedules_what_a_scheduler_over_the_same_table_runs` | - | todo |
+| `test_it_passes_on_every_setting_as_java_s_does` | - | todo |
+| `test_one_list_of_tasks_is_taken_as_the_tasks` | - | todo |
+
+## Python `integration/test_scheduler.py` (50)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_scheduled_task_runs` | - | todo |
+| `test_its_row_is_gone_afterwards` | - | todo |
+| `test_the_data_reaches_the_task` | - | todo |
+| `test_a_failing_task_is_rescheduled_rather_than_lost` | - | todo |
+| `test_a_recurring_task_schedules_itself_at_startup` | - | todo |
+| `test_many_tasks_all_run` | - | todo |
+| `test_work_scheduled_for_now_does_not_wait_out_the_poll` | - | todo |
+| `test_an_abandoned_execution_is_revived` | - | todo |
+| `test_a_task_can_refuse_to_be_revived` | - | todo |
+| `test_unresolvable_rows_are_deleted_after_the_grace_period` | - | todo |
+| `test_a_running_execution_is_kept_alive` | - | todo |
+| `test_currently_executing_is_visible` | - | todo |
+| `test_a_paused_scheduler_runs_nothing` | - | todo |
+| `test_each_execution_runs_exactly_once` | - | todo |
+| `test_it_runs_work_where_the_dialect_supports_it` | - | todo |
+| `test_it_is_refused_where_the_dialect_cannot` | - | todo |
+| `test_stopping_twice_is_harmless` | - | todo |
+| `test_the_state_reads_back` | - | todo |
+| `test_a_scheduler_is_also_a_client` | - | todo |
+| `test_the_heartbeat_limit_has_a_floor` | - | todo |
+| `test_the_polling_strategy_defaults_to_fetch` | - | todo |
+| `test_a_clock_can_be_substituted` | - | todo |
+| `test_a_hanging_task_does_not_block_stop_for_ever` | - | todo |
+| `test_and_names_what_did_not_finish` | - | todo |
+| `test_stopping_mid_poll_does_not_wait_out_the_poll_interval` | - | todo |
+| `test_a_poll_interval_of_zero_or_less_is_refused` | - | todo |
+| `test_a_heartbeat_interval_of_zero_or_less_is_refused` | - | todo |
+| `test_a_thread_count_of_zero_or_less_is_refused` | - | todo |
+| `test_a_negative_shutdown_wait_is_refused` | - | todo |
+| `test_but_a_zero_shutdown_wait_is_allowed` | - | todo |
+| `test_a_negative_unresolved_deletion_window_is_refused` | - | todo |
+| `test_but_zero_is_allowed` | - | todo |
+| `test_a_valid_configuration_still_polls_at_its_interval` | - | todo |
+| `test_a_task_name_over_the_column_width_is_never_silently_truncated` | - | todo |
+| `test_unicode_survives_a_round_trip` | - | todo |
+| `test_task_data_that_cannot_be_deserialized_does_not_break_the_poll` | - | todo |
+| `test_a_long_running_execution_is_not_taken_over_while_it_lives` | - | todo |
+| `test_but_one_that_stopped_heartbeating_is` | - | todo |
+| `test_it_warns_when_the_pool_cannot_outnumber_the_workers` | - | todo |
+| `test_it_is_quiet_when_there_is_headroom` | - | todo |
+| `test_it_catches_the_default_pool_with_too_many_threads` | - | todo |
+| `test_a_pool_with_no_ceiling_is_not_second_guessed` | - | todo |
+| `test_a_recurring_task_carries_state_to_its_next_run` | - | todo |
+| `test_a_task_whose_schedule_lives_in_its_own_row` | - | todo |
+| `test_a_task_gives_up_after_its_retry_limit` | - | todo |
+| `test_a_task_can_hand_off_to_another` | - | todo |
+| `test_sharing_an_exhausted_pool_loses_the_heartbeat` | - | todo |
+| `test_a_dedicated_engine_prevents_it_entirely` | - | todo |
+| `test_synchronised_clocks_never_take_live_work` | - | todo |
+| `test_skew_beyond_the_dead_threshold_does` | - | todo |
+
+## Python `integration/test_shutdown_exit.py` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_hanging_execution_does_not_keep_the_process_alive` | - | todo |
+
+## Python `integration/test_testhelper.py` (20)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_nothing_runs_until_it_is_asked_to` | - | todo |
+| `test_work_in_the_future_is_not_due_yet` | - | todo |
+| `test_the_clock_can_be_set_outright` | - | todo |
+| `test_it_runs_on_the_calling_thread` | - | todo |
+| `test_an_hour_of_backoff_asserted_without_waiting_an_hour` | - | todo |
+| `test_a_recurring_task_schedules_itself_at_start` | - | todo |
+| `test_and_reschedules_itself_after_each_run` | - | todo |
+| `test_a_dead_execution_is_produced_without_killing_anything` | - | todo |
+| `test_a_task_that_refuses_revival_has_its_row_dropped` | - | todo |
+| `test_it_insists_on_a_settable_clock` | - | todo |
+| `test_tasks_can_be_given_at_creation` | - | todo |
+| `test_starting_returns_a_started_scheduler` | - | todo |
+| `test_the_scheduler_is_named_manual` | - | todo |
+| `test_it_is_a_client_too` | - | todo |
+| `test_an_unchanged_schedule_leaves_the_row_alone` | - | todo |
+| `test_a_changed_deterministic_schedule_moves_the_row` | - | todo |
+| `test_a_non_deterministic_schedule_never_pushes_the_row_later` | - | todo |
+| `test_but_it_does_move_the_row_earlier` | - | todo |
+| `test_disabling_the_schedule_removes_the_row` | - | todo |
+| `test_and_a_disabled_schedule_creates_nothing` | - | todo |
+
+## Python `integration/test_time_as_is.py` (3)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_naive_time_is_written_as_it_is_and_read_back_equal` | - | todo |
+| `test_an_aware_time_is_handed_to_the_driver_unchanged` | - | todo |
+| `test_the_clock_s_own_value_is_what_a_pick_writes` | - | todo |
+
+## Python `unit/test_cron.py` (32)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_validates_the_pattern` | - | todo |
+| `test_it_validates_the_zone` | - | todo |
+| `test_the_default_style_is_spring53` | - | todo |
+| `test_the_default_style_over_a_month_and_a_year` | - | todo |
+| `test_quartz_takes_a_seventh_field` | - | todo |
+| `test_quartz_pins_the_year` | - | todo |
+| `test_unix_has_five_fields_and_no_seconds` | - | todo |
+| `test_unix_over_a_month_and_a_year` | - | todo |
+| `test_it_takes_the_zone_into_account` | - | todo |
+| `test_the_zone_wins_even_when_the_completion_is_in_another` | - | todo |
+| `test_two_times_a_day_in_new_york` | - | todo |
+| `test_a_dash_marks_it_disabled` | - | todo |
+| `test_a_disabled_schedule_refuses_to_be_asked_for_a_time` | - | todo |
+| `test_a_pattern_that_never_matches_parks_at_never_rather_than_hanging` | - | todo |
+| `test_equal_when_pattern_zone_and_style_match` | - | todo |
+| `test_the_pattern_is_part_of_it` | - | todo |
+| `test_the_zone_is_part_of_it` | - | todo |
+| `test_the_style_is_part_of_it` | - | todo |
+| `test_hashing_matches_equality` | - | todo |
+| `test_a_cron_schedule_is_deterministic` | - | todo |
+| `test_it_exposes_what_it_was_built_with` | - | todo |
+| `test_repr_names_the_three` | - | todo |
+| `test_the_five_styles` | - | todo |
+| `test_the_default_is_spring53` | - | todo |
+| `test_none_falls_back_to_spring53` | - | todo |
+| `test_it_builds_a_cron_schedule_from_what_it_stored` | - | todo |
+| `test_it_keeps_the_zone_by_name` | - | todo |
+| `test_the_zone_defaults_to_the_system_one` | - | todo |
+| `test_it_carries_data_alongside` | - | todo |
+| `test_it_is_a_schedule_and_data` | - | todo |
+| `test_scheduling_according_to_it_uses_the_stored_pattern` | - | todo |
+| `test_repr_names_the_pattern` | - | todo |
+
+## Python `unit/test_customization.py` (20)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_postgres_claims_in_one_statement` | - | todo |
+| `test_postgres_can_be_told_to_use_the_generic_form` | - | todo |
+| `test_mysql_8_uses_the_generic_form` | - | todo |
+| `test_mysql_before_8_cannot_lock_and_fetch_at_all` | - | todo |
+| `test_mssql_can_but_is_not_recommended_to` | - | todo |
+| `test_the_rest_fall_back_to_fetch_then_pick` | - | todo |
+| `test_the_names_are_the_java_ones` | - | todo |
+| `test_utc_is_the_default_here` | - | todo |
+| `test_it_can_be_turned_off` | - | todo |
+| `test_sqlite_is_always_utc` | - | todo |
+| `test_mysql_warns_when_it_is_off` | - | todo |
+| `test_and_does_not_when_it_is_on` | - | todo |
+| `test_it_recognises_the_dialects` | - | todo |
+| `test_mysql_is_split_on_the_major_version` | - | todo |
+| `test_mysqls_calendar_versions_are_on_the_modern_side` | - | todo |
+| `test_an_unknown_mysql_version_is_assumed_to_be_modern` | - | todo |
+| `test_an_unknown_database_gets_the_default_rather_than_a_failure` | - | todo |
+| `test_it_forwards_everything_to_what_it_detected` | - | todo |
+| `test_the_utc_setting_reaches_the_detected_one` | - | todo |
+| `test_mssql_is_always_utc_whatever_it_was_asked_for` | - | todo |
+
+## Python `unit/test_events.py` (19)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_every_callback_reaches_every_listener` | - | todo |
+| `test_a_listener_that_raises_does_not_stop_the_others` | - | todo |
+| `test_listeners_can_be_added_afterwards` | - | todo |
+| `test_the_noop_ones_do_nothing_and_raise_nothing` | - | todo |
+| `test_it_is_itself_a_listener` | - | todo |
+| `test_every_scheduler_event_maps_to_a_stats_event` | - | todo |
+| `test_every_candidate_event_maps_to_a_stats_event` | - | todo |
+| `test_the_names_line_up` | - | todo |
+| `test_with_no_interceptors_it_just_runs_the_body` | - | todo |
+| `test_interceptors_run_outermost_first` | - | todo |
+| `test_an_interceptor_can_decide_not_to_proceed` | - | todo |
+| `test_a_success_counts_as_completed` | - | todo |
+| `test_a_failure_counts_as_failed` | - | todo |
+| `test_scheduler_and_candidate_events_are_translated` | - | todo |
+| `test_no_registry_is_allowed_and_counts_nothing` | - | todo |
+| `test_the_default_registry_counts_nothing` | - | todo |
+| `test_a_fixed_name` | - | todo |
+| `test_the_hostname` | - | todo |
+| `test_they_are_reachable_under_their_java_names` | - | todo |
+
+## Python `unit/test_exceptions.py` (11)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_everything_is_a_db_scheduler_exception` | - | todo |
+| `test_the_instance_scoped_ones_share_a_base` | - | todo |
+| `test_a_data_class_mismatch_is_not_a_serialization_failure` | - | todo |
+| `test_the_message_names_the_row` | - | todo |
+| `test_not_found` | - | todo |
+| `test_currently_executing_says_what_to_do_about_it` | - | todo |
+| `test_it_takes_an_execution_and_keeps_its_version` | - | todo |
+| `test_it_can_be_given_the_parts_instead` | - | todo |
+| `test_it_needs_one_or_the_other` | - | todo |
+| `test_a_mismatch_says_what_to_use_instead` | - | todo |
+| `test_missing_raw_data_points_the_other_way` | - | todo |
+
+## Python `unit/test_executor.py` (36)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_zero_duration_does_not_wait` | - | todo |
+| `test_waking_cuts_the_wait_short` | - | todo |
+| `test_waking_when_nobody_is_waiting_says_so` | - | todo |
+| `test_a_wake_up_that_arrives_early_is_not_lost` | - | todo |
+| `test_and_is_only_honoured_once` | - | todo |
+| `test_a_spurious_wakeup_does_not_restart_the_interval` | - | todo |
+| `test_it_still_waits_the_full_interval_when_undisturbed` | - | todo |
+| `test_wake_or_skip_prefers_waking_when_it_can` | - | todo |
+| `test_the_fetch_default_asks_for_more_than_the_pool` | - | todo |
+| `test_the_lock_and_fetch_default_asks_for_exactly_the_pool` | - | todo |
+| `test_the_limits_must_be_the_right_way_round` | - | todo |
+| `test_the_upper_limit_must_be_at_least_the_pool` | - | todo |
+| `test_describe` | - | todo |
+| `test_it_asks_for_more_once_few_enough_are_left` | - | todo |
+| `test_it_only_asks_once` | - | todo |
+| `test_it_does_not_ask_when_the_database_had_no_more` | - | todo |
+| `test_a_stale_batch_asks_for_nothing` | - | todo |
+| `test_generations_are_comparable` | - | todo |
+| `test_the_countdown_is_safe_from_several_threads` | - | todo |
+| `test_it_runs_what_it_is_given_and_then_the_callback` | - | todo |
+| `test_the_callback_runs_even_when_the_work_raises` | - | todo |
+| `test_the_in_flight_count_is_decremented_before_the_callback` | - | todo |
+| `test_it_tracks_what_is_currently_executing` | - | todo |
+| `test_removing_something_untracked_is_logged_not_raised` | - | todo |
+| `test_a_one_time_task_runs_and_its_row_is_removed` | - | todo |
+| `test_the_completion_event_says_it_succeeded` | - | todo |
+| `test_a_body_that_raises_becomes_a_failure_not_a_crash` | - | todo |
+| `test_an_unresolvable_task_is_reported_rather_than_run` | - | todo |
+| `test_a_completion_handler_that_raises_leaves_the_row_picked` | - | todo |
+| `test_a_failure_handler_that_raises_is_reported_too` | - | todo |
+| `test_interceptors_wrap_the_body` | - | todo |
+| `test_the_context_carries_the_scheduler_state` | - | todo |
+| `test_it_is_tracked_while_it_runs` | - | todo |
+| `test_it_logs_at_the_level_it_was_given` | - | todo |
+| `test_off_says_nothing` | - | todo |
+| `test_the_stack_trace_is_optional` | - | todo |
+
+## Python `unit/test_handlers.py` (31)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_on_complete_remove_deletes_the_row` | - | todo |
+| `test_on_complete_reschedule_uses_the_schedule` | - | todo |
+| `test_on_complete_reschedule_can_replace_the_data` | - | todo |
+| `test_a_completion_handler_is_a_protocol_anything_can_satisfy` | - | todo |
+| `test_retry_later_adds_a_fixed_delay` | - | todo |
+| `test_reschedule_on_failure_follows_the_schedule` | - | todo |
+| `test_exponential_backoff_grows_with_the_failure_count` | - | todo |
+| `test_the_backoff_multiplier_can_be_set` | - | todo |
+| `test_it_retries_until_the_cap_then_removes` | - | todo |
+| `test_it_can_back_off_rather_than_retry_at_a_fixed_delay` | - | todo |
+| `test_the_listener_is_told_when_the_cap_is_reached` | - | todo |
+| `test_a_terminal_operation_without_a_retry_behaviour_is_refused` | - | todo |
+| `test_then_takes_an_arbitrary_terminal_handler` | - | todo |
+| `test_revive_reschedules_to_now` | - | todo |
+| `test_cancel_removes_the_row` | - | todo |
+| `test_the_protocols_are_structural` | - | todo |
+| `test_it_delegates_while_under_the_cap` | - | todo |
+| `test_it_stops_once_the_cap_is_passed` | - | todo |
+| `test_the_exceeded_handler_runs_after_the_stop` | - | todo |
+| `test_the_exceeded_handler_defaults_to_doing_nothing` | - | todo |
+| `test_it_reads_the_schedule_off_the_instance_data` | - | todo |
+| `test_it_says_so_when_the_data_carries_no_schedule` | - | todo |
+| `test_it_is_what_then_remove_uses_when_none_is_given` | - | todo |
+| `test_it_can_be_passed_explicitly` | - | todo |
+| `test_it_hands_over_a_schedulable_instance` | - | todo |
+| `test_the_next_step_keeps_the_same_instance_id` | - | todo |
+| `test_data_can_be_handed_to_the_next_step` | - | todo |
+| `test_its_time_comes_from_the_clock_it_is_given` | - | todo |
+| `test_it_accepts_a_task_to_describe_the_next_step` | - | todo |
+| `test_it_accepts_a_function_when_the_next_step_depends_on_this_one` | - | todo |
+| `test_repr_names_the_next_task` | - | todo |
+
+## Python `unit/test_import_side_effects.py` (1)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_importing_the_schedules_does_not_import_croniter` | - | todo |
+
+## Python `unit/test_pool.py` (27)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_runs_what_it_is_given` | - | todo |
+| `test_several_workers_run_in_parallel` | - | todo |
+| `test_every_job_runs` | - | todo |
+| `test_the_workers_are_daemon_threads` | - | todo |
+| `test_the_threads_are_named` | - | todo |
+| `test_a_job_that_raises_does_not_kill_its_worker` | - | todo |
+| `test_and_it_is_logged` | - | todo |
+| `test_it_stops_the_workers` | - | todo |
+| `test_submitting_afterwards_is_refused` | - | todo |
+| `test_queued_work_can_be_cancelled` | - | todo |
+| `test_it_waits_for_running_work_when_asked` | - | todo |
+| `test_shutting_down_twice_is_harmless` | - | todo |
+| `test_a_second_shutdown_with_cancel_futures_does_not_strand_the_workers` | - | todo |
+| `test_two_threads_shutting_down_at_once_do_not_strand_the_workers` | - | todo |
+| `test_the_join_can_be_bounded` | - | todo |
+| `test_shutdown_does_not_block_on_a_hanging_job_unless_asked` | - | todo |
+| `test_the_pool_satisfies_it` | - | todo |
+| `test_a_thread_pool_executor_does_too` | - | todo |
+| `test_the_worker_count_must_be_positive` | - | todo |
+| `test_repr` | - | todo |
+| `test_a_forked_pool_refuses_work_rather_than_losing_it` | - | todo |
+| `test_shutting_down_a_forked_pool_does_not_block` | - | todo |
+| `test_a_pool_created_after_the_fork_works_normally` | - | todo |
+| `test_a_pool_starts_no_threads_until_work_arrives` | - | todo |
+| `test_a_pool_grows_only_as_far_as_the_work_needs` | - | todo |
+| `test_a_waiting_worker_is_reused_rather_than_joined_by_another` | - | todo |
+| `test_the_ceiling_still_holds` | - | todo |
+
+## Python `unit/test_quartz.py` (51)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_one_is_sunday` | - | todo |
+| `test_names_mean_what_the_numbers_mean` | - | todo |
+| `test_names_are_read_in_any_case` | - | todo |
+| `test_zero_and_eight_are_refused` | - | todo |
+| `test_a_range` | - | todo |
+| `test_a_range_that_wraps_over_the_weekend` | - | todo |
+| `test_a_step_counts_from_its_start` | - | todo |
+| `test_a_question_mark_in_a_list_adds_nothing` | - | todo |
+| `test_hash_is_the_kth_such_day_of_the_month` | - | todo |
+| `test_a_fifth_one_only_in_months_that_have_one` | - | todo |
+| `test_a_sixth_one_never_comes` | - | todo |
+| `test_java_reads_only_the_first_hash` | - | todo |
+| `test_nl_is_the_last_such_day_of_the_month` | - | todo |
+| `test_l_alone_means_every_saturday` | - | todo |
+| `test_a_list_is_a_true_union_specials_included` | - | todo |
+| `test_a_wrapping_range_with_a_step_is_refused` | - | todo |
+| `test_l_is_the_last_day` | - | todo |
+| `test_l_in_february_follows_the_leap_years` | - | todo |
+| `test_l_minus_n_counts_back_from_the_last_day` | - | todo |
+| `test_l_minus_n_before_the_first_does_not_run_that_month` | - | todo |
+| `test_l_minus_31_never_runs` | - | todo |
+| `test_nl_in_day_of_month_is_just_l` | - | todo |
+| `test_lw_is_the_last_weekday` | - | todo |
+| `test_w_moves_a_sunday_to_monday` | - | todo |
+| `test_1w_on_a_saturday_moves_forward_to_monday_the_3rd` | - | todo |
+| `test_w_on_a_sunday_that_ends_the_month_stays_on_that_sunday` | - | todo |
+| `test_w_past_the_end_of_a_month_is_refused` | - | todo |
+| `test_w_past_the_end_is_fine_when_no_short_month_is_in_range` | - | todo |
+| `test_l_in_a_day_of_month_list_is_dropped` | - | todo |
+| `test_w_in_a_day_of_month_list_is_a_plain_day` | - | todo |
+| `test_a_wrapping_range_is_only_its_first_value` | - | todo |
+| `test_a_wrapping_range_inside_a_list_is_nothing` | - | todo |
+| `test_a_wrapping_month_range_too` | - | todo |
+| `test_java_ignores_a_second_step` | - | todo |
+| `test_java_reads_lwlw_as_lw` | - | todo |
+| `test_a_fraction_is_kept_when_the_next_second_matches` | - | todo |
+| `test_otherwise_the_next_time_is_a_whole_second` | - | todo |
+| `test_a_start_on_a_match_moves_on` | - | todo |
+| `test_nothing_after_2099` | - | todo |
+| `test_nothing_more_than_100_years_ahead` | - | todo |
+| `test_double_bar_takes_the_earliest` | - | todo |
+| `test_a_bar_inside_fields_makes_one_pattern_per_column` | - | todo |
+| `test_each_part_keeps_or_drops_the_fraction_on_its_own` | - | todo |
+| `test_where_java_refuses` | - | todo |
+| `test_text_that_is_not_printable_ascii` | - | todo |
+| `test_the_reason_is_in_the_message` | - | todo |
+| `test_it_is_refused_when_built_not_when_run` | - | todo |
+| `test_patterns` | - | todo |
+| `test_l_becomes_explicit_days_by_month_length` | - | todo |
+| `test_the_other_day_field_is_always_a_star` | - | todo |
+| `test_matches_and_next_agree` | - | todo |
+
+## Python `unit/test_quartz_oracle.py` (6)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_the_catalogue` | - | todo |
+| `test_zones` | - | todo |
+| `test_every_value_range_and_step_of_every_field` | - | todo |
+| `test_every_day_special_over_a_full_calendar_cycle` | - | todo |
+| `test_random_patterns` | - | todo |
+| `test_the_cases_cover_every_outcome` | - | todo |
+
+## Python `unit/test_resolver.py` (15)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_known_name_resolves_to_its_task` | - | todo |
+| `test_an_unknown_name_resolves_to_nothing` | - | todo |
+| `test_an_unresolved_name_raises_the_event` | - | todo |
+| `test_it_can_be_asked_not_to_remember` | - | todo |
+| `test_a_task_can_be_added_later` | - | todo |
+| `test_it_lists_what_it_could_not_resolve` | - | todo |
+| `test_only_those_unresolvable_for_long_enough` | - | todo |
+| `test_the_first_sighting_is_the_one_that_counts` | - | todo |
+| `test_is_unresolved` | - | todo |
+| `test_clearing_one` | - | todo |
+| `test_clearing_one_leaves_the_others` | - | todo |
+| `test_clearing_one_that_was_never_there_is_fine` | - | todo |
+| `test_of_builds_a_simple_one` | - | todo |
+| `test_equality_and_repr` | - | todo |
+| `test_an_execution_is_resolvable` | - | todo |
+
+## Python `unit/test_schedule_on_startup.py` (18)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_schedules_the_named_instance_at_now_by_default` | - | todo |
+| `test_it_carries_data` | - | todo |
+| `test_the_first_time_is_a_function_of_now` | - | todo |
+| `test_if_not_exists_is_what_it_calls` | - | todo |
+| `test_it_creates_the_initial_execution` | - | todo |
+| `test_a_daily_schedule_starts_at_its_next_time` | - | todo |
+| `test_it_carries_initial_data` | - | todo |
+| `test_it_removes_an_existing_execution` | - | todo |
+| `test_it_creates_nothing_when_there_is_nothing` | - | todo |
+| `test_a_failed_cancel_is_survivable` | - | todo |
+| `test_an_execution_due_within_ten_seconds_is_left_alone` | - | todo |
+| `test_a_deterministic_schedule_that_moved_reschedules_the_row` | - | todo |
+| `test_a_deterministic_schedule_that_agrees_changes_nothing` | - | todo |
+| `test_a_second_of_drift_is_not_a_changed_schedule` | - | todo |
+| `test_a_non_deterministic_schedule_only_ever_moves_earlier` | - | todo |
+| `test_a_non_deterministic_schedule_never_moves_later` | - | todo |
+| `test_rescheduling_leaves_the_data_alone` | - | todo |
+| `test_it_is_absolute` | - | todo |
+
+## Python `unit/test_scheduled_execution.py` (24)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_pairs_an_instance_with_a_decided_time` | - | todo |
+| `test_fix_execution_time_reads_the_clock_once` | - | todo |
+| `test_equality_and_repr` | - | todo |
+| `test_it_exposes_the_row` | - | todo |
+| `test_typed_data_comes_back_typed` | - | todo |
+| `test_no_data_is_no_data` | - | todo |
+| `test_data_of_the_wrong_type_is_refused` | - | todo |
+| `test_raw_data_when_the_bytes_were_never_deserialized` | - | todo |
+| `test_raw_data_is_refused_once_the_data_is_typed` | - | todo |
+| `test_equality_is_the_execution` | - | todo |
+| `test_it_round_trips_through_its_encoded_form` | - | todo |
+| `test_microseconds_survive` | - | todo |
+| `test_an_id_with_a_colon_in_it_survives` | - | todo |
+| `test_an_aware_time_encodes_as_the_same_instant` | - | todo |
+| `test_the_encoded_form_is_opaque_and_url_safe_enough_to_hand_out` | - | todo |
+| `test_from_an_execution` | - | todo |
+| `test_nonsense_is_refused` | - | todo |
+| `test_all_includes_unresolved` | - | todo |
+| `test_only_resolved_does_not` | - | todo |
+| `test_picked_is_unset_until_asked_for` | - | todo |
+| `test_a_limit_must_be_positive` | - | todo |
+| `test_the_cursor_goes_either_way` | - | todo |
+| `test_it_chains` | - | todo |
+| `test_it_carries_the_counts_an_operations_page_needs` | - | todo |
+
+## Python `unit/test_scheduler_loop.py` (13)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_a_shutdown_while_it_is_napping_ends_it_at_once` | - | todo |
+| `test_a_shutdown_mid_body_ends_it_at_once` | - | todo |
+| `test_it_does_not_run_the_body_again_after_being_stopped` | - | todo |
+| `test_a_shutdown_mid_body_needs_no_signal_at_all` | - | todo |
+| `test_only_a_thread_already_asleep_depends_on_the_signal` | - | todo |
+| `test_a_body_that_raises_does_not_end_the_loop` | - | todo |
+| `test_and_it_is_reported` | - | todo |
+| `test_even_a_base_exception_does_not_end_it` | - | todo |
+| `test_a_paused_loop_does_not_run_the_body` | - | todo |
+| `test_and_resumes` | - | todo |
+| `test_a_paused_loop_still_stops` | - | todo |
+| `test_it_swallows_and_reports` | - | todo |
+| `test_a_clean_run_reports_nothing` | - | todo |
+
+## Python `unit/test_schedules.py` (21)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_next_is_the_delay_after_completion` | - | todo |
+| `test_the_first_run_is_now_not_now_plus_the_delay` | - | todo |
+| `test_the_convenience_constructors_agree` | - | todo |
+| `test_a_non_positive_delay_is_refused` | - | todo |
+| `test_it_is_not_deterministic` | - | todo |
+| `test_equality_and_hashing` | - | todo |
+| `test_empty_times_are_refused` | - | todo |
+| `test_a_null_zone_is_refused` | - | todo |
+| `test_next_date` | - | todo |
+| `test_times_are_sorted_however_they_were_given` | - | todo |
+| `test_during_standard_time` | - | todo |
+| `test_during_daylight_saving_time` | - | todo |
+| `test_it_is_deterministic` | - | todo |
+| `test_equality_ignores_the_order_times_were_given_in` | - | todo |
+| `test_it_reports_disabled_and_refuses_everything_else` | - | todo |
+| `test_recognised` | - | todo |
+| `test_the_dash_parses_to_a_disabled_schedule` | - | todo |
+| `test_unrecognised` | - | todo |
+| `test_an_unknown_zone_is_refused` | - | todo |
+| `test_never_is_the_shared_far_future_sentinel` | - | todo |
+| `test_the_initial_time_of_a_non_fixed_delay_schedule_comes_from_a_simulated_success` | - | todo |
+
+## Python `unit/test_serializer.py` (24)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_json_serializer_is_a_serializer` | - | todo |
+| `test_none_survives_both_ways` | - | todo |
+| `test_repr` | - | todo |
+| `test_the_plain_json_types` | - | todo |
+| `test_an_instant` | - | todo |
+| `test_a_decimal_goes_as_a_string` | - | todo |
+| `test_a_uuid` | - | todo |
+| `test_the_bytes_are_stable` | - | todo |
+| `test_something_it_cannot_encode_says_so` | - | todo |
+| `test_bytes_that_are_not_json_say_so` | - | todo |
+| `test_a_cron_schedule` | - | todo |
+| `test_a_cron_schedule_keeps_its_style_and_zone` | - | todo |
+| `test_daily` | - | todo |
+| `test_daily_with_several_times` | - | todo |
+| `test_fixed_delay` | - | todo |
+| `test_the_tagged_shape_is_the_one_java_writes` | - | todo |
+| `test_fixed_delay_goes_as_milliseconds` | - | todo |
+| `test_plain_schedule_and_data` | - | todo |
+| `test_plain_schedule_and_data_without_data` | - | todo |
+| `test_a_persistent_cron_schedule` | - | todo |
+| `test_a_dataclass_comes_back_as_itself` | - | todo |
+| `test_without_a_data_class_it_stays_a_dict` | - | todo |
+| `test_a_data_class_the_json_does_not_fit_says_so` | - | todo |
+| `test_a_data_class_that_json_already_satisfies_is_left_alone` | - | todo |
+
+## Python `unit/test_state.py` (22)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_starts_stopped_and_unpaused` | - | todo |
+| `test_it_can_be_started_paused_and_shut_down` | - | todo |
+| `test_pausing_says_so_once` | - | todo |
+| `test_resuming_says_so_too` | - | todo |
+| `test_a_fresh_one_is_not_stale` | - | todo |
+| `test_one_missed_beat_within_the_grace_period_is_not_stale` | - | todo |
+| `test_past_the_grace_period_it_is_stale` | - | todo |
+| `test_the_grace_period_is_capped` | - | todo |
+| `test_a_single_failure_makes_it_stale_immediately` | - | todo |
+| `test_a_success_clears_the_failures` | - | todo |
+| `test_fraction_dead_reaches_one_at_the_dead_threshold` | - | todo |
+| `test_describe_names_the_counters` | - | todo |
+| `test_it_times_the_run` | - | todo |
+| `test_it_exposes_the_execution_and_its_instance` | - | todo |
+| `test_heartbeats_reach_the_state` | - | todo |
+| `test_remove_and_stop_are_the_same_thing` | - | todo |
+| `test_a_successful_reschedule_resets_the_failure_count` | - | todo |
+| `test_a_failed_reschedule_increments_it` | - | todo |
+| `test_new_data_is_carried_through` | - | todo |
+| `test_no_new_data_means_the_column_is_left_alone` | - | todo |
+| `test_rescheduling_hints_that_new_work_exists` | - | todo |
+| `test_removing_and_scheduling_new_replaces_the_row` | - | todo |
+
+## Python `unit/test_task_instance.py` (26)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_the_three_constructors` | - | todo |
+| `test_task_and_instance` | - | todo |
+| `test_the_default_priority_is_medium` | - | todo |
+| `test_equality_covers_name_id_and_priority` | - | todo |
+| `test_equality_ignores_the_data` | - | todo |
+| `test_hashing_matches_equality` | - | todo |
+| `test_the_data_supplier_is_not_called_until_the_data_is_read` | - | todo |
+| `test_passing_both_data_and_a_supplier_is_refused` | - | todo |
+| `test_repr_names_the_parts` | - | todo |
+| `test_to_id` | - | todo |
+| `test_it_builds_with_data_and_priority` | - | todo |
+| `test_a_supplier_can_be_given_instead` | - | todo |
+| `test_scheduled_to_fixes_the_time` | - | todo |
+| `test_scheduled_according_to_data_reads_the_schedule_off_the_data` | - | todo |
+| `test_scheduled_according_to_data_refuses_data_that_has_no_schedule` | - | todo |
+| `test_of_builds_a_plain_one` | - | todo |
+| `test_a_schedule_with_no_data` | - | todo |
+| `test_equality_and_repr` | - | todo |
+| `test_it_takes_a_fixed_instant` | - | todo |
+| `test_it_takes_a_function_of_now` | - | todo |
+| `test_it_forwards_the_name_and_id` | - | todo |
+| `test_with_data` | - | todo |
+| `test_without_data` | - | todo |
+| `test_they_are_task_descriptors` | - | todo |
+| `test_it_holds_a_failure` | - | todo |
+| `test_the_cause_is_optional` | - | todo |
+
+## Python `unit/test_tasks.py` (39)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_it_removes_itself_when_it_completes` | - | todo |
+| `test_its_default_priority_is_medium` | - | todo |
+| `test_it_retries_after_five_minutes_by_default` | - | todo |
+| `test_it_revives_a_dead_execution_by_default` | - | todo |
+| `test_its_schedulable_instance_runs_now` | - | todo |
+| `test_the_handlers_can_be_replaced` | - | todo |
+| `test_it_reschedules_itself_when_it_completes` | - | todo |
+| `test_its_single_instance_is_called_recurring` | - | todo |
+| `test_its_default_priority_is_high` | - | todo |
+| `test_a_failure_leaves_the_schedule_alone` | - | todo |
+| `test_it_schedules_itself_on_startup` | - | todo |
+| `test_initial_data_reaches_the_scheduled_instance` | - | todo |
+| `test_the_single_instance_has_a_name` | - | todo |
+| `test_do_not_schedule_on_startup_does_exactly_that` | - | todo |
+| `test_execute_stateful_carries_data_to_the_next_run` | - | todo |
+| `test_the_handler_decides_what_happens_next` | - | todo |
+| `test_its_default_execution_time_can_be_set` | - | todo |
+| `test_it_can_schedule_one_execution_on_startup` | - | todo |
+| `test_schedule_on_startup_can_take_a_schedule` | - | todo |
+| `test_nothing_happens_on_startup_when_none_was_asked_for` | - | todo |
+| `test_a_task_makes_instances_of_itself` | - | todo |
+| `test_an_instance_inherits_the_task_default_priority` | - | todo |
+| `test_a_priority_can_be_set_per_instance` | - | todo |
+| `test_a_blank_name_is_refused` | - | todo |
+| `test_two_tasks_are_equal_when_they_have_the_same_name` | - | todo |
+| `test_it_reschedules_by_the_schedule_in_its_data` | - | todo |
+| `test_execute_stateful_reschedules_by_the_new_data_s_schedule` | - | todo |
+| `test_it_cannot_be_instantiated_without_data` | - | todo |
+| `test_its_schedulable_instance_starts_at_the_data_s_first_time` | - | todo |
+| `test_a_failure_also_goes_by_the_data_s_schedule` | - | todo |
+| `test_its_default_priority_matches_a_recurring_task` | - | todo |
+| `test_it_defaults_to_the_shipped_schedule_type` | - | todo |
+| `test_a_custom_schedule_type_is_kept` | - | todo |
+| `test_data_that_lost_its_type_says_what_to_do` | - | todo |
+| `test_data_that_is_not_a_schedule_is_refused` | - | todo |
+| `test_a_task_can_be_declared_from_a_descriptor` | - | todo |
+| `test_the_data_class_reaches_the_task` | - | todo |
+| `test_a_descriptor_builds_instances_and_ids` | - | todo |
+| `test_it_is_a_has_task_name` | - | todo |
+
+## Python `unit/test_time_kept_as_given.py` (6)
+
+| test | Rust | status |
+| --- | --- | --- |
+| `test_the_system_clock_is_utc_with_no_zone_attached` | - | todo |
+| `test_a_settable_clock_keeps_what_it_is_given` | - | todo |
+| `test_task_data_writes_a_time_as_it_is` | - | todo |
+| `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | todo |
+| `test_no_conversion_in_the_persistence_path` | - | todo |
+| `test_the_allow_list_is_still_true` | - | todo |

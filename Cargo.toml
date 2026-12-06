@@ -7,6 +7,7 @@ members = [
     "ekbatan-test-support",
     "wallet-example",
     "age-pins",
+    "db-scheduler",
     "ekbatan-rs-examples/axum-wallet-rest-pg",
     "ekbatan-rs-examples/axum-wallet-rest-mysql",
     "ekbatan-rs-examples/axum-wallet-rest-mariadb",
@@ -32,6 +33,7 @@ default-members = [
     "ekbatan-test-support",
     "wallet-example",
     "age-pins",
+    "db-scheduler",
 ]
 
 # Every version here (and in Cargo.lock) was published at least 14 days before 2026-11-03.

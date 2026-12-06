@@ -1,0 +1,19 @@
+[package]
+name = "db-scheduler"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "A port of kagkarlsson/db-scheduler: persistent, cluster-friendly scheduling on the database you already have."
+publish = false
+
+[dependencies]
+chrono = { workspace = true }
+# Java's ZoneId: named zones for Daily and cron schedules. iana-time-zone (already chrono's) names
+# the system's zone.
+chrono-tz = "0.10.4"
+iana-time-zone = "0.1.65"
+regex = "1.13.1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = "2.0.21"
+tracing = { workspace = true }

@@ -1,0 +1,19 @@
+//! A port of [db-scheduler](https://github.com/kagkarlsson/db-scheduler) (kagkarlsson/db-scheduler
+//! at e2c911b): persistent, cluster-friendly task scheduling on the database you already have.
+//! Tasks are rows in one table, `scheduled_tasks`; any number of instances share it, and each due
+//! execution runs on exactly one of them.
+//!
+//! The Java names are kept: `Scheduler`, `SchedulerClient`, `Tasks`, `Schedules`, `TaskInstance`,
+//! `Execution`, ... in modules shaped like Java's packages. `docs/PORTING.md` has the plan and
+//! every deliberate difference from Java; `docs/FILE-LEDGER.md` and `docs/TEST-LEDGER.md` account
+//! for every Java file and test.
+
+pub mod clock;
+pub mod error;
+pub mod task;
+
+pub use clock::{Clock, SettableClock, SystemClock};
+pub use error::Error;
+
+/// A point in time, in UTC: Java's `Instant`.
+pub type Instant = chrono::DateTime<chrono::Utc>;

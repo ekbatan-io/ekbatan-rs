@@ -1,0 +1,187 @@
+# File ledger
+
+Every Java source file in kagkarlsson/db-scheduler@e2c911b (the commit ekbatan-py's port is of), and
+where it went in this crate. The unit of work is the file: each is read whole and ported whole, so
+completeness is counted, not hoped for (ekbatan-py's `docs/FILE-LEDGER.md` is the model).
+
+**159 source files** (13013 lines). Status: **done** (read in full,
+ported, tested), **partial** (what is missing is named), **todo**, or **n/a** (not ported; the reason
+is given).
+
+| Java file | lines | Rust | status |
+| --- | --- | --- | --- |
+| **`jdbc`** | | | |
+| BatchPreparedStatementSetter | 22 | - | todo |
+| ConnectionSupplier | 25 | - | todo |
+| DataSourceConnectionSupplier | 43 | - | todo |
+| DoInTransaction | 20 | - | todo |
+| ExternallyManagedConnection | 40 | - | todo |
+| IntegrityConstraintViolation | 22 | - | todo |
+| JdbcRunner | 317 | - | todo |
+| Mappers | 68 | - | todo |
+| PreparedStatementExecutor | 38 | - | todo |
+| PreparedStatementSetter | 28 | - | todo |
+| ResultSetMapper | 22 | - | todo |
+| RowMapper | 22 | - | todo |
+| SQLRuntimeException | 35 | - | todo |
+| ThreadLocalTransactionContextProvider | 33 | - | todo |
+| TransactionContext | 28 | - | todo |
+| TransactionContextProvider | 23 | - | todo |
+| TransactionManager | 113 | - | todo |
+| **`scheduler`** | | | |
+| ClientEvent | 61 | - | todo |
+| Clock | 20 | `clock::Clock` | done |
+| CurrentlyExecuting | 55 | - | todo |
+| DueExecutionsBatch | 80 | - | todo |
+| ExceptionUtils | 29 | - | todo |
+| ExecutePicked | 177 | - | todo |
+| ExecutionTimeAndId | 60 | - | todo |
+| Executor | 110 | - | todo |
+| ExecutorUtils | 71 | - | todo |
+| FetchCandidates | 167 | - | todo |
+| HeartbeatConfig | 30 | - | todo |
+| HeartbeatState | 81 | - | todo |
+| ImmediateCheckForDueExecutions | 52 | - | todo |
+| LockAndFetchCandidates | 125 | - | todo |
+| PollStrategy | 16 | - | todo |
+| PollingStrategyConfig | 65 | - | todo |
+| Resolvable | 39 | - | todo |
+| RunAndLogErrors | 40 | - | todo |
+| RunUntilShutdown | 63 | - | todo |
+| ScheduledExecution | 101 | - | todo |
+| ScheduledExecutionsFilter | 84 | - | todo |
+| Scheduler | 484 | - | todo |
+| SchedulerBuilder | 368 | - | todo |
+| SchedulerClient | 655 | - | todo |
+| SchedulerName | 63 | - | todo |
+| SchedulerState | 65 | - | todo |
+| StreamUtils | 39 | - | todo |
+| StringUtils | 29 | - | todo |
+| SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
+| TaskRepository | 110 | - | todo |
+| TaskResolver | 110 | - | todo |
+| TaskSummary | 27 | - | todo |
+| Waiter | 105 | - | todo |
+| **`scheduler/concurrent`** | | | |
+| LoggingRunnable | 32 | - | todo |
+| **`scheduler/event`** | | | |
+| AbstractSchedulerListener | 44 | - | todo |
+| ExecutionChain | 45 | - | todo |
+| ExecutionInterceptor | 23 | - | todo |
+| SchedulerListener | 128 | - | todo |
+| SchedulerListeners | 123 | - | todo |
+| **`scheduler/exceptions`** | | | |
+| DataClassMismatchException | 30 | `error`: `Error::DataClassMismatch` | done |
+| DbSchedulerException | 28 | `error`: the `Error` enum itself | done |
+| ExecutionException | 41 | `error`: `Error::TaskInstance` with `version` | done |
+| FailedToScheduleBatchException | 28 | `error`: `Error::FailedToScheduleBatch` | done |
+| MissingRawDataException | 26 | `error`: `Error::MissingRawData` | done |
+| SerializationException | 24 | `error`: `Error::Serialization` | done |
+| TaskInstanceCurrentlyExecutingException | 27 | `error`: `Error::TaskInstanceCurrentlyExecuting` | done |
+| TaskInstanceException | 44 | `error`: `Error::TaskInstance` | done |
+| TaskInstanceNotFoundException | 24 | `error`: `Error::TaskInstanceNotFound` | done |
+| **`scheduler/jdbc`** | | | |
+| AndCondition | 23 | - | todo |
+| AutodetectJdbcCustomization | 171 | - | todo |
+| DefaultJdbcCustomization | 142 | - | todo |
+| ExecutionUpdate | 212 | - | todo |
+| JdbcConfig | 18 | - | todo |
+| JdbcCustomization | 51 | - | todo |
+| JdbcTaskRepository | 1137 | - | todo |
+| JdbcTaskRepositoryContext | 43 | - | todo |
+| MariaDBJdbcCustomization | 47 | - | todo |
+| MssqlJdbcCustomization | 73 | - | todo |
+| MySQL8JdbcCustomization | 46 | - | todo |
+| MySQLBaseJdbcCustomization | 59 | - | todo |
+| MySQLJdbcCustomization | 26 | - | todo |
+| OracleJdbcCustomization | 47 | - | todo |
+| PostgreSqlJdbcCustomization | 105 | - | todo |
+| Queries | 53 | - | todo |
+| QueryBuilder | 85 | - | todo |
+| SqliteJdbcCustomization | 33 | - | todo |
+| **`scheduler/logging`** | | | |
+| ConfigurableLogger | 85 | - | todo |
+| LogLevel | 23 | - | todo |
+| **`scheduler/serializer`** | | | |
+| GsonSerializer | 74 | - | todo |
+| Jackson3Serializer | 77 | - | todo |
+| JacksonSerializer | 79 | - | todo |
+| JavaSerializer | 46 | - | todo |
+| Serializer | 23 | - | todo |
+| SerializerWithFallbackDeserializers | 46 | - | todo |
+| **`scheduler/serializer/gson`** | | | |
+| DurationAdapter | 33 | - | todo |
+| InstantAdapter | 36 | - | todo |
+| LocalTimeAdapter | 38 | - | todo |
+| RuntimeTypeAdapterFactory | 326 | - | todo |
+| ZoneIdAdapter | 33 | - | todo |
+| **`scheduler/serializer/jackson`** | | | |
+| InstantDeserializer | 37 | - | todo |
+| InstantSerializer | 40 | - | todo |
+| ScheduleMixin | 35 | - | todo |
+| **`scheduler/serializer/jackson3`** | | | |
+| InstantDeserializer | 28 | - | todo |
+| InstantSerializer | 31 | - | todo |
+| **`scheduler/stats`** | | | |
+| MicrometerStatsRegistry | 131 | - | todo |
+| StatsRegistry | 68 | - | todo |
+| StatsRegistryAdapter | 74 | - | todo |
+| **`scheduler/task`** | | | |
+| AbstractTask | 92 | - | todo |
+| CompletionHandler | 125 | - | todo |
+| DeadExecutionHandler | 46 | - | todo |
+| Execution | 122 | `task::Execution` | partial - written; its tests come with layer 2 |
+| ExecutionComplete | 91 | `task::ExecutionComplete` | partial - written; its tests come with layer 2 |
+| ExecutionContext | 57 | - | todo |
+| ExecutionFailed | 41 | - | todo |
+| ExecutionHandler | 18 | - | todo |
+| ExecutionOperations | 89 | - | todo |
+| FailureHandler | 246 | - | todo |
+| HasTaskName | 36 | `task::HasTaskName` | done |
+| MaxRetriesExceededListener | 39 | - | todo |
+| NewValue | 18 | - | todo |
+| NextExecutionTime | 26 | - | todo |
+| OnStartup | 21 | - | todo |
+| Priority | 21 | `task::Priority` | done |
+| RescheduleUpdate | 75 | - | todo |
+| SchedulableInstance | 74 | - | todo |
+| SchedulableTaskInstance | 41 | - | todo |
+| ScheduledTaskInstance | 52 | - | todo |
+| StateReturningExecutionHandler | 27 | - | todo |
+| Task | 50 | - | todo |
+| TaskDescriptor | 58 | - | todo |
+| TaskInstance | 135 | `task::TaskInstance` | partial - written; its tests come with layer 2 |
+| TaskInstanceId | 60 | `task::TaskInstanceId`, `StandardTaskInstanceId` | done |
+| TaskWithDataDescriptor | 43 | - | todo |
+| TaskWithoutDataDescriptor | 41 | - | todo |
+| VoidExecutionHandler | 18 | - | todo |
+| **`scheduler/task/helper`** | | | |
+| CustomTask | 86 | - | todo |
+| OneTimeTask | 78 | - | todo |
+| PlainScheduleAndData | 69 | - | todo |
+| RecurringTask | 130 | - | todo |
+| RecurringTaskWithPersistentSchedule | 78 | - | todo |
+| ScheduleAndData | 27 | - | todo |
+| ScheduleOnStartup | 22 | - | todo |
+| ScheduleOnceOnStartup | 54 | - | todo |
+| ScheduleRecurringOnStartup | 165 | - | todo |
+| Tasks | 387 | - | todo |
+| **`scheduler/task/schedule`** | | | |
+| CompositeParser | 46 | - | todo |
+| CronSchedule | 207 | - | todo |
+| CronStyle | 24 | - | todo |
+| Daily | 98 | - | todo |
+| DailyParser | 51 | - | todo |
+| DisabledSchedule | 45 | - | todo |
+| DisabledScheduleParser | 33 | - | todo |
+| FixedDelay | 100 | - | todo |
+| FixedDelayParser | 33 | - | todo |
+| Parser | 23 | - | todo |
+| PersistentCronSchedule | 58 | - | todo |
+| RegexBasedParser | 53 | - | todo |
+| Schedule | 35 | `task::schedule::Schedule`, `NEVER` | partial - the contract; the schedules are layer 1 |
+| Schedules | 73 | - | todo |
+| **`scheduler/testhelper`** | | | |
+| ManualScheduler | 102 | - | todo |
+| SettableClock | 41 | `clock::SettableClock` | done - starts at 2024-01-01 12:00 UTC (PORTING.md) |
+| TestHelper | 228 | - | todo |
