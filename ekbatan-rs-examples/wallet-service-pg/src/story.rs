@@ -42,7 +42,7 @@ pub fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Result<En
     say(format!("1. migrated: {executed} migration file(s) applied"));
 
     // 2. The pieces: one database, two repositories, three actions, one executor.
-    let registry = Arc::new(DatabaseRegistry::from_sharding_config(&sharding)?);
+    let registry = DatabaseRegistry::from_sharding_config(&sharding)?;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = ActionExecutor::builder()
         .namespace("example.wallet")
@@ -107,7 +107,7 @@ pub fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Result<En
 
     // 6. The event log: what each action recorded, in the same transactions as the wallet rows.
     let events = block_on(async {
-        let mut db = registry.as_async().primary(registry.default_shard())?;
+        let mut db = registry.primary(registry.default_shard())?.into_async();
         EventEntityRepository::find_all(&mut db).await
     })?;
     let event_types: Vec<String> = events

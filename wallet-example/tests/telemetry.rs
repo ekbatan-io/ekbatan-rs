@@ -9,13 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration, RetryConfig, RetryOn};
-use ekbatan::aio::{AsyncActionExecutor, AsyncEventHandler, AsyncRepository};
+use ekbatan::aio::{
+    AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
+};
 use ekbatan::blocking::{self, Action};
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob,
 };
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{DatabaseRegistry, Dialect, Error, Model, Persistable, ShardedId, SystemClock};
+use ekbatan::{Dialect, Error, Model, Persistable, ShardedId, SystemClock};
 use opentelemetry::trace::{SpanId, Status};
 use opentelemetry::{KeyValue, Value, global};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -203,7 +205,7 @@ async fn run(
 ) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
     let cluster = start(dialect).await;
-    let registry: Arc<DatabaseRegistry> = cluster.registry().await;
+    let registry: AsyncDatabaseRegistry = cluster.registry().await;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = AsyncActionExecutor::builder()
         .namespace("io.example.wallet")
@@ -408,11 +410,10 @@ async fn run(
     spans.reset();
     let manager = registry.transaction_manager(GLOBAL).unwrap();
     manager
-        .as_async()
         .in_transaction(async |tx| wallets.count_where_in(tx).await)
         .await
         .unwrap();
-    let blocking_registry = registry.clone();
+    let blocking_registry = registry.blocking();
     tokio::task::spawn_blocking(move || {
         blocking_registry
             .transaction_manager(GLOBAL)
@@ -504,7 +505,7 @@ async fn run(
          handler.duration by outcome, delivery.lag for successes",
     );
     let _ = blocking::runtime();
-    registry.as_async().close().await;
+    registry.close().await;
 }
 
 trait CountIn {

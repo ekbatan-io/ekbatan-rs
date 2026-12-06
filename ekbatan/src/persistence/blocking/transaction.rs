@@ -1,5 +1,5 @@
-//! `Transaction`, and `TransactionManager`'s `begin` / `in_transaction`. `aio::AsyncTransaction`
-//! is the async twin.
+//! `Transaction`, and `TransactionManager`'s `begin` / `in_transaction`: the blocking ones.
+//! `aio::AsyncTransaction` and `aio::AsyncTransactionManager` are the async twins.
 
 use crate::aio::AsyncTransaction;
 use crate::blocking::{Db, block_on, runtime};

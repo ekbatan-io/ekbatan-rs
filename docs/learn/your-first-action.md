@@ -409,7 +409,7 @@ every action and repository:
 
 ```rust
 let sharding = ShardingConfig::single(database);
-let registry = Arc::new(DatabaseRegistry::from_sharding_config(&sharding)?);
+let registry = DatabaseRegistry::from_sharding_config(&sharding)?;
 let wallets = Arc::new(WalletRepository::new(registry.clone()));
 let executor = ActionExecutor::builder()
     .namespace("example.wallet")
@@ -431,7 +431,7 @@ let executor = ActionExecutor::builder()
 **Async**
 
 ```rust
-let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 let wallets = Arc::new(WalletRepository::new(registry.clone()));
 let executor = Arc::new(
     AsyncActionExecutor::builder()

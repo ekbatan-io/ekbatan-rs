@@ -21,7 +21,7 @@ use crate::repository::{NotificationRepository, WalletRepository};
 
 /// The running worker.
 pub struct Worker {
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: DatabaseRegistry,
     pub executor: Arc<ActionExecutor>,
     pub wallets: Arc<WalletRepository>,
     pub notifications: Arc<NotificationRepository>,
@@ -42,7 +42,7 @@ impl Worker {
                 .migrate(),
         )?;
 
-        let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+        let registry = DatabaseRegistry::from_sharding_config(sharding)?;
         let wallets = Arc::new(WalletRepository::new(registry.clone()));
         let notifications = Arc::new(NotificationRepository::new(registry.clone()));
         let executor = Arc::new(

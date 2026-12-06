@@ -6,5 +6,5 @@ mod registry;
 mod transaction;
 
 pub use db::{AsyncDb, AsyncDbs};
-pub use registry::AsyncDatabaseRegistry;
+pub use registry::{AsyncDatabaseRegistry, AsyncDatabaseRegistryBuilder};
 pub use transaction::{AsyncTransaction, AsyncTransactionManager};

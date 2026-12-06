@@ -28,14 +28,12 @@ pub trait AsyncRepository: AbstractRepository {
 
     /// The primary: for writes, and reads that must be current. Java's `db(...)`.
     fn db(&self, key: impl ShardKey) -> Result<AsyncDb<'_>, Error> {
-        self.database_registry()
-            .as_async()
-            .primary(self.effective_shard(key)?)
+        self.database_registry().primary(self.effective_shard(key)?)
     }
 
     /// Every shard's primary; only the default shard's under `NoSharding`. Java's `dbs()`.
     fn dbs(&self) -> AsyncDbs<'_> {
-        let registry = self.database_registry().as_async();
+        let registry = self.database_registry();
         match self.sharding_strategy() {
             ShardingStrategy::NoSharding => AsyncDbs(
                 registry
@@ -50,14 +48,13 @@ pub trait AsyncRepository: AbstractRepository {
     /// The replica: for reads that may lag. Java's `readonlyDb(...)`.
     fn readonly_db(&self, key: impl ShardKey) -> Result<AsyncDb<'_>, Error> {
         self.database_registry()
-            .as_async()
             .secondary(self.effective_shard(key)?)
     }
 
     /// Every shard's replica; only the default shard's under `NoSharding`. Java's
     /// `readonlyDbs()`.
     fn readonly_dbs(&self) -> AsyncDbs<'_> {
-        let registry = self.database_registry().as_async();
+        let registry = self.database_registry();
         match self.sharding_strategy() {
             ShardingStrategy::NoSharding => AsyncDbs(
                 registry

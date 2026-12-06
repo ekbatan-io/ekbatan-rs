@@ -217,8 +217,8 @@ A second group in `ekbatan.json`, with its own pools:
 
 (The `"...": "as before"` lines stand for the full settings; the real file is in the example.)
 
-That is the whole wiring change. `DatabaseRegistry::from_sharding_config` now builds a pool for
-each shard's `primaryConfig`. The job registry and the lock provider stay on the default shard's
+That is the whole wiring change. `from_sharding_config` now builds a pool for each shard's
+`primaryConfig`. The job registry and the lock provider stay on the default shard's
 database, on its `jobsConfig` and `lockConfig`, as [Wiring a service](/learn/wiring-a-service/#three-pools-and-why)
 built them. The example's file also gives the Mexico member a `jobsConfig` and a `lockConfig`;
 its wiring never reads them.

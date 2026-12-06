@@ -403,6 +403,13 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
     signed type (`TINYINT` as `i16`, `INT UNSIGNED` as `i64`, ...), not tried on MySQL yet. Tested:
     `ekbatan-schemagen/tests/generate.rs` (and the generated code compiled against ekbatan).
 
+11. **The pool's connection check: Java's half-second rule** (the user's decision, 2026-12-06). A connection given
+    back within half a second is lent with no `SELECT 1`; one unused longer is checked; one its driver knows is
+    broken is thrown away on return and before lending. The drivers' checks were missing because Diesel derives
+    an empty pool check for multi-connections (its blocking twin, for r2d2, delegates to each connection):
+    worth reporting to Diesel. Left as in Java: a connection the server closes within half a second of its
+    last use can fail one query.
+
 ## Examples by setup (2026-12-05, the user's request; plan in EXAMPLES-MATRIX.md)
 
 1. **Python's grid, built once:** the REST service per database (PostgreSQL, MySQL, MariaDB) in a blocking and an
@@ -423,9 +430,33 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 6. **The blocking REST service runs each request's work in `spawn_blocking`**: axum is async only, and that is
    how blocking code runs under it (Python's sync FastAPI uses a thread pool the same way). The app is built
    before the HTTP runtime starts, so its pools live on the blocking API's runtime.
-11. **The pool's connection check: Java's half-second rule** (the user's decision, 2026-12-06). A connection given
-    back within half a second is lent with no `SELECT 1`; one unused longer is checked; one its driver knows is
-    broken is thrown away on return and before lending. The drivers' checks were missing because Diesel derives
-    an empty pool check for multi-connections (its blocking twin, for r2d2, delegates to each connection):
-    worth reporting to Diesel. Left as in Java: a connection the server closes within half a second of its
-    last use can fail one query.
+
+## Two transaction managers (2026-12-06, the user's request; plan in TWO-MANAGERS.md)
+
+1. **The user's choice: separate blocking and async types**, to stop mistakes such as a blocking
+   `in_transaction` in async code. Python's names: `TransactionManager` / `DatabaseRegistry` (blocking) and
+   `aio::AsyncTransactionManager` / `aio::AsyncDatabaseRegistry` (async), each with only its own kind of
+   methods. Unlike Python (one pool per driver, so per kind), both kinds share **one set of pools**; they are two
+   handles over the same `Arc`. `as_async()` / `blocking()` switch; `From` goes both ways. Proved: a doc test
+   that the blocking `in_transaction` doesn't compile on the async manager; a unit test that the conversions
+   share one `Arc`; `repository_macro.rs` closes the pools through one registry and sees them closed through
+   the other.
+2. **Repositories, executors and the event handler's jobs keep the async registry** and take either
+   (`impl Into<AsyncDatabaseRegistry>`). So `#[repository]`'s field (`#[repository]` item 1 above) is now
+   `database_registry: AsyncDatabaseRegistry`, and `RepositoryDatabases::database_registry()` returns it. Its
+   methods need `.await`, so blocking code can't misuse it. The other way, a blocking and an async kind of
+   each repository, would double every repository for no safety gain: a repository already has both kinds of
+   methods, and the import picks one.
+3. **No `Arc` around a registry any more.** A registry and a manager are cheap handles (an `Arc` inside), so
+   `Arc<DatabaseRegistry>` became `DatabaseRegistry` everywhere: library, tests, the 14 examples, the docs.
+   Breaking, like the rest of this change; nothing is published yet.
+4. **`as_async()` now gives an owned registry, not a borrowed view.** So `registry.as_async().primary(shard)`
+   no longer compiles: the `AsyncDb` would borrow a value dropped at the end of the line, and the compiler says
+   so. Hold the async registry in a variable, or call `registry.primary(shard)?.into_async()`. A borrowed
+   `&AsyncDatabaseRegistry` was possible only with an `unsafe` cast between the two types; not done.
+5. **`transaction_manager(shard)`, `default_transaction_manager()` and `all_transaction_managers()` return
+   managers by value** (cheap clones), not references.
+6. **`with_unknown_shard_policy` copies on write**: a registry that is shared gets its own copy of the shard
+   list with the new policy; the pools stay shared.
+7. **`DatabaseRegistry` and `TransactionManager` stay at the crate root** (Java's names), not moved into
+   `ekbatan::blocking`; the async ones are in `ekbatan::aio`, as every async name is.

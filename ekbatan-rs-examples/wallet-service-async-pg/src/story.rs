@@ -3,12 +3,10 @@
 use std::sync::Arc;
 
 use ekbatan::action::{ActionRegistry, EventEntityRepository};
-use ekbatan::aio::{AsyncActionExecutor, AsyncRepository};
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{
-    DataSourceConfig, DatabaseRegistry, Error, Model, Persistable, ShardingConfig, SystemClock,
-};
+use ekbatan::{DataSourceConfig, Error, Model, Persistable, ShardingConfig, SystemClock};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -40,7 +38,8 @@ pub async fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Res
     say(format!("1. migrated: {executed} migration file(s) applied"));
 
     // 2. The pieces: one database, two repositories, three actions, one executor.
-    let registry = Arc::new(DatabaseRegistry::from_sharding_config(&sharding)?);
+    // The async registry: only async methods, so nothing here can block by mistake.
+    let registry = AsyncDatabaseRegistry::from_sharding_config(&sharding)?;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = AsyncActionExecutor::builder()
         .namespace("example.wallet")
@@ -108,7 +107,7 @@ pub async fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Res
     ));
 
     // 6. The event log: what each action recorded, in the same transactions as the wallet rows.
-    let mut db = registry.as_async().primary(registry.default_shard())?;
+    let mut db = registry.primary(registry.default_shard())?;
     let events = EventEntityRepository::find_all(&mut db).await?;
     let event_types: Vec<String> = events
         .iter()
@@ -142,7 +141,7 @@ pub async fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Res
         .unwrap_or_default();
     say(format!("7. a deposit of -5 is refused: {refused}"));
 
-    registry.as_async().close().await;
+    registry.close().await;
     Ok(Ending {
         balance: *closed.balance(),
         version: closed.version(),

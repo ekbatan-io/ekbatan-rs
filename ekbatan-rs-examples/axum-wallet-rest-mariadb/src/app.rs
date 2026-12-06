@@ -3,7 +3,7 @@
 //! server's runtime starts, from plain code.
 //!
 //! 1. Migrations run first, to every shard's primary (Java's `EkbatanShardFlywayMigrator`).
-//! 2. A `DatabaseRegistry` gets one pool per shard's `primaryConfig`.
+//! 2. A `DatabaseRegistry`, the blocking one, gets one pool per shard's `primaryConfig`.
 //! 3. The executor, with the actions and repositories.
 //! 4. A keyed lock provider on each shard's `lockConfig` pool, and a job registry on its
 //!    `jobsConfig` pool: kept apart, so locks held and jobs polling never starve requests.
@@ -34,7 +34,7 @@ use crate::web::{AppState, router};
 /// The running service: its routes, and what must be stopped when it ends.
 pub struct App {
     pub router: Router,
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: DatabaseRegistry,
     pub wallets: Arc<WalletRepository>,
     pub notifications: Arc<NotificationRepository>,
     pub jobs: JobRegistry,
@@ -55,7 +55,7 @@ impl App {
                 .migrate(),
         )?;
 
-        let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+        let registry = DatabaseRegistry::from_sharding_config(sharding)?;
         let wallets = Arc::new(WalletRepository::new(registry.clone()));
         let notifications = Arc::new(NotificationRepository::new(registry.clone()));
         let executor = Arc::new(

@@ -1,6 +1,9 @@
 use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
 
 use crate::aio::AsyncDatabaseRegistry;
+use crate::persistence::transaction::ShardPools;
 use crate::{ConnectionProvider, Error, ShardIdentifier, ShardingConfig, TransactionManager};
 
 /// What to do with a shard this deployment has no database for: Java's `UnknownShardPolicy`.
@@ -34,33 +37,122 @@ impl std::str::FromStr for UnknownShardPolicy {
     }
 }
 
-/// Every shard's `TransactionManager`, and with them every pool: Java's `DatabaseRegistry`.
-/// `Debug` shows the shards, the default shard, the policy and each pool's state; never a URL
-/// or login, so a `#[derive(Debug)]` repository is safe to log.
-#[derive(Debug)]
-pub struct DatabaseRegistry {
-    transaction_managers: BTreeMap<ShardIdentifier, TransactionManager>,
-    default_shard: ShardIdentifier,
-    unknown_shard_policy: UnknownShardPolicy,
+/// Every shard's pools, the default shard and the policy: what both registries are made of.
+#[derive(Clone)]
+pub(crate) struct Shards {
+    pub(crate) pools: BTreeMap<ShardIdentifier, ShardPools>,
+    pub(crate) default_shard: ShardIdentifier,
+    pub(crate) unknown_shard_policy: UnknownShardPolicy,
 }
+
+impl Shards {
+    pub(crate) fn new(
+        default_shard: ShardIdentifier,
+        pools: impl IntoIterator<Item = ShardPools>,
+    ) -> Result<Self, Error> {
+        let pools: BTreeMap<_, _> = pools
+            .into_iter()
+            .map(|shard| (shard.shard_identifier, shard))
+            .collect();
+        if !pools.contains_key(&default_shard) {
+            return Err(Error::UnknownShard(default_shard));
+        }
+        Ok(Shards {
+            pools,
+            default_shard,
+            unknown_shard_policy: UnknownShardPolicy::default(),
+        })
+    }
+
+    /// Every shard of the config: a pool for its `primaryConfig`, and one for its
+    /// `secondaryConfig` when it has one (else replica reads use the primary), as Java's
+    /// `DatabaseRegistry.fromConfig`. Pools open no connection until first used.
+    pub(crate) fn from_sharding_config(config: &ShardingConfig) -> Result<Self, Error> {
+        config.validate()?;
+        let mut pools = Vec::new();
+        for (shard, _, member) in config.shards() {
+            let primary = ConnectionProvider::from_config(member.primary_config())?;
+            let secondary = member
+                .secondary_config()
+                .map(ConnectionProvider::from_config)
+                .transpose()?;
+            pools.push(ShardPools::new(shard, primary, secondary));
+        }
+        let mut shards = Shards::new(config.default_shard, pools)?;
+        shards.unknown_shard_policy = config.unknown_shard_policy;
+        Ok(shards)
+    }
+
+    /// `shard`, or the default shard when `shard` has no database and the policy says so: Java's
+    /// `effectiveShard(shard)`.
+    pub(crate) fn effective_shard(&self, shard: ShardIdentifier) -> Result<ShardIdentifier, Error> {
+        if self.pools.contains_key(&shard) {
+            return Ok(shard);
+        }
+        match self.unknown_shard_policy {
+            UnknownShardPolicy::UseDefaultShard => Ok(self.default_shard),
+            UnknownShardPolicy::Fail => Err(Error::UnknownShard(shard)),
+        }
+    }
+
+    /// The shard's pools, after `effective_shard`.
+    pub(crate) fn pools(&self, shard: ShardIdentifier) -> Result<&ShardPools, Error> {
+        let shard = self.effective_shard(shard)?;
+        Ok(&self.pools[&shard])
+    }
+
+    /// `Debug` for both registries (`name`, holding `manager`s): the shards, the default, the
+    /// policy and each pool's state; never a URL or login, so a `#[derive(Debug)]` repository is
+    /// safe to log.
+    pub(crate) fn fmt_as(
+        &self,
+        name: &str,
+        manager: &str,
+        f: &mut fmt::Formatter<'_>,
+    ) -> fmt::Result {
+        struct Pools<'a>(&'a BTreeMap<ShardIdentifier, ShardPools>, &'a str);
+        impl fmt::Debug for Pools<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let mut map = f.debug_map();
+                for (shard, pools) in self.0 {
+                    map.key(shard).value(&Manager(pools, self.1));
+                }
+                map.finish()
+            }
+        }
+        struct Manager<'a>(&'a ShardPools, &'a str);
+        impl fmt::Debug for Manager<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.fmt_as(self.1, f)
+            }
+        }
+        f.debug_struct(name)
+            .field("transaction_managers", &Pools(&self.pools, manager))
+            .field("default_shard", &self.default_shard)
+            .field("unknown_shard_policy", &self.unknown_shard_policy)
+            .finish()
+    }
+}
+
+/// Every shard's `TransactionManager`, and with them every pool, blocking: Java's
+/// `DatabaseRegistry`. Its statements and `close()` wait for the database.
+///
+/// Its async twin is `aio::AsyncDatabaseRegistry`, over the same pools (`as_async()`); an async
+/// program builds and holds that one instead, so no blocking method is there to call by mistake.
+/// Cheap to clone: clones share the pools, so pass it around as it is, without an `Arc`. `Debug`
+/// shows the shards, the default shard, the policy and each pool's state; never a URL or login.
+#[derive(Clone)]
+pub struct DatabaseRegistry(pub(crate) Arc<Shards>);
 
 impl DatabaseRegistry {
     pub fn new(
         default_shard: ShardIdentifier,
         transaction_managers: impl IntoIterator<Item = TransactionManager>,
     ) -> Result<Self, Error> {
-        let transaction_managers: BTreeMap<_, _> = transaction_managers
-            .into_iter()
-            .map(|manager| (manager.shard_identifier(), manager))
-            .collect();
-        if !transaction_managers.contains_key(&default_shard) {
-            return Err(Error::UnknownShard(default_shard));
-        }
-        Ok(DatabaseRegistry {
-            transaction_managers,
+        Ok(DatabaseRegistry(Arc::new(Shards::new(
             default_shard,
-            unknown_shard_policy: UnknownShardPolicy::default(),
-        })
+            transaction_managers.into_iter().map(|manager| manager.0),
+        )?)))
     }
 
     /// Java's `DatabaseRegistry.Builder.databaseRegistry()`.
@@ -72,81 +164,67 @@ impl DatabaseRegistry {
     /// `secondaryConfig` when it has one (else replica reads use the primary), as Java's
     /// `DatabaseRegistry.fromConfig`. Pools open no connection until first used.
     pub fn from_sharding_config(config: &ShardingConfig) -> Result<Self, Error> {
-        config.validate()?;
-        let mut transaction_managers = Vec::new();
-        for (shard, _, member) in config.shards() {
-            let primary = ConnectionProvider::from_config(member.primary_config())?;
-            let secondary = member
-                .secondary_config()
-                .map(ConnectionProvider::from_config)
-                .transpose()?;
-            transaction_managers.push(TransactionManager::new(shard, primary, secondary));
-        }
-        Ok(
-            DatabaseRegistry::new(config.default_shard, transaction_managers)?
-                .with_unknown_shard_policy(config.unknown_shard_policy),
-        )
+        Ok(DatabaseRegistry(Arc::new(Shards::from_sharding_config(
+            config,
+        )?)))
     }
 
     /// Every configured shard, in order: Java's `allTransactionManagers()` by key.
     pub fn shards(&self) -> Vec<ShardIdentifier> {
-        self.transaction_managers.keys().copied().collect()
+        self.0.pools.keys().copied().collect()
     }
 
     /// Java's `withUnknownShardPolicy(policy)`.
     pub fn with_unknown_shard_policy(mut self, policy: UnknownShardPolicy) -> Self {
-        self.unknown_shard_policy = policy;
+        Arc::make_mut(&mut self.0).unknown_shard_policy = policy;
         self
     }
 
     /// The default shard's `TransactionManager`: Java's `defaultTransactionManager()`.
-    pub fn default_transaction_manager(&self) -> &TransactionManager {
-        &self.transaction_managers[&self.default_shard]
+    pub fn default_transaction_manager(&self) -> TransactionManager {
+        TransactionManager(self.0.pools[&self.0.default_shard].clone())
     }
 
     /// Every shard's `TransactionManager`, in shard order: Java's `allTransactionManagers()`.
-    pub fn all_transaction_managers(&self) -> impl Iterator<Item = &TransactionManager> {
-        self.transaction_managers.values()
+    pub fn all_transaction_managers(&self) -> impl Iterator<Item = TransactionManager> + '_ {
+        self.0.pools.values().cloned().map(TransactionManager)
     }
 
     pub fn default_shard(&self) -> ShardIdentifier {
-        self.default_shard
+        self.0.default_shard
     }
 
     pub fn unknown_shard_policy(&self) -> UnknownShardPolicy {
-        self.unknown_shard_policy
+        self.0.unknown_shard_policy
     }
 
     /// `shard`, or the default shard when `shard` has no database and the policy says so: Java's
     /// `effectiveShard(shard)`.
     pub fn effective_shard(&self, shard: ShardIdentifier) -> Result<ShardIdentifier, Error> {
-        if self.transaction_managers.contains_key(&shard) {
-            return Ok(shard);
-        }
-        match self.unknown_shard_policy {
-            UnknownShardPolicy::UseDefaultShard => Ok(self.default_shard),
-            UnknownShardPolicy::Fail => Err(Error::UnknownShard(shard)),
-        }
+        self.0.effective_shard(shard)
     }
 
     /// The shard's `TransactionManager` (Java's `transactionManager(shard)`), after
     /// `effective_shard`.
-    pub fn transaction_manager(
-        &self,
-        shard: ShardIdentifier,
-    ) -> Result<&TransactionManager, Error> {
-        let shard = self.effective_shard(shard)?;
-        Ok(&self.transaction_managers[&shard])
+    pub fn transaction_manager(&self, shard: ShardIdentifier) -> Result<TransactionManager, Error> {
+        Ok(TransactionManager(self.0.pools(shard)?.clone()))
     }
 
-    /// Every shard's `TransactionManager`, in shard order.
-    pub(crate) fn managers(&self) -> impl Iterator<Item = &TransactionManager> {
-        self.transaction_managers.values()
+    /// The async twin, over the same pools: statements and `close()` waited on with `.await`.
+    pub fn as_async(&self) -> AsyncDatabaseRegistry {
+        AsyncDatabaseRegistry(self.0.clone())
     }
+}
 
-    /// The async view: statements and `close()` waited on with `.await`.
-    pub fn as_async(&self) -> AsyncDatabaseRegistry<'_> {
-        AsyncDatabaseRegistry(self)
+impl From<AsyncDatabaseRegistry> for DatabaseRegistry {
+    fn from(registry: AsyncDatabaseRegistry) -> Self {
+        DatabaseRegistry(registry.0)
+    }
+}
+
+impl fmt::Debug for DatabaseRegistry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt_as("DatabaseRegistry", "TransactionManager", f)
     }
 }
 
@@ -285,7 +363,7 @@ mod tests {
         );
         let all: Vec<_> = registry
             .all_transaction_managers()
-            .map(TransactionManager::shard_identifier)
+            .map(|manager| manager.shard_identifier())
             .collect();
         assert_eq!(all, [GLOBAL, MEXICO]);
         assert!(matches!(
@@ -312,6 +390,30 @@ mod tests {
                 .build()
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn the_blocking_and_async_registries_share_one_set_of_pools() {
+        let blocking = registry().with_unknown_shard_policy(UnknownShardPolicy::Fail);
+        let async_registry = blocking.as_async();
+        assert!(Arc::ptr_eq(&blocking.0, &async_registry.0));
+        assert!(Arc::ptr_eq(&async_registry.blocking().0, &blocking.0));
+        assert!(Arc::ptr_eq(
+            &crate::aio::AsyncDatabaseRegistry::from(blocking.clone()).0,
+            &blocking.0
+        ));
+        assert_eq!(
+            async_registry.unknown_shard_policy(),
+            UnknownShardPolicy::Fail
+        );
+        assert_eq!(async_registry.shards(), blocking.shards());
+        let manager = async_registry.transaction_manager(MEXICO).unwrap();
+        assert_eq!(manager.blocking().shard_identifier(), MEXICO);
+        let built = crate::aio::AsyncDatabaseRegistry::builder()
+            .with_database(manager.clone())
+            .build()
+            .unwrap();
+        assert_eq!(built.default_shard(), MEXICO);
     }
 
     #[test]

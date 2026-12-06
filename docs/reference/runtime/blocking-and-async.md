@@ -17,17 +17,21 @@ with `Async`.
 | `Repository` | `AsyncRepository` | a repository's ready-made methods and selectors |
 | `Db`, `Dbs` | `AsyncDb`, `AsyncDbs` | where statements run: one shard, every shard |
 | `Transaction` | `AsyncTransaction` | a connection with a transaction open on it |
-| methods on `TransactionManager` | `AsyncTransactionManager` (`manager.as_async()`) | `begin`, `in_transaction` |
-| methods on `DatabaseRegistry` | `AsyncDatabaseRegistry` (`registry.as_async()`) | `primary`, `secondary`, `primaries`, `secondaries`, `close` |
+| `TransactionManager` (crate root) | `AsyncTransactionManager` | one shard's transactions: `begin`, `in_transaction` |
+| `DatabaseRegistry`, `DatabaseRegistryBuilder` (crate root) | `AsyncDatabaseRegistry`, `AsyncDatabaseRegistryBuilder` | every shard's pools: `primary`, `secondary`, `primaries`, `secondaries`, `close` |
 | `DistributedJob` | `AsyncDistributedJob` | a [background job](/reference/jobs/distributed-jobs/) |
 | `EventHandler` | `AsyncEventHandler` | a [local event handler](/reference/events/local-event-handler/) |
 | `KeyedLockProvider`, `Lease` | `AsyncKeyedLockProvider`, `AsyncLease` | a [keyed lock](/reference/keyed-locks/) |
 | `runtime()`, `block_on(...)` | - | the blocking API's runtime, below |
 
+The registry and the transaction manager have only their own kind of methods, so async code that
+holds the async ones can't call a blocking one by mistake. Both kinds use one set of pools:
+`as_async()` and `blocking()` switch between them and open nothing. Repositories, executors and
+the event handler's jobs take either registry.
+
 Everything else is shared, and lives in its topic module or at the crate root: models,
 entities, events, `ActionPlan`, `ActionRegistry`, `RepositoryRegistry`, `ExecutionConfiguration`,
-`AbstractRepository`, `DatabaseRegistry`, `TransactionManager`, `ConnectionProvider`, the
-config types, `Error`.
+`AbstractRepository`, `ConnectionProvider`, the config types, `Error`.
 
 ```rust
 use ekbatan::blocking::{Action, ActionExecutor, Repository};   // blocking code
@@ -111,7 +115,7 @@ From async code, use `ekbatan::aio`. If you must call blocking code from an asyn
 it off the runtime's threads first:
 
 ```rust
-let registry = registry.clone();
+let registry = registry.blocking();   // the blocking registry, on the same pools
 let result = tokio::task::spawn_blocking(move || {
     registry.transaction_manager(GLOBAL)?.in_transaction(|_tx| Ok(()))
 })

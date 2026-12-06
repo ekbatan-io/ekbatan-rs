@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionRegistry;
-use ekbatan::aio::AsyncActionExecutor;
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry};
 use ekbatan::distributed_jobs::{JobRegistry, JobsConfig};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::local_event_handler::{
@@ -12,7 +12,7 @@ use ekbatan::local_event_handler::{
 };
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{ConnectionProvider, DatabaseRegistry, EkbatanConfig, Error, SystemClock};
+use ekbatan::{ConnectionProvider, EkbatanConfig, Error, SystemClock};
 
 use crate::action::{CreateNotificationAction, WalletCreateAction, WalletDepositMoneyAction};
 use crate::handler::WalletMoneyDepositedEventHandler;
@@ -21,7 +21,7 @@ use crate::repository::{NotificationRepository, WalletRepository};
 
 /// The running worker.
 pub struct Worker {
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: AsyncDatabaseRegistry,
     pub executor: Arc<AsyncActionExecutor>,
     pub wallets: Arc<WalletRepository>,
     pub notifications: Arc<NotificationRepository>,
@@ -40,7 +40,8 @@ impl Worker {
             .migrate()
             .await?;
 
-        let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+        // The async registry: only async methods, so nothing here can block by mistake.
+        let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
         let wallets = Arc::new(WalletRepository::new(registry.clone()));
         let notifications = Arc::new(NotificationRepository::new(registry.clone()));
         let executor = Arc::new(
@@ -117,6 +118,6 @@ impl Worker {
     /// Stops taking new slots, lets running jobs finish, then closes every pool.
     pub async fn stop(&self) {
         self.jobs.stop().await;
-        self.registry.as_async().close().await;
+        self.registry.close().await;
     }
 }

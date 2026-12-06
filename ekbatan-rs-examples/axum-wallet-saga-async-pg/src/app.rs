@@ -2,7 +2,8 @@
 //! wiring Spring does in Java's example, written out.
 //!
 //! 1. Migrations run first, to every shard's primary (Java's `EkbatanShardFlywayMigrator`).
-//! 2. A `DatabaseRegistry` gets one pool per shard's `primaryConfig`.
+//! 2. An `AsyncDatabaseRegistry` gets one pool per shard's `primaryConfig`. It has only async
+//!    methods, so nothing here can call a blocking one by mistake.
 //! 3. The executor, with the actions and repositories.
 //! 4. A keyed lock provider on each shard's `lockConfig` pool, and a job registry on its
 //!    `jobsConfig` pool: kept apart, so locks held and jobs polling never starve requests.
@@ -11,7 +12,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use ekbatan::aio::AsyncActionExecutor;
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry};
 use ekbatan::distributed_jobs::{JobRegistry, JobsConfig};
 use ekbatan::keyed_lock::SqlKeyedLockProvider;
 use ekbatan::local_event_handler::{
@@ -19,9 +20,7 @@ use ekbatan::local_event_handler::{
 };
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{
-    ConnectionProvider, DatabaseRegistry, EkbatanConfig, Error, SystemClock, action::ActionRegistry,
-};
+use ekbatan::{ConnectionProvider, EkbatanConfig, Error, SystemClock, action::ActionRegistry};
 
 use crate::action::{
     CompleteTransferAction, InitiateTransferAction, RefundTransferAction, WalletCloseAction,
@@ -34,7 +33,7 @@ use crate::web::{AppState, router};
 /// The running service: its routes, and what must be stopped when it ends.
 pub struct App {
     pub router: Router,
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: AsyncDatabaseRegistry,
     pub wallets: Arc<WalletRepository>,
     pub transfer_steps: Arc<TransferStepRepository>,
     /// The executor the endpoints and handlers use.
@@ -55,7 +54,7 @@ impl App {
             .migrate()
             .await?;
 
-        let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+        let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
         let wallets = Arc::new(WalletRepository::new(registry.clone()));
         let transfer_steps = Arc::new(TransferStepRepository::new(registry.clone()));
         let executor = Arc::new(
@@ -145,6 +144,6 @@ impl App {
     /// Stops the jobs (letting running ones finish), then closes every pool.
     pub async fn stop(&self) {
         self.jobs.stop().await;
-        self.registry.as_async().close().await;
+        self.registry.close().await;
     }
 }

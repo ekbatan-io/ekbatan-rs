@@ -44,8 +44,12 @@ What happens depends on the runtime:
 - on a **single-threaded** runtime it **panics**. That includes `#[tokio::test]` with no
   arguments, which is single-threaded.
 
-Nothing checks for this at compile time, and ekbatan does not guard against it. It is the same
-rule as `reqwest::blocking`.
+For transactions and the registry, the compiler catches it. An async app holds an
+`AsyncDatabaseRegistry`, whose transaction managers are `AsyncTransactionManager`s, and neither
+has a blocking method: `manager.in_transaction(|tx| ...)` without `.await` doesn't compile. A
+repository has both kinds of methods, so there the import decides: a module that imports only
+`AsyncRepository` can't call a blocking one by accident. Past that, nothing checks it; it is the
+same rule as `reqwest::blocking`.
 
 If async code really has to run something blocking of your own, hand it to
 `tokio::task::spawn_blocking`.
@@ -68,8 +72,9 @@ reason.
   same files;
 - what the executor writes: one transaction per shard, holding the rows and their events;
 - retries, the optimistic lock, the cross-shard refusal, sharding: one copy of every rule;
-- `ActionRegistry`, `RepositoryRegistry`, `DatabaseRegistry`, `EventHandlerRegistry`,
-  `JobRegistry`, `EkbatanConfig` and `ekbatan.json`;
+- `ActionRegistry`, `RepositoryRegistry`, `EventHandlerRegistry`, `JobRegistry`,
+  `EkbatanConfig` and `ekbatan.json`;
+- the pools: the blocking and the async registry are two sides of one set;
 - the migrations and the generated schema;
 - **the repository**. You implement `AbstractRepository` once (`from_record`, `to_record`, the
   sharding strategy) and both `Repository` (blocking) and `AsyncRepository` (async) methods
@@ -88,17 +93,18 @@ reason.
 | action | `Action`, `fn perform` | `AsyncAction`, `async fn perform` |
 | executor | `ActionExecutor`, `executor.execute::<A>(principal, params)?` | `AsyncActionExecutor`, `executor.execute::<A>(principal, params).await?` |
 | repository methods | `Repository` | `AsyncRepository` |
-| registry | `registry.primary(shard)`, `registry.close()` | `registry.as_async().primary(shard)`, `registry.as_async().close().await` |
-| transaction | `transaction_manager.in_transaction(...)` | `transaction_manager.as_async().in_transaction(...).await` |
+| registry | `DatabaseRegistry`: `registry.primary(shard)`, `registry.close()` | `AsyncDatabaseRegistry`: `registry.primary(shard)`, `registry.close().await` |
+| transaction | `TransactionManager`: `manager.in_transaction(...)` | `AsyncTransactionManager`: `manager.in_transaction(...).await` |
 | keyed lock | `KeyedLockProvider::acquire` gives a `Lease`, released when dropped | `AsyncKeyedLockProvider::acquire(...).await` gives an `AsyncLease`, `lease.release().await` |
 | distributed job | `DistributedJob`, `fn execute` | `AsyncDistributedJob`, `async fn execute` |
 | event handler | `EventHandler`, `fn handle` | `AsyncEventHandler`, `async fn handle` |
 | testing an action | `ekbatan_test_support::blocking::ActionSpec` | `ekbatan_test_support::aio::AsyncActionSpec` |
 | migrations, starting and stopping jobs | `block_on(...)` | `.await` |
 
-The names follow one rule: plain in `blocking`, `Async` in front in `aio`. `DatabaseRegistry`
-and `TransactionManager` are shared types; their blocking methods are on the type itself, and
-`.as_async()` gives you the awaited ones.
+The names follow one rule: plain in `blocking`, `Async` in front in `aio`. The registry and the
+transaction manager come in both kinds too, on the same pools, each with only its own kind of
+methods. An app with both kinds of code switches on purpose: `as_async()` on the blocking ones,
+`blocking()` on the async ones.
 
 A deposit, both ways:
 

@@ -1,8 +1,7 @@
 //! `#[repository]`: the field, `new()` and `RepositoryDatabases` it writes. No database: pools
 //! open nothing until used.
 
-use std::sync::Arc;
-
+use ekbatan::aio::{AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::{
     AbstractRepository, ConnectionProvider, DataSourceConfig, DatabaseRegistry, Dialect,
     RepositoryDatabases, ShardIdentifier, ShardingStrategy, TransactionManager, repository,
@@ -11,20 +10,18 @@ use wallet_example::model::Notification;
 use wallet_example::repository::{NotificationRepository, WalletRepository};
 use wallet_example::schema::NotificationsRecord;
 
-fn registry() -> Arc<DatabaseRegistry> {
+fn registry() -> AsyncDatabaseRegistry {
     let config = DataSourceConfig::new(Dialect::Postgres, "postgres://localhost:1/none", 1);
     let shard = ShardIdentifier::DEFAULT;
-    Arc::new(
-        DatabaseRegistry::new(
+    AsyncDatabaseRegistry::new(
+        shard,
+        [AsyncTransactionManager::new(
             shard,
-            [TransactionManager::new(
-                shard,
-                ConnectionProvider::from_config(&config).unwrap(),
-                None,
-            )],
-        )
-        .unwrap(),
+            ConnectionProvider::from_config(&config).unwrap(),
+            None,
+        )],
     )
+    .unwrap()
 }
 
 /// A repository with a field of its own, and no `sharding`.
@@ -52,7 +49,7 @@ fn the_macro_writes_the_field_new_and_the_databases() {
 
     // A unit struct: new(database_registry), and the sharding it was given.
     let wallets = WalletRepository::new(registry.clone());
-    assert!(std::ptr::eq(wallets.database_registry(), &*registry));
+    assert_eq!(wallets.database_registry().shards(), registry.shards());
     assert_eq!(wallets.sharding_strategy(), ShardingStrategy::EmbeddedBits);
     let notifications = NotificationRepository::new(registry.clone());
     assert_eq!(
@@ -63,11 +60,29 @@ fn the_macro_writes_the_field_new_and_the_databases() {
     // Own fields come after the registry in new(), in order, and stay as written.
     let labelled = LabelledNotifications::new(registry.clone(), "audit".to_owned());
     assert_eq!(labelled.label, "audit");
-    assert!(std::ptr::eq(labelled.database_registry(), &*registry));
+    assert_eq!(labelled.database_registry().shards(), registry.shards());
+
+    // The blocking registry works too: the repository keeps the async face of the same pools.
+    let blocking: DatabaseRegistry = registry.blocking();
+    let from_blocking = WalletRepository::new(blocking.clone());
     assert_eq!(labelled.sharding_strategy(), ShardingStrategy::NoSharding);
 
     // And the ready-made selectors route through it.
     assert!(ekbatan::blocking::Repository::db(&wallets, ShardIdentifier::DEFAULT).is_ok());
+
+    // One set of pools under both registries: closed through the blocking one, they are closed
+    // for every repository, whichever registry it was made from.
+    blocking.close();
+    for counted in [
+        ekbatan::blocking::Repository::count(&wallets),
+        ekbatan::blocking::Repository::count(&from_blocking),
+        ekbatan::blocking::Repository::count(&labelled),
+    ] {
+        assert!(
+            matches!(&counted, Err(ekbatan::Error::Pool(why)) if why == "the pool is closed"),
+            "{counted:?}"
+        );
+    }
 }
 
 /// A repository can derive `Debug`, and printing it never shows the login.
@@ -83,24 +98,28 @@ fn a_repository_prints_without_its_login() {
     config.username = Some("wallet_admin".to_owned());
     config.password = Some(password.to_owned());
     let shard = ShardIdentifier::DEFAULT;
-    let registry = Arc::new(
-        DatabaseRegistry::new(
+    let registry = DatabaseRegistry::new(
+        shard,
+        [TransactionManager::new(
             shard,
-            [TransactionManager::new(
-                shard,
-                ConnectionProvider::from_config(&config).unwrap(),
-                None,
-            )],
-        )
-        .unwrap(),
-    );
+            ConnectionProvider::from_config(&config).unwrap(),
+            None,
+        )],
+    )
+    .unwrap();
     let wallets = PrintableWallets::new(registry.clone());
 
     for printed in [
         format!("{wallets:?}"),
         format!("{wallets:#?}"),
         format!("{:?}", wallets.clone()),
+        format!("{registry:?}"),
         format!("{:?}", registry.as_async()),
+        format!("{:?}", registry.transaction_manager(shard).unwrap()),
+        format!(
+            "{:?}",
+            registry.as_async().transaction_manager(shard).unwrap()
+        ),
     ] {
         assert!(!printed.contains(password), "password printed: {printed}");
         assert!(

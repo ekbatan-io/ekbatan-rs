@@ -13,9 +13,10 @@ use crate::action::event_persister::{EmittedEvent, EventPersister, SingleTableJs
 use crate::action::plan::{ActionPlan, AnyChanges};
 use crate::action::{ActionRegistry, action_name};
 use crate::aio::AsyncAction;
+use crate::aio::AsyncDatabaseRegistry;
 use crate::repository::RepositoryRegistry;
 use crate::telemetry::{FutureExt, Span, transaction_span};
-use crate::{Clock, DatabaseRegistry, Error, Instant, ShardIdentifier, SystemClock};
+use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
 
 type ShardChanges = Vec<(TypeId, Box<dyn AnyChanges>)>;
 
@@ -30,7 +31,7 @@ type ShardChanges = Vec<(TypeId, Box<dyn AnyChanges>)>;
 /// configuration retries starts again from a new plan.
 pub struct AsyncActionExecutor {
     namespace: String,
-    database_registry: Arc<DatabaseRegistry>,
+    database_registry: AsyncDatabaseRegistry,
     action_registry: ActionRegistry,
     repository_registry: RepositoryRegistry,
     /// The event persister in use; public as in Java, for writing events outside an action.
@@ -264,7 +265,7 @@ impl AsyncActionExecutor {
         action_event_id: Uuid,
     ) -> Result<(), Error> {
         let transaction_manager = self.database_registry.transaction_manager(shard)?;
-        let mut tx = transaction_manager.as_async().begin().await?;
+        let mut tx = transaction_manager.begin().await?;
         let written = async {
             let action_completion_date = self.clock.instant();
             let additions: usize = changes.iter().map(|(_, c)| c.addition_count()).sum();
@@ -391,7 +392,7 @@ fn require_valid_namespace(namespace: Option<String>) -> Result<String, Error> {
 #[derive(Default)]
 pub struct AsyncActionExecutorBuilder {
     namespace: Option<String>,
-    database_registry: Option<Arc<DatabaseRegistry>>,
+    database_registry: Option<AsyncDatabaseRegistry>,
     action_registry: Option<ActionRegistry>,
     repository_registry: Option<RepositoryRegistry>,
     event_persister: Option<Arc<dyn EventPersister>>,
@@ -406,8 +407,12 @@ impl AsyncActionExecutorBuilder {
         self
     }
 
-    pub fn database_registry(mut self, database_registry: Arc<DatabaseRegistry>) -> Self {
-        self.database_registry = Some(database_registry);
+    /// Required: the async registry, or the blocking one (they share the pools).
+    pub fn database_registry(
+        mut self,
+        database_registry: impl Into<AsyncDatabaseRegistry>,
+    ) -> Self {
+        self.database_registry = Some(database_registry.into());
         self
     }
 

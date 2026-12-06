@@ -1,12 +1,13 @@
 //! The connection structs on PostgreSQL, logged in with a real password: `DataSourceConfig`,
-//! `ConnectionProvider`, `Connection`, `AsyncTransaction`, `TransactionManager`.
+//! `ConnectionProvider`, `Connection`, `AsyncTransaction`, `AsyncTransactionManager`.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Integer};
-use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier, TransactionManager};
+use ekbatan::aio::AsyncTransactionManager;
+use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier};
 use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
 use testcontainers_modules::postgres::Postgres;
@@ -138,18 +139,18 @@ async fn connection_structs_on_postgres() {
 
     // 6. Transactions: commit keeps, rollback drops, and a transaction dropped without either
     //    has its connection closed, so the database rolls it back.
-    let manager = TransactionManager::new(ShardIdentifier::DEFAULT, provider.clone(), None);
+    let manager = AsyncTransactionManager::new(ShardIdentifier::DEFAULT, provider.clone(), None);
     let note = |id: i32| diesel::insert_into(notes::table).values(notes::id.eq(id));
 
-    let mut committed = manager.as_async().begin().await.unwrap();
+    let mut committed = manager.begin().await.unwrap();
     committed.db().execute(note(1)).await.unwrap();
     committed.commit().await.unwrap();
 
-    let mut rolled_back = manager.as_async().begin().await.unwrap();
+    let mut rolled_back = manager.begin().await.unwrap();
     rolled_back.db().execute(note(2)).await.unwrap();
     rolled_back.rollback().await.unwrap();
 
-    let mut abandoned = manager.as_async().begin().await.unwrap();
+    let mut abandoned = manager.begin().await.unwrap();
     let abandoned_pid: i32 = abandoned.db().get_result(pid()).await.unwrap();
     abandoned.db().execute(note(3)).await.unwrap();
     drop(abandoned);

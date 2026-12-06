@@ -243,7 +243,7 @@ async fn scenario(dialect: Dialect) {
     say("soft delete: a DELETED wallet is no longer found, counted or reported as existing");
 
     // inside a transaction
-    let manager = registry.as_async().transaction_manager(GLOBAL).unwrap();
+    let manager = registry.transaction_manager(GLOBAL).unwrap();
     let in_tx = open(GLOBAL, owner, 7);
     let failed = manager
         .in_transaction(async |tx| {

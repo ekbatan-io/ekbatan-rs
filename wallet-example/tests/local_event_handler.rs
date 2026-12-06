@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use chrono::TimeDelta;
 use ekbatan::action::ActionRegistry;
-use ekbatan::aio::{AsyncActionExecutor, AsyncEventHandler};
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler};
 use ekbatan::distributed_jobs::JobRegistry;
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob, EventNotification,
@@ -16,8 +16,7 @@ use ekbatan::local_event_handler::{
 };
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{
-    Clock, ConnectionProvider, DatabaseRegistry, Dialect, Error, Persistable, ShardIdentifier,
-    SystemClock,
+    Clock, ConnectionProvider, Dialect, Error, Persistable, ShardIdentifier, SystemClock,
 };
 use ekbatan_test_support::VirtualClock;
 use rust_decimal::Decimal;
@@ -119,10 +118,10 @@ impl AsyncEventHandler for AlwaysFails {
 }
 
 async fn notifications(
-    registry: &DatabaseRegistry,
+    registry: &AsyncDatabaseRegistry,
     shard: ShardIdentifier,
 ) -> Vec<EventNotification> {
-    let mut db = registry.as_async().primary(shard).unwrap();
+    let mut db = registry.primary(shard).unwrap();
     EventNotificationRepository::find_all(&mut db)
         .await
         .unwrap()

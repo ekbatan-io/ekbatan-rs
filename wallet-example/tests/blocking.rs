@@ -26,7 +26,7 @@ use ekbatan::local_event_handler::{
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{
     Clock, ConnectionProvider, DatabaseRegistry, Dialect, Error, Model, Persistable, ShardedId,
-    SystemClock,
+    SystemClock, TransactionManager,
 };
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -179,24 +179,23 @@ fn run(dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
 
     // Pools made from plain code, outside any runtime: they live on the sync API's runtime.
-    let registry = Arc::new(
-        DatabaseRegistry::new(
-            GLOBAL,
-            cluster
-                .shards
-                .iter()
-                .map(|s| {
-                    let config = s.server.config(&s.database);
-                    ekbatan::TransactionManager::new(
-                        s.shard,
-                        ConnectionProvider::from_config(&config).unwrap(),
-                        None,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap(),
-    );
+    // A blocking app holds the blocking registry; it has no async method to call by mistake.
+    let registry = DatabaseRegistry::new(
+        GLOBAL,
+        cluster
+            .shards
+            .iter()
+            .map(|s| {
+                let config = s.server.config(&s.database);
+                TransactionManager::new(
+                    s.shard,
+                    ConnectionProvider::from_config(&config).unwrap(),
+                    None,
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let stale_calls = Arc::new(AtomicU32::new(0));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -240,7 +239,7 @@ fn run(dialect: Dialect) {
         let stored = wallets.get_by_id(wallet.id()).unwrap();
         assert_eq!(*stored.balance(), Decimal::new(1550, 2));
         assert_eq!(stored.version(), 2);
-        let mut db = registry.as_async().primary(shard).unwrap();
+        let mut db = registry.primary(shard).unwrap().into_async();
         let events = block_on(EventEntityRepository::find_all(&mut db)).unwrap();
         let deposit = events
             .iter()

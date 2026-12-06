@@ -211,7 +211,7 @@ Migrate **before** anything uses a pool against a schema that may not be there y
 
 ```rust
 Migrator::builder().with_sharding_config(sharding).locations([migrations]).migrate().await?;
-let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
 Whether the service migrates itself at startup, or a deploy step does it first, is your call.

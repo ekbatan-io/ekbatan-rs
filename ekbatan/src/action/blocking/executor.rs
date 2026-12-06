@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use crate::action::{ActionRegistry, EventPersister, ExecutionConfiguration};
+use crate::aio::AsyncDatabaseRegistry;
 use crate::aio::{AsyncAction, AsyncActionExecutor, AsyncActionExecutorBuilder};
 use crate::blocking::block_on;
 use crate::repository::RepositoryRegistry;
-use crate::{Clock, DatabaseRegistry, Error};
+use crate::{Clock, Error};
 
 /// Runs actions: Java's `ActionExecutor`, the framework's entry point. It is the
 /// `AsyncActionExecutor` (its async twin), waited on, so it runs sync and async actions alike.
@@ -67,7 +68,8 @@ impl ActionExecutorBuilder {
         ActionExecutorBuilder(self.0.namespace(namespace))
     }
 
-    pub fn database_registry(self, database_registry: Arc<DatabaseRegistry>) -> Self {
+    /// Required: the blocking registry, or the async one (they share the pools).
+    pub fn database_registry(self, database_registry: impl Into<AsyncDatabaseRegistry>) -> Self {
         ActionExecutorBuilder(self.0.database_registry(database_registry))
     }
 

@@ -100,8 +100,8 @@ UUID columns come as `DbUuid`, a wrapper that reads the same from all three data
 
 ## `#[repository]`: the databases
 
-A repository needs two things besides its mapping: the `DatabaseRegistry` it reads and writes
-through (every shard's pools), and how its ids name shards. `#[repository]` on the struct
+A repository needs two things besides its mapping: the registry it reads and writes through
+(every shard's pools), and how its ids name shards. `#[repository]` on the struct
 supplies both:
 
 ```rust
@@ -109,15 +109,19 @@ supplies both:
 pub struct WalletRepository;
 ```
 
-It adds a `database_registry: Arc<DatabaseRegistry>` field, writes
-`WalletRepository::new(database_registry)`, and implements `RepositoryDatabases`:
+It adds a `database_registry` field, writes `WalletRepository::new(registry)`, and implements
+`RepositoryDatabases`. `new()` takes the `DatabaseRegistry` or the `AsyncDatabaseRegistry`,
+whichever the app holds:
 
 ```rust
 pub trait RepositoryDatabases: Send + Sync {
-    fn database_registry(&self) -> &DatabaseRegistry;
+    fn database_registry(&self) -> &AsyncDatabaseRegistry;
     fn sharding_strategy(&self) -> ShardingStrategy { ShardingStrategy::NoSharding }
 }
 ```
+
+- **`database_registry()`** is the async registry, whichever one `new()` was given: the two use
+  the same pools. Its methods need `.await`, so blocking code can't misuse it either.
 
 - **`sharding`**: `NoSharding` (the default) puts everything on the default shard.
   `EmbeddedBits` reads the shard from each id, which must then be a `ShardedId`. See

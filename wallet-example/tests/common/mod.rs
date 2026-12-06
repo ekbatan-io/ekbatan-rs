@@ -9,11 +9,9 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use ekbatan::aio::{AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::migration::Migrator;
-use ekbatan::{
-    ConnectionProvider, DataSourceConfig, DatabaseRegistry, Dialect, ShardIdentifier,
-    TransactionManager,
-};
+use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier};
 use sqlx::Connection;
 use sqlx::mysql::MySqlConnection;
 use sqlx::postgres::PgConnection;
@@ -218,18 +216,23 @@ impl Cluster {
             .expect("migrations apply");
     }
 
-    /// Migrates, then builds what an app builds from its config: per shard, a primary pool and
-    /// a replica pool in a `TransactionManager`, all in a `DatabaseRegistry`. A second pool on
-    /// the same database stands in for the replica.
-    pub async fn registry(&self) -> Arc<DatabaseRegistry> {
+    /// Migrates, then builds what an async app builds from its config: per shard, a primary
+    /// pool and a replica pool in an `AsyncTransactionManager`, all in an
+    /// `AsyncDatabaseRegistry`. A second pool on the same database stands in for the replica.
+    /// Blocking code takes `.blocking()` of it.
+    pub async fn registry(&self) -> AsyncDatabaseRegistry {
         self.migrate().await;
         let mut transaction_managers = Vec::new();
         for s in &self.shards {
             let config = s.server.config(&s.database);
             let primary = ConnectionProvider::from_config(&config).expect("a pool");
             let secondary = ConnectionProvider::from_config(&config).expect("a pool");
-            transaction_managers.push(TransactionManager::new(s.shard, primary, Some(secondary)));
+            transaction_managers.push(AsyncTransactionManager::new(
+                s.shard,
+                primary,
+                Some(secondary),
+            ));
         }
-        Arc::new(DatabaseRegistry::new(GLOBAL, transaction_managers).expect("a registry"))
+        AsyncDatabaseRegistry::new(GLOBAL, transaction_managers).expect("a registry")
     }
 }

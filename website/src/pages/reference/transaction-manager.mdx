@@ -11,6 +11,25 @@ The executor uses the same transactions inside. A transaction holds one connecti
 shard's primary pool from start to end. You pass it to each repository call that should be part
 of it; nothing joins a transaction on its own.
 
+## Two managers: blocking and async
+
+There are two, on the same pools:
+
+- **`TransactionManager`**, for blocking code: `begin()` and `in_transaction(...)` wait for the
+  database.
+- **`ekbatan::aio::AsyncTransactionManager`**, for async code: the same two, awaited.
+
+Each has only its own kind. An async app holds the async one, so the blocking `in_transaction`
+isn't there to call by mistake: that doesn't compile. (Run on an async thread, it would stop the
+thread until the database answers.)
+
+You get them from the matching registry. An async app builds an `AsyncDatabaseRegistry`, a
+blocking app a `DatabaseRegistry`; see [Sharding](/reference/sharding/#blocking-or-async-registry).
+
+An app with both kinds of code - async requests and a blocking job, say - switches on purpose:
+`as_async()` on the blocking ones, `blocking()` on the async ones. Both sides use the same pools,
+so switching opens nothing.
+
 ## What it holds
 
 You rarely build one yourself. Get it from the registry:
@@ -21,6 +40,9 @@ let manager = registry.default_transaction_manager();        // the default shar
 for manager in registry.all_transaction_managers() { ... }   // every shard, in order
 ```
 
+From a `DatabaseRegistry` these are `TransactionManager`s; from an `AsyncDatabaseRegistry`,
+`AsyncTransactionManager`s.
+
 `transaction_manager(shard)` applies the registry's
 [unknown-shard policy](/reference/sharding/): a shard it doesn't have goes to the default shard,
 or is refused with `Error::UnknownShard`.
@@ -28,7 +50,7 @@ or is refused with `Error::UnknownShard`.
 Each one holds, for exactly one shard:
 
 ```rust
-impl TransactionManager {
+impl TransactionManager {        // AsyncTransactionManager has the same
     pub fn new(
         shard_identifier: ShardIdentifier,
         primary: ConnectionProvider,
@@ -39,7 +61,7 @@ impl TransactionManager {
     pub fn dialect(&self) -> Dialect;                              // the primary's
     pub fn primary_connection_provider(&self) -> &ConnectionProvider;
     pub fn secondary_connection_provider(&self) -> &ConnectionProvider;
-    pub fn as_async(&self) -> AsyncTransactionManager<'_>;
+    pub fn as_async(&self) -> AsyncTransactionManager;             // the async one: blocking()
 }
 ```
 
@@ -49,8 +71,7 @@ impl TransactionManager {
 - **The shard** it belongs to. It names the `ekbatan.transaction` span, and it is what a
   transaction is checked against when a repository writes through it.
 
-`begin` and `in_transaction` are on the manager itself for blocking code. For async code,
-`manager.as_async()` gives an `AsyncTransactionManager` with the same two, awaited.
+A clone is cheap, and uses the same pools.
 
 ## Opening a transaction
 
@@ -72,9 +93,8 @@ manager.in_transaction(|tx| {
 <div slot="async">
 
 ```rust
-let manager = registry.transaction_manager(MEXICO_SHARD)?;
+let manager = registry.transaction_manager(MEXICO_SHARD)?;   // registry: AsyncDatabaseRegistry
 manager
-    .as_async()
     .in_transaction(async |tx| {
         wallets.add(Some(tx), &extra).await?;
         wallets.mark_all_settled(Some(tx), &[*mexico.id()]).await?;
@@ -111,7 +131,7 @@ tx.commit()?;
 <div slot="async">
 
 ```rust
-let mut tx = manager.as_async().begin().await?;
+let mut tx = manager.begin().await?;
 wallets.add(Some(&mut tx), &wallet).await?;
 tx.db().execute(&audit_insert).await?;
 tx.commit().await?;
@@ -214,9 +234,9 @@ let all = registry.primaries();             // every shard's primary, as Dbs
 <div slot="async">
 
 ```rust
-let mut db = registry.as_async().primary(shard)?;
-let mut db = registry.as_async().secondary(shard)?;
-let all = registry.as_async().primaries();
+let mut db = registry.primary(shard)?;      // registry: AsyncDatabaseRegistry
+let mut db = registry.secondary(shard)?;
+let all = registry.primaries();             // as AsyncDbs
 ```
 
 </div>
@@ -243,9 +263,9 @@ registry.transaction_manager(MEXICO_SHARD)?.in_transaction(|_tx| { /* work B */ 
 <div slot="async">
 
 ```rust
-registry.as_async().transaction_manager(GLOBAL_SHARD)?
+registry.transaction_manager(GLOBAL_SHARD)?
     .in_transaction(async |_tx| { /* work A */ Ok(()) }).await?;
-registry.as_async().transaction_manager(MEXICO_SHARD)?
+registry.transaction_manager(MEXICO_SHARD)?
     .in_transaction(async |_tx| { /* work B */ Ok(()) }).await?;
 // if B fails, A is already committed.
 ```

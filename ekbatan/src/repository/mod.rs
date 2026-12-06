@@ -14,7 +14,8 @@ mod table_record;
 pub use registry::{AnyRepository, RepositoryRegistry, RepositoryRegistryBuilder};
 pub use table_record::{Condition, TableRecord, update_all_sql};
 
-use crate::{DatabaseRegistry, Error, Persistable, ShardIdentifier, ShardKey, ShardingStrategy};
+use crate::aio::AsyncDatabaseRegistry;
+use crate::{Error, Persistable, ShardIdentifier, ShardKey, ShardingStrategy};
 
 pub(crate) type IdOf<R> = <<R as AbstractRepository>::Persistable as Persistable>::Id;
 
@@ -26,7 +27,7 @@ pub(crate) type IdOf<R> = <<R as AbstractRepository>::Persistable as Persistable
 /// by hand only when that doesn't fit.
 ///
 /// ```
-/// use std::sync::Arc;
+/// use ekbatan::aio::AsyncDatabaseRegistry;
 /// use ekbatan::{DatabaseRegistry, RepositoryDatabases, ShardingStrategy, repository};
 ///
 /// #[repository(sharding = EmbeddedBits)]
@@ -37,10 +38,11 @@ pub(crate) type IdOf<R> = <<R as AbstractRepository>::Persistable as Persistable
 ///     label: String,
 /// }
 ///
-/// fn wire(registry: Arc<DatabaseRegistry>) {
+/// // An async app hands over its async registry; a blocking app its blocking one.
+/// fn wire(registry: AsyncDatabaseRegistry, blocking: DatabaseRegistry) {
 ///     let wallets = WalletRepository::new(registry.clone());
 ///     assert_eq!(wallets.sharding_strategy(), ShardingStrategy::EmbeddedBits);
-///     let audit = AuditRepository::new(registry, "audit".to_owned());
+///     let audit = AuditRepository::new(blocking, "audit".to_owned());
 ///     assert_eq!(audit.sharding_strategy(), ShardingStrategy::NoSharding);
 /// }
 /// ```
@@ -73,8 +75,10 @@ pub(crate) type IdOf<R> = <<R as AbstractRepository>::Persistable as Persistable
 /// pub struct WalletRepository { database_registry: String }
 /// ```
 pub trait RepositoryDatabases: Send + Sync {
-    /// Every shard's pools: the repository's way to its databases.
-    fn database_registry(&self) -> &DatabaseRegistry;
+    /// Every shard's pools: the repository's way to its databases. The async registry, whichever
+    /// one the repository was given: in blocking code its methods can't be called without
+    /// `.await`, so it can't be misused there either (`.blocking()` gives the blocking one).
+    fn database_registry(&self) -> &AsyncDatabaseRegistry;
 
     /// How ids name shards: `NoSharding` unless overridden, as Java's repositories default to
     /// `NoShardingStrategy`.

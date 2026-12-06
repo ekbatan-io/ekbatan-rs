@@ -86,7 +86,6 @@ async fn the_wallet_api_end_to_end() {
     let (read_back, expected) = SETTING;
     let value: String = app
         .registry
-        .as_async()
         .primary(ShardIdentifier::DEFAULT)
         .unwrap()
         .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(

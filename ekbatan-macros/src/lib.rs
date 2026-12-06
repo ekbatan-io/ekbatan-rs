@@ -403,9 +403,10 @@ pub fn embed_migrations(input: TokenStream) -> TokenStream {
 /// `#[repository]` / `#[repository(sharding = EmbeddedBits)]` on a repository struct: the
 /// plumbing Java's repositories get from `super(..., databaseRegistry, shardingStrategy)`.
 ///
-/// - adds a `database_registry: Arc<DatabaseRegistry>` field, first;
+/// - adds a `database_registry: AsyncDatabaseRegistry` field, first;
 /// - writes `new(database_registry, <the struct's own fields, in order>)`, as visible as the
-///   struct;
+///   struct; `database_registry` is either registry, `AsyncDatabaseRegistry` or
+///   `DatabaseRegistry` (they share the pools; the async one is kept, see `RepositoryDatabases`);
 /// - implements `RepositoryDatabases`: `database_registry()`, and `sharding_strategy()` as
 ///   given (`EmbeddedBits` or `NoSharding`; `NoSharding` when left out, as in Java).
 ///
@@ -483,22 +484,23 @@ fn repository_impl(
     Ok(quote! {
         #(#attrs)*
         #vis struct #name {
-            database_registry: ::std::sync::Arc<::ekbatan::DatabaseRegistry>,
+            database_registry: ::ekbatan::aio::AsyncDatabaseRegistry,
             #(#own_fields),*
         }
 
         impl #name {
-            /// The repository, on `database_registry`'s databases.
+            /// The repository, on `database_registry`'s databases: the async registry or the
+            /// blocking one, as the app holds it.
             #vis fn new(
-                database_registry: ::std::sync::Arc<::ekbatan::DatabaseRegistry>,
+                database_registry: impl ::core::convert::Into<::ekbatan::aio::AsyncDatabaseRegistry>,
                 #(#field_names: #field_types),*
             ) -> Self {
-                #name { database_registry, #(#field_names),* }
+                #name { database_registry: database_registry.into(), #(#field_names),* }
             }
         }
 
         impl ::ekbatan::RepositoryDatabases for #name {
-            fn database_registry(&self) -> &::ekbatan::DatabaseRegistry {
+            fn database_registry(&self) -> &::ekbatan::aio::AsyncDatabaseRegistry {
                 &self.database_registry
             }
 

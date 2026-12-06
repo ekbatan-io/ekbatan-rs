@@ -4,9 +4,9 @@
 
 mod common;
 
-use ekbatan::aio::AsyncRepository;
+use ekbatan::aio::{AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::migration::Migrator;
-use ekbatan::{DatabaseRegistry, Dialect, EkbatanConfig, ShardIdentifier};
+use ekbatan::{Dialect, EkbatanConfig, ShardIdentifier};
 use serde_json::json;
 use wallet_example::repository::WalletRepository;
 
@@ -84,15 +84,12 @@ async fn run(dialect: Dialect) {
         .migrate()
         .await
         .unwrap();
-    let registry = std::sync::Arc::new(DatabaseRegistry::from_sharding_config(&sharding).unwrap());
+    let registry = AsyncDatabaseRegistry::from_sharding_config(&sharding).unwrap();
     let wallets = WalletRepository::new(registry.clone());
     assert_eq!(wallets.count().await.unwrap(), 0);
 
     // The driver setting reached the session.
-    let mut db = registry
-        .as_async()
-        .primary(ShardIdentifier::new(1, 0))
-        .unwrap();
+    let mut db = registry.primary(ShardIdentifier::new(1, 0)).unwrap();
     let setting = match dialect {
         Dialect::Postgres => "current_setting('application_name')",
         Dialect::MySql | Dialect::MariaDb => "@@session.time_zone",

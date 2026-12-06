@@ -3,28 +3,84 @@
 
 use diesel_async::{AsyncConnection, TransactionManager as _};
 
+use crate::TransactionManager;
 use crate::aio::AsyncDb;
+use crate::persistence::transaction::ShardPools;
 use crate::telemetry::{FutureExt, transaction_span};
-use crate::{AnyConnection, Connection, Error, ShardIdentifier, TransactionManager};
+use crate::{AnyConnection, Connection, ConnectionProvider, Dialect, Error, ShardIdentifier};
 
 type Manager = <AnyConnection as AsyncConnection>::TransactionManager;
 
-/// A shard's transactions, waited on with `.await`: the async twin of `TransactionManager`'s
-/// `begin` and `in_transaction` (Python's `AsyncTransactionManager`). `manager.as_async()`.
-#[derive(Clone, Copy, Debug)]
-pub struct AsyncTransactionManager<'a>(pub(crate) &'a TransactionManager);
+/// One shard's pools and transactions, waited on with `.await` (Python's
+/// `AsyncTransactionManager`; Java's `TransactionManager`). It has only async methods, so async
+/// code holding it can't call a blocking `in_transaction` by mistake. Its blocking twin is
+/// `TransactionManager`, over the same pools (`blocking()`). Cloning shares the pools.
+///
+/// ```
+/// use ekbatan::aio::AsyncDatabaseRegistry;
+/// use ekbatan::{Error, ShardIdentifier};
+///
+/// async fn transfer(registry: &AsyncDatabaseRegistry) -> Result<(), Error> {
+///     let manager = registry.transaction_manager(ShardIdentifier::DEFAULT)?;
+///     manager.in_transaction(async |_tx| Ok(())).await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// The blocking form, written by mistake, doesn't compile on it:
+///
+/// ```compile_fail
+/// use ekbatan::aio::AsyncDatabaseRegistry;
+/// use ekbatan::{Error, ShardIdentifier};
+///
+/// async fn transfer(registry: &AsyncDatabaseRegistry) -> Result<(), Error> {
+///     let manager = registry.transaction_manager(ShardIdentifier::DEFAULT)?;
+///     manager.in_transaction(|_tx| Ok(()))?;
+///     Ok(())
+/// }
+/// ```
+#[derive(Clone)]
+pub struct AsyncTransactionManager(pub(crate) ShardPools);
 
-impl<'a> AsyncTransactionManager<'a> {
+impl AsyncTransactionManager {
+    /// `secondary` is the replica's pool. Without one, replica reads use the primary's pool,
+    /// as in Java.
+    pub fn new(
+        shard_identifier: ShardIdentifier,
+        primary: ConnectionProvider,
+        secondary: Option<ConnectionProvider>,
+    ) -> Self {
+        AsyncTransactionManager(ShardPools::new(shard_identifier, primary, secondary))
+    }
+
     pub fn shard_identifier(&self) -> ShardIdentifier {
-        self.0.shard_identifier()
+        self.0.shard_identifier
+    }
+
+    pub fn dialect(&self) -> Dialect {
+        self.0.primary.dialect()
+    }
+
+    pub fn primary_connection_provider(&self) -> &ConnectionProvider {
+        &self.0.primary
+    }
+
+    pub fn secondary_connection_provider(&self) -> &ConnectionProvider {
+        &self.0.secondary
+    }
+
+    /// The blocking twin, over the same pools: for blocking code in an async app, such as a
+    /// blocking job.
+    pub fn blocking(&self) -> TransactionManager {
+        TransactionManager(self.0.clone())
     }
 
     /// Takes a primary connection and opens a transaction on it. End it with `commit()` or
     /// `rollback()`; one dropped without either has its connection discarded (the pool won't
     /// lend a connection left in a transaction), and the database rolls it back.
     pub async fn begin(&self) -> Result<AsyncTransaction, Error> {
-        let connection = self.0.primary_connection_provider().acquire().await?;
-        AsyncTransaction::begin(connection, self.0.shard_identifier()).await
+        let connection = self.0.primary.acquire().await?;
+        AsyncTransaction::begin(connection, self.0.shard_identifier).await
     }
 
     /// Java's `inTransaction(block)`: commits if the block returns `Ok`, rolls back if it
@@ -33,7 +89,7 @@ impl<'a> AsyncTransactionManager<'a> {
         &self,
         block: impl AsyncFnOnce(&mut AsyncTransaction) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let span = transaction_span(self.0.shard_identifier());
+        let span = transaction_span(self.0.shard_identifier);
         let result = async {
             let mut tx = self.begin().await?;
             match block(&mut tx).await {
@@ -50,6 +106,18 @@ impl<'a> AsyncTransactionManager<'a> {
         .with_context(span.context())
         .await;
         span.finish(result)
+    }
+}
+
+impl From<TransactionManager> for AsyncTransactionManager {
+    fn from(manager: TransactionManager) -> Self {
+        AsyncTransactionManager(manager.0)
+    }
+}
+
+impl std::fmt::Debug for AsyncTransactionManager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt_as("AsyncTransactionManager", f)
     }
 }
 

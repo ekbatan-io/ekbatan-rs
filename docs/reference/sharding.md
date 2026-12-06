@@ -108,8 +108,8 @@ In code, spell the names exactly as shown. A config file also accepts `primary-c
 A group needs a `name`. A member's `name` is optional; it names the member in migration logs.
 The member's databases themselves are described on [Connecting](/reference/connecting/).
 
-**What is checked.** `DatabaseRegistry::from_sharding_config` calls `layout.validate()` first,
-and refuses the layout with `Error::Config` when:
+**What is checked.** `from_sharding_config` calls `layout.validate()` first, and refuses the
+layout with `Error::Config` when:
 
 - there is no group, or a group has no member, or a group's name is blank;
 - the same group number appears twice, or the same member number twice in one group;
@@ -119,6 +119,23 @@ and refuses the layout with `Error::Config` when:
 
 **No connection is opened** when the registry is built. Each pool opens its first connection when
 it is first used, so a service can start while a database is still coming up.
+
+### Blocking or async registry
+
+The registry holds every shard's pools. There are two, built the same way:
+
+```rust
+let registry = DatabaseRegistry::from_sharding_config(&layout)?;        // blocking code
+let registry = AsyncDatabaseRegistry::from_sharding_config(&layout)?;   // async code (ekbatan::aio)
+```
+
+Each has only its own kind of methods. The async one has no blocking call to make by mistake, and
+its transaction managers are [`AsyncTransactionManager`s](/reference/transaction-manager/). Build
+the one your code is written in. An app with both kinds of code switches on purpose:
+`registry.as_async()` and `async_registry.blocking()` give the other one, on the same pools.
+
+A clone is cheap and uses the same pools, so hand the registry to each repository, executor and
+job as it is, with no `Arc`. They take either one.
 
 ### Building the registry by hand
 
@@ -136,7 +153,7 @@ let registry = DatabaseRegistry::builder()
 
 `with_default_database` names the default shard. With only one database, it is the default
 without saying so. No database, several with none named the default, or one shard given twice is
-refused.
+refused. `AsyncDatabaseRegistry::builder()` is the same, with `AsyncTransactionManager`s.
 
 ## Sharded models
 
@@ -310,9 +327,11 @@ registry.default_transaction_manager();  // the default shard's
 registry.effective_shard(MEXICO)?;       // the shard actually used, after the unknown-shard policy
 registry.shards();                       // every configured shard, in order
 registry.default_shard();
-registry.primary(MEXICO)?;               // statements on that shard's primary (blocking)
-registry.as_async().secondary(MEXICO)?;  // statements on its replica (async)
+registry.primary(MEXICO)?;               // statements on that shard's primary
+registry.secondary(MEXICO)?;             // statements on its replica
 ```
+
+These are on both registries; on the async one, the statements are awaited.
 
 To ask where an id lives: `wallet_id.shard()`, or `repository.effective_shard(&wallet_id)?`,
 which also applies the policy below.

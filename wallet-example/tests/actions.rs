@@ -11,12 +11,10 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntity, EventEntityRepository, ExecutionConfiguration,
     RetryConfig, RetryOn,
 };
-use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncRepository};
+use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::repository::RepositoryRegistry;
 
-use ekbatan::{
-    Clock, DatabaseRegistry, Dialect, Error, Model, Persistable, ShardIdentifier, SystemClock,
-};
+use ekbatan::{Clock, Dialect, Error, Model, Persistable, ShardIdentifier, SystemClock};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use uuid::Uuid;
@@ -46,13 +44,13 @@ async fn on_mariadb() {
 }
 
 struct App {
-    registry: Arc<DatabaseRegistry>,
+    registry: AsyncDatabaseRegistry,
     wallets: Arc<WalletRepository>,
     executor: AsyncActionExecutor,
     flaky_calls: Arc<AtomicU32>,
 }
 
-fn app(registry: Arc<DatabaseRegistry>) -> App {
+fn app(registry: AsyncDatabaseRegistry) -> App {
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let notifications = Arc::new(NotificationRepository::new(registry.clone()));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -439,11 +437,11 @@ fn open(shard: ShardIdentifier, owner: Uuid) -> Wallet {
 
 /// The event rows on `shard` that `keep` accepts.
 async fn events_where(
-    registry: &DatabaseRegistry,
+    registry: &AsyncDatabaseRegistry,
     shard: ShardIdentifier,
     keep: impl Fn(&EventEntity) -> bool,
 ) -> Vec<EventEntity> {
-    let mut db = registry.as_async().primary(shard).unwrap();
+    let mut db = registry.primary(shard).unwrap();
     EventEntityRepository::find_all(&mut db)
         .await
         .unwrap()

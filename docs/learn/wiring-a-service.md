@@ -23,7 +23,7 @@ service needs.
 ```rust
 /// The running worker.
 pub struct Worker {
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: DatabaseRegistry,
     pub executor: Arc<ActionExecutor>,
     pub wallets: Arc<WalletRepository>,
     pub notifications: Arc<NotificationRepository>,
@@ -47,7 +47,7 @@ impl Worker {
 /// The running service: its routes, and what must be stopped when it ends.
 pub struct App {
     pub router: Router,
-    pub registry: Arc<DatabaseRegistry>,
+    pub registry: AsyncDatabaseRegistry,
     pub wallets: Arc<WalletRepository>,
     pub notifications: Arc<NotificationRepository>,
     pub jobs: JobRegistry,
@@ -59,7 +59,7 @@ impl App {
     /// Stops the jobs (letting running ones finish), then closes every pool.
     pub async fn stop(&self) {
         self.jobs.stop().await;
-        self.registry.as_async().close().await;
+        self.registry.close().await;
     }
 }
 ```
@@ -67,7 +67,7 @@ impl App {
 `start` does five things, in this order:
 
 1. run the migrations, on every shard's database;
-2. build a `DatabaseRegistry`, with one pool per shard;
+2. build the registry, with one pool per shard;
 3. build the repositories and the executor, with the actions;
 4. build a keyed lock provider and a job registry, each on a pool of its own;
 5. add the local event handler's jobs, when the config turns them on, and start the jobs.
@@ -162,7 +162,7 @@ block_on(
         .migrate(),
 )?;
 
-let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+let registry = DatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
 **Async**
@@ -179,7 +179,7 @@ Migrator::builder()
     .migrate()
     .await?;
 
-let registry = Arc::new(DatabaseRegistry::from_sharding_config(sharding)?);
+let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
 The migrations are plain SQL files with Flyway's names (`V0001__eventlog.sql`), applied by
@@ -195,9 +195,14 @@ sqlx's migrator from inside your program. There is no separate tool to install.
 - `embed_migrations!("migrations")` builds the files into the binary, so a deployed service
   needs no `migrations` folder beside it.
 
-`DatabaseRegistry::from_sharding_config` opens no connection yet: each pool connects on first
-use. So the order is a rule you keep, not one ekbatan checks: migrate first, then serve.
-See [Migrations](/reference/migrations/).
+`from_sharding_config` opens no connection yet: each pool connects on first use. So the order is
+a rule you keep, not one ekbatan checks: migrate first, then serve. See
+[Migrations](/reference/migrations/).
+
+The async service builds an `AsyncDatabaseRegistry`, the blocking worker a `DatabaseRegistry`.
+Each has only its own kind of methods, so a request handler can't open a blocking transaction by
+mistake. A clone is cheap and uses the same pools, so the registry is handed around as it is,
+with no `Arc`. See [Sharding](/reference/sharding/#blocking-or-async-registry).
 
 ## Register what exists
 
@@ -292,7 +297,7 @@ Two things are easy to miss:
 
 - **the jobs pool is the scheduler's, not the jobs' own.** The work inside a job uses whatever
   your job was given. The local event handler's jobs, for example, read and write the events
-  through the `DatabaseRegistry`, so they use the primary pools;
+  through the registry, so they use the primary pools;
 - **`unwrap_or(home.primary_config())`** is the example's choice, not ekbatan's: when a config
   is missing it builds another pool from the `primaryConfig` settings. That is still a separate
   pool, with its own connections.
@@ -426,7 +431,7 @@ The order matters: **stop taking work before closing what the work runs on.**
 
 1. stop serving: axum's graceful shutdown lets requests in flight finish;
 2. `jobs.stop()`: no new job starts, and running ones get up to `shutdownMaxWait` to finish;
-3. close the `DatabaseRegistry`, which closes every shard's pools.
+3. close the registry, which closes every shard's pools.
 
 Three things to know before you copy this:
 

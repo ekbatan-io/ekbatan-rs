@@ -71,8 +71,7 @@ async fn on_mariadb() {
 async fn exercise(dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
     let cluster = start(dialect).await;
-    let registry = cluster.registry().await;
-    let databases = registry.as_async();
+    let databases = cluster.registry().await;
     let owner = DbUuid(Uuid::new_v4());
     let ids_of = |owner: DbUuid| {
         wallets::table

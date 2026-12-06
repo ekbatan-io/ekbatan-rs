@@ -177,7 +177,7 @@ async fn a_panicking_handler_is_a_failed_delivery() {
             .await
             .unwrap()
     );
-    let mut db = registry.as_async().primary(GLOBAL).unwrap();
+    let mut db = registry.primary(GLOBAL).unwrap();
     let rows = EventNotificationRepository::find_all(&mut db)
         .await
         .unwrap();

@@ -14,7 +14,7 @@ let sharding = config
     .sharding
     .as_ref()
     .ok_or_else(|| Error::Config("ekbatan.sharding is required".to_owned()))?;
-let registry = DatabaseRegistry::from_sharding_config(sharding)?;
+let registry = DatabaseRegistry::from_sharding_config(sharding)?;   // AsyncDatabaseRegistry in async code
 ```
 
 Every example in `ekbatan-rs-examples` starts this way, from an `ekbatan.json` beside its

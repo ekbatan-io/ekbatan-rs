@@ -13,10 +13,11 @@ use uuid::Uuid;
 use super::handler::EventHandlerRegistry;
 use super::notification::{EventNotification, EventNotificationRepository, EventNotificationState};
 use crate::action::EventEntityRepository;
+use crate::aio::AsyncDatabaseRegistry;
 use crate::aio::AsyncDistributedJob;
 use crate::distributed_jobs::{ExecutionContext, Schedule};
 use crate::telemetry::local_event_handler_meter;
-use crate::{Clock, DatabaseRegistry, Error, Instant, ShardIdentifier, SystemClock};
+use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
 
 const BASE: Duration = Duration::from_secs(30);
 
@@ -35,7 +36,7 @@ pub struct EventFanoutJob {
     name: String,
     poll_delay: Duration,
     batch_size: u64,
-    database_registry: Arc<DatabaseRegistry>,
+    database_registry: AsyncDatabaseRegistry,
     event_handler_registry: EventHandlerRegistry,
     clock: Arc<dyn Clock>,
 }
@@ -43,15 +44,16 @@ pub struct EventFanoutJob {
 impl EventFanoutJob {
     pub const DEFAULT_NAME: &'static str = "ekbatan-event-fanout";
 
+    /// `database_registry`: the async registry, or the blocking one (they share the pools).
     pub fn new(
-        database_registry: Arc<DatabaseRegistry>,
+        database_registry: impl Into<AsyncDatabaseRegistry>,
         event_handler_registry: EventHandlerRegistry,
     ) -> Self {
         EventFanoutJob {
             name: Self::DEFAULT_NAME.to_owned(),
             poll_delay: Duration::from_secs(1),
             batch_size: 200,
-            database_registry,
+            database_registry: database_registry.into(),
             event_handler_registry,
             clock: Arc::new(SystemClock),
         }
@@ -94,7 +96,7 @@ impl EventFanoutJob {
             return Ok(0);
         }
         let manager = self.database_registry.transaction_manager(shard)?;
-        let mut tx = manager.as_async().begin().await?;
+        let mut tx = manager.begin().await?;
         let result = async {
             let events =
                 EventEntityRepository::find_undelivered(&mut tx.db(), &handled, self.batch_size)
@@ -202,7 +204,7 @@ pub struct EventHandlingJob {
     batch_size: u64,
     max_backoff_cap: Duration,
     retention_window: Duration,
-    database_registry: Arc<DatabaseRegistry>,
+    database_registry: AsyncDatabaseRegistry,
     event_handler_registry: EventHandlerRegistry,
     clock: Arc<dyn Clock>,
 }
@@ -210,8 +212,9 @@ pub struct EventHandlingJob {
 impl EventHandlingJob {
     pub const DEFAULT_NAME: &'static str = "ekbatan-event-handling";
 
+    /// `database_registry`: the async registry, or the blocking one (they share the pools).
     pub fn new(
-        database_registry: Arc<DatabaseRegistry>,
+        database_registry: impl Into<AsyncDatabaseRegistry>,
         event_handler_registry: EventHandlerRegistry,
     ) -> Self {
         EventHandlingJob {
@@ -220,7 +223,7 @@ impl EventHandlingJob {
             batch_size: 100,
             max_backoff_cap: Duration::from_secs(5 * 60),
             retention_window: Duration::from_secs(7 * 24 * 3600),
-            database_registry,
+            database_registry: database_registry.into(),
             event_handler_registry,
             clock: Arc::new(SystemClock),
         }
@@ -270,7 +273,7 @@ impl EventHandlingJob {
     async fn drain_batch(&self, shard: ShardIdentifier) -> Result<usize, Error> {
         let now = self.clock.instant();
         let notifications = {
-            let mut db = self.database_registry.as_async().primary(shard)?;
+            let mut db = self.database_registry.primary(shard)?;
             EventNotificationRepository::find_due(&mut db, self.batch_size, now).await?
         };
         if notifications.is_empty() {
@@ -305,7 +308,7 @@ impl EventHandlingJob {
             }
         }
         let ids = |rows: &[&EventNotification]| rows.iter().map(|n| n.id).collect::<Vec<_>>();
-        let mut db = self.database_registry.as_async().primary(shard)?;
+        let mut db = self.database_registry.primary(shard)?;
         EventNotificationRepository::mark_expired_all_preflight(
             &mut db,
             &ids(&preflight_expired),

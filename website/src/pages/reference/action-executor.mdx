@@ -155,7 +155,7 @@ let executor = AsyncActionExecutor::builder()
 | builder method | |
 |---|---|
 | `namespace(...)` | **Required.** Written into every event row. It has a fixed shape, below |
-| `database_registry(Arc<DatabaseRegistry>)` | **Required.** The shards: where each staged row is written |
+| `database_registry(registry)` | **Required.** The shards: where each staged row is written. The `DatabaseRegistry` or the `AsyncDatabaseRegistry`: they use the same pools |
 | `action_registry(ActionRegistry)` | **Required.** The actions this executor can run |
 | `repository_registry(RepositoryRegistry)` | **Required.** Which repository writes each staged type |
 | `event_persister(Arc<dyn EventPersister>)` | What writes the event rows. Default: `SingleTableJsonEventPersister`. See [below](#custom-event-persister) |
