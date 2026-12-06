@@ -25,7 +25,7 @@ starts from what it learned.
 | --- | --- | --- | --- |
 | 1 | Clock | `Clock`, `SystemClock`, `SettableClock` | done |
 | 1 | Schedules | `Schedule`, `FixedDelay`, `Daily`, `CronSchedule`, `CronStyle`, `DisabledSchedule`, `Schedules`, the parsers | done (`PersistentCronSchedule` moves to layer 4) |
-| 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `Priority`, `SchedulableInstance`, ... | todo |
+| 2 | Task model | `TaskInstance`, `TaskInstanceId`, `Execution`, `ExecutionComplete`, `ExecutionFailed`, `Priority`, `SchedulableInstance`, `TaskDescriptor`, `RescheduleUpdate`, `ScheduleAndData` | done |
 | 3 | Handlers | `CompletionHandler`, `FailureHandler`, `DeadExecutionHandler`, `MaxRetriesExceededListener` | todo |
 | 4 | Tasks | `AbstractTask`, `OneTimeTask`, `RecurringTask`, `CustomTask`, `RecurringTaskWithPersistentSchedule`, `Tasks` | todo |
 | 5 | Serializer | `Serializer`, `JsonSerializer` | todo |
@@ -65,6 +65,11 @@ Recorded as they are made, not at the end.
 | `SystemClock` gives nanoseconds where the platform has them | truncated to microseconds | the precision of every database column it is written to, so a time read back equals the one held |
 | `SettableClock` starts at 2024-01-01 12:00 in the machine's zone | at 2024-01-01 12:00 UTC | the same instant on every machine |
 | cron-utils finds the cron times | `cron.rs` reads the patterns as cron-utils does; the `croner` crate finds the times | see "Cron" below |
+| `TaskInstance` holds a data supplier, so a fetched row is deserialized only when read | holds the data; an `Execution` carries the stored bytes | the same saving: a task turns the bytes into its type only for the executions it runs |
+| `TaskInstance.Builder.build()` without data gives null; `scheduledAccordingToData()` throws if the data has no schedule | the first needs `T: Default`, the second `T: ScheduleAndData`, both checked when compiling | a mistake found by the compiler, not at run time (doc tests prove both refusals) |
+| `SchedulableInstance.Builder` | `TaskInstanceBuilder` (same methods) | one builder |
+| `TaskWithDataDescriptor`, `TaskWithoutDataDescriptor` (deprecated) | not ported | `SimpleTaskDescriptor::<T>` / `::<()>` do the same |
+| `PlainScheduleAndData.toString()` uses the data's `toString()` | the data's `Debug` form | data types rarely implement `Display` |
 
 ## Cron
 
@@ -127,3 +132,4 @@ Filled in as layers land.
 | layer | run | result |
 | --- | --- | --- |
 | 1: clock, schedules (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 105 unit tests and the 6 cron oracle suites (131,914 Java answers, about 12 s in a debug build) pass; clippy and fmt clean |
+| 2: task model (2026-12-06) | `cargo test -p db-scheduler`; clippy `-D warnings`; fmt | 151 unit tests, 2 doc tests (two refusals that must not compile) and the 6 cron oracle suites pass; clippy and fmt clean |

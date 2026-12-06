@@ -491,3 +491,25 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
 8. **Smaller differences** (PORTING.md table): `Schedule` returns `Result`; `DisabledSchedule::is_deterministic`
    is `false`; `FixedDelay` refuses zero in every constructor; `SystemClock` truncates to microseconds;
    `SettableClock` starts at 2024-01-01 12:00 UTC.
+
+## db-scheduler port, layer 2: the task model (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **A `TaskInstance` holds its data, not a supplier.** Java (and ekbatan-py) keep a supplier so a fetched
+   row is deserialized only when its data is read. Here an `Execution` carries the stored bytes
+   (`TaskInstance<Option<Vec<u8>>>`) and a task turns them into its type only for the executions it runs,
+   which gives the same saving without a closure in every instance. Dropped: the supplier constructors and
+   Python's three supplier tests (n/a in TEST-LEDGER).
+2. **Two Java runtime checks are compile-time checks.** Building an instance without data needs the data
+   type to have a default (Java gives null); `scheduled_according_to_data` needs the data type to carry a
+   schedule (`ScheduleAndData`; Java throws when called). Both are proven by doc tests that must fail to
+   compile with the expected error code.
+3. **Java's `SchedulableInstance.Builder` is not a second type**: `TaskInstanceBuilder` has the same three
+   methods (`data`, `priority`, `scheduled_to`) plus `build`. One builder instead of two that differ only in
+   their last call.
+4. **The deprecated `TaskWithDataDescriptor` and `TaskWithoutDataDescriptor` are not ported.**
+   `SimpleTaskDescriptor::<T>` and `SimpleTaskDescriptor::<()>` do what they did. ekbatan-py kept them;
+   a new crate has no old callers.
+5. **`PlainScheduleAndData::new(schedule)` has no data type** (`D = ()`); data that may be missing is
+   `of(schedule, Some(x))` with an `Option` type. Its text writes the data in its `Debug` form (Java uses
+   `toString()`), since data types rarely implement `Display`.
+

@@ -66,7 +66,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_equals` | - | todo |
+| `test_equals` | `execution::tests::test_equals` | done |
 
 ## Java `scheduler/HeartbeatStateTest.java` (3)
 
@@ -1166,32 +1166,32 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_the_three_constructors` | - | todo |
-| `test_task_and_instance` | - | todo |
-| `test_the_default_priority_is_medium` | - | todo |
-| `test_equality_covers_name_id_and_priority` | - | todo |
-| `test_equality_ignores_the_data` | - | todo |
-| `test_hashing_matches_equality` | - | todo |
-| `test_the_data_supplier_is_not_called_until_the_data_is_read` | - | todo |
-| `test_passing_both_data_and_a_supplier_is_refused` | - | todo |
-| `test_repr_names_the_parts` | - | todo |
-| `test_to_id` | - | todo |
-| `test_it_builds_with_data_and_priority` | - | todo |
-| `test_a_supplier_can_be_given_instead` | - | todo |
-| `test_scheduled_to_fixes_the_time` | - | todo |
-| `test_scheduled_according_to_data_reads_the_schedule_off_the_data` | - | todo |
-| `test_scheduled_according_to_data_refuses_data_that_has_no_schedule` | - | todo |
-| `test_of_builds_a_plain_one` | - | todo |
-| `test_a_schedule_with_no_data` | - | todo |
-| `test_equality_and_repr` | - | todo |
-| `test_it_takes_a_fixed_instant` | - | todo |
-| `test_it_takes_a_function_of_now` | - | todo |
-| `test_it_forwards_the_name_and_id` | - | todo |
-| `test_with_data` | - | todo |
-| `test_without_data` | - | todo |
-| `test_they_are_task_descriptors` | - | todo |
-| `test_it_holds_a_failure` | - | todo |
-| `test_the_cause_is_optional` | - | todo |
+| `test_the_three_constructors` | `instance::tests::the_constructors` | done |
+| `test_task_and_instance` | `instance::tests::task_and_instance` | done |
+| `test_the_default_priority_is_medium` | `instance::tests::the_default_priority_is_medium` | done |
+| `test_equality_covers_name_id_and_priority` | `instance::tests::equality_covers_name_id_and_priority` | done |
+| `test_equality_ignores_the_data` | `instance::tests::equality_ignores_the_data` | done |
+| `test_hashing_matches_equality` | `instance::tests::hashing_matches_equality` | done |
+| `test_the_data_supplier_is_not_called_until_the_data_is_read` | - (an instance holds its data; an `Execution` keeps the stored bytes, so only a run deserializes) | n/a |
+| `test_passing_both_data_and_a_supplier_is_refused` | - (no supplier) | n/a |
+| `test_repr_names_the_parts` | `instance::tests::it_reads_as_java_writes_it` | done |
+| `test_to_id` | `instance::tests::it_is_its_own_instance_id` | done |
+| `test_it_builds_with_data_and_priority` | `instance::tests::the_builder_builds_with_data_and_priority` | done |
+| `test_a_supplier_can_be_given_instead` | - (no supplier) | n/a |
+| `test_scheduled_to_fixes_the_time` | `instance::tests::scheduled_to_fixes_the_time` | done |
+| `test_scheduled_according_to_data_reads_the_schedule_off_the_data` | `instance::tests::scheduled_according_to_data_reads_the_schedule_off_the_data` | done |
+| `test_scheduled_according_to_data_refuses_data_that_has_no_schedule` | doc test on `TaskInstanceBuilder::scheduled_according_to_data`: does not compile (E0277) | done |
+| `test_of_builds_a_plain_one` | `helper::tests::of_builds_a_plain_one` | done |
+| `test_a_schedule_with_no_data` | `helper::tests::a_schedule_with_no_data` | done |
+| `test_equality_and_repr` | `helper::tests::equality_and_how_it_reads` | done |
+| `test_it_takes_a_fixed_instant` | `schedulable::tests::it_takes_a_fixed_instant` | done |
+| `test_it_takes_a_function_of_now` | `schedulable::tests::it_takes_a_function_of_now` | done |
+| `test_it_forwards_the_name_and_id` | `schedulable::tests::it_forwards_the_name_and_id` | done |
+| `test_with_data` | `descriptor::tests::it_builds_instances_of_its_task_with_its_data_type` (the deprecated descriptors are not ported) | done |
+| `test_without_data` | `descriptor::tests::a_task_without_data` | done |
+| `test_they_are_task_descriptors` | - (deprecated in Java, not ported) | n/a |
+| `test_it_holds_a_failure` | `execution::tests::a_failed_run_holds_its_failure` | done |
+| `test_the_cause_is_optional` | `execution::tests::a_failed_run_holds_its_failure` | done |
 
 ## Python `unit/test_tasks.py` (39)
 
@@ -1256,3 +1256,12 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `cron::` per-style rule tests (30) | fields, day numbering and names, steps, ranges, specials, `L-n`, `a \|\| b` and `a\|b`, nicknames, years, refusals, clock changes; every expected time checked against Java | done |
 | `zone::` (7), `java_fmt::` (3), `error::` (2), `schedule::` (3) | zone ids and clock-change rules as Java's `ZoneId`; Java's text for durations and times; error texts | done |
 
+## Rust only (layer 2)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `instance::tests` (6 more) | other data keeps the key; the builder takes the priority before or after the data; no data gives the default; data without a default; a disabled schedule in the data gives no time | done |
+| doc test on `TaskInstanceBuilder` | building without data, for data that has no default, does not compile (E0599) | done |
+| `execution::tests` (8 more) | other columns don't count for equality; a new execution; picking moves the version on and keeps the rest; Java's text; success and failure; zero duration when the clock went backwards; Java's simulated success | done |
+| `schedulable::tests` (4 more) | a time is a next execution time; an error working out the time comes through; fixing the time asks the clock once; a settled instance's equality and text | done |
+| `descriptor::tests` (2 more), `reschedule::tests` (4), `helper::tests` (1 more), `task::tests` (3) | descriptors name the task and make ids; reschedule updates change only what they are told, can clear data, reset failures; a schedule kept in data is a schedule; priorities, names and ids | done |

@@ -130,38 +130,38 @@ is given).
 | AbstractTask | 92 | - | todo |
 | CompletionHandler | 125 | - | todo |
 | DeadExecutionHandler | 46 | - | todo |
-| Execution | 122 | `task::Execution` | partial - written; its tests come with layer 2 |
-| ExecutionComplete | 91 | `task::ExecutionComplete` | partial - written; its tests come with layer 2 |
+| Execution | 122 | `task::Execution` | done |
+| ExecutionComplete | 91 | `task::ExecutionComplete` | done |
 | ExecutionContext | 57 | - | todo |
-| ExecutionFailed | 41 | - | todo |
+| ExecutionFailed | 41 | `task::ExecutionFailed` | done |
 | ExecutionHandler | 18 | - | todo |
 | ExecutionOperations | 89 | - | todo |
 | FailureHandler | 246 | - | todo |
-| HasTaskName | 36 | `task::HasTaskName` | done |
+| HasTaskName | 36 | `task::HasTaskName`, `SimpleTaskName` | done |
 | MaxRetriesExceededListener | 39 | - | todo |
-| NewValue | 18 | - | todo |
-| NextExecutionTime | 26 | - | todo |
+| NewValue | 18 | `task::NewValue` | done |
+| NextExecutionTime | 26 | `task::NextExecutionTime` | done |
 | OnStartup | 21 | - | todo |
 | Priority | 21 | `task::Priority` | done |
-| RescheduleUpdate | 75 | - | todo |
-| SchedulableInstance | 74 | - | todo |
-| SchedulableTaskInstance | 41 | - | todo |
-| ScheduledTaskInstance | 52 | - | todo |
+| RescheduleUpdate | 75 | `task::RescheduleUpdate`, `RescheduleUpdateBuilder` | done |
+| SchedulableInstance | 74 | `task::SchedulableInstance` (its `Builder` is `TaskInstanceBuilder`) | done |
+| SchedulableTaskInstance | 41 | `task::SchedulableTaskInstance` | done |
+| ScheduledTaskInstance | 52 | `task::ScheduledTaskInstance` | done |
 | StateReturningExecutionHandler | 27 | - | todo |
 | Task | 50 | - | todo |
-| TaskDescriptor | 58 | - | todo |
-| TaskInstance | 135 | `task::TaskInstance` | partial - written; its tests come with layer 2 |
+| TaskDescriptor | 58 | `task::TaskDescriptor`, `SimpleTaskDescriptor` | done |
+| TaskInstance | 135 | `task::TaskInstance`, `TaskInstanceBuilder` | done |
 | TaskInstanceId | 60 | `task::TaskInstanceId`, `StandardTaskInstanceId` | done |
-| TaskWithDataDescriptor | 43 | - | todo |
-| TaskWithoutDataDescriptor | 41 | - | todo |
+| TaskWithDataDescriptor | 43 | - | n/a - deprecated in Java; `SimpleTaskDescriptor::<T>` does it |
+| TaskWithoutDataDescriptor | 41 | - | n/a - deprecated in Java; `SimpleTaskDescriptor::<()>` does it |
 | VoidExecutionHandler | 18 | - | todo |
 | **`scheduler/task/helper`** | | | |
 | CustomTask | 86 | - | todo |
 | OneTimeTask | 78 | - | todo |
-| PlainScheduleAndData | 69 | - | todo |
+| PlainScheduleAndData | 69 | `task::helper::PlainScheduleAndData` | done |
 | RecurringTask | 130 | - | todo |
 | RecurringTaskWithPersistentSchedule | 78 | - | todo |
-| ScheduleAndData | 27 | - | todo |
+| ScheduleAndData | 27 | `task::helper::ScheduleAndData` | done |
 | ScheduleOnStartup | 22 | - | todo |
 | ScheduleOnceOnStartup | 54 | - | todo |
 | ScheduleRecurringOnStartup | 165 | - | todo |
