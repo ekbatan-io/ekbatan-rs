@@ -1,7 +1,8 @@
 //! Java's AbstractTaskTest, OneTimeTaskTest, RecurringTaskTest, CustomTaskTest and
 //! RecurringTaskWithPersistentScheduleTest; ekbatan-py's test_tasks.py (but scheduling on
-//! startup, which runs through the client: its cases are in `client::tests`); then what Rust adds. A task is run for real: its body,
-//! then the handler it returns, against a recording repository.
+//! startup, which runs through the client: its cases are in `client::tests`); then what Rust
+//! adds. A task is run for real: its body, then the handler it returns, against a recording
+//! repository.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -38,7 +39,7 @@ fn execution_of(task: &str, data: TaskData) -> Execution {
 }
 
 fn context(execution: &Execution) -> ExecutionContext {
-    ExecutionContext::new(execution.clone())
+    crate::test_support::execution_context(execution)
 }
 
 fn failed(execution: &Execution) -> ExecutionComplete {

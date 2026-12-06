@@ -729,3 +729,69 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
     "never", and the capture misses the line (a resolver test failed about one run in four once the client's
     database cases captured logs too). The tests now set a global subscriber that logs nothing and answers
     "sometimes", so each event asks its own thread's subscriber. Twelve full runs after the fix, all clean.
+
+## db-scheduler port, layer 9: execution (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **Each execution is a tokio task; a semaphore with one permit per thread caps how many run at once.**
+   Java runs them on a fixed thread pool. tokio is already the runtime, and a body that blocks is meant to
+   use `execute_blocking` (layer 4 item 3). Dropped: a pool of OS threads of the crate's own.
+2. **A stop is Java's two steps: wait up to `shutdown_max_wait`, then cancel and wait as long again.**
+   Cancelling (tokio's abort) stands for Java's interrupt: it takes effect at the task's next `.await`. A
+   body that blocks without one cannot be cancelled, as a Java body that ignores interrupts; the stop's
+   warning names it. Tested both ways, with a real blocking body.
+3. **Work cancelled by a stop, queued or running, still runs its callback and is counted done.** Java's
+   `shutdownNow` drops queued work without running its `finally`, so Java's in-flight count stays up and
+   the batch is never counted down. Nothing reads them after a stop, so this only makes the numbers right.
+4. **Work handed over once stopping is refused with `Error::IllegalState`**, as Java's pool refuses it
+   (`RejectedExecutionException`). A panic in the callback after a run is caught and logged ("Unhandled
+   exception after an execution. Will keep running."): it runs in a drop, where a second panic during a
+   panicking run's unwinding would abort the process. Java lets it escape into the pool's thread.
+5. **`Executor::new(0, ..)` is refused** ("The executor needs at least one thread"); Java's pool would
+   refuse it too, with its own message.
+6. **The data is read before the body runs**; data that does not read fails the run, and the failure
+   handler decides what next (retry in five minutes for a one-time task). Java reads it when the body asks,
+   so a body that never reads its data would not fail there. The body takes a typed instance (layer 4), so
+   the data must be read first.
+7. **Interceptors see the stored bytes** (`TaskInstance<TaskData>`) **and return an `AnyCompletionHandler`**,
+   so one chain serves tasks of every data type. A handler built for another data type than the task's is a
+   completion error, logged with Java's "Failed while completing execution" message (tested). Dropped:
+   generic interceptors per data type (each task would need its own chain).
+8. **A body that returns `Err` is logged with Java's "Unhandled exception" prefix, a panic with its "Error"
+   prefix** (Java's `RuntimeException` versus any other `Throwable`). `describe` gives `'message'`, or
+   `panic: 'message'`; Java adds the exception's class name, which Rust cannot read from a `dyn Error`.
+   The failure handler sees a panic's cause as `panicked: message`.
+9. **The failure logger logs under the target `db_scheduler::scheduler`**, Java's `Scheduler` logger. With
+   the stack trace on, the cause follows the line, then one `Caused by:` line per source in its chain.
+10. **When the failure handler itself fails, its error is added to Java's message**: "(The failure handler
+    failed with '...'.)". Java passes it as the log line's exception, which tracing has no place for.
+11. **A pick that fails with a database error is logged at error level** ("Failed to pick due execution
+    ...; it is left for a later fetch."), **with no listener event.** In Java the exception escapes the work
+    into the pool's thread, which prints it. Either way each fetched execution is its own piece of work, so
+    the others are still tried, and the row stays due for a later fetch.
+12. **The batch asks for the next fetch at most once**, even when executions finish at the same moment: the
+    countdown reads the value its own decrement left, and the "asked" flag is claimed before asking. Java
+    reads the count again after the decrement and sets the flag after asking, so two threads can both ask;
+    its comment (and ekbatan-py's) calls that harmless, since the waiter they wake serializes it. Exact is
+    as cheap here. Tested from 8 threads with a slow ask; the old order fails that test. Generations are a
+    `u64`.
+13. **API shape.** The poll strategies, the executor and `ExecutePicked` are crate-private: only the
+    scheduler (layer 10) runs them. What they share is one `ExecutionDependencies` bundle, where Java passes
+    each class the same ten fields. `PollingStrategyConfig`'s fields are private with getters, and its type
+    field is `polling_type` (`type` is a Rust keyword). `ExecutionContext::new` takes all four of Java's
+    parts (scheduler state, execution, client, currently executing). `CurrentlyExecuting::heartbeat_state()`
+    returns a copy, since the state sits behind a lock. `HeartbeatState` drops Java's start time, which
+    nothing reads. `missed_heartbeats_limit` is a `u32`. `CurrentlyExecuting::duration()` is zero if the
+    clock went back. An execution's id in the executor is a counted-up `u64`, where Java uses a random UUID.
+    The long-stop hint names the Rust method (`execution_context.scheduler_state().is_shutting_down()`).
+14. **Pulled forward from layers 10 and 11**, because running one execution needs them: `SchedulerState`
+    and `SettableSchedulerState`, `HeartbeatConfig`, `HeartbeatState`, `CurrentlyExecuting`,
+    `ExecutionInterceptor` and `ExecutionChain`, `ConfigurableLogger` and `LogLevel`, and the listeners'
+    other callbacks (`on_execution_start`, `_complete`, `_dead`, `_failed_heartbeat`,
+    `on_candidate_event`). Until the scheduler exists (layer 10), the poll and executor modules allow dead
+    code outside tests; layer 10 removes that.
+15. **tokio's `time` feature is now on** (the stop's waits use `tokio::time::timeout`), with `sync` as before.
+16. **`await_termination` answers whether everything handed over has finished**, stopped or not; Java's needs
+    a shutdown first. Only the tests and the scheduler's stop call it, after stopping.
+17. **ekbatan-py's own thread pool (`test_pool.py`) is mostly n/a here**: its daemon threads, thread names,
+    growth and `os.fork` handling have no Rust counterpart. What does carry over (the cap, refusal after
+    stop, cancelling queued work, stopping twice or from two places at once) is tested on the executor.

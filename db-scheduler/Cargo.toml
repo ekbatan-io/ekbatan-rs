@@ -25,9 +25,10 @@ futures-util = { workspace = true }
 # A listing's cursor in Java's form (`ExecutionTimeAndId::to_encoded_string`); already built for
 # the PostgreSQL driver.
 base64 = "0.23.1"
-# The runtime: blocking task bodies run on its blocking threads (and, later, the scheduler on it).
-# `sync`: the pool's connect-failure signal.
-tokio = { workspace = true, features = ["sync"] }
+# The runtime: executions run as its tasks, blocking task bodies on its blocking threads.
+# `sync`: the pool's connect-failure signal and the executor's permits; `time`: the executor's
+# waits when it stops.
+tokio = { workspace = true, features = ["sync", "time"] }
 regex = "1.13.1"
 serde = { workspace = true }
 serde_json = { workspace = true }

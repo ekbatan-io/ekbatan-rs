@@ -52,15 +52,15 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_trigger_check_for_more_due` | - | todo |
+| `test_trigger_check_for_more_due` | `poll::tests::test_trigger_check_for_more_due` | done |
 
 ## Java `scheduler/ExceptionUtilsTest.java` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `exceptionWithNoMessageDescribedAsItsClassSimpleName` | - | todo |
-| `exceptionDescribedAsClassSimpleNameAndMessage` | - | todo |
-| `describingNullIsNull` | - | todo |
+| `exceptionWithNoMessageDescribedAsItsClassSimpleName` | `executor::tests::an_error_without_a_message_is_empty_quotes` | done - Rust cannot name an error's type, so the message is all there is: `''` |
+| `exceptionDescribedAsClassSimpleNameAndMessage` | `executor::tests::an_error_is_described_by_its_message` | done - `'timed out'`, without the type's name; a panic is `panic: 'message'` (`a_panic_is_described_as_one_whatever_it_carried`) |
+| `describingNullIsNull` | - | n/a - `describe` takes an error; Rust has no null one |
 
 ## Java `scheduler/ExecutionTest.java` (1)
 
@@ -72,9 +72,9 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `happy` | - | todo |
-| `success_resets_failing` | - | todo |
-| `not_stale_until_tolerance_passed` | - | todo |
+| `happy` | `heartbeat::tests::happy` | done |
+| `success_resets_failing` | `heartbeat::tests::success_resets_failing` | done |
+| `not_stale_until_tolerance_passed` | `heartbeat::tests::not_stale_until_tolerance_passed` | done |
 
 ## Java `scheduler/JdbcTaskRepositoryTest.java` (30)
 
@@ -250,7 +250,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `happy` | - | todo |
+| `happy` | `event::tests::happy` | done |
 
 ## Java `scheduler/functional/DeadExecutionTest.java` (1)
 
@@ -363,9 +363,9 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_log_using_correct_log_level` | - | todo |
-| `should_log_stack_trace_if_configured` | - | todo |
-| `should_log_nothing_with_log_level_OFF` | - | todo |
+| `should_log_using_correct_log_level` | `logging::tests::should_log_using_correct_log_level` | done |
+| `should_log_stack_trace_if_configured` | `logging::tests::should_log_stack_trace_if_configured` | done - the cause and its `Caused by:` chain follow the line |
+| `should_log_nothing_with_log_level_OFF` | `logging::tests::should_log_nothing_with_log_level_off` | done |
 
 ## Java `scheduler/scrolling/ExecutionTimeAndIdTest.java` (4)
 
@@ -772,17 +772,17 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_every_callback_reaches_every_listener` | - | todo |
-| `test_a_listener_that_raises_does_not_stop_the_others` | `event::tests::a_listener_that_panics_does_not_stop_the_rest` (`on_execution_scheduled` so far; layer 11 adds the other callbacks) | todo |
-| `test_listeners_can_be_added_afterwards` | `event::tests::each_listener_is_told_in_turn` (layer 11: the other callbacks) | todo |
-| `test_the_noop_ones_do_nothing_and_raise_nothing` | `event::tests::a_listener_need_not_override_anything` (layer 11: the other callbacks) | todo |
-| `test_it_is_itself_a_listener` | `event::tests::each_listener_is_told_in_turn` (layer 11: the other callbacks) | todo |
+| `test_every_callback_reaches_every_listener` | `event::tests::every_callback_reaches_every_listener` | done |
+| `test_a_listener_that_raises_does_not_stop_the_others` | `event::tests::a_listener_that_panics_in_any_callback_does_not_stop_the_rest`, `event::tests::a_listener_that_panics_does_not_stop_the_rest` | done |
+| `test_listeners_can_be_added_afterwards` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback`, `event::tests::each_listener_is_told_in_turn` | done |
+| `test_the_noop_ones_do_nothing_and_raise_nothing` | `event::tests::a_listener_need_override_none_of_the_callbacks`, `event::tests::a_listener_need_not_override_anything` | done |
+| `test_it_is_itself_a_listener` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback` | done - a group nested in another hears every callback |
 | `test_every_scheduler_event_maps_to_a_stats_event` | - | todo |
 | `test_every_candidate_event_maps_to_a_stats_event` | - | todo |
 | `test_the_names_line_up` | - | todo |
-| `test_with_no_interceptors_it_just_runs_the_body` | - | todo |
-| `test_interceptors_run_outermost_first` | - | todo |
-| `test_an_interceptor_can_decide_not_to_proceed` | - | todo |
+| `test_with_no_interceptors_it_just_runs_the_body` | `event::tests::with_no_interceptors_it_just_runs_the_body` | done |
+| `test_interceptors_run_outermost_first` | `event::tests::interceptors_run_outermost_first` | done |
+| `test_an_interceptor_can_decide_not_to_proceed` | `event::tests::an_interceptor_can_decide_not_to_proceed`, `executor::tests::an_interceptor_that_does_not_proceed_decides_what_happens` | done |
 | `test_a_success_counts_as_completed` | - | todo |
 | `test_a_failure_counts_as_failed` | - | todo |
 | `test_scheduler_and_candidate_events_are_translated` | - | todo |
@@ -820,34 +820,34 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_a_spurious_wakeup_does_not_restart_the_interval` | - | todo |
 | `test_it_still_waits_the_full_interval_when_undisturbed` | - | todo |
 | `test_wake_or_skip_prefers_waking_when_it_can` | - | todo |
-| `test_the_fetch_default_asks_for_more_than_the_pool` | - | todo |
-| `test_the_lock_and_fetch_default_asks_for_exactly_the_pool` | - | todo |
-| `test_the_limits_must_be_the_right_way_round` | - | todo |
-| `test_the_upper_limit_must_be_at_least_the_pool` | - | todo |
-| `test_describe` | - | todo |
-| `test_it_asks_for_more_once_few_enough_are_left` | - | todo |
-| `test_it_only_asks_once` | - | todo |
-| `test_it_does_not_ask_when_the_database_had_no_more` | - | todo |
-| `test_a_stale_batch_asks_for_nothing` | - | todo |
-| `test_generations_are_comparable` | - | todo |
-| `test_the_countdown_is_safe_from_several_threads` | - | todo |
-| `test_it_runs_what_it_is_given_and_then_the_callback` | - | todo |
-| `test_the_callback_runs_even_when_the_work_raises` | - | todo |
-| `test_the_in_flight_count_is_decremented_before_the_callback` | - | todo |
-| `test_it_tracks_what_is_currently_executing` | - | todo |
-| `test_removing_something_untracked_is_logged_not_raised` | - | todo |
-| `test_a_one_time_task_runs_and_its_row_is_removed` | - | todo |
-| `test_the_completion_event_says_it_succeeded` | - | todo |
-| `test_a_body_that_raises_becomes_a_failure_not_a_crash` | - | todo |
-| `test_an_unresolvable_task_is_reported_rather_than_run` | - | todo |
-| `test_a_completion_handler_that_raises_leaves_the_row_picked` | - | todo |
-| `test_a_failure_handler_that_raises_is_reported_too` | - | todo |
-| `test_interceptors_wrap_the_body` | - | todo |
-| `test_the_context_carries_the_scheduler_state` | - | todo |
-| `test_it_is_tracked_while_it_runs` | - | todo |
-| `test_it_logs_at_the_level_it_was_given` | - | todo |
-| `test_off_says_nothing` | - | todo |
-| `test_the_stack_trace_is_optional` | - | todo |
+| `test_the_fetch_default_asks_for_more_than_the_pool` | `poll::tests::the_fetch_default_asks_for_more_than_the_pool` | done |
+| `test_the_lock_and_fetch_default_asks_for_exactly_the_pool` | `poll::tests::the_lock_and_fetch_default_asks_for_exactly_the_pool` | done |
+| `test_the_limits_must_be_the_right_way_round` | `poll::tests::the_limits_must_be_the_right_way_round` | done - Java's messages |
+| `test_the_upper_limit_must_be_at_least_the_pool` | `poll::tests::the_upper_limit_must_be_at_least_the_pool` | done - Java's messages |
+| `test_describe` | `poll::tests::describe` | done |
+| `test_it_asks_for_more_once_few_enough_are_left` | `poll::tests::it_asks_for_more_once_few_enough_are_left_and_only_once`, `poll::tests::fetch_candidates_asks_for_the_next_fetch_when_few_are_left` | done - the second on every database |
+| `test_it_only_asks_once` | `poll::tests::it_asks_for_more_once_few_enough_are_left_and_only_once` | done |
+| `test_it_does_not_ask_when_the_database_had_no_more` | `poll::tests::test_trigger_check_for_more_due`, `poll::tests::fetch_candidates_asks_for_nothing_more_when_it_got_less_than_it_asked_for` | done - the second on every database |
+| `test_a_stale_batch_asks_for_nothing` | `poll::tests::a_batch_goes_stale_halfway_and_asks_for_nothing`, `poll::tests::test_trigger_check_for_more_due` | done |
+| `test_generations_are_comparable` | `poll::tests::generations_are_comparable` | done |
+| `test_the_countdown_is_safe_from_several_threads` | `poll::tests::the_countdown_is_safe_from_several_threads` | done |
+| `test_it_runs_what_it_is_given_and_then_the_callback` | `executor::tests::it_runs_what_it_is_given_and_then_the_callback` | done |
+| `test_the_callback_runs_even_when_the_work_raises` | `executor::tests::the_callback_runs_even_when_the_work_panics` | done |
+| `test_the_in_flight_count_is_decremented_before_the_callback` | `executor::tests::the_in_flight_count_is_decremented_before_the_callback` | done |
+| `test_it_tracks_what_is_currently_executing` | `executor::tests::it_tracks_what_is_currently_executing` | done |
+| `test_removing_something_untracked_is_logged_not_raised` | `executor::tests::removing_something_untracked_is_logged_not_raised` | done |
+| `test_a_one_time_task_runs_and_its_row_is_removed` | `executor::tests::a_one_time_task_runs_and_its_row_is_removed`, `poll::tests::fetch_candidates_runs_what_is_due_and_leaves_the_rest` | done - the second on every database |
+| `test_the_completion_event_says_it_succeeded` | `executor::tests::the_completion_event_says_it_succeeded` | done |
+| `test_a_body_that_raises_becomes_a_failure_not_a_crash` | `executor::tests::a_body_that_fails_becomes_a_failure_not_a_crash`, `executor::tests::a_body_that_panics_is_a_failure_too`, `poll::tests::a_failed_run_is_retried_later` | done - an `Err` and a panic both; the third on every database |
+| `test_an_unresolvable_task_is_reported_rather_than_run` | `executor::tests::an_unresolvable_task_is_reported_rather_than_run`, `poll::tests::an_execution_of_an_unknown_task_is_not_run` | done - the second on every database (the repository leaves the row out) |
+| `test_a_completion_handler_that_raises_leaves_the_row_picked` | `executor::tests::a_completion_handler_that_fails_leaves_the_row_picked`, `executor::tests::a_completion_handler_that_panics_is_reported` | done |
+| `test_a_failure_handler_that_raises_is_reported_too` | `executor::tests::a_failure_handler_that_fails_is_reported_too` | done |
+| `test_interceptors_wrap_the_body` | `executor::tests::interceptors_wrap_the_body` | done |
+| `test_the_context_carries_the_scheduler_state` | `executor::tests::the_context_carries_the_scheduler_state_and_the_running_execution` | done |
+| `test_it_is_tracked_while_it_runs` | `executor::tests::it_is_tracked_while_it_runs` | done |
+| `test_it_logs_at_the_level_it_was_given` | `executor::tests::the_failure_logger_logs_at_its_level_or_not_at_all`, `logging::tests::should_log_using_correct_log_level` | done |
+| `test_off_says_nothing` | `executor::tests::the_failure_logger_logs_at_its_level_or_not_at_all`, `logging::tests::should_log_nothing_with_log_level_off` | done |
+| `test_the_stack_trace_is_optional` | `executor::tests::the_failure_logger_logs_at_its_level_or_not_at_all`, `logging::tests::should_log_stack_trace_if_configured` | done |
 
 ## Python `unit/test_handlers.py` (31)
 
@@ -895,33 +895,33 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_runs_what_it_is_given` | - | todo |
-| `test_several_workers_run_in_parallel` | - | todo |
-| `test_every_job_runs` | - | todo |
-| `test_the_workers_are_daemon_threads` | - | todo |
-| `test_the_threads_are_named` | - | todo |
-| `test_a_job_that_raises_does_not_kill_its_worker` | - | todo |
-| `test_and_it_is_logged` | - | todo |
-| `test_it_stops_the_workers` | - | todo |
-| `test_submitting_afterwards_is_refused` | - | todo |
-| `test_queued_work_can_be_cancelled` | - | todo |
-| `test_it_waits_for_running_work_when_asked` | - | todo |
-| `test_shutting_down_twice_is_harmless` | - | todo |
-| `test_a_second_shutdown_with_cancel_futures_does_not_strand_the_workers` | - | todo |
-| `test_two_threads_shutting_down_at_once_do_not_strand_the_workers` | - | todo |
-| `test_the_join_can_be_bounded` | - | todo |
-| `test_shutdown_does_not_block_on_a_hanging_job_unless_asked` | - | todo |
-| `test_the_pool_satisfies_it` | - | todo |
-| `test_a_thread_pool_executor_does_too` | - | todo |
-| `test_the_worker_count_must_be_positive` | - | todo |
-| `test_repr` | - | todo |
-| `test_a_forked_pool_refuses_work_rather_than_losing_it` | - | todo |
-| `test_shutting_down_a_forked_pool_does_not_block` | - | todo |
-| `test_a_pool_created_after_the_fork_works_normally` | - | todo |
-| `test_a_pool_starts_no_threads_until_work_arrives` | - | todo |
-| `test_a_pool_grows_only_as_far_as_the_work_needs` | - | todo |
-| `test_a_waiting_worker_is_reused_rather_than_joined_by_another` | - | todo |
-| `test_the_ceiling_still_holds` | - | todo |
+| `test_it_runs_what_it_is_given` | `executor::tests::it_runs_what_it_is_given_and_then_the_callback` | done - the executor is the pool: a tokio task per execution, a permit per thread |
+| `test_several_workers_run_in_parallel` | `executor::tests::at_most_threads_run_at_once_and_the_rest_wait_their_turn` | done |
+| `test_every_job_runs` | `executor::tests::at_most_threads_run_at_once_and_the_rest_wait_their_turn` | done |
+| `test_the_workers_are_daemon_threads` | - | n/a - no threads of its own: executions are tasks on the application's tokio runtime |
+| `test_the_threads_are_named` | - | n/a - no threads of its own (Java's `defaultThreadFactoryWithPrefix` names its pool's) |
+| `test_a_job_that_raises_does_not_kill_its_worker` | `executor::tests::the_callback_runs_even_when_the_work_panics`, `executor::tests::a_callback_that_panics_is_logged_and_the_executor_goes_on` | done |
+| `test_and_it_is_logged` | `executor::tests::a_body_that_panics_is_a_failure_too`, `executor::tests::a_callback_that_panics_is_logged_and_the_executor_goes_on` | done - a run's panic is caught and logged where it runs; a panic past that is tokio's, printed by the panic hook, as Java's thread prints an uncaught exception |
+| `test_it_stops_the_workers` | `executor::tests::stopping_lets_running_work_finish` | done |
+| `test_submitting_afterwards_is_refused` | `executor::tests::work_handed_over_once_stopping_is_refused` | done |
+| `test_queued_work_can_be_cancelled` | `executor::tests::queued_work_is_cancelled_with_the_rest_when_the_stop_gives_up` | done |
+| `test_it_waits_for_running_work_when_asked` | `executor::tests::stopping_lets_running_work_finish` | done |
+| `test_shutting_down_twice_is_harmless` | `executor::tests::stopping_twice_is_harmless` | done |
+| `test_a_second_shutdown_with_cancel_futures_does_not_strand_the_workers` | `executor::tests::stopping_twice_is_harmless` | n/a - no worker threads to strand; a second stop is tested |
+| `test_two_threads_shutting_down_at_once_do_not_strand_the_workers` | `executor::tests::two_stops_at_once_both_return` | done |
+| `test_the_join_can_be_bounded` | `executor::tests::await_termination_says_whether_everything_finished` | done |
+| `test_shutdown_does_not_block_on_a_hanging_job_unless_asked` | `executor::tests::stopping_cancels_what_takes_too_long`, `executor::tests::what_cannot_be_cancelled_is_named_when_the_stop_gives_up` | done - the stop returns after its two waits, even past work that cannot be cancelled |
+| `test_the_pool_satisfies_it` | - | n/a - Python's executor protocol |
+| `test_a_thread_pool_executor_does_too` | - | n/a - Python's executor protocol |
+| `test_the_worker_count_must_be_positive` | `executor::tests::the_executor_needs_a_thread` | done |
+| `test_repr` | - | n/a - the executor is internal; nothing shows it |
+| `test_a_forked_pool_refuses_work_rather_than_losing_it` | - | n/a - Python's `os.fork`; a Rust process does not fork its runtime |
+| `test_shutting_down_a_forked_pool_does_not_block` | - | n/a - Python's `os.fork` |
+| `test_a_pool_created_after_the_fork_works_normally` | - | n/a - Python's `os.fork` |
+| `test_a_pool_starts_no_threads_until_work_arrives` | - | n/a - no threads of its own; a task is spawned per execution |
+| `test_a_pool_grows_only_as_far_as_the_work_needs` | - | n/a - no threads of its own |
+| `test_a_waiting_worker_is_reused_rather_than_joined_by_another` | - | n/a - no threads of its own |
+| `test_the_ceiling_still_holds` | `executor::tests::at_most_threads_run_at_once_and_the_rest_wait_their_turn` | done |
 
 ## Python `unit/test_quartz.py` (51)
 
@@ -1139,28 +1139,28 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_starts_stopped_and_unpaused` | - | todo |
-| `test_it_can_be_started_paused_and_shut_down` | - | todo |
-| `test_pausing_says_so_once` | - | todo |
-| `test_resuming_says_so_too` | - | todo |
-| `test_a_fresh_one_is_not_stale` | - | todo |
-| `test_one_missed_beat_within_the_grace_period_is_not_stale` | - | todo |
-| `test_past_the_grace_period_it_is_stale` | - | todo |
-| `test_the_grace_period_is_capped` | - | todo |
-| `test_a_single_failure_makes_it_stale_immediately` | - | todo |
-| `test_a_success_clears_the_failures` | - | todo |
-| `test_fraction_dead_reaches_one_at_the_dead_threshold` | - | todo |
-| `test_describe_names_the_counters` | - | todo |
-| `test_it_times_the_run` | - | todo |
-| `test_it_exposes_the_execution_and_its_instance` | - | todo |
-| `test_heartbeats_reach_the_state` | - | todo |
-| `test_remove_and_stop_are_the_same_thing` | - | todo |
-| `test_a_successful_reschedule_resets_the_failure_count` | - | todo |
-| `test_a_failed_reschedule_increments_it` | - | todo |
-| `test_new_data_is_carried_through` | - | todo |
-| `test_no_new_data_means_the_column_is_left_alone` | - | todo |
-| `test_rescheduling_hints_that_new_work_exists` | - | todo |
-| `test_removing_and_scheduling_new_replaces_the_row` | - | todo |
+| `test_it_starts_stopped_and_unpaused` | `state::tests::it_starts_neither_started_nor_paused_nor_stopping` | done |
+| `test_it_can_be_started_paused_and_shut_down` | `state::tests::each_flag_is_set_on_its_own` | done |
+| `test_pausing_says_so_once` | `state::tests::pausing_and_resuming_is_logged_once_per_change` | done |
+| `test_resuming_says_so_too` | `state::tests::pausing_and_resuming_is_logged_once_per_change` | done |
+| `test_a_fresh_one_is_not_stale` | `heartbeat::tests::happy` | done |
+| `test_one_missed_beat_within_the_grace_period_is_not_stale` | `heartbeat::tests::not_stale_until_tolerance_passed`, `heartbeat::tests::stale_one_millisecond_past_the_tolerance` | done |
+| `test_past_the_grace_period_it_is_stale` | `heartbeat::tests::stale_one_millisecond_past_the_tolerance` | done |
+| `test_the_grace_period_is_capped` | `heartbeat::tests::the_tolerance_is_at_most_ten_seconds` | done |
+| `test_a_single_failure_makes_it_stale_immediately` | `heartbeat::tests::success_resets_failing`, `heartbeat::tests::a_failure_after_successes_counts_from_one` | done |
+| `test_a_success_clears_the_failures` | `heartbeat::tests::success_resets_failing` | done |
+| `test_fraction_dead_reaches_one_at_the_dead_threshold` | `heartbeat::tests::fraction_dead_reaches_one_at_the_dead_threshold` | done |
+| `test_describe_names_the_counters` | `heartbeat::tests::it_describes_itself_as_java_s_does` | done |
+| `test_it_times_the_run` | `executor::tests::a_running_execution_knows_how_long_it_has_run_and_its_heartbeats` | done |
+| `test_it_exposes_the_execution_and_its_instance` | `executor::tests::a_running_execution_knows_how_long_it_has_run_and_its_heartbeats` | done |
+| `test_heartbeats_reach_the_state` | `executor::tests::a_running_execution_knows_how_long_it_has_run_and_its_heartbeats` | done |
+| `test_remove_and_stop_are_the_same_thing` | `operations::tests::removing_deletes_the_execution` | done (layer 3) |
+| `test_a_successful_reschedule_resets_the_failure_count` | `operations::tests::a_success_records_the_success_and_zeroes_the_failures` | done (layer 3) |
+| `test_a_failed_reschedule_increments_it` | `operations::tests::a_failure_records_the_failure_and_counts_it` | done (layer 3) |
+| `test_new_data_is_carried_through` | `operations::tests::new_data_is_serialized` | done (layer 3) |
+| `test_no_new_data_means_the_column_is_left_alone` | `operations::tests::a_success_records_the_success_and_zeroes_the_failures` | done (layer 3) - the update it writes sets no data |
+| `test_rescheduling_hints_that_new_work_exists` | `operations::tests::a_success_records_the_success_and_zeroes_the_failures`, `operations::tests::replacing_fixes_the_time_from_the_clock_and_serializes_the_data` | done (layer 3) |
+| `test_removing_and_scheduling_new_replaces_the_row` | `operations::tests::replacing_fixes_the_time_from_the_clock_and_serializes_the_data` | done (layer 3) - one replace, never a remove |
 
 ## Python `unit/test_task_instance.py` (26)
 
@@ -1312,3 +1312,15 @@ table of its own (`cargo test -p db-scheduler`, Docker running; `DB_SCHEDULER_CA
 | --- | --- | --- |
 | `resolver::tests` (3 more) | two tasks with one name refused; an age counted in whole milliseconds must exceed the limit; its text lists the known and the unresolved | done |
 | `any_task::tests` (2) | a type-erased task keeps its name and default priority; a shared task and tasks of different data types sit side by side | done |
+
+## Rust only (layer 9)
+
+The `poll::tests::` cases run on the four databases, each on a table of its own (Java tests the
+poll strategies only through the scheduler, in layers 10 and 12).
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `poll::tests::` (15 database cases; 5 also stand for ekbatan-py rows above) | a fetch runs what is due and leaves the rest; skips what another scheduler picked first (ALREADY_PICKED); a newer fetch leaves the older one's queued executions behind (STALE); asks for the next fetch when few are left, and not when it got less than it asked for; a stopping scheduler skips what it fetched; lock-and-fetch runs what is due (MariaDB refuses it), claims only the room left, says nothing when nothing is due, asks for more when the database had more; a failing statement comes back from the poll; a recurring task moves to its next time, a failed run is retried later, data reaches the task, an unknown task's row is left alone | done |
+| `poll::tests` (2 more) | limits are whole numbers rounded down; the polling types show as Java's constants | done |
+| `executor::tests` (7 more) | the failure handler sees why the run failed; an interceptor can fail the run; a completion handler for another data type is a completion error; the data reaches the body, and data of the wrong type fails the run; a stop that took longer than a long wait says so; a panic is described whatever it carried | done |
+| `event::tests` (1 more), `logging::tests` (1 more) | the candidate event types show as Java's constants; the logger says how it was made | done |

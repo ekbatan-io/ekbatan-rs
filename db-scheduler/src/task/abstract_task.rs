@@ -10,7 +10,10 @@ use super::{
     CompletionHandler, DeadExecutionHandler, Execution, FailureHandler, HasTaskName, Priority,
     StandardTaskInstanceId, TaskInstance, TaskInstanceBuilder,
 };
+use crate::client::SchedulerClient;
 use crate::error::Cause;
+use crate::executor::CurrentlyExecuting;
+use crate::state::SchedulerState;
 
 /// What a task's body returns: its value, or why it failed (any error converts with `?`).
 pub type TaskResult<R = ()> = Result<R, Cause>;
@@ -67,20 +70,54 @@ impl<T, K: Task<T> + ?Sized> Task<T> for Arc<K> {
     }
 }
 
-/// What a running task can see: Java's `ExecutionContext`. So far the execution being run; the
-/// scheduler's client and state come with the scheduler.
-#[derive(Clone, Debug)]
+/// What a running task can see: Java's `ExecutionContext`. The execution being run, the
+/// scheduler's state (a long run should stop early once it is shutting down), the scheduler's
+/// client, to schedule other executions, and how the run's heartbeats are going.
+#[derive(Clone)]
 pub struct ExecutionContext {
+    scheduler_state: Arc<dyn SchedulerState>,
     execution: Execution,
+    scheduler_client: SchedulerClient,
+    currently_executing: Arc<CurrentlyExecuting>,
 }
 
 impl ExecutionContext {
-    pub fn new(execution: Execution) -> Self {
-        ExecutionContext { execution }
+    pub fn new(
+        scheduler_state: Arc<dyn SchedulerState>,
+        execution: Execution,
+        scheduler_client: SchedulerClient,
+        currently_executing: Arc<CurrentlyExecuting>,
+    ) -> Self {
+        ExecutionContext {
+            scheduler_state,
+            execution,
+            scheduler_client,
+            currently_executing,
+        }
+    }
+
+    pub fn scheduler_state(&self) -> &dyn SchedulerState {
+        &*self.scheduler_state
+    }
+
+    /// Mainly for scheduling other executions. It cannot change the execution being run: what
+    /// happens to that is the completion handler's to say.
+    pub fn scheduler_client(&self) -> &SchedulerClient {
+        &self.scheduler_client
     }
 
     pub fn execution(&self) -> &Execution {
         &self.execution
+    }
+
+    pub fn currently_executing(&self) -> &CurrentlyExecuting {
+        &self.currently_executing
+    }
+}
+
+impl fmt::Debug for ExecutionContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ExecutionContext{{execution={}}}", self.execution)
     }
 }
 

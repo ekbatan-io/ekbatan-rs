@@ -18,11 +18,16 @@ pub mod clock;
 mod db_tests;
 pub mod error;
 pub mod event;
+pub mod executor;
+pub mod heartbeat;
 mod java_fmt;
 pub mod jdbc;
+pub mod logging;
+pub mod poll;
 pub mod repository;
 pub mod resolver;
 pub mod serializer;
+pub mod state;
 pub mod task;
 #[cfg(test)]
 mod test_support;

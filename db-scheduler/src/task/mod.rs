@@ -23,7 +23,7 @@ mod schedulable;
 pub mod schedule;
 
 pub use abstract_task::{AbstractTask, ExecuteFuture, ExecutionContext, Task, TaskResult};
-pub use any_task::AnyTask;
+pub use any_task::{AnyCompletionHandler, AnyExecutionHandler, AnyTask};
 pub use descriptor::{SimpleTaskDescriptor, TaskDescriptor};
 pub use execution::{Execution, ExecutionComplete, ExecutionFailed, ExecutionResult, FailureCause};
 pub use handler::{

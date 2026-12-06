@@ -31,20 +31,20 @@ is given).
 | **`scheduler`** | | | |
 | ClientEvent | 61 | `client::ClientEvent`, `ClientEventContext`, `ClientEventType` | done - Java raises it nowhere; kept as data, as ekbatan-py keeps it |
 | Clock | 20 | `clock::Clock` | done |
-| CurrentlyExecuting | 55 | - | todo |
-| DueExecutionsBatch | 80 | - | todo |
-| ExceptionUtils | 29 | - | todo |
-| ExecutePicked | 177 | - | todo |
+| CurrentlyExecuting | 55 | `executor::CurrentlyExecuting` | done - `heartbeat_state()` gives a copy; the duration is zero if the clock went back |
+| DueExecutionsBatch | 80 | `poll::DueExecutionsBatch` | done - the countdown reads the count its own step left, so it asks for the next fetch at most once |
+| ExceptionUtils | 29 | `executor::describe` | done - the message in quotes, without the type's name (Rust cannot name it); a panic is `panic: '...'` |
+| ExecutePicked | 177 | `executor::ExecutePicked` | done - the data is read before the body runs; a panic is a failure; a completion handler for another data type is a completion error (PORTING.md) |
 | ExecutionTimeAndId | 60 | `repository::ExecutionTimeAndId` (`From<&ScheduledExecution>` is Java's `from`) | done - a cursor before 1970, or with a line break in its id, reads back (PORTING.md) |
-| Executor | 110 | - | todo |
-| ExecutorUtils | 71 | - | todo |
-| FetchCandidates | 167 | - | todo |
-| HeartbeatConfig | 30 | - | todo |
-| HeartbeatState | 81 | - | todo |
+| Executor | 110 | `executor::Executor` | done - a tokio task per execution, a permit per thread; work cancelled by a stop still runs its callback (PORTING.md) |
+| ExecutorUtils | 71 | `Executor::stop`, `shutdown_and_await_termination`, `await_termination` | done - the thread-name prefix is n/a: there are no threads of its own |
+| FetchCandidates | 167 | `poll::FetchCandidates` | done |
+| HeartbeatConfig | 30 | `heartbeat::HeartbeatConfig` | done |
+| HeartbeatState | 81 | `heartbeat::HeartbeatState` | done - Java's unused start time is dropped; `missed_heartbeats_limit` is a `u32` |
 | ImmediateCheckForDueExecutions | 52 | - | todo |
-| LockAndFetchCandidates | 125 | - | todo |
-| PollStrategy | 16 | - | todo |
-| PollingStrategyConfig | 65 | - | todo |
+| LockAndFetchCandidates | 125 | `poll::LockAndFetchCandidates` | done |
+| PollStrategy | 16 | `poll::PollStrategy` | done |
+| PollingStrategyConfig | 65 | `poll::PollingStrategyConfig`, `PollingStrategyType` | done - fields read through getters; Java's messages |
 | Resolvable | 39 | `resolver::Resolvable`, `SimpleResolvable` | done |
 | RunAndLogErrors | 40 | - | todo |
 | RunUntilShutdown | 63 | - | todo |
@@ -54,7 +54,7 @@ is given).
 | SchedulerBuilder | 368 | - | todo |
 | SchedulerClient | 655 | `client::SchedulerClient` (with `StandardSchedulerClient`), `SchedulerClientBuilder`, `ScheduleOptions`, `WhenExists`, `DEFAULT_BATCH_SIZE`, `SchedulerClient::NAME` (`SchedulerClientName`) | done - a struct, not an interface; overloads became named methods; listings return a `Vec`; the deprecated forms and `defaultOptions()` are not ported (PORTING.md) |
 | SchedulerName | 63 | - | todo - layer 10, with the scheduler that names itself (the client's name is `SchedulerClient::NAME`) |
-| SchedulerState | 65 | - | todo |
+| SchedulerState | 65 | `state::SchedulerState`, `SettableSchedulerState` | done |
 | StreamUtils | 39 | `SchedulerClient::schedule_batch_in_chunks` | done - the chunking is in the two `_in_chunks` methods |
 | StringUtils | 29 | - | todo |
 | SystemClock | 24 | `clock::SystemClock` | done - truncated to microseconds (PORTING.md) |
@@ -63,13 +63,13 @@ is given).
 | TaskSummary | 27 | `repository::TaskSummary` | done |
 | Waiter | 105 | - | todo |
 | **`scheduler/concurrent`** | | | |
-| LoggingRunnable | 32 | - | todo |
+| LoggingRunnable | 32 | - | n/a - nothing in Java uses it; each run here catches and logs its own panics |
 | **`scheduler/event`** | | | |
-| AbstractSchedulerListener | 44 | `event::SchedulerListener` (its methods do nothing unless overridden) | partial - with `SchedulerListener` |
-| ExecutionChain | 45 | - | todo |
-| ExecutionInterceptor | 23 | - | todo |
-| SchedulerListener | 128 | `event::SchedulerListener`, `SchedulerEventType` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
-| SchedulerListeners | 123 | `event::SchedulerListeners` | partial - `on_execution_scheduled`, `on_scheduler_event`; the rest with layer 11 |
+| AbstractSchedulerListener | 44 | `event::SchedulerListener` (its methods do nothing unless overridden) | done |
+| ExecutionChain | 45 | `event::ExecutionChain` | done |
+| ExecutionInterceptor | 23 | `event::ExecutionInterceptor` | done - sees the stored bytes (`TaskInstance<TaskData>`) and returns an `AnyCompletionHandler`: one chain serves every task (PORTING.md) |
+| SchedulerListener | 128 | `event::SchedulerListener`, `SchedulerEventType`, `CandidateEventType` | done |
+| SchedulerListeners | 123 | `event::SchedulerListeners` | done - a listener's panic is caught and logged with Java's method name |
 | **`scheduler/exceptions`** | | | |
 | DataClassMismatchException | 30 | - | n/a - `ScheduledExecution::data` reads the stored bytes into the type asked for; a type they do not read into is an `Error::Serialization` (layer 8, PORTING.md) |
 | DbSchedulerException | 28 | `error`: the `Error` enum itself | done |
@@ -100,8 +100,8 @@ is given).
 | QueryBuilder | 85 | `jdbc::query_builder::QueryBuilder` | done |
 | SqliteJdbcCustomization | 33 | - | n/a - SQLite is not ported |
 | **`scheduler/logging`** | | | |
-| ConfigurableLogger | 85 | - | todo |
-| LogLevel | 23 | - | todo |
+| ConfigurableLogger | 85 | `logging::ConfigurableLogger` | done - logs under `db_scheduler::scheduler`; the stack trace is the cause and its `Caused by:` chain (PORTING.md) |
+| LogLevel | 23 | `logging::LogLevel` | done |
 | **`scheduler/serializer`** | | | |
 | GsonSerializer | 74 | `serializer::JsonSerializer`; the schedules' stored forms in `task::schedule::stored` | done - one JSON form, Gson's tags and milliseconds; times written as ISO `HH:MM:SS` (PORTING.md) |
 | Jackson3Serializer | 77 | `serializer::JsonSerializer` | done - one JSON serializer stands for Gson, Jackson and Jackson 3 |
@@ -132,7 +132,7 @@ is given).
 | DeadExecutionHandler | 46 | `task::handler`: `DeadExecutionHandler`, `ReviveDeadExecution`, `CancelDeadExecution` | done |
 | Execution | 122 | `task::Execution` | done |
 | ExecutionComplete | 91 | `task::ExecutionComplete` | done |
-| ExecutionContext | 57 | `task::ExecutionContext` | partial - the execution only; the scheduler's client, state and currently-executing come with layers 8-10 |
+| ExecutionContext | 57 | `task::ExecutionContext` | done - the scheduler state, the execution, the client and what is currently executing, as Java |
 | ExecutionFailed | 41 | `task::ExecutionFailed` | done |
 | ExecutionHandler | 18 | `task::Task::execute`; a custom task's body is the closure given to `TaskBuilder::execute` | done - async, returning a `Result` (PORTING.md) |
 | ExecutionOperations | 89 | `task::ExecutionOperations` | done |

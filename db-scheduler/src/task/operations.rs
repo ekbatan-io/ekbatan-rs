@@ -49,6 +49,19 @@ impl<T> ExecutionOperations<T> {
         }
     }
 
+    /// The same operations, for a task whose data is a `U`.
+    #[cfg_attr(not(test), allow(dead_code))] // the scheduler's (layer 10)
+    pub(crate) fn retyped<U>(self) -> ExecutionOperations<U> {
+        ExecutionOperations {
+            task_repository: self.task_repository,
+            scheduler_listeners: self.scheduler_listeners,
+            execution: self.execution,
+            clock: self.clock,
+            serializer: self.serializer,
+            data_type: PhantomData,
+        }
+    }
+
     /// The execution, as it was when the handler was called.
     pub fn execution(&self) -> &Execution {
         &self.execution

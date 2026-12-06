@@ -147,6 +147,7 @@ async fn run_all(server: Server) {
     let data_source = Arc::new(PooledDataSource::connect(&db.url, 8).await.expect("a pool"));
     let mut cases = crate::jdbc::tests::cases();
     cases.extend(crate::client::tests::cases());
+    cases.extend(crate::poll::tests::cases());
     let total = cases.len();
     let mut failures = Vec::new();
     let mut ran = 0;
