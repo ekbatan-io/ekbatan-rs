@@ -886,6 +886,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "iana-time-zone",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "regex",
  "serde",
  "serde_json",

@@ -30,6 +30,7 @@ pub mod scheduler;
 pub mod scheduler_name;
 pub mod serializer;
 pub mod state;
+pub mod stats;
 pub mod task;
 #[cfg(test)]
 mod test_support;

@@ -773,17 +773,17 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_listeners_can_be_added_afterwards` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback`, `event::tests::each_listener_is_told_in_turn` | done |
 | `test_the_noop_ones_do_nothing_and_raise_nothing` | `event::tests::a_listener_need_override_none_of_the_callbacks`, `event::tests::a_listener_need_not_override_anything` | done |
 | `test_it_is_itself_a_listener` | `event::tests::a_listener_added_afterwards_and_a_nested_group_hear_every_callback` | done - a group nested in another hears every callback |
-| `test_every_scheduler_event_maps_to_a_stats_event` | - | todo - layer 11: the stats registry |
-| `test_every_candidate_event_maps_to_a_stats_event` | - | todo - layer 11: the stats registry |
-| `test_the_names_line_up` | - | todo - layer 11: the stats registry |
+| `test_every_scheduler_event_maps_to_a_stats_event` | `stats::tests::every_scheduler_event_maps_to_a_stats_event_of_its_own` | done - a new event fails to compile until the test lists it |
+| `test_every_candidate_event_maps_to_a_stats_event` | `stats::tests::every_candidate_event_maps_to_a_stats_event_of_its_own` | done |
+| `test_the_names_line_up` | `stats::tests::the_names_line_up` | done |
 | `test_with_no_interceptors_it_just_runs_the_body` | `event::tests::with_no_interceptors_it_just_runs_the_body` | done |
 | `test_interceptors_run_outermost_first` | `event::tests::interceptors_run_outermost_first` | done |
 | `test_an_interceptor_can_decide_not_to_proceed` | `event::tests::an_interceptor_can_decide_not_to_proceed`, `executor::tests::an_interceptor_that_does_not_proceed_decides_what_happens` | done |
-| `test_a_success_counts_as_completed` | - | todo - layer 11: the stats registry |
-| `test_a_failure_counts_as_failed` | - | todo - layer 11: the stats registry |
-| `test_scheduler_and_candidate_events_are_translated` | - | todo - layer 11: the stats registry |
-| `test_no_registry_is_allowed_and_counts_nothing` | - | todo - layer 11: the stats registry |
-| `test_the_default_registry_counts_nothing` | - | todo - layer 11: the stats registry |
+| `test_a_success_counts_as_completed` | `stats::adapter::tests::a_success_counts_as_completed_then_is_passed_on_whole` | done |
+| `test_a_failure_counts_as_failed` | `stats::adapter::tests::a_failure_counts_as_failed` | done |
+| `test_scheduler_and_candidate_events_are_translated` | `stats::adapter::tests::scheduler_and_candidate_events_are_translated` | done |
+| `test_no_registry_is_allowed_and_counts_nothing` | `scheduler::tests::without_a_registry_nothing_is_counted_and_nothing_breaks` | done - the adapter always has a registry here; without one given, the builder's counts nothing |
+| `test_the_default_registry_counts_nothing` | `stats::tests::the_default_registry_counts_nothing`, `stats::tests::a_registry_need_override_none_of_the_methods` | done |
 | `test_a_fixed_name` | `scheduler_name::tests::a_fixed_name` | done |
 | `test_the_hostname` | `scheduler_name::tests::the_hostname`, `scheduler_name::tests::a_hostname_that_cannot_be_read_is_java_s_dummy_name`, `scheduler_name::tests::a_slow_lookup_is_reported` | done |
 | `test_they_are_reachable_under_their_java_names` | - | n/a - ekbatan-py's aliases for Java's nested class names; Rust has one name for each (`scheduler_name::Fixed`, `scheduler_name::Hostname`) |
@@ -1320,3 +1320,13 @@ poll strategies only through the scheduler, in layers 10 and 12).
 | `poll::tests` (2 more) | limits are whole numbers rounded down; the polling types show as Java's constants | done |
 | `executor::tests` (7 more) | the failure handler sees why the run failed; an interceptor can fail the run; a completion handler for another data type is a completion error; the data reaches the body, and data of the wrong type fails the run; a stop that took longer than a long wait says so; a panic is described whatever it carried | done |
 | `event::tests` (1 more), `logging::tests` (1 more) | the candidate event types show as Java's constants; the logger says how it was made | done |
+
+## Rust only (layer 11)
+
+| test | what it holds | status |
+| --- | --- | --- |
+| `stats::tests` (1 more), `stats::adapter::tests` (2 more) | the stats events show as Java's constants; the adapter counts none of the other callbacks, and is heard among other listeners | done |
+| `stats::open_telemetry::tests` (10) | Java's `MicrometerStatsRegistry`, on OpenTelemetry: the expected tasks at zero from the start; a run that worked, and one that failed, counted with how long it took and when it ended; a task not expected, from its first run; the gauges show the last run, the counters and histogram add up; the histogram takes whole milliseconds as Java's timer does, the gauge every nanosecond; the scheduler's events count nothing; 4,000 runs on eight threads all counted; Java's names and descriptions; the gauges outlive the registry | done |
+| `scheduler::tests` (3) | the registry counts after the listeners given to the builder and before those registered on the built scheduler, as in Java's one list; the resolver's unknown task reaches the registry and every listener, those registered after the build too (a layer 10 fix); without a registry the adapter is there and counts nothing | done |
+| `scheduler::tests::cases::` (2 database cases) | a stats registry on a real scheduler hears its loops (a heartbeat only while a run runs, as in Java), what became of each fetched execution, each run as it ended and the resolver's unknown task; the OpenTelemetry registry reports each task's runs from a real scheduler | done |
+

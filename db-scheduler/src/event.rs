@@ -3,8 +3,8 @@
 //! A [`SchedulerListener`] is told what happens: an execution scheduled, started, completed,
 //! found dead, a heartbeat that failed, and the scheduler's own events. An
 //! [`ExecutionInterceptor`] is in the call instead: it wraps each run, through an
-//! [`ExecutionChain`], and may decide not to run the task at all. Java's statistics registry
-//! comes with layer 11.
+//! [`ExecutionChain`], and may decide not to run the task at all. A [`crate::stats`] registry
+//! counts what the listeners hear.
 
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -14,6 +14,7 @@ use futures_util::future::BoxFuture;
 
 use crate::Instant;
 use crate::executor::CurrentlyExecuting;
+use crate::stats::{CandidateStatsEvent, SchedulerStatsEvent};
 use crate::task::{
     AnyCompletionHandler, AnyExecutionHandler, Execution, ExecutionComplete, ExecutionContext,
     TaskData, TaskInstance, TaskInstanceId, TaskResult,
@@ -90,6 +91,29 @@ impl fmt::Display for SchedulerEventType {
     }
 }
 
+impl SchedulerEventType {
+    /// The stats event it is counted as, the one of the same name: Java's
+    /// `toStatsRegistryEvent`.
+    pub fn to_stats_registry_event(self) -> SchedulerStatsEvent {
+        match self {
+            SchedulerEventType::UnexpectedError => SchedulerStatsEvent::UnexpectedError,
+            SchedulerEventType::FailedHeartbeat => SchedulerStatsEvent::FailedHeartbeat,
+            SchedulerEventType::CompletionHandlerError => {
+                SchedulerStatsEvent::CompletionHandlerError
+            }
+            SchedulerEventType::FailureHandlerError => SchedulerStatsEvent::FailureHandlerError,
+            SchedulerEventType::DeadExecution => SchedulerStatsEvent::DeadExecution,
+            SchedulerEventType::RanUpdateHeartbeats => SchedulerStatsEvent::RanUpdateHeartbeats,
+            SchedulerEventType::RanDetectDead => SchedulerStatsEvent::RanDetectDead,
+            SchedulerEventType::RanExecuteDue => SchedulerStatsEvent::RanExecuteDue,
+            SchedulerEventType::FailedMultipleHeartbeats => {
+                SchedulerStatsEvent::FailedMultipleHeartbeats
+            }
+            SchedulerEventType::UnresolvedTask => SchedulerStatsEvent::UnresolvedTask,
+        }
+    }
+}
+
 /// What became of a due execution fetched for running, for
 /// [`SchedulerListener::on_candidate_event`]: Java's `SchedulerListener.CandidateEventType`. Shown
 /// as Java's constant (`ALREADY_PICKED`).
@@ -110,6 +134,18 @@ impl fmt::Display for CandidateEventType {
             CandidateEventType::AlreadyPicked => "ALREADY_PICKED",
             CandidateEventType::Executed => "EXECUTED",
         })
+    }
+}
+
+impl CandidateEventType {
+    /// The stats event it is counted as, the one of the same name: Java's
+    /// `toStatsRegistryEvent`.
+    pub fn to_stats_registry_event(self) -> CandidateStatsEvent {
+        match self {
+            CandidateEventType::Stale => CandidateStatsEvent::Stale,
+            CandidateEventType::AlreadyPicked => CandidateStatsEvent::AlreadyPicked,
+            CandidateEventType::Executed => CandidateStatsEvent::Executed,
+        }
     }
 }
 

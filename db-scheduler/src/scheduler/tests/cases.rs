@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::db_tests::{Case, Ctx, cases, now};
 use crate::jdbc::PooledDataSource;
+use crate::stats::{CandidateStatsEvent, OpenTelemetryStatsRegistry};
 use crate::task::handler::{
     CancelDeadExecution, OnCompleteRemove, OnCompleteReplace, OnCompleteReschedule, handler_fn,
     max_retries,
@@ -22,6 +23,7 @@ use crate::task::handler::{
 use crate::task::helper::PlainScheduleAndData;
 use crate::task::schedule::Schedule;
 use crate::task::{CompletionHandler, ExecutionResult, ScheduledTaskInstance, TaskInstance};
+use crate::test_support::MetricReadings;
 
 pub(crate) fn cases() -> Vec<(&'static str, Case)> {
     cases![
@@ -95,6 +97,8 @@ pub(crate) fn cases() -> Vec<(&'static str, Case)> {
         failing_executions_can_be_listed,
         dropping_a_running_scheduler_stops_its_loops,
         the_scheduler_logs_its_steps,
+        a_stats_registry_hears_what_the_scheduler_does,
+        the_open_telemetry_registry_reports_each_task_s_runs,
     ]
 }
 
@@ -153,6 +157,83 @@ impl SchedulerListener for Watch {
 
     fn on_scheduler_event(&self, event_type: SchedulerEventType) {
         self.events.lock().unwrap().push(event_type);
+    }
+}
+
+/// Counts the events the cluster cases check: Java's `TestTasks.SimpleStatsRegistry`.
+#[derive(Default)]
+struct SimpleStatsRegistry {
+    unexpected_errors: AtomicUsize,
+    failed_heartbeats: AtomicUsize,
+    failed_multiple_heartbeats: AtomicUsize,
+    dead_executions: AtomicUsize,
+}
+
+impl SimpleStatsRegistry {
+    fn unexpected_errors(&self) -> usize {
+        self.unexpected_errors.load(Ordering::SeqCst)
+    }
+
+    fn dead_executions(&self) -> usize {
+        self.dead_executions.load(Ordering::SeqCst)
+    }
+
+    fn failed_multiple_heartbeats(&self) -> usize {
+        self.failed_multiple_heartbeats.load(Ordering::SeqCst)
+    }
+}
+
+impl StatsRegistry for SimpleStatsRegistry {
+    fn register_scheduler_event(&self, event: SchedulerStatsEvent) {
+        let counter = match event {
+            SchedulerStatsEvent::UnexpectedError => &self.unexpected_errors,
+            SchedulerStatsEvent::FailedHeartbeat => &self.failed_heartbeats,
+            SchedulerStatsEvent::FailedMultipleHeartbeats => &self.failed_multiple_heartbeats,
+            SchedulerStatsEvent::DeadExecution => &self.dead_executions,
+            _ => return,
+        };
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Writes down everything a stats registry is told (ekbatan-py's `CountingRegistry`).
+#[derive(Default)]
+struct CountingStats {
+    events: Mutex<Vec<String>>,
+    completions: Mutex<Vec<ExecutionComplete>>,
+}
+
+impl CountingStats {
+    fn count(&self, what: &str) -> usize {
+        let events = self.events.lock().unwrap();
+        events.iter().filter(|event| *event == what).count()
+    }
+
+    fn completions(&self) -> Vec<ExecutionComplete> {
+        self.completions.lock().unwrap().clone()
+    }
+
+    fn write(&self, what: String) {
+        self.events.lock().unwrap().push(what);
+    }
+}
+
+impl StatsRegistry for CountingStats {
+    fn register_scheduler_event(&self, event: SchedulerStatsEvent) {
+        self.write(format!("scheduler {event}"));
+    }
+
+    fn register_candidate_event(&self, event: CandidateStatsEvent) {
+        self.write(format!("candidate {event}"));
+    }
+
+    fn register_execution_event(&self, event: ExecutionStatsEvent) {
+        self.write(format!("execution {event}"));
+    }
+
+    fn register_single_completed_execution(&self, complete_event: &ExecutionComplete) {
+        let completions = &self.completions;
+        completions.lock().unwrap().push(complete_event.clone());
     }
 }
 
@@ -2148,7 +2229,7 @@ async fn concurrency_for_polling_strategy(
         failed: Arc::default(),
         completed: Signal::new(),
     };
-    let watch = Arc::new(Watch::default());
+    let stats = Arc::new(SimpleStatsRegistry::default());
     // one pool for both, as Java's test gives both one data source
     let pool: Arc<dyn DataSource> =
         Arc::new(PooledDataSource::connect(&ctx.url, 26).await.unwrap());
@@ -2167,7 +2248,7 @@ async fn concurrency_for_polling_strategy(
             .threads(10)
             .polling_interval(Duration::from_millis(50))
             .heartbeat_interval(Duration::from_millis(500))
-            .add_scheduler_listener(watch.clone());
+            .stats_registry(stats.clone());
         customize(builder).build()
     };
     let scheduler1 = a_scheduler("scheduler1").await.unwrap();
@@ -2196,20 +2277,20 @@ async fn concurrency_for_polling_strategy(
         "{} of {IDS} done in a minute; {} failed, {} unexpected errors",
         ok.len(),
         record.failed.lock().unwrap().len(),
-        watch.count(SchedulerEventType::UnexpectedError)
+        stats.unexpected_errors()
     );
     assert!(record.failed.lock().unwrap().is_empty());
     assert_eq!(ok.len(), IDS);
     let distinct: std::collections::HashSet<_> = ok.iter().collect();
     assert_eq!(distinct.len(), IDS, "should contain no duplicates");
     assert_eq!(
-        watch.count(SchedulerEventType::UnexpectedError),
+        stats.unexpected_errors(),
         0,
         "the first errors logged: {}",
         first_errors(&logs)
     );
-    assert_eq!(watch.count(SchedulerEventType::DeadExecution), 0);
-    assert_eq!(watch.count(SchedulerEventType::FailedMultipleHeartbeats), 0);
+    assert_eq!(stats.dead_executions(), 0);
+    assert_eq!(stats.failed_multiple_heartbeats(), 0);
     assert!(scheduler1.currently_executing().is_empty());
     assert!(scheduler2.currently_executing().is_empty());
 }
@@ -2250,6 +2331,7 @@ async fn test_concurrency_select_for_update_generic(ctx: Ctx) {
 
 async fn test_concurrency_recurring(ctx: Ctx) {
     // Java's recurring task has no delay at all; the shortest a FixedDelay takes here is 1 ms
+    let stats = Arc::new(SimpleStatsRegistry::default());
     let watch = Arc::new(Watch::default());
     let a_scheduler = |name: &'static str| {
         let task = Tasks::recurring("task1", FixedDelay::of_millis(1).unwrap())
@@ -2261,6 +2343,7 @@ async fn test_concurrency_recurring(ctx: Ctx) {
             .threads(10)
             .polling_interval(Duration::from_millis(50))
             .heartbeat_interval(Duration::from_millis(500))
+            .stats_registry(stats.clone())
             .add_scheduler_listener(watch.clone())
             .build()
     };
@@ -2271,9 +2354,9 @@ async fn test_concurrency_recurring(ctx: Ctx) {
     tokio::time::sleep(Duration::from_secs(5)).await;
     scheduler1.stop().await;
     scheduler2.stop().await;
-    assert_eq!(watch.count(SchedulerEventType::UnexpectedError), 0);
-    assert_eq!(watch.count(SchedulerEventType::DeadExecution), 0);
-    assert_eq!(watch.count(SchedulerEventType::FailedMultipleHeartbeats), 0);
+    assert_eq!(stats.unexpected_errors(), 0);
+    assert_eq!(stats.dead_executions(), 0);
+    assert_eq!(stats.failed_multiple_heartbeats(), 0);
     assert!(scheduler1.currently_executing().is_empty());
     assert!(scheduler2.currently_executing().is_empty());
     assert!(watch.completed().len() > 10, "it hardly ran");
@@ -2565,4 +2648,143 @@ async fn the_scheduler_logs_its_steps(ctx: Ctx) {
     }
     // a stop with nothing hanging ends every loop without cancelling one
     assert!(!text.contains("Interrupting"), "{text}");
+}
+
+// ----------------------------------------------------------------------- the stats registry
+
+/// A one-time task that always fails (its failure handler retries in five minutes).
+fn failing(name: &str) -> AnyTask {
+    AnyTask::of(Tasks::one_time(name).execute(|_, _| async { TaskResult::Err("boom".into()) }))
+}
+
+async fn a_stats_registry_hears_what_the_scheduler_does(ctx: Ctx) {
+    // Java's `statsRegistry`, on a real scheduler: its loops, what became of each execution it
+    // fetched, each run as it ends, and the resolver's unknown task
+    let stats = Arc::new(CountingStats::default());
+    let (started, release) = (Signal::new(), Signal::new());
+    let tasks = vec![
+        signalling(TASK, &Signal::new()),
+        failing("fails"),
+        gated("slow", &started, &release),
+    ];
+    let scheduler = builder(&ctx, tasks)
+        .stats_registry(stats.clone())
+        .build()
+        .await
+        .unwrap();
+    an_unknown_task_s_row(&scheduler).await;
+    scheduler.start().await;
+    schedule_now(&scheduler, "works").await;
+    let client = scheduler.client();
+    let fails = TaskInstance::new("fails", "1", ());
+    assert!(
+        client
+            .schedule_if_not_exists(&fails, Utc::now())
+            .await
+            .unwrap()
+    );
+    // the heartbeats are written, and reported, only while something runs (Java skips them
+    // otherwise): one run is held past a heartbeat, a second at most
+    let slow = TaskInstance::new("slow", "1", ());
+    assert!(
+        client
+            .schedule_if_not_exists(&slow, Utc::now())
+            .await
+            .unwrap()
+    );
+    assert!(started.wait_for(1).await);
+    wait_until("a heartbeat while the slow run runs", || async {
+        stats.count("scheduler RAN_UPDATE_HEARTBEATS") > 0
+    })
+    .await;
+    release.give();
+    wait_until(
+        "the three runs counted, and the dead-execution check",
+        || async { stats.completions().len() == 3 && stats.count("scheduler RAN_DETECT_DEAD") > 0 },
+    )
+    .await;
+    scheduler.stop().await;
+
+    assert_eq!(stats.count("candidate EXECUTED"), 3);
+    assert_eq!(stats.count("execution COMPLETED"), 2);
+    assert_eq!(stats.count("execution FAILED"), 1);
+    assert!(stats.count("scheduler RAN_EXECUTE_DUE") > 0);
+    assert!(stats.count("scheduler UNRESOLVED_TASK") > 0);
+    assert_eq!(stats.count("scheduler UNEXPECTED_ERROR"), 0);
+    let mut ended: Vec<String> = stats
+        .completions()
+        .iter()
+        .map(|complete| {
+            let instance = complete.execution().task_instance.task_and_instance();
+            format!("{instance} {:?}", complete.result())
+        })
+        .collect();
+    ended.sort();
+    assert_eq!(ended, ["a-task_works Ok", "fails_1 Failed", "slow_1 Ok"]);
+}
+
+async fn the_open_telemetry_registry_reports_each_task_s_runs(ctx: Ctx) {
+    // Java's `MicrometerStatsRegistry`, here on OpenTelemetry, on a real scheduler
+    let readings = MetricReadings::new();
+    let tasks = vec![signalling(TASK, &Signal::new()), failing("fails")];
+    let stats = OpenTelemetryStatsRegistry::new(&readings.meter(), &tasks);
+    let scheduler = builder(&ctx, tasks)
+        .stats_registry(Arc::new(stats))
+        .build()
+        .await
+        .unwrap();
+    let began = Utc::now().timestamp();
+    scheduler.start().await;
+    schedule_now(&scheduler, "1").await;
+    schedule_now(&scheduler, "2").await;
+    let client = scheduler.client();
+    let fails = TaskInstance::new("fails", "1", ());
+    assert!(
+        client
+            .schedule_if_not_exists(&fails, Utc::now())
+            .await
+            .unwrap()
+    );
+    let has = |now: &[String], line: &str| now.iter().any(|one| one == line);
+    wait_until("the three runs reported", || async {
+        let now = readings.now();
+        has(
+            &now,
+            "dbscheduler_task_completions{result=ok,task=a-task} 2",
+        ) && has(
+            &now,
+            "dbscheduler_task_completions{result=failed,task=fails} 1",
+        )
+    })
+    .await;
+    scheduler.stop().await;
+
+    let now = readings.now();
+    assert!(has(
+        &now,
+        "dbscheduler_task_completions{result=failed,task=a-task} 0"
+    ));
+    assert!(has(
+        &now,
+        "dbscheduler_task_completions{result=ok,task=fails} 0"
+    ));
+    let starting = |prefix: &str| {
+        now.iter()
+            .find_map(|line| line.strip_prefix(prefix))
+            .unwrap_or_else(|| panic!("no {prefix}... in {now:?}"))
+            .to_owned()
+    };
+    assert!(starting("dbscheduler_task_duration{task=a-task} count=").starts_with("2 "));
+    assert!(starting("dbscheduler_task_duration{task=fails} count=").starts_with("1 "));
+    for task in [TASK, "fails"] {
+        let prefix = format!("dbscheduler_task_last_run_timestamp_seconds{{task={task}}} ");
+        let ended: i64 = starting(&prefix).parse().unwrap();
+        assert!(
+            ended >= began && ended <= Utc::now().timestamp(),
+            "{task} ended at {ended}"
+        );
+        let prefix = format!("dbscheduler_task_last_run_duration{{task={task}}} ");
+        let took: f64 = starting(&prefix).parse().unwrap();
+        assert!((0.0..5.0).contains(&took), "{task} took {took}");
+    }
 }

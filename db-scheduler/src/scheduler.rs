@@ -144,6 +144,8 @@ pub(crate) struct Parts {
     pub(crate) heartbeat_interval: Duration,
     pub(crate) missed_heartbeats_limit: u32,
     pub(crate) scheduler_listeners: Vec<Arc<dyn SchedulerListener>>,
+    /// The listeners registered once built, which the resolver hears too.
+    pub(crate) registered: Arc<Registered>,
     pub(crate) execution_interceptors: Vec<Arc<dyn ExecutionInterceptor>>,
     pub(crate) polling_strategy_config: PollingStrategyConfig,
     pub(crate) delete_unresolved_after: Duration,
@@ -167,7 +169,7 @@ impl Scheduler {
         let scheduler_state = Arc::new(SettableSchedulerState::new());
         let execute_due_waiter = Arc::new(Waiter::new(parts.polling_interval, clock.clone()));
         let mut listeners = parts.scheduler_listeners;
-        let registered = Arc::new(Registered::default());
+        let registered = parts.registered;
         if parts.enable_immediate_execution {
             // Java registers it once the scheduler is made; it needs only the state and the
             // waiter, so it is in the list from the start.
@@ -793,9 +795,10 @@ impl SchedulerListener for ImmediateCheckForDueExecutions {
 
 /// The listeners added to a built scheduler: the last listener in its list, passing each
 /// callback on to them, in the order they were added. Every part of the scheduler holds the same
-/// list, so they all hear them; Java's `registerSchedulerListener` appends to its one shared list.
+/// list, and the resolver one with this at its end too, so they all hear them; Java's
+/// `registerSchedulerListener` appends to its one shared list.
 #[derive(Default)]
-struct Registered(RwLock<Arc<SchedulerListeners>>);
+pub(crate) struct Registered(RwLock<Arc<SchedulerListeners>>);
 
 impl Registered {
     fn add(&self, listener: Arc<dyn SchedulerListener>) {

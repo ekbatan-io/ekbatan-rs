@@ -4,6 +4,9 @@ use std::io;
 use std::sync::{Arc, Mutex, Once};
 use std::time::Duration;
 
+use opentelemetry::metrics::MeterProvider;
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, PeriodicReader, SdkMeterProvider};
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::Interest;
 use tracing::{Event, Metadata, Subscriber};
@@ -114,4 +117,112 @@ impl Subscriber for AskEachTime {
     fn enter(&self, _: &Id) {}
 
     fn exit(&self, _: &Id) {}
+}
+
+/// An OpenTelemetry meter, and what it reports when asked.
+pub(crate) struct MetricReadings {
+    provider: SdkMeterProvider,
+    exporter: InMemoryMetricExporter,
+}
+
+impl MetricReadings {
+    pub(crate) fn new() -> Self {
+        let exporter = InMemoryMetricExporter::default();
+        let provider = SdkMeterProvider::builder()
+            .with_reader(PeriodicReader::builder(exporter.clone()).build())
+            .build();
+        MetricReadings { provider, exporter }
+    }
+
+    pub(crate) fn meter(&self) -> opentelemetry::metrics::Meter {
+        self.provider.meter("db-scheduler-tests")
+    }
+
+    /// Every reading now, one line each, sorted: `name{key=value,...} value`; a histogram
+    /// shows its count and sum.
+    pub(crate) fn now(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .collect()
+            .into_iter()
+            .flat_map(|metric| metric.lines)
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    /// Each metric's name, description and unit, sorted.
+    pub(crate) fn described(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .collect()
+            .into_iter()
+            .map(|metric| format!("{} | {} | {}", metric.name, metric.description, metric.unit))
+            .collect();
+        lines.sort();
+        lines
+    }
+
+    fn collect(&self) -> Vec<Reading> {
+        self.exporter.reset();
+        self.provider.force_flush().unwrap();
+        let mut readings = Vec::new();
+        for resource in self.exporter.get_finished_metrics().unwrap() {
+            for scope in resource.scope_metrics() {
+                for metric in scope.metrics() {
+                    let name = metric.name();
+                    let mut lines = Vec::new();
+                    match metric.data() {
+                        AggregatedMetrics::F64(MetricData::Gauge(gauge)) => {
+                            for point in gauge.data_points() {
+                                let attributes = shown(point.attributes());
+                                lines.push(format!("{name}{attributes} {}", point.value()));
+                            }
+                        }
+                        AggregatedMetrics::I64(MetricData::Gauge(gauge)) => {
+                            for point in gauge.data_points() {
+                                let attributes = shown(point.attributes());
+                                lines.push(format!("{name}{attributes} {}", point.value()));
+                            }
+                        }
+                        AggregatedMetrics::U64(MetricData::Sum(sum)) => {
+                            for point in sum.data_points() {
+                                let attributes = shown(point.attributes());
+                                lines.push(format!("{name}{attributes} {}", point.value()));
+                            }
+                        }
+                        AggregatedMetrics::F64(MetricData::Histogram(histogram)) => {
+                            for point in histogram.data_points() {
+                                let attributes = shown(point.attributes());
+                                let (count, sum) = (point.count(), point.sum());
+                                lines.push(format!("{name}{attributes} count={count} sum={sum}"));
+                            }
+                        }
+                        other => panic!("{name}: unexpected data {other:?}"),
+                    }
+                    readings.push(Reading {
+                        name: name.to_owned(),
+                        description: metric.description().to_owned(),
+                        unit: metric.unit().to_owned(),
+                        lines,
+                    });
+                }
+            }
+        }
+        readings
+    }
+}
+
+/// One metric as read: what it is, and a line for each of its points.
+struct Reading {
+    name: String,
+    description: String,
+    unit: String,
+    lines: Vec<String>,
+}
+
+fn shown<'a>(attributes: impl Iterator<Item = &'a opentelemetry::KeyValue>) -> String {
+    let mut pairs: Vec<String> = attributes
+        .map(|kv| format!("{}={}", kv.key.as_str(), kv.value.as_str()))
+        .collect();
+    pairs.sort();
+    format!("{{{}}}", pairs.join(","))
 }

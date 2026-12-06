@@ -19,9 +19,10 @@ use crate::event::tests::RecordingListener;
 use crate::jdbc::{JdbcCustomization, JdbcTaskRepository, LentConnection};
 use crate::scheduler_name::Fixed;
 use crate::serializer::JsonSerializer;
+use crate::stats::{ExecutionStatsEvent, SchedulerStatsEvent, StatsRegistry};
 use crate::task::helper::Tasks;
 use crate::task::schedule::FixedDelay;
-use crate::task::{StandardTaskInstanceId, TaskResult};
+use crate::task::{StandardTaskInstanceId, TaskInstance, TaskResult};
 use crate::test_support::Logs;
 
 /// Real tasks on a real runtime need a real bound: long enough not to flake on a loaded machine,
@@ -922,6 +923,150 @@ async fn a_data_source_with_no_limit_is_not_second_guessed() {
     assert!(!logs.text().contains("heartbeat cannot write"));
 }
 
+// ----------------------------------------------------------------------- the stats registry
+
+/// Writes what it hears and what it counts into a shared log, under its own name.
+struct Logged {
+    who: &'static str,
+    log: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Logged {
+    fn new(who: &'static str, log: &Arc<std::sync::Mutex<Vec<String>>>) -> Arc<Self> {
+        Arc::new(Logged {
+            who,
+            log: log.clone(),
+        })
+    }
+
+    fn write(&self, what: String) {
+        self.log
+            .lock()
+            .unwrap()
+            .push(format!("{} {what}", self.who));
+    }
+}
+
+impl SchedulerListener for Logged {
+    fn on_scheduler_event(&self, event_type: SchedulerEventType) {
+        self.write(format!("heard {event_type}"));
+    }
+
+    fn on_execution_complete(&self, execution_complete: &ExecutionComplete) {
+        let instance = execution_complete
+            .execution()
+            .task_instance
+            .task_and_instance();
+        self.write(format!("heard {instance} complete"));
+    }
+}
+
+impl StatsRegistry for Logged {
+    fn register_scheduler_event(&self, event: SchedulerStatsEvent) {
+        self.write(format!("counted {event}"));
+    }
+
+    fn register_execution_event(&self, event: ExecutionStatsEvent) {
+        self.write(format!("counted {event}"));
+    }
+
+    fn register_single_completed_execution(&self, complete_event: &ExecutionComplete) {
+        let instance = complete_event.execution().task_instance.task_and_instance();
+        self.write(format!("counted {instance} complete"));
+    }
+}
+
+/// An execution of a task the scheduler does not know, as a poll would find it.
+fn an_execution_of_an_unknown_task() -> Execution {
+    Execution::new(noon(), TaskInstance::new("unknown", "1", None))
+}
+
+#[tokio::test]
+async fn the_registry_counts_after_the_given_listeners_and_before_those_registered_later() {
+    // Java's one shared list: the builder's listeners, then the registry's adapter, then those
+    // registered on the built scheduler
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let scheduler = offline(None)
+        .add_scheduler_listener(Logged::new("given", &log))
+        .stats_registry(Logged::new("registry", &log))
+        .build()
+        .await
+        .unwrap();
+    scheduler.register_scheduler_listener(Logged::new("registered", &log));
+
+    let listeners = &scheduler.inner.scheduler_listeners;
+    listeners.on_scheduler_event(SchedulerEventType::RanExecuteDue);
+    let execution = Execution::new(noon(), TaskInstance::new("t", "1", None));
+    listeners.on_execution_complete(&ExecutionComplete::success(execution, noon(), noon()));
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "given heard RAN_EXECUTE_DUE",
+            "registry counted RAN_EXECUTE_DUE",
+            "registered heard RAN_EXECUTE_DUE",
+            "given heard t_1 complete",
+            "registry counted COMPLETED",
+            "registry counted t_1 complete",
+            "registered heard t_1 complete",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_resolver_s_unknown_task_reaches_the_registry_and_every_listener() {
+    // the resolver tells the same listeners as the scheduler, those registered after the build
+    // too (in Java they share one list; the builder once gave the resolver a copy without them)
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let scheduler = offline(None)
+        .add_scheduler_listener(Logged::new("given", &log))
+        .stats_registry(Logged::new("registry", &log))
+        .build()
+        .await
+        .unwrap();
+    scheduler.register_scheduler_listener(Logged::new("registered", &log));
+
+    let resolver = &scheduler.inner.task_resolver;
+    assert!(
+        resolver
+            .resolve(&an_execution_of_an_unknown_task())
+            .is_none()
+    );
+
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            "given heard UNRESOLVED_TASK",
+            "registry counted UNRESOLVED_TASK",
+            "registered heard UNRESOLVED_TASK",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_a_registry_nothing_is_counted_and_nothing_breaks() {
+    // Java's `StatsRegistry.NOOP`: the adapter is there, passing every event to a registry that
+    // counts nothing
+    let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let scheduler = offline(None)
+        .add_scheduler_listener(Logged::new("given", &log))
+        .build()
+        .await
+        .unwrap();
+
+    let resolver = &scheduler.inner.task_resolver;
+    assert!(
+        resolver
+            .resolve(&an_execution_of_an_unknown_task())
+            .is_none()
+    );
+    let listeners = &scheduler.inner.scheduler_listeners;
+    listeners.on_candidate_event(CandidateEventType::Executed);
+
+    assert_eq!(*log.lock().unwrap(), ["given heard UNRESOLVED_TASK"]);
+    assert!(format!("{listeners:?}").contains("StatsRegistryAdapter"));
+}
+
 // ----------------------------------------------------------------------------- start tasks
 
 /// A start task that fails, one that panics, and one that counts.
@@ -956,9 +1101,12 @@ async fn offline_scheduler(
     listeners: Vec<Arc<dyn SchedulerListener>>,
 ) -> Scheduler {
     let clock: Arc<dyn Clock> = Arc::new(SettableClock::at(noon()));
+    let registered = Arc::new(Registered::default());
+    let mut resolver_listeners = listeners.clone();
+    resolver_listeners.push(registered.clone());
     let task_resolver = Arc::new(
         TaskResolver::new(
-            SchedulerListeners::new(listeners.clone()),
+            SchedulerListeners::new(resolver_listeners),
             clock.clone(),
             Vec::new(),
         )
@@ -979,6 +1127,7 @@ async fn offline_scheduler(
         heartbeat_interval: Duration::from_secs(300),
         missed_heartbeats_limit: 6,
         scheduler_listeners: listeners,
+        registered,
         execution_interceptors: Vec::new(),
         polling_strategy_config: PollingStrategyConfig::DEFAULT_FETCH,
         delete_unresolved_after: Duration::from_secs(3600),

@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::{Parts, Scheduler};
+use super::{Parts, Registered, Scheduler};
 use crate::clock::{Clock, SystemClock};
 use crate::error::Error;
 use crate::event::{ExecutionInterceptor, SchedulerListener, SchedulerListeners};
@@ -18,6 +18,7 @@ use crate::poll::{PollingStrategyConfig, PollingStrategyType};
 use crate::resolver::TaskResolver;
 use crate::scheduler_name::{Hostname, SchedulerName};
 use crate::serializer::{JsonSerializer, Serializer};
+use crate::stats::{DefaultStatsRegistry, StatsRegistry, StatsRegistryAdapter};
 use crate::task::helper::OnStartup;
 use crate::task::{AnyTask, Task};
 
@@ -45,6 +46,7 @@ pub struct SchedulerBuilder {
     enable_priority: bool,
     scheduler_listeners: Vec<Arc<dyn SchedulerListener>>,
     execution_interceptors: Vec<Arc<dyn ExecutionInterceptor>>,
+    stats_registry: Arc<dyn StatsRegistry>,
 }
 
 impl SchedulerBuilder {
@@ -87,6 +89,7 @@ impl SchedulerBuilder {
             enable_priority: false,
             scheduler_listeners: Vec::new(),
             execution_interceptors: Vec::new(),
+            stats_registry: Arc::new(DefaultStatsRegistry),
         }
     }
 
@@ -136,6 +139,13 @@ impl SchedulerBuilder {
     /// Wraps each run of a task, outermost first in the order added.
     pub fn add_execution_interceptor(mut self, interceptor: Arc<dyn ExecutionInterceptor>) -> Self {
         self.execution_interceptors.push(interceptor);
+        self
+    }
+
+    /// Counts what the scheduler does: Java's `statsRegistry`. Unless set, a
+    /// [`DefaultStatsRegistry`], which counts nothing.
+    pub fn stats_registry(mut self, stats_registry: Arc<dyn StatsRegistry>) -> Self {
+        self.stats_registry = stats_registry;
         self
     }
 
@@ -258,8 +268,16 @@ impl SchedulerBuilder {
         let scheduler_name = self
             .scheduler_name
             .unwrap_or_else(|| Arc::new(Hostname::new()));
+        // Java's builder, the resolver and the scheduler share one list of listeners: those given
+        // here, then the registry's adapter (Java appends it as it builds), then those registered
+        // on the built scheduler. The resolver hears them all, as the scheduler does.
+        let mut scheduler_listeners = self.scheduler_listeners;
+        scheduler_listeners.push(Arc::new(StatsRegistryAdapter::new(self.stats_registry)));
+        let registered = Arc::new(Registered::default());
+        let mut resolver_listeners = scheduler_listeners.clone();
+        resolver_listeners.push(registered.clone());
         let task_resolver = Arc::new(TaskResolver::new(
-            SchedulerListeners::new(self.scheduler_listeners.clone()),
+            SchedulerListeners::new(resolver_listeners),
             self.clock.clone(),
             self.known_tasks,
         )?);
@@ -295,7 +313,8 @@ impl SchedulerBuilder {
             polling_interval: self.polling_interval,
             heartbeat_interval: self.heartbeat_interval,
             missed_heartbeats_limit: self.missed_heartbeats_limit,
-            scheduler_listeners: self.scheduler_listeners,
+            scheduler_listeners,
+            registered,
             execution_interceptors: self.execution_interceptors,
             polling_strategy_config,
             delete_unresolved_after: self.delete_unresolved_after,

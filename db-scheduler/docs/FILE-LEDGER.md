@@ -51,7 +51,7 @@ is given).
 | ScheduledExecution | 101 | `client::ScheduledExecution` | done - `data::<T>()` reads the stored bytes into the type asked for, and `raw_data()` always gives them, so Java's two refusals are gone (PORTING.md) |
 | ScheduledExecutionsFilter | 84 | `repository::ScheduledExecutionsFilter` | done - `limit` returns a `Result` (PORTING.md) |
 | Scheduler | 484 | `scheduler::Scheduler`, `TRIGGER_NEXT_BATCH_WHEN_AVAILABLE_THREADS_RATIO` | done - three tokio tasks for Java's executor services; `client()` for the client methods Java's scheduler implements; `start()` and `stop()` act once; dropping a running scheduler stops its loops; Java's protected `stop(Duration, Duration)` is the crate-private `stop_waiting`; `THREAD_PREFIX` names no threads here (DECISIONS-TO-REVIEW, layer 10) |
-| SchedulerBuilder | 368 | `scheduler::SchedulerBuilder` | done - `build()` is async (it may ask the database which it is); it refuses zero intervals and zero threads and warns when the pool cannot outnumber the threads; the executor-service options, `registerShutdownHook`, `commitWhenAutocommitDisabled` and `alwaysPersistTimestampInUTC` are not ported; `statsRegistry` comes with layer 11 (DECISIONS-TO-REVIEW, layer 10) |
+| SchedulerBuilder | 368 | `scheduler::SchedulerBuilder` | done - `build()` is async (it may ask the database which it is); it refuses zero intervals and zero threads and warns when the pool cannot outnumber the threads; the executor-service options, `registerShutdownHook`, `commitWhenAutocommitDisabled` and `alwaysPersistTimestampInUTC` are not ported; `stats_registry` came with layer 11 (DECISIONS-TO-REVIEW, layers 10 and 11) |
 | SchedulerClient | 655 | `client::SchedulerClient` (with `StandardSchedulerClient`), `SchedulerClientBuilder`, `ScheduleOptions`, `WhenExists`, `DEFAULT_BATCH_SIZE`, `SchedulerClient::NAME` (`SchedulerClientName`) | done - a struct, not an interface; overloads became named methods; listings return a `Vec`; the deprecated forms and `defaultOptions()` are not ported (PORTING.md) |
 | SchedulerName | 63 | `scheduler_name::SchedulerName`, `Fixed`, `Hostname` | done - the host name from `whoami`; Java's dummy name and slow-lookup warning (the client's name is `SchedulerClient::NAME`) |
 | SchedulerState | 65 | `state::SchedulerState`, `SettableSchedulerState` | done |
@@ -123,9 +123,9 @@ is given).
 | InstantDeserializer | 28 | chrono's serde form (ISO 8601 in UTC) | done |
 | InstantSerializer | 31 | chrono's serde form (ISO 8601 in UTC) | done |
 | **`scheduler/stats`** | | | |
-| MicrometerStatsRegistry | 131 | - | todo |
-| StatsRegistry | 68 | - | todo |
-| StatsRegistryAdapter | 74 | - | todo |
+| MicrometerStatsRegistry | 131 | `stats`: `OpenTelemetryStatsRegistry` | done - on OpenTelemetry, the metrics API of the rest of ekbatan-rs, in place of Micrometer; Java's four metrics, names and descriptions (DECISIONS-TO-REVIEW, layer 11) |
+| StatsRegistry | 68 | `stats`: `StatsRegistry`, `DefaultStatsRegistry`, `SchedulerStatsEvent`, `CandidateStatsEvent`, `ExecutionStatsEvent` | done - Java's three `register` methods are one per kind of event; `NOOP` is `DefaultStatsRegistry` |
+| StatsRegistryAdapter | 74 | `stats`: `StatsRegistryAdapter` | done - it always has a registry (Java's may be null) |
 | **`scheduler/task`** | | | |
 | AbstractTask | 92 | `task::AbstractTask` (what each shipped task holds) | done |
 | CompletionHandler | 125 | `task::handler`: `CompletionHandler`, `OnCompleteRemove`, `OnCompleteReschedule`, `OnCompleteReplace` | done |

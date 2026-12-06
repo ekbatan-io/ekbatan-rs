@@ -838,7 +838,7 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
     - `registerShutdownHook`: Rust has no shutdown hooks; the application calls `stop()`.
     - `commitWhenAutocommitDisabled`: see item 9.
     - `alwaysPersistTimestampInUTC`: times are always written and read as UTC, with no switch (layer 6).
-    - `statsRegistry` comes with layer 11. `THREAD_PREFIX` names no threads here.
+    - `statsRegistry` came with layer 11, as `stats_registry`. `THREAD_PREFIX` names no threads here.
 11. **A blocking task body cannot be cancelled.** When the stop gives up on one, a warning names its
     execution (ekbatan-py names it too), and a runtime that shuts down waits for it. An async body is
     cancelled at its next `.await`. Both cases are tested.
@@ -864,8 +864,8 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
       and 6.6 s in another (load average 28 on ten cores), which broke a first limit of 5 s; alone,
       about 0.7 s, writing the rows included. Anything under the minute proves that no run waited for
       the next poll. The cost: a run that is slow but does not wait for a poll goes unnoticed.
-    - **The cluster tests** write 10,000 executions 100 at a time, not one at a time. They count through a
-      listener; Java uses its stats registry (layer 11).
+    - **The cluster tests** write 10,000 executions 100 at a time, not one at a time. Since layer 11 they
+      count through a stats registry, as Java's do (a listener before).
     - **SchedulerClientTest's "schedule from a running task"** runs on a real scheduler. Java uses its
       manual scheduler.
     - **The tests that drive Java's manual scheduler** wait for layer 12: eight of SchedulerTest, and
@@ -916,3 +916,37 @@ layer had mapped.
    per style: more than 10,000 with times, more than 8,000 refused, at least 50 that end, and more
    than 300 where Java throws in the styles that have `W`. Case files written again with fewer
    cases of a kind fail it.
+
+## db-scheduler port, layer 11: the stats registry (2026-12-06, the user's request; plan in db-scheduler/docs/PORTING.md)
+
+1. **OpenTelemetry in place of Micrometer.** Java's `MicrometerStatsRegistry` is
+   `OpenTelemetryStatsRegistry`, on the meter the user gives it: OpenTelemetry is what the rest of
+   ekbatan-rs reports metrics to (ekbatan-py ported no registry; ekbatan reports no job metrics).
+   It keeps Java's four metrics, their names, descriptions and `task` and `result` attributes.
+2. **`opentelemetry` is a plain dependency of the crate**, the version the workspace already pins.
+   Java's Micrometer dependency is optional; the matching Rust choice would be a cargo feature,
+   off unless asked for. Not done: one more build to test, and ekbatan, which will use this crate,
+   depends on OpenTelemetry anyway. `opentelemetry_sdk` is only for tests.
+3. **How Java's meters map:**
+   - the timer is a histogram in seconds (`s`, the unit Micrometer reports a timer in), with
+     OpenTelemetry's default buckets, as ekbatan's own histograms; a view can change them;
+   - the gauges have no unit, as in Java, so an exporter keeps Java's names;
+   - the histogram records whole milliseconds, as Java's `record(toMillis(), MILLISECONDS)` does,
+     and the last-run gauge every nanosecond, as Java's `toNanos() / 1E9`;
+   - the expected tasks' counters start at zero (an add of zero), as Java's counters exist from the
+     start. Their histogram cannot: it starts with the first run, where Java's timer reports a count
+     of zero.
+4. **Java's three `register` methods are `register_scheduler_event`, `register_candidate_event`
+   and `register_execution_event`**: Rust has no overloading. Every method does nothing unless
+   overridden, which is what Java's `DefaultStatsRegistry` is for; `DefaultStatsRegistry` is also
+   Java's `NOOP`, the builder's registry unless another is given.
+5. **No null registry.** Java's adapter takes null and counts nothing, and its builder adds no
+   adapter for a null registry. Here the adapter always has a registry, and the builder always adds
+   it; the default counts nothing.
+6. **A layer 10 fix: the resolver now tells the listeners registered after the build.** Java's
+   builder, resolver and scheduler share one list, so a listener registered later hears the
+   resolver's `UNRESOLVED_TASK`; the builder here gave the resolver a copy of the list without
+   them. Found while placing the registry's adapter, which goes after the listeners given to the
+   builder and before those registered later, as in Java. Tested without a database.
+7. **The cluster tests count through a stats registry**, Java's `SimpleStatsRegistry`, as Java's do;
+   they counted through a listener before.
