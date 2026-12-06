@@ -89,7 +89,11 @@ notification repository's functions, and the event jobs' `drain_one_round`. None
 the path of a request.
 
 **Where pools live.** A pool built outside any tokio runtime - in a plain `main` - is put on the
-blocking API's runtime. A pool built inside your own runtime lives there.
+blocking API's runtime. A pool built inside your own runtime lives there. A pool's housekeeping
+(closing idle connections, keeping `minimum_idle` ones open) runs on the runtime it was built in,
+so build the pools a blocking app uses before any runtime exists, as the blocking examples do,
+or inside one that lives as long as the app. A pool whose runtime was dropped still answers, but
+its housekeeping has stopped.
 
 ## Don't call the blocking API from async code
 
@@ -100,7 +104,8 @@ The blocking API waits by blocking its thread. Called from inside an `async fn`:
 - on a **multi-thread** runtime it blocks that worker thread while it waits, and the tasks
   queued there wait too.
 
-This is the same rule as `reqwest::blocking`. It is documented, not checked.
+This is the same rule as `reqwest::blocking`. On a current-thread runtime the panic says so and
+names the fix: "ekbatan's blocking API was called on a single-threaded tokio runtime ...".
 
 From async code, use `ekbatan::aio`. If you must call blocking code from an async function, move
 it off the runtime's threads first:
