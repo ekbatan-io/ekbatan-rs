@@ -248,12 +248,10 @@ when that happens: call `stop()` if you give up starting.
 | --- | --- | --- | --- |
 | `poll_interval(d)` | `pollingInterval` | 10s | how often each instance asks for due work, and so how late a job may start |
 | `heartbeat_interval(d)` | `heartbeatInterval` | 10s | how often a running job's row is stamped |
-| `missed_heartbeats_limit(n)` | - | 6 (at least 4) | heartbeats missed before a run is declared dead |
 | `shutdown_max_wait(d)` | `shutdownMaxWait` | 30 minutes | how long `stop()` waits for running jobs, in each of its two steps |
-| `clock(c)` | - | `SystemClock` | the clock the scheduler reads, for the schedule and the heartbeat |
-| `customize_scheduler(f)` | - | - | anything else on the scheduler's builder (`SchedulerBuilder`): listeners, a stats registry, `threads`, ... Applied last, so what it sets wins |
+| `customize_scheduler(f)` | - | - | anything else on the scheduler's builder (`SchedulerBuilder`): `missed_heartbeats_limit` (6, at least 4), `clock`, listeners, `threads`, your own stats registry in place of the [job metrics](/reference/runtime/observability/#distributed-jobs), ... Applied last, so what it sets wins |
 
-A run is declared dead after `heartbeat_interval x missed_heartbeats_limit`: 60 seconds on the
+A run is declared dead after `heartbeat_interval x` the missed-heartbeats limit: 60 seconds on the
 defaults. The short window is on purpose: the local event handler runs on two jobs, and a job is
 a single row, so a crashed instance freezes that job until its row is revived. Lengthen it if
 your jobs run long and a second run costs more than a delay.
@@ -314,8 +312,8 @@ jobs.scheduler().run_any_due_executions().await?;
 ```
 
 The jobs, the pool, the heartbeat interval and the checks are those of `build()`. The polling
-interval, the shutdown wait, the missed-heartbeats limit, `clock` and the customizer are not
-used: there is nothing to poll, and the clock is the one given.
+interval, the shutdown wait and the customizer are not used: there is nothing to poll, and the
+clock is the one given. It reports no job metrics either.
 
 ## The `scheduled_tasks` table
 

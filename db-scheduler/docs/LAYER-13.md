@@ -25,10 +25,10 @@ Judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, section "db-scheduler port
 
 ## Decisions taken up front
 
-- **`TIMESTAMP(6)` stays** in ekbatan-rs's `scheduled_tasks` migrations (DECISIONS layer 6, item
-  9): Java's ekbatan uses the same file, copied from db-scheduler, on purpose ("db-scheduler owns
-  the schema"). It ends in 2038, as Java's does. The jobs pool's MySQL session must then stay in
-  UTC, which is ekbatan's default.
+- **`DATETIME(6)`** in ekbatan-rs's `scheduled_tasks` migrations on MySQL and MariaDB, the
+  user's choice after this layer (EKB-0067): db-scheduler's current schema, and ekbatan's rule for
+  time columns; good until 9999. This layer had first kept `TIMESTAMP(6)` (DECISIONS layer 6, item
+  9), as Java's ekbatan does, which ends in 2038.
 - **The job's schedule is db-scheduler's**: `fn schedule(&self) -> Result<impl IntoSchedule,
   Error>`, as Java's `schedule()` returns db-scheduler's `Schedule` (and can throw, which Java's
   `build()` surfaces).
@@ -117,9 +117,9 @@ MySQL 8.4, MySQL 26.7 and MariaDB 11.8.
 | | a repeated or blank name | the builder tests above | done |
 | | `job_panic.rs`, `local_event_handler.rs`, `blocking.rs` | on the new API, unchanged in what they check | done |
 | this layer | the found-rows setting | `diesel_framework_types.rs`: an UPDATE that changes nothing counts 1 | done |
-| | the defaults, each setting, `jobs_config`, the disabled-job bookkeeping, `Debug`, the clock adapter, panic messages, what db-scheduler refuses, the pool's size reaching the scheduler, `Error::Scheduler` shown with its cause | `registry::tests` (24 in all) | done |
+| | the defaults, each setting, `jobs_config`, the disabled-job bookkeeping, `Debug`, panic messages, what db-scheduler refuses, the pool's size reaching the scheduler, `Error::Scheduler` shown with its cause | `registry::tests` (23 in all; the clock adapter's test went with the `clock` setting, EKB-0067) | done |
 | | the manual registry's `start()` makes the same check | `start_fails_when_a_job_got_no_row` | done |
-| | the clock reaches the scheduler | `the_scheduler_reads_the_clock_it_is_given` | done |
+| | a clock given through the customizer reaches the scheduler, and the table holds times past 2038 | `a_clock_given_through_the_customizer_runs_the_scheduler_past_2038` (the year 2500, all four databases) | done |
 | | a long job sees the stop | `a_long_job_sees_the_stop_and_ends_early` | done |
-| | the job metrics the observability page offers | `the_scheduler_can_report_each_jobs_runs_as_metrics` | done |
+| | the job metrics, on by default under `io.ekbatan.distributedjobs` (ok and failed runs; an SDK installed after building still gets them), and replaced by an app's own stats registry | `job_metrics.rs`; `the_scheduler_can_report_each_jobs_runs_as_metrics` on all four databases | done |
 | | the builder shows the database type and the shutdown wait | db-scheduler's `scheduler::tests::the_builder_and_the_scheduler_say_what_they_are` | done |

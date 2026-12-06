@@ -155,8 +155,8 @@ impl Connection {
 ///
 /// What the scheduler needs of a connection, ekbatan's have: MySQL and MariaDB ones count the
 /// rows an UPDATE matched, and their sessions are in UTC unless the config's `timezone` says
-/// otherwise (keep the jobs pool in UTC: ekbatan's `scheduled_tasks` columns are `TIMESTAMP(6)`
-/// there, which a session's zone shifts).
+/// otherwise (which matters for a `scheduled_tasks` table with `TIMESTAMP` columns, shifted by the
+/// session's zone; ekbatan's migrations use `DATETIME(6)`, which nothing shifts).
 impl db_scheduler::jdbc::DataSource for ConnectionProvider {
     fn connection(
         &self,

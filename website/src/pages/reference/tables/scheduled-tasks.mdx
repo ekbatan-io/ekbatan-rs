@@ -55,13 +55,13 @@ create table scheduled_tasks (
     task_name VARCHAR(100) NOT NULL,
     task_instance VARCHAR(100) NOT NULL,
     task_data BLOB,
-    execution_time TIMESTAMP(6) NOT NULL,
+    execution_time DATETIME(6) NOT NULL,
     picked BOOLEAN NOT NULL,
     picked_by VARCHAR(50),
-    last_success TIMESTAMP(6) NULL,
-    last_failure TIMESTAMP(6) NULL,
+    last_success DATETIME(6) NULL,
+    last_failure DATETIME(6) NULL,
     consecutive_failures INT,
-    last_heartbeat TIMESTAMP(6) NULL,
+    last_heartbeat DATETIME(6) NULL,
     version BIGINT NOT NULL,
     priority SMALLINT,
     PRIMARY KEY (task_name, task_instance),
@@ -71,10 +71,10 @@ create table scheduled_tasks (
 );
 ```
 
-`TIMESTAMP(6)` here, db-scheduler's choice. A MySQL `TIMESTAMP` is stored in UTC and shown in
-the session's zone; each session is set to UTC (`+00:00`), and the scheduler counts on it. So
-leave the `timezone` driver setting alone - see [Connecting](/reference/connecting/#driver-settings).
-The `(6)` matters: the times compared are not whole seconds.
+`DATETIME(6)`, as in db-scheduler's current schema and in every other ekbatan table on MySQL and
+MariaDB: a UTC time to the microsecond, good until the year 9999. Older copies of this table use
+`TIMESTAMP(6)`, which ends in January 2038; don't. The `(6)` matters: the times compared are not
+whole seconds.
 
 ## Columns
 

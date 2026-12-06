@@ -24,6 +24,12 @@
 //! `ekbatan.events.notifications_created`, `ekbatan.events.handled` (`outcome`, `handler`),
 //! `ekbatan.events.handler.duration` (`handler`, `outcome`), `ekbatan.events.delivery.lag`
 //! (`handler`).
+//!
+//! Metrics (scope `io.ekbatan.distributedjobs`): db-scheduler's, for each job's finished runs:
+//! `dbscheduler_task_completions` (`task`, `result` `ok` / `failed`), `dbscheduler_task_duration`
+//! (`task`), `dbscheduler_task_last_run_duration` and
+//! `dbscheduler_task_last_run_timestamp_seconds` (`task`). Java's ekbatan reports none for its
+//! jobs; this port does unless the job registry's customizer sets another stats registry.
 
 use std::borrow::Cow;
 
@@ -50,6 +56,15 @@ fn scope(name: &'static str) -> InstrumentationScope {
 /// installs after the jobs were built is still the one that counts.
 pub(crate) fn local_event_handler_meter() -> Meter {
     global::meter_with_scope(scope(LOCAL_EVENT_HANDLER_SCOPE))
+}
+
+/// The scope of the distributed jobs' metrics (named after Java's `io.ekbatan.distributedjobs`
+/// package; Java's ekbatan has no job metrics).
+pub const DISTRIBUTED_JOBS_SCOPE: &str = "io.ekbatan.distributedjobs";
+
+/// The distributed jobs' meter, asked for when a registry's first run finishes.
+pub(crate) fn distributed_jobs_meter() -> Meter {
+    global::meter_with_scope(scope(DISTRIBUTED_JOBS_SCOPE))
 }
 
 /// A span, a child of the current one; it ends when dropped. Run the work it covers inside it

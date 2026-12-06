@@ -15,12 +15,13 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
+use chrono::{Datelike, TimeDelta};
 use diesel::prelude::*;
 use ekbatan::action::{ActionRegistry, EventEntityRepository};
 use ekbatan::aio::{
     AsyncActionExecutor, AsyncDatabaseRegistry, AsyncDistributedJob, AsyncRepository,
 };
+use ekbatan::db_scheduler::Clock as SchedulerClock;
 use ekbatan::db_scheduler::stats::OpenTelemetryStatsRegistry;
 use ekbatan::distributed_jobs::{
     DisabledSchedule, ExecutionContext, FixedDelay, IntoSchedule, JobRegistry, JobRegistryBuilder,
@@ -80,7 +81,7 @@ async fn run(cluster: Cluster, label: String) {
     one_instance_runs_its_job_on_schedule(&env).await;
     two_instances_run_each_slot_once(&env).await;
     the_customizer_runs_last_and_its_override_wins(&env).await;
-    the_scheduler_reads_the_clock_it_is_given(&env).await;
+    a_clock_given_through_the_customizer_runs_the_scheduler_past_2038(&env).await;
     a_dead_run_is_revived_and_run_once(&env).await;
     a_run_taken_over_by_another_instance_is_not_recorded(&env).await;
     stop_waits_for_a_running_job(&env).await;
@@ -183,13 +184,13 @@ impl Env {
 }
 
 /// A registry that polls, heartbeats and gives up on a silent run quickly, so a scenario takes
-/// a second rather than minutes: a run is dead after 4 x 200 ms without a heartbeat.
+/// a second rather than minutes: a run is dead after 6 x 200 ms without a heartbeat
+/// (db-scheduler's limit of 6 missed heartbeats).
 fn fast(env: &Env) -> JobRegistryBuilder {
     JobRegistry::builder()
         .connection_provider(env.pool())
         .poll_interval(Duration::from_millis(100))
         .heartbeat_interval(Duration::from_millis(200))
-        .missed_heartbeats_limit(4)
         .shutdown_max_wait(Duration::from_secs(5))
 }
 
@@ -496,23 +497,28 @@ async fn the_customizer_runs_last_and_its_override_wins(env: &Env) {
     ));
 }
 
-/// Ten years from now, by the clock the registry is given.
-struct TenYearsLater;
+/// Now, but in the year 2500: past 2038, where a MySQL `TIMESTAMP` column ends.
+#[derive(Debug)]
+struct InTheYear2500;
 
-impl Clock for TenYearsLater {
-    fn instant(&self) -> Instant {
-        SystemClock.instant() + TimeDelta::days(3652)
+impl SchedulerClock for InTheYear2500 {
+    fn now(&self) -> Instant {
+        let now = SystemClock.instant();
+        now.with_year(2500)
+            .unwrap_or(now + TimeDelta::days(475 * 365))
     }
 }
 
-/// The clock is the scheduler's for everything: the first slot is written by it, and polled by
-/// it (by the system clock, a slot ten years away would never be due).
-async fn the_scheduler_reads_the_clock_it_is_given(env: &Env) {
+/// A clock given through the customizer is the scheduler's for everything: the first slot is
+/// written by it, and polled by it (by the system clock, a slot that far away would never be
+/// due). It is in the year 2500, so the table must hold times past 2038 (`DATETIME(6)` on MySQL
+/// and MariaDB; a `TIMESTAMP` column refuses the row).
+async fn a_clock_given_through_the_customizer_runs_the_scheduler_past_2038(env: &Env) {
     env.clean().await;
     let slots: Arc<Mutex<Vec<Instant>>> = Arc::default();
     let sink = slots.clone();
     let jobs = fast(env)
-        .clock(Arc::new(TenYearsLater))
+        .customize_scheduler(|builder| builder.clock(Arc::new(InTheYear2500)))
         .with_job(named(
             "later",
             every_seconds(3600),
@@ -531,15 +537,14 @@ async fn the_scheduler_reads_the_clock_it_is_given(env: &Env) {
     wait_until("the job ran", || !slots.lock().unwrap().is_empty()).await;
     jobs.stop().await;
     let slots = slots.lock().unwrap().clone();
-    let nine_years_on = Utc::now() + TimeDelta::days(9 * 365);
     assert_eq!(slots.len(), 1, "{slots:?}");
-    assert!(slots[0] > nine_years_on, "{slots:?}");
+    assert_eq!(slots[0].year(), 2500, "{slots:?}");
     let row = env.row("later").await.unwrap();
     assert!(
         row.execution_time > slots[0] + TimeDelta::minutes(59),
         "the next slot an hour after, by the same clock: {row:?}"
     );
-    env.say("clock: the first slot was written and run by the given clock, ten years ahead");
+    env.say("clock: the first slot was written, run and rescheduled by the given clock, in 2500");
 }
 
 /// The earlier Rust scenario: a row picked by an instance that died long ago is revived by a
@@ -722,8 +727,9 @@ async fn a_disabled_job_writes_no_row_and_start_does_not_mind(env: &Env) {
     env.say("disabled job: no row, never ran, and start() did not count it missing");
 }
 
-/// Metrics are off unless asked for: the scheduler's OpenTelemetry stats registry, added through
-/// the customizer, counts each job's finished runs by name and result.
+/// An app's own stats registry, set through the customizer, replaces the jobs' metrics under
+/// ekbatan's scope (`job_metrics.rs`): here the app's meter counts each job's finished runs by
+/// name and result.
 async fn the_scheduler_can_report_each_jobs_runs_as_metrics(env: &Env) {
     env.clean().await;
     let exporter = InMemoryMetricExporter::default();

@@ -4,24 +4,25 @@
 
 use std::fmt;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use db_scheduler::jdbc::{DataSource, JdbcCustomization};
 use db_scheduler::repository::ScheduledExecutionsFilter;
-use db_scheduler::task::TaskResult;
+use db_scheduler::stats::{OpenTelemetryStatsRegistry, StatsRegistry};
 use db_scheduler::task::helper::{RecurringTask, Tasks};
+use db_scheduler::task::{ExecutionComplete, TaskResult};
 use db_scheduler::testhelper::TestHelper;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use tracing::{debug, error, info};
+use tracing::{error, info};
 
 use super::{
     DEFAULT_POLLING_INTERVAL, EKBATAN_HEARTBEAT_INTERVAL, ExecutionContext, IntoSchedule,
     JobsConfig, ManualScheduler, Schedule, Scheduler, SchedulerBuilder, SettableClock,
 };
 use crate::aio::AsyncDistributedJob;
-use crate::{Clock, ConnectionProvider, Dialect, Error};
+use crate::{ConnectionProvider, Dialect, Error};
 
 /// A job, whatever its type.
 trait AnyJob: Send + Sync {
@@ -75,9 +76,7 @@ impl JobRegistry {
             jobs: Vec::new(),
             poll_interval: DEFAULT_POLLING_INTERVAL,
             heartbeat_interval: EKBATAN_HEARTBEAT_INTERVAL,
-            missed_heartbeats_limit: None,
             shutdown_max_wait: None,
-            clock: None,
             customizer: None,
         }
     }
@@ -237,9 +236,7 @@ pub struct JobRegistryBuilder {
     jobs: Vec<Job>,
     poll_interval: Duration,
     heartbeat_interval: Duration,
-    missed_heartbeats_limit: Option<u32>,
     shutdown_max_wait: Option<Duration>,
-    clock: Option<Arc<dyn Clock>>,
     customizer: Option<Customizer>,
 }
 
@@ -286,8 +283,9 @@ impl JobRegistryBuilder {
 
     /// How often a running job's row gets its heartbeat (10 seconds unless set): Java's
     /// `EKBATAN_HEARTBEAT_INTERVAL`, not db-scheduler's 5 minutes. A run is dead after
-    /// `heartbeat_interval x missed_heartbeats_limit`, 60 seconds by default where db-scheduler's
-    /// own defaults give 30 minutes.
+    /// `heartbeat_interval x` db-scheduler's missed-heartbeats limit (6, or what
+    /// [`customize_scheduler`](Self::customize_scheduler) sets), 60 seconds by default where
+    /// db-scheduler's own defaults give 30 minutes.
     ///
     /// The short window is on purpose: the event fan-out and handling jobs are distributed jobs,
     /// and a recurring job is one row, so a crashed instance stops that job everywhere until its
@@ -297,13 +295,6 @@ impl JobRegistryBuilder {
     /// risk by itself.
     pub fn heartbeat_interval(mut self, interval: Duration) -> Self {
         self.heartbeat_interval = interval;
-        self
-    }
-
-    /// db-scheduler's `missedHeartbeatsLimit` (6 unless set; at least 4). Java reaches it through
-    /// `customizeScheduler`; [`customize_scheduler`](Self::customize_scheduler) can too.
-    pub fn missed_heartbeats_limit(mut self, limit: u32) -> Self {
-        self.missed_heartbeats_limit = Some(limit);
         self
     }
 
@@ -328,15 +319,10 @@ impl JobRegistryBuilder {
         self
     }
 
-    /// The clock the scheduler reads (the system clock unless set). Not used by
-    /// [`build_manual`](Self::build_manual), whose clock is the settable one it is given.
-    pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
-        self.clock = Some(clock);
-        self
-    }
-
-    /// For db-scheduler settings this builder does not have (`delete_unresolved_after`, the
-    /// polling strategy, listeners, a stats registry, ...): Java's `customizeScheduler`. Applied
+    /// For db-scheduler settings this builder does not have (`missed_heartbeats_limit`, `clock`,
+    /// `delete_unresolved_after`, the polling strategy, listeners, ...): Java's
+    /// `customizeScheduler`. A stats registry set here replaces the jobs' metrics, which are
+    /// otherwise reported under ekbatan's scope. Applied
     /// last, so what it sets wins over the framework's choices. Changing `threads` defeats the
     /// one-thread-per-job sizing. Not applied by [`build_manual`](Self::build_manual), whose
     /// builder is another type.
@@ -368,15 +354,10 @@ impl JobRegistryBuilder {
             .threads(job_names.len())
             .heartbeat_interval(self.heartbeat_interval)
             .polling_interval(self.poll_interval)
-            .jdbc_customization(customization);
-        if let Some(limit) = self.missed_heartbeats_limit {
-            builder = builder.missed_heartbeats_limit(limit);
-        }
+            .jdbc_customization(customization)
+            .stats_registry(Arc::new(JobMetrics::default()));
         if let Some(wait) = self.shutdown_max_wait {
             builder = builder.shutdown_max_wait(wait);
-        }
-        if let Some(clock) = self.clock {
-            builder = builder.clock(Arc::new(SchedulerClock(clock)));
         }
         if let Some(customizer) = self.customizer {
             builder = customizer(builder);
@@ -392,9 +373,9 @@ impl JobRegistryBuilder {
     /// `registry.scheduler().run_any_due_executions()`, which runs what is due in the calling task
     /// and returns when it has run, and time moves only when the test moves `clock`. The jobs,
     /// the pool, the heartbeat interval and the checks are those of [`build`](Self::build); the
-    /// polling interval, the shutdown wait, the missed-heartbeats limit, the clock and the
-    /// customizer are not used (a manual scheduler has no loops, and its builder is another
-    /// type). ekbatan-py's `build_manual`; Java's tests use db-scheduler's `TestHelper` directly.
+    /// polling interval, the shutdown wait and the customizer are not used (a manual scheduler has
+    /// no loops, and its builder is another type). ekbatan-py's `build_manual`; Java's tests use
+    /// db-scheduler's `TestHelper` directly.
     pub async fn build_manual(self, clock: Arc<SettableClock>) -> Result<ManualJobRegistry, Error> {
         let Prepared {
             connection_provider,
@@ -519,10 +500,10 @@ fn recurring_task(
 }
 
 async fn run(job: &dyn AnyJob, name: &str, ctx: ExecutionContext) -> TaskResult {
-    debug!("Job '{name}' execution started");
+    info!("Job '{name}' execution started");
     match AssertUnwindSafe(job.execute(&ctx)).catch_unwind().await {
         Ok(Ok(())) => {
-            debug!("Job '{name}' execution finished");
+            info!("Job '{name}' execution finished");
             Ok(())
         }
         Ok(Err(e)) => {
@@ -547,18 +528,23 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("a panic with no message")
 }
 
-/// ekbatan's clock as the scheduler's.
-struct SchedulerClock(Arc<dyn Clock>);
+/// The jobs' metrics, on unless the customizer sets another stats registry: db-scheduler's
+/// OpenTelemetry stats registry (each job's finished runs: `dbscheduler_task_completions` by
+/// `result`, `dbscheduler_task_duration`, the last run's duration and time; the job's name is the
+/// `task` attribute) on ekbatan's meter, scope `io.ekbatan.distributedjobs`. Made when the first
+/// run finishes, not when the registry is built, so a meter provider the app installs after
+/// building is still the one reported to. Until the app installs one, OpenTelemetry's API records
+/// nothing, as with the rest of ekbatan's telemetry.
+#[derive(Default)]
+struct JobMetrics(OnceLock<OpenTelemetryStatsRegistry>);
 
-impl fmt::Debug for SchedulerClock {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SchedulerClock")
-    }
-}
-
-impl db_scheduler::Clock for SchedulerClock {
-    fn now(&self) -> db_scheduler::Instant {
-        self.0.instant()
+impl StatsRegistry for JobMetrics {
+    fn register_single_completed_execution(&self, complete_event: &ExecutionComplete) {
+        self.0
+            .get_or_init(|| {
+                OpenTelemetryStatsRegistry::new(&crate::telemetry::distributed_jobs_meter(), &[])
+            })
+            .register_single_completed_execution(complete_event);
     }
 }
 

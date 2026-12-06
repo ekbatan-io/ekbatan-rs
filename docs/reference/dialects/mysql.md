@@ -71,12 +71,11 @@ the default `utf8mb4` each character reserves four bytes, so the index is four t
 needs to be. `BINARY(16)` is not supported: the framework writes uuids as text.
 
 **`DATETIME(6)`, never a bare `DATETIME`.** The bare form silently cuts times to whole seconds,
-and `event_date` is the outbox's only ordering key. (`scheduled_tasks` uses `TIMESTAMP(6)`, as
-db-scheduler has it.)
+and `event_date` is the outbox's only ordering key. `scheduled_tasks` too: a `TIMESTAMP` would end
+in 2038.
 
-**The session is in UTC.** Each connection's `time_zone` is set to `+00:00`, and the job
-registry counts on it for `scheduled_tasks`' `TIMESTAMP` columns. Leave the `timezone` driver
-setting alone, and run the server with `TZ=UTC` so `NOW()` agrees too.
+**The session is in UTC.** Each connection's `time_zone` is set to `+00:00`. Leave the `timezone`
+driver setting alone, and run the server with `TZ=UTC` so `NOW()` agrees too.
 
 **No `RETURNING`.** An insert cannot read its own row back in one statement, so `add` gives back
 the model as you gave it, and `update` the model's next version, rather than the row as stored.

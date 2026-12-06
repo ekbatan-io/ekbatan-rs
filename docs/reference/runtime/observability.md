@@ -97,10 +97,12 @@ shard's write or commit returns an error; see
 ### The instrumentation scope
 
 Spans are reported under the scope `io.ekbatan.core`, metrics under
-`io.ekbatan.events.localeventhandler`, both with the `ekbatan` crate's version.
+`io.ekbatan.events.localeventhandler` and, for the distributed jobs, `io.ekbatan.distributedjobs`,
+all with the `ekbatan` crate's version.
 
 A service built on Ekbatan for Java reports the same span names, attribute names, metric names
-and scopes. One filter on `ekbatan.action.name`, one dashboard or one alert covers both services.
+and scopes, except the jobs' metrics, which it does not report. One filter on
+`ekbatan.action.name`, one dashboard or one alert covers both services.
 
 ## Errors
 
@@ -118,8 +120,8 @@ in blocking code. With nothing current, `ekbatan.action.execute` starts a new tr
 
 ## Metrics
 
-Metrics come from the [local event handler](/reference/events/local-event-handler/) only.
-Actions are traced, not counted.
+Metrics come from the [local event handler](/reference/events/local-event-handler/) and from
+the [distributed jobs](#distributed-jobs). Actions are traced, not counted.
 
 | instrument | type | unit | attributes | from |
 | --- | --- | --- | --- | --- |
@@ -162,6 +164,29 @@ only thing known is whether it failed. Whether that becomes a retry or an expiry
   at all. An alert on it fires in minutes; the discard alert fires only once the retention window
   has passed.
 
+### Distributed jobs
+
+Each job's finished runs, under the scope `io.ekbatan.distributedjobs`, with the job's name as
+the `task` attribute. The names are db-scheduler's.
+
+| instrument | type | unit | attributes |
+| --- | --- | --- | --- |
+| `dbscheduler_task_completions` | counter | - | `task`, `result` (`ok` / `failed`) |
+| `dbscheduler_task_duration` | histogram | `s` | `task` |
+| `dbscheduler_task_last_run_duration` | gauge | seconds | `task` |
+| `dbscheduler_task_last_run_timestamp_seconds` | gauge | seconds since 1970 | `task` |
+
+They are on with nothing to set. They are made when a registry's first run finishes, from the
+meter provider installed by then, so install yours before starting the jobs. To have them
+somewhere else, set your own stats registry, which replaces them:
+`customize_scheduler(|b| b.stats_registry(...))`, for instance
+`ekbatan::db_scheduler::stats::OpenTelemetryStatsRegistry::new(&meter, &[])` on your own meter. A
+registry built with `build_manual` reports none.
+
+Alert on `dbscheduler_task_completions` with `result="failed"` rising, and on
+`dbscheduler_task_last_run_timestamp_seconds` falling behind a job's schedule: a job that stopped
+running reports no failures.
+
 ## Logs
 
 The framework logs through the `tracing` crate. To see the lines, install a subscriber in your app,
@@ -173,7 +198,7 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | --- | --- |
 | `ekbatan::action::aio::executor` | each action: executing, completed (INFO), retrying, cross-shard (WARN), failed, rejected cross-shard, `CRITICAL:` partial commit (ERROR); shards and row counts (DEBUG). Both executors log here |
 | `ekbatan::migration` | each database migrated, and a failed migration |
-| `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run (DEBUG); a failed or panicking run (ERROR) |
+| `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run starting and finishing (INFO); a failed or panicking run (ERROR) |
 | `db_scheduler` | the scheduler under the jobs: a row it could not write at start, a failed heartbeat, a revived dead run, a job cancelled at shutdown, a row whose job is unknown |
 | `ekbatan::local_event_handler::jobs` | a failed fan-out or handling round; a handler that failed or is missing (WARN); `DISCARDED` notifications (ERROR) |
 | `ekbatan::keyed_lock::aio` | a lock force-released because it was held past its max hold |
@@ -191,12 +216,7 @@ and sqlx, which runs the migrations, under `sqlx`.
   lookup would be noise. Add spans in your own repository methods if you need them.
 - **Single writes** (`add`, `update` and their `_no_result` forms) make no spans.
 - **Keyed locks** make no spans or metrics; they log.
-- **Distributed jobs** make no spans, and no metrics unless you ask: the scheduler's
-  `OpenTelemetryStatsRegistry` reports each job's finished runs (`dbscheduler_task_completions`
-  by `result`, `dbscheduler_task_duration`, and the last run's duration and time), with the job's
-  name as the `task` attribute. Add it with
-  `customize_scheduler(|b| b.stats_registry(Arc::new(OpenTelemetryStatsRegistry::new(&meter, &[]))))`;
-  it is `ekbatan::db_scheduler::stats::OpenTelemetryStatsRegistry`.
+- **Distributed jobs** make no spans; their metrics are [above](#distributed-jobs).
 
 ## See also
 

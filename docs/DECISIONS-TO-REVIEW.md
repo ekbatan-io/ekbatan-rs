@@ -320,6 +320,8 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    "already exists" notices quieted. A dependency of the examples only, not of `ekbatan`.
 8. **Framework change found by the worker**: "Job '…' execution started/finished" was logged at
    INFO on every run, flooding the log for a 2-second job; now DEBUG, as db-scheduler logs it.
+   **Replaced 2026-12-06** (db-scheduler port, layer 13, item 11): INFO again, as Java and
+   ekbatan-py log them.
 9. **The worker polls every second** (`ekbatan.jobs.pollingInterval: PT1S`): a job runs when it
    is due *and* the scheduler polls, so with the default 10s a 2-second job runs about every
    10 seconds. Java's example keeps 10s; its README's "every 2s" is true only of the schedule.
@@ -1005,7 +1007,18 @@ layer had mapped.
 db-scheduler: a `JobRegistry` is one `Scheduler`, each job a recurring task. The earlier claim
 code (`store.rs`, `schedule.rs`, `context.rs`) is gone.
 
-1. **`TIMESTAMP(6)` stays** in ekbatan-rs's own `scheduled_tasks` migrations (layer 6, item 9).
+**Settled (2026-12-06).** The user chose item 1 (a column type that lasts past 2038: done, EKB-0067)
+and asked me to settle the rest myself and tell them only the controversial ones. Changed: 11 (job
+runs logged at INFO, as Java and ekbatan-py log them), 13 (`missed_heartbeats_limit` and `clock`
+removed, as neither Java nor ekbatan-py has them on the registry), 23 (job metrics on by default;
+the user asked why they were off, and the only reason was Java). Kept as written: the rest. The
+one controversial item, told to the user: 14 (no shutdown hook).
+
+1. **Decided by the user: `DATETIME(6)`** in ekbatan-rs's own `scheduled_tasks` migrations on MySQL
+   and MariaDB (the wallet example's and the examples'), as in db-scheduler's current schema and
+   ekbatan's own rule for time columns; good until 9999. A jobs test now runs the scheduler on a
+   clock in the year 2500 on all four databases. What I had chose, kept here for the record:
+   **`TIMESTAMP(6)` stays** in ekbatan-rs's own `scheduled_tasks` migrations (layer 6, item 9).
    Java's ekbatan examples ship the same file, on purpose ("db-scheduler owns the schema", their
    comment says). It ends in 2038, as Java's does, and needs the jobs pool's MySQL sessions in
    UTC, ekbatan's default. The alternative: `DATETIME(6)`, as db-scheduler's current files.
@@ -1051,7 +1064,10 @@ code (`store.rs`, `schedule.rs`, `context.rs`) is gone.
     MariaDB), so `build()` opens no connection (Java's `jdbcCustomizationFor(url)`). MySQL before
     8 is never assumed: ekbatan supports 8 and later. Java's and ekbatan-py's "unknown database"
     fallback cannot happen here (three dialects), so there is none.
-11. **A job's start and end are logged at DEBUG; Java logs them at INFO.** Kept from the earlier
+11. **Changed: a job's start and end are logged at INFO, as Java and ekbatan-py log them**, and as
+    the rule of the first section says (Java's levels). This replaces the examples' item 8 below,
+    which had moved them to DEBUG. What I had first written: **A job's start and end are logged at
+    DEBUG; Java logs them at INFO.** Kept from the earlier
     Rust code: a job on a one-second delay would write two INFO lines a second. A failure is
     logged at ERROR with its error, and a panic at ERROR with its message and then carried on, so
     the scheduler records the run as failed. The alternative: Java's INFO.
@@ -1059,11 +1075,14 @@ code (`store.rs`, `schedule.rs`, `context.rs`) is gone.
     `TestHelper` directly): a registry on a manual scheduler. It does not use the polling
     interval, the shutdown wait, the missed-heartbeats limit, `clock` or the customizer (the
     manual builder is another type). The alternative: a second customizer for the manual builder.
-13. **`missed_heartbeats_limit`, `clock` and `with_jobs` stay** from the earlier Rust builder.
+13. **Changed: `missed_heartbeats_limit` and `clock` are removed** from the registry's builder, as
+    neither Java's nor ekbatan-py's has them; `customize_scheduler` sets both on the scheduler
+    (tested: the year-2500 clock above is given that way). `with_jobs` stays (Java's). What I had
+    first written: **`missed_heartbeats_limit`, `clock` and `with_jobs` stay** from the earlier Rust builder.
     Java has `withJobs`, reaches the limit through `customizeScheduler`, and has no clock setting.
     Kept because they existed and are tested (the clock: a scheduler ten years ahead writes and
     runs its first slot then). The alternative: drop the two Java lacks.
-14. **No shutdown hook**, as before this layer: the app calls `stop()`; the examples do on Ctrl-C
+14. **Kept, and the one controversial item (told to the user). No shutdown hook**, as before this layer: the app calls `stop()`; the examples do on Ctrl-C
     (and SIGTERM in the worker). Java's registry adds a JVM shutdown hook unless told not to
     (`registerShutdownHook(false)`), and ekbatan-py's takes SIGTERM where nothing else handles it.
     The alternative: a `register_shutdown_hook` that stops the registry on SIGTERM and Ctrl-C.
@@ -1093,7 +1112,10 @@ code (`store.rs`, `schedule.rs`, `context.rs`) is gone.
 22. **The "no row" case uses a real read-only database user** (`jobs_reader`, a fixed test
     password, inside the throwaway test container, never printed), where ekbatan-py uses a stand-in
     scheduler: its write fails and its read works, which is the case to catch.
-23. **Job metrics stay off unless asked for**: db-scheduler's `OpenTelemetryStatsRegistry`, added
-    through `customize_scheduler`, reports each job's finished runs (tested). ekbatan does not add
-    it by default, as Java's ekbatan does not add Micrometer's. The alternative: on by default,
-    under ekbatan's meter.
+23. **Changed: job metrics are on by default**, under ekbatan's meter (scope
+    `io.ekbatan.distributedjobs`): db-scheduler's `OpenTelemetryStatsRegistry`, made when a
+    registry's first run finishes, so a meter provider installed after building is still used.
+    Like the rest of ekbatan's telemetry, it records nothing until the app installs an SDK. An
+    app's own stats registry, set through `customize_scheduler`, replaces it; `build_manual` has
+    none (tested: `job_metrics.rs`). Java's ekbatan reports no job metrics; the only reason I had
+    for off was that. What I had first written: **job metrics stay off unless asked for.**

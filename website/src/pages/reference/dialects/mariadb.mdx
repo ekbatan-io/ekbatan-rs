@@ -76,7 +76,7 @@ for itself, and the driver uses it when offered. Tested (`wallet-example/tests/t
 
 Everything else on the [MySQL page](/reference/dialects/mysql/#things-to-know) applies:
 
-- `DATETIME(6)`, never a bare `DATETIME`; `scheduled_tasks` keeps db-scheduler's `TIMESTAMP(6)`;
+- `DATETIME(6)`, never a bare `DATETIME`, in `scheduled_tasks` too;
 - each session's `time_zone` is set to `+00:00`: leave the `timezone` setting alone;
 - no partial indexes: composite ones, flag first;
 - every schema change commits on its own: one per migration file;

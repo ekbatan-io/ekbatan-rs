@@ -321,7 +321,7 @@ async fn an_interval_that_would_spin_is_refused() {
 async fn what_db_scheduler_refuses_comes_back_as_a_scheduler_error() {
     let error = builder()
         .with_job(noop("a"))
-        .missed_heartbeats_limit(3)
+        .customize_scheduler(|b| b.missed_heartbeats_limit(3))
         .build()
         .await
         .unwrap_err();
@@ -353,15 +353,13 @@ async fn each_setting_reaches_the_scheduler() {
             .with_job(noop("a"))
             .poll_interval(Duration::from_secs(1))
             .heartbeat_interval(Duration::from_secs(2))
-            .shutdown_max_wait(Duration::from_secs(3))
-            .missed_heartbeats_limit(5),
+            .shutdown_max_wait(Duration::from_secs(3)),
     )
     .await;
     for expected in [
         "polling_interval: \"PT1S\"",
         "heartbeat_interval: \"PT2S\"",
         "shutdown_max_wait: \"PT3S\"",
-        "missed_heartbeats_limit: 5",
     ] {
         assert!(seen.contains(expected), "{expected}: {seen}");
     }
@@ -533,22 +531,6 @@ fn a_scheduler_error_shows_and_chains_its_cause() {
             .to_string()
             .contains("Heartbeat-limit must be at least 4")
     );
-}
-
-#[test]
-fn the_scheduler_reads_ekbatans_clock() {
-    struct Fixed(crate::Instant);
-
-    impl Clock for Fixed {
-        fn instant(&self) -> crate::Instant {
-            self.0
-        }
-    }
-
-    let at: crate::Instant = "2031-05-06T07:08:09.123456Z".parse().unwrap();
-    let clock = SchedulerClock(Arc::new(Fixed(at)));
-    assert_eq!(db_scheduler::Clock::now(&clock), at);
-    assert_eq!(format!("{clock:?}"), "SchedulerClock");
 }
 
 #[test]
