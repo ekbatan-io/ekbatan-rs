@@ -28,11 +28,11 @@ proven by running Java and Python side by side).
 
 | ID | Check | Status | Evidence |
 | --- | --- | --- | --- |
-| T1 | the migration connection gets the app's login, TLS and driver settings | | |
-| T2 | migrations built into the binary pick up an edited file, and a new file, after a rebuild | | |
+| T1 | the migration connection gets the app's login, TLS and driver settings | **found two differences, fixed; found a bug in the app's connections, fixed; one difference kept**: on PostgreSQL, sqlx's `allow` never used TLS and its `require` never checked the chain with `sslrootcert` - now as the app's. The app's connections dropped an `sslmode` written into the URL and went without TLS (`?sslmode=require` on a server without TLS connected unencrypted) - now it counts. Kept: on MySQL 8.4 with TLS off, the migrations' first login is refused until the server has the password cached (sqlx without `mysql-rsa`; Java's default) | `tls.rs`: each `sslmode`, `application_name`, MySQL `timezone`, wrong password unprinted, for the app's connections and the migrations'; each new check fails on the old code |
+| T2 | migrations built into the binary pick up an edited file, and a new file, after a rebuild | **edited: yes; new: only with a build-script line** (a macro can't watch a folder). Documented on `embed_migrations!`; `wallet-example/build.rs` now watches its MySQL and MariaDB folders, which its tests build in | a throwaway crate (edit picked up, new file missed, then picked up with `rerun-if-changed`); `wallet-example`: a probe file in `migrations/mysql` missed with the old build script, in the test binary with the new one |
 | T3 | several processes migrating at once, on every shard, run each file once | **found a bug, fixed**: on MariaDB sqlx's lock was never taken (`GET_LOCK(name, -1)`: MariaDB refuses -1, returns NULL); now our own `GET_LOCK` rounds of 10 s, on sqlx's lock name | `migration_rules` several_at_once (8 processes, both shards; failed on MariaDB before the fix); an older release's sqlx lock waited for on PG and MySQL |
 | T4 | MySQL procedures and triggers, PostgreSQL `$$` bodies run as one statement | done, no change needed | `migration_rules` bodies, numbered and repeatable |
-| T5 | the framework's own migrations match Java's on all three databases | | |
+| T5 | the framework's own migrations match Java's on all three databases | done, no change needed: the same SQL; only comments differ (Java's own examples have two comment versions) | 144 files (every Java example, the wallet example, every Rust example) compared with comments left out: 0 differ; the docs' table pages match the files |
 
 ## Design
 
@@ -52,3 +52,7 @@ proven by running Java and Python side by side).
   MariaDB's lock never taken (measured on a throwaway MariaDB 11.8: `GET_LOCK('k', -1)` is NULL
   with warning 1411; MySQL 8.4 waits); fixed. schemagen skips `_ekbatan_migrations` (test fails
   without it).
+- 2026-12-08: T1, T2, T5 checked. T1 fixed PostgreSQL `allow` / `require` + `sslrootcert` for
+  migrations and the app's connections dropping a URL's `sslmode` (measured: `ssl = false` with
+  `?sslmode=require` on a server without TLS); docs `reference/connecting`, `learn/going-to-production`,
+  DECISIONS Diesel item 9. T2: `embed_migrations!` doc and the wallet example's build script.

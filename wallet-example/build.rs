@@ -3,6 +3,10 @@
 //! Runs again when a migration changes.
 
 fn main() {
+    // The tests build the MySQL and MariaDB folders into themselves too (`embed_migrations!`):
+    // a file added there is picked up only if Cargo watches the folders.
+    println!("cargo:rerun-if-changed=migrations/mysql");
+    println!("cargo:rerun-if-changed=migrations/mariadb");
     ekbatan_schemagen::Schemagen::new(ekbatan::Dialect::Postgres)
         .migrations("migrations/postgres")
         .write_for_build()

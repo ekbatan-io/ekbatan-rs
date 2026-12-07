@@ -363,7 +363,20 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
 
 /// `embed_migrations!("migrations/postgres")`: the folder's migration files (`*.sql`, and
 /// Flyway's `*.sql.conf`) built into the binary, as a `MigrationLocation`. The path is relative
-/// to the crate's `Cargo.toml`. A file added or changed is picked up on the next build.
+/// to the crate's `Cargo.toml`.
+///
+/// A file changed is picked up on the next build; a file **added** only if the crate's build
+/// script tells Cargo to watch the folder - a macro can't - or the binary is built without it,
+/// and starts as if it weren't there:
+///
+/// ```ignore
+/// // build.rs
+/// fn main() {
+///     println!("cargo:rerun-if-changed=migrations/postgres");
+/// }
+/// ```
+///
+/// (`ekbatan_schemagen`'s `write_for_build` prints that line for its migrations folder.)
 #[proc_macro]
 pub fn embed_migrations(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as syn::LitStr);
