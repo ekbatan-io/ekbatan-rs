@@ -69,3 +69,18 @@ async fn a_mysql_only_type_stops_the_build_naming_the_column() {
     assert!(error.contains("levels.level has type tinyint"), "{error}");
     assert!(error.contains("add a ForcedType"), "{error}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_migrators_own_tables_are_left_out() {
+    // A repeatable migration: the migrator records its run in `_ekbatan_migrations`.
+    let folder = format!("{}/tests/repeatable", env!("CARGO_MANIFEST_DIR"));
+    let code = Schemagen::new(Dialect::Postgres)
+        .migrations(folder)
+        .generate_async()
+        .await
+        .unwrap();
+    println!("{code}");
+    assert!(code.contains("pub struct NotesRecord"));
+    assert!(!code.contains("_ekbatan_migrations"), "{code}");
+    assert!(!code.contains("_sqlx_migrations"), "{code}");
+}

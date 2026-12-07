@@ -164,14 +164,63 @@ impl Server {
         }
     }
 
-    /// SQL outside ekbatan, run with plain sqlx.
-    pub async fn run_sql(&self, database: &str, sql: &str) {
+    /// A URL with the login in it, for plain sqlx.
+    pub fn url(&self, database: &str) -> String {
         let login = match self.password {
             Some(password) => format!("{}:{password}@", self.username),
             None => format!("{}@", self.username),
         };
         let host = self.host.replacen("://", &format!("://{login}"), 1);
-        let url = format!("{host}/{database}");
+        format!("{host}/{database}")
+    }
+
+    /// The first column of each row a query returns, as whole numbers, read with plain sqlx.
+    pub async fn numbers(&self, database: &str, sql: &str) -> Vec<i64> {
+        let url = self.url(database);
+        let sql = sqlx::AssertSqlSafe(sql.to_owned());
+        match self.dialect {
+            Dialect::Postgres => {
+                let mut connection = PgConnection::connect(&url).await.expect("connects");
+                sqlx::query_scalar::<_, i64>(sql)
+                    .fetch_all(&mut connection)
+                    .await
+                    .expect("the query runs")
+            }
+            Dialect::MySql | Dialect::MariaDb => {
+                let mut connection = MySqlConnection::connect(&url).await.expect("connects");
+                sqlx::query_scalar::<_, i64>(sql)
+                    .fetch_all(&mut connection)
+                    .await
+                    .expect("the query runs")
+            }
+        }
+    }
+
+    /// The first column of each row a query returns, as text, read with plain sqlx.
+    pub async fn texts(&self, database: &str, sql: &str) -> Vec<String> {
+        let url = self.url(database);
+        let sql = sqlx::AssertSqlSafe(sql.to_owned());
+        match self.dialect {
+            Dialect::Postgres => {
+                let mut connection = PgConnection::connect(&url).await.expect("connects");
+                sqlx::query_scalar::<_, String>(sql)
+                    .fetch_all(&mut connection)
+                    .await
+                    .expect("the query runs")
+            }
+            Dialect::MySql | Dialect::MariaDb => {
+                let mut connection = MySqlConnection::connect(&url).await.expect("connects");
+                sqlx::query_scalar::<_, String>(sql)
+                    .fetch_all(&mut connection)
+                    .await
+                    .expect("the query runs")
+            }
+        }
+    }
+
+    /// SQL outside ekbatan, run with plain sqlx.
+    pub async fn run_sql(&self, database: &str, sql: &str) {
+        let url = self.url(database);
         match self.dialect {
             Dialect::Postgres => {
                 let mut connection = PgConnection::connect(&url).await.expect("connects");

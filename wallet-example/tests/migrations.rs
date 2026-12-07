@@ -4,7 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use ekbatan::migration::{MigrationLocation, Migrator};
+use ekbatan::migration::{MigrationError, MigrationLocation, Migrator, ValidateError};
 use ekbatan::{Dialect, Error, embed_migrations};
 
 use common::{Cluster, MEXICO, start};
@@ -114,9 +114,9 @@ async fn run(dialect: Dialect) {
         matches!(
             &changed,
             Err(Error::Migration {
-                source: sqlx::migrate::MigrateError::VersionMismatch(3),
+                source: MigrationError::Validate(problems),
                 ..
-            })
+            }) if matches!(&problems[..], [ValidateError::ChecksumMismatch { version: 3, .. }])
         ),
         "{changed:?}"
     );
@@ -146,18 +146,38 @@ async fn run(dialect: Dialect) {
             ])
             .migrate()
             .await;
-        let message = format!("{:?}", in_transaction.unwrap_err());
+        let failure = in_transaction.unwrap_err();
         assert!(
-            message.contains("cannot run inside a transaction block"),
+            matches!(
+                &failure,
+                Error::Migration {
+                    source: MigrationError::Failed {
+                        kept_as_failed: false,
+                        ..
+                    },
+                    ..
+                }
+            ),
+            "{failure:?}"
+        );
+        let message = failure.to_string();
+        assert!(
+            message.contains("version 5 (concurrent) failed")
+                && message.contains("cannot run inside a transaction block"),
             "{message}"
         );
-        // sqlx records the failed attempt as dirty; clear it so the real run can go ahead.
-        cluster
-            .run_sql(
-                common::GLOBAL,
-                "DELETE FROM _sqlx_migrations WHERE version = 5",
-            )
-            .await;
+        // Rolled back with its transaction: no row, so the next run starts it afresh.
+        let shard = cluster.shard(common::GLOBAL);
+        assert_eq!(
+            shard
+                .server
+                .numbers(
+                    &shard.database,
+                    "SELECT COUNT(*) FROM _sqlx_migrations WHERE version = 5"
+                )
+                .await,
+            [0]
+        );
     }
     let marked = format!("-- no-transaction\n{concurrent_a}");
     let outside = Migrator::builder()
@@ -214,14 +234,30 @@ async fn run(dialect: Dialect) {
         ])
         .migrate()
         .await;
+    // MySQL and MariaDB commit what came before the CREATE TABLE, sqlx's failed row included.
+    let kept = dialect != Dialect::Postgres;
     assert!(
-        matches!(&failed, Err(Error::Migration { target, .. }) if target == "shard-1-0 (1:0)"),
+        matches!(
+            &failed,
+            Err(Error::Migration {
+                target,
+                source: MigrationError::Failed { migration, kept_as_failed, .. },
+            }) if target == "shard-1-0 (1:0)"
+                && migration == "version 7 (in the way)"
+                && *kept_as_failed == kept
+        ),
         "{failed:?}"
     );
     say("a failure on the second shard: stops there and names it");
 
     // Names Flyway would read differently, and one version twice, are refused.
-    for bad in ["V1_1__x.sql", "R__view.sql", "V2_x.sql"] {
+    for bad in [
+        "V1_1__x.sql",
+        "V2_x.sql",
+        "v3__lower_case.sql",
+        "R4__numbered_repeatable.sql",
+        "U5__undo.sql",
+    ] {
         let refused = Migrator::builder()
             .with_targets(targets(&cluster))
             .locations([folder("bad", dialect, &[(bad, "SELECT 1;")])])

@@ -47,10 +47,11 @@ pub enum Error {
     Unexpected(String),
     /// A setting that can't work, such as a pool of zero connections.
     Config(String),
-    /// A migration failed on one target (`name (group:member)`).
+    /// Migrating or repairing one target (`name (group:member)`) failed, or was refused because
+    /// its files and its history disagree.
     Migration {
         target: String,
-        source: sqlx::migrate::MigrateError,
+        source: crate::migration::MigrationError,
     },
     /// A value that can't be written as JSON, or JSON that can't be read back.
     Json(serde_json::Error),
@@ -151,9 +152,7 @@ impl fmt::Display for Error {
             Error::TooManyRows { table } => write!(f, "more than one row of {table} matched"),
             Error::Unexpected(message) => write!(f, "{message}"),
             Error::Json(error) => write!(f, "JSON error: {error}"),
-            Error::Migration { target, source } => {
-                write!(f, "migrating {target} failed: {source}")
-            }
+            Error::Migration { target, source } => write!(f, "{target}: {source}"),
             Error::Action(error) => write!(f, "{error}"),
             Error::Scheduler(error) => write!(f, "{error}"),
         }

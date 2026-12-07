@@ -1,0 +1,54 @@
+# Migrator: as Java's and Python's where it matters (ledger)
+
+Asked by the user on 2026-12-07, item by item. The migrator stays on sqlx's (the user's
+decision): sqlx still runs each file, writes its history row (`_sqlx_migrations`) and takes the
+lock; our code reads the history and decides what runs, as Flyway and ekbatan-py's migrator do.
+
+The behaviour to match is Flyway's as measured for ekbatan-py (its `docs/MIGRATOR-LEDGER.md`,
+proven by running Java and Python side by side).
+
+## Agreed
+
+| ID | What | Rust before | Agreed | Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| C1 | a new file numbered below one already applied | ran it, no warning | refused | done | `plan` unit test; `migration_rules` refusals, 3 DBs |
+| C2 | an older release on a database a newer release migrated | refused to start | warn and start; a file gone from below the newest applied one stays refused | done | `migration_rules` older_release, 3 DBs |
+| C2a | ... and the newer release left a failed row | refused to start | warn and start | done | `migration_rules` older_release (row written by hand), 3 DBs |
+| C3 | files in subfolders, `.SQL` in capitals | skipped without a word | **open: the user's call** (refuse them, or drop C3) | not started | |
+| C4 | only line endings or a byte-order mark changed | counted as an edit | not an edit | done | `files` unit tests (also a history sqlx wrote from a CRLF checkout); `migration_rules` basics |
+| C5 | recovering from a failed migration | delete sqlx's row by hand | `repair()` removes failed rows | done | `migration_rules` failure_and_repair: kept as failed on MySQL/MariaDB, refused, repaired |
+| C5a | an applied file edited on purpose | update sqlx's checksum by hand | `repair()` records the file's checksum and description now | done | `migration_rules` repair_records_what_was_meant |
+| C5b | an applied file deleted on purpose | refused for good | `repair()` marks it deleted, so migrate carries on | done | same; the numbered row moves to `_ekbatan_migrations` (sqlx's table keeps one row per version) |
+| C6 | what migrate logs and returns | a line per target, a count | each migration by name, a summary, a warning when no files are found; the result lists them | done | `migration_rules` basics checks the log lines and the result |
+| C7 | repeatable migrations (`R__x.sql`) | refused | run when the file changed, after the numbered ones, in description order; a table of our own; `repair` covers them | done | `plan` unit tests; `migration_rules` repeatables, failure_and_repair, 3 DBs |
+| C7a | a repeatable a newer release added, seen by an older release | - | warn and start (Java and Python refuse) | done | `migration_rules` a_newer_releases_repeatables |
+| K1-K8 | kept as Rust does it (history table, `-- no-transaction`, whole-number versions, no callbacks, no baseline/info, lock without a time limit, no placeholders/Rust migrations/undo/customize, misnamed files refused) | | unchanged | | |
+
+## Checks (no change expected)
+
+| ID | Check | Status | Evidence |
+| --- | --- | --- | --- |
+| T1 | the migration connection gets the app's login, TLS and driver settings | | |
+| T2 | migrations built into the binary pick up an edited file, and a new file, after a rebuild | | |
+| T3 | several processes migrating at once, on every shard, run each file once | **found a bug, fixed**: on MariaDB sqlx's lock was never taken (`GET_LOCK(name, -1)`: MariaDB refuses -1, returns NULL); now our own `GET_LOCK` rounds of 10 s, on sqlx's lock name | `migration_rules` several_at_once (8 processes, both shards; failed on MariaDB before the fix); an older release's sqlx lock waited for on PG and MySQL |
+| T4 | MySQL procedures and triggers, PostgreSQL `$$` bodies run as one statement | done, no change needed | `migration_rules` bodies, numbered and repeatable |
+| T5 | the framework's own migrations match Java's on all three databases | | |
+
+## Design
+
+- **Plan, then run.** Under the lock, read `_sqlx_migrations` and our table, compare them with the
+  files, and refuse before anything runs. Only then apply: each numbered file through sqlx's
+  `Migrate::apply`, then the repeatables. The comparison is a function of its own (`plan`), unit
+  tested for every rule without a database.
+- **Our table, `_ekbatan_migrations`,** created only when something has to be written to it: a
+  repeatable's run, or `repair` marking a file deleted. schemagen skips it.
+- Judgement calls: `docs/DECISIONS-TO-REVIEW.md`, "Migrations as Java's and Python's".
+
+## Log
+
+- 2026-12-08: C1, C2, C2a, C4, C5, C5a, C5b, C6, C7, C7a built (`migration/files.rs`,
+  `migration/plan.rs`, `migration.rs`); 27 unit tests; `wallet-example/tests/migration_rules.rs`
+  (9 scenarios) and `migrations.rs` green on PostgreSQL 17, MySQL 8.4, MariaDB 11.8. T3 found
+  MariaDB's lock never taken (measured on a throwaway MariaDB 11.8: `GET_LOCK('k', -1)` is NULL
+  with warning 1411; MySQL 8.4 waits); fixed. schemagen skips `_ekbatan_migrations` (test fails
+  without it).

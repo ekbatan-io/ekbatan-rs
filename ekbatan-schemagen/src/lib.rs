@@ -45,8 +45,9 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt};
 
 /// Tables that are ekbatan's or a tool's, never the app's.
-const FRAMEWORK_TABLES: [&str; 3] = [
+const FRAMEWORK_TABLES: [&str; 4] = [
     "_sqlx_migrations",
+    "_ekbatan_migrations",
     "scheduled_tasks",
     "flyway_schema_history",
 ];
