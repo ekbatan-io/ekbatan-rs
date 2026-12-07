@@ -199,6 +199,11 @@ impl DataSourceConfig {
     }
 
     /// The PostgreSQL connect options: URL, login, then the properties.
+    ///
+    /// `sslmode` means what it means for the app's own connections (`persistence/connect.rs`),
+    /// where sqlx's own meaning differs: `allow` tries TLS first, as `prefer` (sqlx's `allow`
+    /// never uses TLS), and `require` checks the certificate chain when `sslrootcert` is given,
+    /// as libpq does (sqlx's `require` never checks it).
     pub(crate) fn postgres_options(&self) -> Result<PgConnectOptions, Error> {
         let mut options: PgConnectOptions = self.url.parse()?;
         if let Some(username) = &self.username {
@@ -207,10 +212,14 @@ impl DataSourceConfig {
         if let Some(password) = &self.password {
             options = options.password(password);
         }
+        let mut root_cert = false;
         for (name, value) in &self.data_source_properties {
             options = match name.as_str() {
                 "sslmode" => options.ssl_mode(parse::<PgSslMode>(name, value)?),
-                "sslrootcert" => options.ssl_root_cert(value.as_str()),
+                "sslrootcert" => {
+                    root_cert = true;
+                    options.ssl_root_cert(value.as_str())
+                }
                 "sslcert" => options.ssl_client_cert(value.as_str()),
                 "sslkey" => options.ssl_client_key(value.as_str()),
                 "statement-cache-capacity" => {
@@ -224,7 +233,12 @@ impl DataSourceConfig {
                 }
             };
         }
-        Ok(options)
+        let mode = match options.get_ssl_mode() {
+            PgSslMode::Allow => PgSslMode::Prefer,
+            PgSslMode::Require if root_cert => PgSslMode::VerifyCa,
+            mode => mode,
+        };
+        Ok(options.ssl_mode(mode))
     }
 
     /// The MySQL / MariaDB connect options: URL, login, then the properties.

@@ -174,9 +174,19 @@ data_source_properties: vec![
 ],
 ```
 
-Tested on the three databases (`wallet-example/tests/tls.rs`): password logins over TLS 1.3 on
-MySQL 8.4 and MariaDB 11.8; on PostgreSQL with TLS on, `require` and `prefer` encrypt, and
-`verify-full` refuses a self-signed certificate. No password appears in any error.
+**`sslmode` can also be written into a PostgreSQL URL** (`postgres://host/db?sslmode=require`),
+and a property wins over it. Only `disable`, `prefer` and `require` are read there; a URL with
+another value is refused, so set the others as a property.
+
+**Migrations use the same settings.** They run on a connection of their own, made from the same
+`DataSourceConfig`, and each setting means the same there. There is one difference, on MySQL 8.4
+with TLS off; see below.
+
+Tested on the three databases (`wallet-example/tests/tls.rs`), for the app's connections and the
+migrations' alike: password logins over TLS 1.3 on MySQL 8.4 and MariaDB 11.8. On PostgreSQL with
+TLS on, `require`, `prefer` and `allow` encrypt; `verify-full` refuses a self-signed certificate;
+`require` with an `sslrootcert` checks the chain; and an `sslmode` in the URL counts. Without TLS,
+`require` is refused. No password appears in any error.
 
 ### MySQL 8.4 and logins without TLS
 
@@ -189,6 +199,11 @@ over TLS, or encrypted with the server's RSA key. So:
   key and sends the password encrypted with it. It always does this; no setting turns it off.
   Java's MySQL drivers do it only with `allowPublicKeyRetrieval=true`, because on an unencrypted
   connection a fake server can hand over its own key and read the password.
+
+- **Migrations, with `sslmode=disabled`**, do not take the key, as Java's drivers by default:
+  their login is refused ("RSA auth backend disabled") until the server has seen the password
+  once. Any TLS login with that user, or one through the app's connections, does that; a server
+  restart forgets it. So with TLS off, migrations can fail at the first start after a restart.
 
 Keep TLS on for MySQL, and check the certificate (`verify_identity`) where someone could sit
 between the service and the database. MariaDB's default login method does not use the key.

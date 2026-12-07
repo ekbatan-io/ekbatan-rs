@@ -114,7 +114,9 @@ when your database's certificate comes from a private authority:
 **Keep TLS on for MySQL 8.4.** With TLS turned off (`sslmode: disabled`), its default login
 method still works, by sending the password encrypted with a key the server hands over, and the
 driver always accepts that key. On an unencrypted connection, a fake server can hand over its
-own. Leave TLS on, with `verify_identity` where the network is not yours.
+own. Migrations refuse that key, as Java's drivers do by default, so with TLS off they can fail at
+the first start after a database restart. Leave TLS on, with `verify_identity` where the network
+is not yours.
 
 Passwords are never printed: not in a `Debug` output, a log line or an error. Every
 `dataSourceProperties` value is treated as a secret too. See [Connecting](/reference/connecting/)

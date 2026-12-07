@@ -395,7 +395,10 @@ error) into `Error::AsyncAction`; it is `Error::Action` again.
    (b) refuse every password login on an unencrypted MySQL connection unless `allowPublicKeyRetrieval=true`
    is set, which also refuses logins Java allows (a cached password, a `mysql_native_password` user), since
    the login exchange inside mysql_async can't be seen; (c) ask mysql_async for a setting. For now (a);
-   `tls.rs` tests what happens.
+   `tls.rs` tests what happens. Migrations still connect through sqlx, which refuses the exchange as
+   Java's drivers do by default: with TLS off they log in only once the server has the password cached,
+   which a server restart forgets (`tls.rs` shows both; added 2026-12-08). Turning on sqlx's `mysql-rsa`
+   feature would let them in, but brings the `rsa` crate and its advisory, so it is left off.
 10. **Column types Diesel's all-database connection can't carry.** It knows only the SQL types all three
     databases share. So schemagen now maps PostgreSQL's `timestamp with time zone` to `ekbatan::DbInstant`
     (the wrapper the framework's own tables use; `.0` is the `DateTime<Utc>`), where sqlx read a plain

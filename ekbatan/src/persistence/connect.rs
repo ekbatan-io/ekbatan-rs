@@ -4,7 +4,9 @@
 //! - PostgreSQL through tokio-postgres; `sslmode`: `disable`; `allow` and `prefer` (the
 //!   default) try TLS and fall back to plain, without checking the certificate; `require`
 //!   encrypts without checking it, or checks the chain when `sslrootcert` is given (as libpq);
-//!   `verify-ca` checks the chain; `verify-full` the chain and the host name.
+//!   `verify-ca` checks the chain; `verify-full` the chain and the host name. An `sslmode` in
+//!   the URL (`disable`, `prefer` or `require`, the ones tokio-postgres reads there) counts too;
+//!   a property wins over it.
 //! - MySQL and MariaDB through mysql_async; `sslmode`: `DISABLED`; `PREFERRED` (the default) uses
 //!   TLS if the server offers it, without checking the certificate, else plain; `REQUIRED`
 //!   encrypts without checking it; `VERIFY_CA` checks the chain; `VERIFY_IDENTITY` the chain and
@@ -391,7 +393,17 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     if let Some(password) = &config.password {
         pg.password(password);
     }
-    let (mut mode, mut root, mut cert, mut key) = ("prefer".to_owned(), None, None, None);
+    use tokio_postgres::config::SslMode;
+    // An `sslmode` written into the URL (`?sslmode=require`) counts, as with sqlx, libpq and
+    // Java's driver, and a property wins over it. tokio-postgres has read it already; the mode set
+    // below used to replace it with `prefer`, so a URL asking for TLS got a connection that went
+    // without it when the server had none.
+    let from_url = match pg.get_ssl_mode() {
+        SslMode::Disable => "disable",
+        SslMode::Require => "require",
+        _ => "prefer",
+    };
+    let (mut mode, mut root, mut cert, mut key) = (from_url.to_owned(), None, None, None);
     for (name, value) in &config.data_source_properties {
         match name.as_str() {
             "sslmode" => mode = value.to_ascii_lowercase(),
@@ -405,7 +417,6 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         }
     }
     let client_auth = client_identity(cert, key)?;
-    use tokio_postgres::config::SslMode;
     let tls = match mode.as_str() {
         "disable" => {
             pg.ssl_mode(SslMode::Disable);
