@@ -1130,12 +1130,12 @@ one controversial item, told to the user: 14 (no shutdown hook).
 ## Migrations as Java's and Python's (2026-12-08, the user's request; plan in MIGRATOR-LEDGER.md)
 
 The user agreed C1, C2, C2a, C4, C5, C5a, C5b, C6, C7 and C7a, and kept K1-K8. C3 (files in
-folders, `.SQL` in capitals) is not done: the user wasn't sure it is useful, and it stays theirs
-to decide. sqlx still runs each file; the framework now decides what runs, as Flyway does in Java
+folders, `.SQL` in capitals) is not done: the user wasn't sure it is useful (settled 2026-12-08,
+when the user asked for such decisions to be made without them: dropped). sqlx still runs each file; the framework now decides what runs, as Flyway does in Java
 and ekbatan-py's helper does in Python.
 
-1. **Needs your review: a newer release's repeatable migrations are left alone** (C7a, taken
-   further than agreed). Agreed was: one a newer release *added* is warned about, not refused.
+1. **A newer release's repeatable migrations are left alone** (C7a, taken further than agreed;
+   settled 2026-12-08: kept, for the reason below). Agreed was: one a newer release *added* is warned about, not refused.
    I also leave alone one a newer release *changed*, *marked deleted*, or *failed* on: the older
    release warns and does not apply its own text over it. Flyway (and so Java and Python) would
    apply the older text, as it can't tell. Why: during a rolling deploy or a rollback the newer
@@ -1146,7 +1146,7 @@ and ekbatan-py's helper does in Python.
    be told apart, and each applies its own text over the other's. The other choice is Flyway's:
    always apply this release's text.
 2. **Renaming an applied file is now refused** (`DescriptionMismatch`), as Flyway and ekbatan-py
-   refuse it; sqlx ignored the name. It wasn't in the list as such. `repair()` records the new
+   refuse it; sqlx ignored the name. It wasn't in the list as such (settled 2026-12-08: kept). `repair()` records the new
    name.
 3. **Found and fixed: the migration lock was never taken on MariaDB.** sqlx asks for it with
    `GET_LOCK(name, -1)`; MariaDB refuses -1 (NULL, warning 1411) and sqlx ignores the answer. So
