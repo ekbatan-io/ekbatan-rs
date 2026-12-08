@@ -153,7 +153,7 @@ Python task, back in.)
 | `InProcessKeyedLockProvider` | one process | a tokio mutex per key | for tests and single-process apps. Callers of one key are served in the order they came. Keys nobody holds or waits for are forgotten |
 | `SqlKeyedLockProvider` on PostgreSQL | every process on the database | `pg_advisory_lock`, held by a session | one connection per lease |
 | `SqlKeyedLockProvider` on MySQL or MariaDB | every process on the server | `GET_LOCK` | one connection per lease. Lock names are server-wide |
-| `RedisKeyedLockProvider` (the `redis` feature) | every process on the Redis | a key with an expiry | no connection while held; one per waiter while it waits. A holder that dies frees the key only when `max_hold` runs out |
+| `RedisKeyedLockProvider` (the `redis` feature) | every process on the Redis, Java's and Python's included | Redisson's lock: a hash with an expiry | no connection while held; one per waiter while it waits. A holder that dies frees the key only when `max_hold` runs out |
 
 `PostgresKeyedLockProvider`, `MySqlKeyedLockProvider` and `MariaDbKeyedLockProvider` are other
 names for `SqlKeyedLockProvider`; it picks its SQL from the pool's dialect.
@@ -264,34 +264,41 @@ on. `namespace` is optional; a blank one is refused.
 
 What it keeps in Redis, and what follows from it:
 
-- **A held lock is a key with an expiry.** `ekbatan-lock:wallet:42` (Java's name; `namespace`
-  changes the first part) holds the lease's own random token and expires after `max_hold`.
-  Nothing stays open on the client while it is held.
+- **Shared with Java and Python.** The lock is Redisson's, as Ekbatan for Java (a Redisson
+  `RLock`) and Ekbatan for Python keep it, so services of the three ports share one lock when they
+  use the same namespace and key. While one holds it, the others wait, and a release on any side
+  wakes a waiter on another. Tested against Redisson's own scripts.
+- **A held lock is a hash with an expiry.** `ekbatan-lock:wallet:42` (`namespace` changes the
+  first part) holds one field, the lease's owner (`<provider id>:<n>`), counting 1, and expires
+  after `max_hold`. Nothing stays open on the client while it is held.
 - **A holder that dies frees the key only when `max_hold` runs out.** Unlike the SQL provider's,
   the lock isn't tied to a connection, so nobody else gets the key until its expiry. Keep
   `max_hold` an honest upper bound for the work, not a generous one.
-- **A release deletes only its own token**, in one Lua script, and announces it on the channel
-  of the same name. A lease whose time ran out never deletes the next holder's key. A release that
-  finds its token gone logs at DEBUG (its time had just run out); one that can't reach Redis logs
-  an ERROR (`Lock 'wallet:42' could not be released (...)`), and the key stays until its expiry.
+- **A release deletes only its own owner's lock**, with Redisson's unlock script, and publishes
+  Redisson's unlock message (`0`) on `redisson_lock__channel:{ekbatan-lock:wallet:42}`. A lease
+  whose time ran out never deletes the next holder's key. A release that finds its owner gone
+  logs at DEBUG (its time had just run out); one that can't reach Redis logs an ERROR
+  (`Lock 'wallet:42' could not be released (...)`), and the key stays until its expiry.
 - **At `max_hold`, nothing is sent.** The lease stops saying `is_held()`, and the key's expiry,
   which is `max_hold`, has freed it already. A `release()` after that is harmless.
-- **A waiter listens for the release.** After a first try it subscribes to the key's channel and
+- **A waiter listens for the release.** After a first try it subscribes to that channel and
   tries again on each release, or when the holder's expiry comes, until `max_wait`. It gets the
   key a few milliseconds after the holder lets go. Each waiter keeps a connection of its own to
   Redis while it waits.
 - **Anything given up part way gives the key back.** An `acquire` cancelled while its command is
   on the way, or failing because the answer was lost (a timeout, a dropped connection), may have
-  taken the key, so a release for its token is sent in the background. One refused outright
+  taken the key, so a release for its owner is sent in the background. One refused outright
   (Redis down, a wrong password) sent nothing, and gives nothing back. A lease dropped where no
   runtime runs is released on ekbatan's own runtime. Tested on Redis 8.12 and Valkey 9.2
   (`wallet-example/tests/redis_locks.rs`).
 
 **The connection.** Commands share one connection, redis's `ConnectionManager`, which reconnects
 on its own: 3 attempts, and 3 seconds for an answer - the numbers of Redisson, Java's client
-(`connection_config` sets your own). A command that meets a dropped connection is sent once more;
-each is safe to repeat. While Redis is down, a lock call fails with `Error::Lock` after about a
-second.
+(`connection_config` sets your own). A command that meets a dropped connection or a timeout is
+sent once more. Both scripts are safe to send twice: the unlock thanks to Redisson's latch, the
+lock because it is Redisson's but for one branch - a try that finds its own owner already there
+counts as taken, where Redisson would count the owner up again (Rust's leases never re-enter).
+While Redis is down, a lock call fails with `Error::Lock` after about a second.
 
 **TLS** is a `rediss://` URL. The trusted certificate authorities are Mozilla's list, as for the
 database connections. To trust your own CA, build the client with
@@ -301,14 +308,24 @@ None })`; it then trusts only that CA.
 **A password in the URL is never printed**: not by the provider's `Debug`, its logs, or its
 errors.
 
-**With Redis ACLs**, the user needs the keys and channels under the namespace, and the commands
-the provider and its scripts send:
+**With Redis ACLs**, the user needs Redisson's names under the namespace, and the commands the
+provider and its scripts send:
 
 ```
-ACL SETUSER locks on >password ~ekbatan-lock:* &ekbatan-lock:* +evalsha +script|load +subscribe +set +get +del +pttl +publish
+ACL SETUSER locks on >password
+  ~ekbatan-lock:*
+  ~redisson_unlock_latch:{ekbatan-lock:* ~redisson_unlock_latch:ekbatan-lock:*
+  ~redisson_lock__channel:{ekbatan-lock:* ~redisson_lock__channel:ekbatan-lock:*
+  &redisson_lock__channel:{ekbatan-lock:* &redisson_lock__channel:ekbatan-lock:*
+  +evalsha +script|load +subscribe
+  +exists +hexists +hincrby +pexpire +pttl +get +set +del +publish
 ```
 
-(and `+select` for a database other than 0 in the URL). Tested with exactly that user.
+(all on one line; and `+select` for a database other than 0 in the URL). The latch is a short-lived
+key each release writes; the channel is also passed to the unlock script as a key, so it needs a
+key pattern too. Each name comes in two shapes, as Redisson writes it: the stored key in `{}`, or
+bare when the key has a `{` of its own. Tested with exactly that user. Java's and Python's
+providers need the same.
 
 **One Redis server, or a primary with replicas.** It is not Redlock (several primaries), and it
 doesn't take Redis Cluster or Sentinel, which Java's Redisson does. A failover that loses the key

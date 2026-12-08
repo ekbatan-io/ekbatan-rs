@@ -1,15 +1,17 @@
 //! `RedisKeyedLockProvider`: keyed locks across instances, through Redis - Java's
 //! `ekbatan-keyed-lock-redis`. Behind the `redis` feature.
 //!
-//! A held lock is a Redis string at `<namespace>:<key>`, holding its lease's own random token,
-//! set only if absent and with an expiry of `max_hold`: the expiry frees the key if the holder
-//! never lets go. A release deletes the key only while it still holds the token, so a lease whose
-//! time ran out never deletes the next holder's, and announces it on the channel of the same
-//! name, where waiters listen. Java's provider is a Redisson lock (a hash, for re-entry); Rust's
-//! leases don't re-enter, so the key is a plain string.
+//! The lock is Redisson's, as Java's provider (a Redisson `RLock`) and Python's write it, so a
+//! service in any of the three ports can hold a lock while the others wait for it. A held lock is
+//! a hash at `<namespace>:<key>` with one field, its owner (`<provider id>:<n>`), counting 1, and
+//! an expiry of `max_hold`: the expiry frees the key if the holder never lets go. A release runs
+//! Redisson's unlock: it deletes the hash only while the owner's field is in it, so a lease whose
+//! time ran out never deletes the next holder's, and publishes `0` on
+//! `redisson_lock__channel:{<namespace>:<key>}`, where the waiters of all three ports listen.
 
 use std::fmt;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -26,34 +28,65 @@ use super::check_arguments;
 use crate::Error;
 use crate::aio::{AsyncKeyedLockProvider, AsyncLease};
 
-/// Takes `KEYS[1]` for the token `ARGV[1]` for `ARGV[2]` milliseconds and answers nil; or, while
-/// another token holds it, answers its time left in milliseconds (-1: it has no expiry). A key
-/// already holding this token counts as taken: a try is sent again after a dropped connection, and
-/// the first may have gone through.
-const LOCK: &str = "
-if redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2])
-    or redis.call('get', KEYS[1]) == ARGV[1] then
-  return nil
-end
-return redis.call('pttl', KEYS[1])
-";
+/// Redisson's lock script (`RedissonLock.tryLockInnerAsync` in Redisson 4.8.0, Java's), but for
+/// one branch: takes `KEYS[1]` for the owner `ARGV[2]` for `ARGV[1]` milliseconds and answers
+/// nil, or else answers the key's time left in milliseconds (-1: it has no expiry). Where Redisson
+/// counts an owner already holding the key up again (a re-entry), this renews the expiry and
+/// answers nil without counting: Rust's leases never re-enter, so the owner is only there already
+/// when a try was sent twice and both ran, and a count of 2 would outlive the release. What it
+/// stores is Redisson's either way.
+const LOCK: &str = concat!(
+    "if (redis.call('exists', KEYS[1]) == 0) then ",
+    "redis.call('hincrby', KEYS[1], ARGV[2], 1); ",
+    "redis.call('pexpire', KEYS[1], ARGV[1]); ",
+    "return nil; ",
+    "end; ",
+    "if (redis.call('hexists', KEYS[1], ARGV[2]) == 1) then ",
+    "redis.call('pexpire', KEYS[1], ARGV[1]); ",
+    "return nil; ",
+    "end; ",
+    "return redis.call('pttl', KEYS[1]);",
+);
 
-/// Deletes `KEYS[1]` if it still holds the token `ARGV[1]`, announces it on the channel `ARGV[2]`
-/// and answers 1; answers 0 when the key is gone or holds another token (its time ran out first).
-const UNLOCK: &str = "
-if redis.call('get', KEYS[1]) == ARGV[1] then
-  redis.call('del', KEYS[1])
-  redis.call('publish', ARGV[2], 'released')
-  return 1
-end
-return 0
-";
+/// Redisson's unlock script (`RedissonLock.unlockInnerAsync`), verbatim. Counts the owner
+/// `ARGV[3]` down; at zero it deletes `KEYS[1]`, publishes `ARGV[1]` with the command `ARGV[4]` on
+/// the channel `KEYS[2]`, and answers 1; still counted, it renews the expiry to `ARGV[2]`
+/// milliseconds and answers 0; nil when the owner no longer holds the key. The latch `KEYS[3]`
+/// keeps the answer for `ARGV[5]` milliseconds, so the same unlock sent again answers the same
+/// instead of counting down twice.
+const UNLOCK: &str = concat!(
+    "local val = redis.call('get', KEYS[3]); ",
+    "if val ~= false then ",
+    "return tonumber(val);",
+    "end; ",
+    "if (redis.call('hexists', KEYS[1], ARGV[3]) == 0) then ",
+    "return nil;",
+    "end; ",
+    "local counter = redis.call('hincrby', KEYS[1], ARGV[3], -1); ",
+    "if (counter > 0) then ",
+    "redis.call('pexpire', KEYS[1], ARGV[2]); ",
+    "redis.call('set', KEYS[3], 0, 'px', ARGV[5]); ",
+    "return 0; ",
+    "else ",
+    "redis.call('del', KEYS[1]); ",
+    "redis.call(ARGV[4], KEYS[2], ARGV[1]); ",
+    "redis.call('set', KEYS[3], 1, 'px', ARGV[5]); ",
+    "return 1; ",
+    "end; ",
+);
 
-static LOCK_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(LOCK));
-static UNLOCK_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UNLOCK));
+pub(super) static LOCK_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(LOCK));
+pub(super) static UNLOCK_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(UNLOCK));
+
+/// What a release publishes: Redisson's `LockPubSub.UNLOCK_MESSAGE`, which wakes its waiters.
+const UNLOCK_MESSAGE: &str = "0";
+
+/// How long an unlock's latch keeps its answer: Python's 13.5 seconds (Redisson's at its former
+/// defaults), longer than both tries of an unlock can take. It is deleted once answered.
+const LATCH_MILLIS: &str = "13500";
 
 /// How long a waiter waits for a release before trying again when the key has no expiry to wait
-/// out (a key set by something other than this provider): Python's 5 seconds.
+/// out (a key set by something other than the three ports' providers): Python's 5 seconds.
 const IDLE_WAIT: Duration = Duration::from_secs(5);
 
 /// The longest expiry given to Redis, which refuses one past the end of its clock: a longer
@@ -68,8 +101,9 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
 /// own 6, whose growing pauses kept every lock call waiting about 10 seconds while Redis was down.
 const RECONNECTS: usize = 3;
 
-/// Across instances, through Redis: Java's `RedisKeyedLockProvider`. A held lease is a key with
-/// an expiry of `max_hold`: nothing is kept open for it, and a holder that dies frees the key when
+/// Across instances, through Redis: Java's `RedisKeyedLockProvider`, holding the same lock as
+/// Java's and Python's (Redisson's), so the three ports share it. A held lease is a hash with an
+/// expiry of `max_hold`: nothing is kept open for it, and a holder that dies frees the key when
 /// the expiry comes. A waiter keeps one connection of its own to Redis while it waits.
 ///
 /// For one Redis server, or a primary with replicas: not Redlock (several primaries), and not
@@ -77,6 +111,10 @@ const RECONNECTS: usize = 3;
 pub struct RedisKeyedLockProvider {
     redis: Arc<Redis>,
     namespace: String,
+    /// The first half of every owner field: Redisson's client id, one UUID per provider.
+    id: String,
+    /// The second half: Redisson's thread id, here a number drawn once per acquire, never reused.
+    owners: AtomicU64,
 }
 
 /// The client and its shared connection, kept by each lease to release it.
@@ -103,11 +141,14 @@ impl RedisKeyedLockProvider {
                 connection: OnceCell::new(),
             }),
             namespace: Self::DEFAULT_NAMESPACE.to_owned(),
+            id: uuid::Uuid::new_v4().to_string(),
+            owners: AtomicU64::new(1),
         }
     }
 
     /// Keys are stored as `<namespace>:<key>`, so apps sharing a Redis keep their locks apart. A
-    /// blank namespace is refused, as Java refuses it.
+    /// blank namespace is refused, as Java refuses it. Services of the three ports share a lock
+    /// when they use the same namespace.
     pub fn namespace(mut self, namespace: &str) -> Result<Self, Error> {
         if namespace.trim().is_empty() {
             return Err(Error::Invalid("a lock namespace can't be blank".to_owned()));
@@ -142,17 +183,22 @@ impl RedisKeyedLockProvider {
         };
         // A wait too long to count (`Duration::MAX`) has no limit, like `acquire`'s.
         let deadline = max_wait.and_then(|wait| Instant::now().checked_add(wait));
-        let millis = hold_millis(max_hold).to_string();
+        let owner = format!(
+            "{}:{}",
+            self.id,
+            self.owners.fetch_add(1, Ordering::Relaxed)
+        );
         let mut attempt = Attempt {
             redis: self.redis.clone(),
             key: key.to_owned(),
             stored: format!("{}:{key}", self.namespace),
-            token: uuid::Uuid::new_v4().to_string(),
+            owner,
+            millis: hold_millis(max_hold).to_string(),
             unanswered: false,
         };
         let mut releases: Option<PubSubStream> = None;
         loop {
-            let left = match attempt.try_lock(&millis).await {
+            let left = match attempt.try_lock().await {
                 Ok(None) => return Ok(Some(attempt.into_lease(max_hold))),
                 Ok(Some(left)) => left,
                 Err(e) => return Err(failed(Box::new(e))),
@@ -167,7 +213,7 @@ impl RedisKeyedLockProvider {
                 // the first try and the subscription isn't missed.
                 releases = Some(
                     self.redis
-                        .subscribe(&attempt.stored)
+                        .subscribe(&lock_channel(&attempt.stored))
                         .await
                         .map_err(|e| failed(Box::new(e)))?,
                 );
@@ -234,17 +280,21 @@ impl Redis {
     }
 
     /// Runs one of the scripts; once more after a dropped connection (the connection manager
-    /// reconnects) or a timeout. Each script is safe to repeat for its token.
+    /// reconnects) or a timeout. Both are safe to send twice: a lock try finding its own owner
+    /// counts as taken, and an unlock's latch answers the same again.
     async fn script<T: FromRedisValue>(
         &self,
         script: &Script,
-        key: &str,
-        args: [&str; 2],
+        keys: &[&str],
+        args: &[&str],
     ) -> Result<T, RedisError> {
         let mut connection = self.connection().await?;
-        let mut invocation = script.key(key);
+        let mut invocation = script.prepare_invoke();
+        for key in keys {
+            invocation.key(*key);
+        }
         for arg in args {
-            invocation.arg(arg);
+            invocation.arg(*arg);
         }
         match invocation.invoke_async(&mut connection).await {
             Err(e) if e.is_unrecoverable_error() || e.is_timeout() => {
@@ -281,25 +331,26 @@ impl Redis {
     }
 }
 
-/// One acquire's token, from its first try to its lease. Dropped while a try is unanswered (the
-/// acquire cancelled, or the try's answer lost), it sends the release for its token in the
+/// One acquire's owner, from its first try to its lease. Dropped while a try is unanswered (the
+/// acquire cancelled, or the try's answer lost), it sends the release for its owner in the
 /// background: the try may have taken the key, which must not stay held until its expiry.
 struct Attempt {
     redis: Arc<Redis>,
     key: String,
     stored: String,
-    token: String,
+    owner: String,
+    millis: String,
     unanswered: bool,
 }
 
 impl Attempt {
     /// `None` if taken; else the holder's time left in milliseconds.
-    async fn try_lock(&mut self, millis: &str) -> Result<Option<i64>, RedisError> {
+    async fn try_lock(&mut self) -> Result<Option<i64>, RedisError> {
         // Armed while the command is on its way, should the acquire be dropped meanwhile.
         self.unanswered = true;
         let answer = self
             .redis
-            .script(&LOCK_SCRIPT, &self.stored, [&self.token, millis])
+            .script(&LOCK_SCRIPT, &[&self.stored], &[&self.millis, &self.owner])
             .await;
         // Failed, it may still have run only if its answer was lost, not its request (a refused
         // connection, a wrong password and an error reply ran nothing): then it gives the key back.
@@ -311,7 +362,8 @@ impl Attempt {
         RedisHold {
             redis: self.redis.clone(),
             stored: std::mem::take(&mut self.stored),
-            token: std::mem::take(&mut self.token),
+            owner: std::mem::take(&mut self.owner),
+            millis: std::mem::take(&mut self.millis),
         }
     }
 
@@ -331,21 +383,27 @@ impl Drop for Attempt {
     }
 }
 
-/// What a held Redis lock keeps: the key and the token that unlocks it.
+/// What a held Redis lock keeps: the key, the owner that unlocks it, and its hold in milliseconds
+/// (Redisson's unlock renews the expiry to it when the owner is still counted).
 pub(crate) struct RedisHold {
     redis: Arc<Redis>,
     stored: String,
-    token: String,
+    owner: String,
+    millis: String,
 }
 
 impl RedisHold {
-    /// Unlocks, if the key still holds this lease's token. Never fails: a failure is logged, and
-    /// the key's expiry frees it.
+    /// Unlocks, if the key is still this lease's. Never fails: a failure is logged, and the key's
+    /// expiry frees it.
     pub(crate) async fn release(self, key: &str) {
         match self.unlock().await {
-            Ok(1) => {}
+            Ok(Some(1)) => {}
             // Java's level: its time in Redis ran out just before; nothing is wrong.
-            Ok(_) => debug!("Lock '{key}' was no longer held by this lease when released"),
+            Ok(None) => debug!("Lock '{key}' was no longer held by this lease when released"),
+            Ok(Some(_)) => error!(
+                "Lock '{key}' could not be released (Redis still counts it held); it stays held \
+                 in Redis until its max_hold runs out"
+            ),
             Err(e) => error!(
                 "Lock '{key}' could not be released ({e}); it stays held in Redis until its \
                  max_hold runs out"
@@ -356,8 +414,14 @@ impl RedisHold {
     /// Unlocks after an acquire given up part way, which may or may not have taken the key.
     async fn give_back(self, key: &str) {
         match self.unlock().await {
-            Ok(1) => debug!("Lock '{key}': an acquire given up part way had taken it; given back"),
-            Ok(_) => {}
+            Ok(Some(1)) => {
+                debug!("Lock '{key}': an acquire given up part way had taken it; given back")
+            }
+            Ok(None) => {}
+            Ok(Some(_)) => warn!(
+                "Lock '{key}': an acquire given up part way had taken it, and Redis still counts \
+                 it held; the key stays held until its max_hold runs out"
+            ),
             Err(e) => warn!(
                 "Lock '{key}': an acquire given up part way may have taken it, and giving it \
                  back failed ({e}); if it did, the key stays held until its max_hold runs out"
@@ -365,10 +429,57 @@ impl RedisHold {
         }
     }
 
-    async fn unlock(&self) -> Result<i64, RedisError> {
-        self.redis
-            .script(&UNLOCK_SCRIPT, &self.stored, [&self.token, &self.stored])
-            .await
+    /// Redisson's unlock: 1 when it deleted the key, nil when this lease's owner no longer held
+    /// it (its time ran out first).
+    async fn unlock(&self) -> Result<Option<i64>, RedisError> {
+        // A latch of its own for each unlock: Redisson's name, with a random id.
+        let latch = format!(
+            "{}:{}",
+            prefix_name("redisson_unlock_latch", &self.stored),
+            uuid::Uuid::new_v4().simple()
+        );
+        let channel = lock_channel(&self.stored);
+        let answer = self
+            .redis
+            .script(
+                &UNLOCK_SCRIPT,
+                &[&self.stored, &channel, &latch],
+                &[
+                    UNLOCK_MESSAGE,
+                    &self.millis,
+                    &self.owner,
+                    "publish",
+                    LATCH_MILLIS,
+                ],
+            )
+            .await?;
+        // Answered, the latch is no longer needed: deleted without waiting, as Redisson does. If
+        // that fails, it expires on its own.
+        let redis = self.redis.clone();
+        in_the_background(async move {
+            if let Ok(mut connection) = redis.connection().await {
+                let _: Result<(), RedisError> = ::redis::cmd("DEL")
+                    .arg(&latch)
+                    .query_async(&mut connection)
+                    .await;
+            }
+        });
+        Ok(answer)
+    }
+}
+
+/// Where a release is announced: Redisson's channel for the stored key.
+fn lock_channel(stored: &str) -> String {
+    prefix_name("redisson_lock__channel", stored)
+}
+
+/// Redisson's `RedissonObject.prefixName`: the name in `{}` (a hash tag, keeping it on the key's
+/// slot in a cluster), unless it has one already.
+fn prefix_name(prefix: &str, name: &str) -> String {
+    if name.contains('{') {
+        format!("{prefix}:{name}")
+    } else {
+        format!("{prefix}:{{{name}}}")
     }
 }
 
@@ -378,8 +489,9 @@ fn may_have_run(e: &RedisError) -> bool {
     (e.is_timeout() || e.is_connection_dropped()) && !e.is_connection_refusal()
 }
 
-/// `max_hold` as Redis's expiry: whole milliseconds, at least 1 (Redis refuses 0, and a shorter
-/// hold would round down to it), at most `LONGEST_HOLD_MILLIS`.
+/// `max_hold` as Redis's expiry: whole milliseconds, at least 1 (`PEXPIRE 0` deletes the key at
+/// once, and a shorter hold would round down to it), at most `LONGEST_HOLD_MILLIS`. Java and
+/// Python round the same way.
 pub(crate) fn hold_millis(max_hold: Duration) -> u64 {
     u64::try_from(max_hold.as_millis())
         .unwrap_or(u64::MAX)

@@ -166,8 +166,23 @@ mod tests {
         use crate::Error;
         use crate::aio::AsyncKeyedLockProvider;
         use crate::keyed_lock::RedisKeyedLockProvider;
-        use crate::keyed_lock::redis::hold_millis;
+        use crate::keyed_lock::redis::{LOCK_SCRIPT, UNLOCK_SCRIPT, hold_millis};
         use std::time::Duration;
+
+        /// The unlock script is Redisson's, character for character: the one Java's provider
+        /// sends (Redisson 4.8.0's `RedissonLock`) and Python copies; the hash is of that source.
+        /// The lock script is Redisson's but for one branch, so its hash differs.
+        #[test]
+        fn the_unlock_script_is_redissons_to_the_character() {
+            assert_eq!(
+                UNLOCK_SCRIPT.get_hash(),
+                "6866459238a13a701d42f4971f12d9f3a50e2442"
+            );
+            assert_ne!(
+                LOCK_SCRIPT.get_hash(),
+                "149c5a8bf18676fd99e9e6e24923bd64d9b62f94"
+            );
+        }
 
         /// A provider for a Redis nobody listens on, giving up on it at once.
         fn nowhere() -> RedisKeyedLockProvider {

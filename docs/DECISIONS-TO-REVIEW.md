@@ -1231,12 +1231,24 @@ run before the fix.
 "do the redis as well, it's important". Settled here, each with its reason; Java's behaviour
 throughout, measured on Redis 8.12 and Valkey 9.2.
 
-1. **Its own layout, not Redisson's.** Python writes Redisson's hash and scripts byte for byte, so
-   Java and Python services share one lock. Sharing with Java is not a goal, and Rust leases don't
-   re-enter (Redisson's hash exists to count re-entries), so a held lock is a plain string holding
-   a random token (`SET NX PX`), released by a Lua script that deletes only its own token and
-   publishes the release. Java's key names (`ekbatan-lock:<key>`, `namespace`) stay. The other
-   choice: Redisson's layout, to share locks with Java and Python services.
+1. **Redisson's layout, shared with Java and Python** - the user's call (2026-12-08): "sharing
+   should be possible, so use the java python format". (First built as a plain string with a
+   token, on "sharing is not a goal"; Java and Python already shared one lock, Python writing
+   Redisson's layout byte for byte, and Rust's string would have made a Java or Python client get
+   WRONGTYPE instead of waiting.) A held lock is a hash at `ekbatan-lock:<key>`, one field
+   `<provider id>:<n>` counting 1, `PEXPIRE` = `max_hold`; a release runs Redisson's unlock
+   script verbatim (latch key included) and publishes `0` on `redisson_lock__channel:{<key>}`,
+   with Redisson's brace rule for keys holding a `{`. Checked against Redisson 4.8.0, the version
+   Java pins, by the scripts' SHA-1 taken from its source (Python's copy is identical; its comment
+   still names 3.39.0, unchanged since). The SQL locks were already shared: Java turns keys into
+   the same numbers.
+1a. **The lock script is Redisson's but for one branch.** Redisson counts an owner that already
+   holds the key up again (a re-entry), and sends its lock script without retrying, since a
+   re-sent try would count twice. Rust re-sends after a lost answer (item 5), and its leases never
+   re-enter, so an owner already in the hash can only be its own re-sent try: it renews the expiry
+   and counts as taken, without counting up. Seen failing with Redisson's script verbatim: an
+   acquire whose two tries both ran (their answers timed out) counted its owner twice, and its
+   give-back left the key held. What is stored stays Redisson's.
 2. **The `redis` feature, and `ekbatan::redis`**: opt-in, as Java's separate module; the client
    crate re-exported, as Java's `api` dependency on Redisson. redis 1.8.4, the newest stable (two
    days old; the two-week rule is suspended), with tokio, its reconnecting connection, scripts, and
@@ -1250,12 +1262,13 @@ throughout, measured on Redis 8.12 and Valkey 9.2.
    waiting 9.5 s while Redis was down, measured; now 1.2 s). `connection_config()` takes the
    app's own.
 5. **A script is sent once more after a dropped connection or a timeout.** Both scripts are safe
-   to repeat for their token (a lock script finding its own token counts as taken). This is what
+   to repeat: the lock by item 1a, the unlock by Redisson's latch, which answers a repeat with the
+   first answer. This is what
    carries a provider over a Redis restart, and over a runtime that ended: the first command on
    the dead connection fails, the second goes through the reconnected one (seen failing without
    it).
 6. **Anything given up part way gives the key back**: an acquire cancelled, or failing because its
-   answer was lost (a timeout, a connection dropped while it waited), sends its token's release
+   answer was lost (a timeout, a connection dropped while it waited), sends its owner's release
    in the background (Python does this for a cancellation). One refused outright (a refused
    connection, a wrong password, an error reply) sent nothing and gives nothing back, so a Redis
    that is down doesn't add a WARN to every failed call. One out of reach (the network down)
@@ -1273,6 +1286,14 @@ throughout, measured on Redis 8.12 and Valkey 9.2.
 10. **One server only: no Redis Cluster, no Sentinel**, which Java's Redisson takes and Python
     doesn't; and no Redlock, as in Java. Documented. Cluster support would need redis's cluster
     client and another way to listen for releases.
-11. **The ACL list in the docs is tested**, with a user holding exactly that list.
+11. **The ACL list in the docs is tested**, with a user holding exactly that list, on keys with and
+    without a `{`. Redisson's unlock script takes the channel as one of its keys, so the channel
+    needs a key pattern as well as a channel pattern (found by that test: NOPERM). Java's and
+    Python's providers need the same list.
 12. **TLS is tested on Valkey**: its image has `openssl` to make a certificate at start-up, and
     Redis's doesn't; the client side is the same code either way.
+13. **Sharing is tested two ways.** In the suite, a client running Redisson 4.8.0's own scripts
+    and listening on its channel waits for Rust's leases and wakes Rust's waiters, both ways, and
+    a key with a `{` gets Redisson's channel name (seen failing with another message or channel
+    name). Outside it, once: Java's provider and Python's provider against the same Redis as
+    Rust's (LOCKS-LEDGER R13).

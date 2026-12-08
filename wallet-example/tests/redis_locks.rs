@@ -2,6 +2,7 @@
 //! providers on one server). Java's `RedisKeyedLockProviderIntegrationTest` cases, Python's
 //! extras, and what only Rust has: drops with and without a runtime, cancelled acquires.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use ekbatan::aio::AsyncKeyedLockProvider;
 use ekbatan::keyed_lock::RedisKeyedLockProvider;
 use ekbatan::redis::aio::{ConnectionManagerConfig, MultiplexedConnection};
 use ekbatan::redis::{self, AsyncCommands};
+use futures_util::StreamExt;
 use testcontainers_modules::testcontainers::core::{ExecCommand, IntoContainerPort, WaitFor};
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{ContainerAsync, GenericImage, ImageExt};
@@ -37,7 +39,8 @@ async fn run(name: &str, tag: &str) {
     let say = |what: &str| println!("[{name}] {what}");
 
     // Held by A: B can't have it, but can have another key. In Redis, a string at Java's key
-    // name holding the lease's token, expiring at max_hold; deleted on release.
+    // name: Redisson's hash, as Java and Python hold it - one owner, counted once - expiring at
+    // max_hold; deleted on release, and the release's latch with it.
     let held = a.acquire("wallet:1", LONG).await.unwrap();
     assert!(
         b.try_acquire("wallet:1", Duration::ZERO, LONG)
@@ -46,8 +49,21 @@ async fn run(name: &str, tag: &str) {
             .is_none()
     );
     assert!(takes(&b, "wallet:2", Duration::ZERO).await);
-    let token: Option<String> = raw.get("ekbatan-lock:wallet:1").await.unwrap();
-    assert_eq!(token.map(|t| t.len()), Some(36), "a UUID");
+    let kind: String = redis::cmd("TYPE")
+        .arg("ekbatan-lock:wallet:1")
+        .query_async(&mut raw)
+        .await
+        .unwrap();
+    assert_eq!(kind, "hash");
+    let owners: HashMap<String, i64> = raw.hgetall("ekbatan-lock:wallet:1").await.unwrap();
+    let [(owner, count)]: [(String, i64); 1] = owners
+        .into_iter()
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("one owner");
+    let (id, n) = owner.rsplit_once(':').expect("<provider id>:<n>");
+    assert!(id.len() == 36 && n.parse::<u64>().is_ok(), "{owner}");
+    assert_eq!(count, 1);
     let left: i64 = raw.pttl("ekbatan-lock:wallet:1").await.unwrap();
     assert!((50_000..=60_000).contains(&left), "{left} ms left");
     held.release().await;
@@ -56,7 +72,21 @@ async fn run(name: &str, tag: &str) {
             .await
             .unwrap()
     );
-    say("held by one instance: not by the other, other keys free; ekbatan-lock:<key> with a token");
+    let latches = Instant::now();
+    while !redis::cmd("KEYS")
+        .arg("redisson_unlock_latch:*")
+        .query_async::<Vec<String>>(&mut raw)
+        .await
+        .unwrap()
+        .is_empty()
+    {
+        assert!(
+            latches.elapsed() < Duration::from_secs(2),
+            "the latch was left behind"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    say("held by one instance: not by the other, other keys free; Redisson's hash, one owner");
 
     // A waiter is woken by the release, not by the holder's expiry.
     let held = a
@@ -132,7 +162,7 @@ async fn run(name: &str, tag: &str) {
     next.release().await;
     say("never released: the expiry frees it; nothing sent at max_hold; a late release harmless");
 
-    // A release deletes only its own token: the next holder's key stays.
+    // A release deletes only its own owner's lock: the next holder's key stays.
     let first = a.acquire("wallet:6", LONG).await.unwrap();
     let _: i64 = raw.del("ekbatan-lock:wallet:6").await.unwrap();
     let second = b
@@ -141,11 +171,8 @@ async fn run(name: &str, tag: &str) {
         .unwrap()
         .expect("free once its key is gone");
     first.release().await;
-    let still: Option<String> = raw.get("ekbatan-lock:wallet:6").await.unwrap();
-    assert!(
-        still.is_some(),
-        "the first lease deleted the second holder's key"
-    );
+    let still: bool = raw.exists("ekbatan-lock:wallet:6").await.unwrap();
+    assert!(still, "the first lease deleted the second holder's key");
     assert!(
         logged_about("wallet:6")
             .iter()
@@ -154,7 +181,7 @@ async fn run(name: &str, tag: &str) {
         logged_about("wallet:6")
     );
     second.release().await;
-    say("a release deletes only its own token: the next holder's key stays");
+    say("a release deletes only its own owner's lock: the next holder's key stays");
 
     // 20 tasks on 2 instances, one key: never two inside at once.
     let inside = Arc::new(AtomicU32::new(0));
@@ -236,7 +263,7 @@ async fn run(name: &str, tag: &str) {
         ConnectionManagerConfig::new().set_response_timeout(Some(Duration::from_millis(300))),
     );
     assert!(
-        takes(&slow, "wallet:12", Duration::ZERO).await,
+        takes(&slow, "timeout:1", Duration::ZERO).await,
         "connected, its script loaded"
     );
     let _: () = redis::cmd("CLIENT")
@@ -247,7 +274,7 @@ async fn run(name: &str, tag: &str) {
         .unwrap();
     let paused = Instant::now();
     let failed = slow
-        .acquire("wallet:12", LONG)
+        .acquire("timeout:1", LONG)
         .await
         .err()
         .expect("its answers time out");
@@ -260,10 +287,41 @@ async fn run(name: &str, tag: &str) {
     assert!(cause.is_timeout(), "{cause:?}");
     tokio::time::sleep(Duration::from_millis(2000).saturating_sub(paused.elapsed())).await;
     assert!(
-        takes(&b, "wallet:12", Duration::from_secs(3)).await,
+        takes(&b, "timeout:1", Duration::from_secs(3)).await,
         "an acquire whose answer timed out left the key held"
     );
     say("an acquire whose answers timed out gave back the key Redis then took for it");
+
+    // A try sent twice, both run: its first answer times out (1 s), Redis is paused 1.5 s, and the
+    // second, sent on the same connection, is answered. Redisson's own script would count the
+    // owner twice, and the release would leave it held; it is counted once.
+    let patient = RedisKeyedLockProvider::new(client()).connection_config(
+        ConnectionManagerConfig::new().set_response_timeout(Some(Duration::from_millis(1000))),
+    );
+    assert!(
+        takes(&patient, "twice:1", Duration::ZERO).await,
+        "connected, its script loaded"
+    );
+    let _: () = redis::cmd("CLIENT")
+        .arg("PAUSE")
+        .arg(1500)
+        .query_async(&mut raw)
+        .await
+        .unwrap();
+    let twice = patient.acquire("twice:1", LONG).await.unwrap();
+    let counts: HashMap<String, i64> = raw.hgetall("ekbatan-lock:twice:1").await.unwrap();
+    assert_eq!(counts.values().collect::<Vec<_>>(), [&1], "counted once");
+    twice.release().await;
+    assert!(
+        takes(&b, "twice:1", Duration::ZERO).await,
+        "a double count left the key held"
+    );
+    assert!(
+        logged_about("twice:1").is_empty(),
+        "{:?}",
+        logged_about("twice:1")
+    );
+    say("a try sent twice, both run, counts its owner once; the release frees the key");
 
     // Duration::MAX: no limit on the wait, and a hold Redis is given as its longest expiry.
     let lease = b
@@ -434,16 +492,191 @@ async fn no_password_is_ever_printed() {
     println!("a password in the URL: refused one is {refused}; neither printed anywhere");
 }
 
-/// A Redis ACL user with only what the docs list: the keys and channels under the namespace, and
-/// the commands the provider sends, its scripts' own included. Another namespace is out of reach.
+/// A lock shared with Java's and Python's providers. Both send Redisson's scripts (copied below
+/// from Redisson 4.8.0's `RedissonLock`, the version Java pins) and wait on Redisson's channel
+/// for its unlock message. Whichever port holds the key, the others wait, and a release on one
+/// side wakes a waiter on the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn shared_with_java_and_python() {
+    logs();
+    assert_eq!(
+        redis::Script::new(REDISSON_LOCK).get_hash(),
+        "149c5a8bf18676fd99e9e6e24923bd64d9b62f94"
+    );
+    assert_eq!(
+        redis::Script::new(REDISSON_UNLOCK).get_hash(),
+        "6866459238a13a701d42f4971f12d9f3a50e2442"
+    );
+    let (_container, url) = server("redis", "8.12-alpine", &[]).await;
+    let client = || redis::Client::open(url.as_str()).unwrap();
+    let rust = Arc::new(RedisKeyedLockProvider::new(client()));
+    let mut java = OtherPort {
+        raw: client().get_multiplexed_async_connection().await.unwrap(),
+        owner: "0b9f2c34-6a1d-4e07-9c55-3d8e1f2a7b60:57".to_owned(),
+    };
+
+    // Java holds it: Rust can't have it, and a Rust waiter is woken by Java's release, long
+    // before the 60 s expiry.
+    assert_eq!(java.lock("ekbatan-lock:shared:1").await, None);
+    let refused = rust.try_acquire("shared:1", Duration::ZERO, LONG).await;
+    assert!(refused.unwrap().is_none(), "Rust took Java's lock");
+    let waiting = Arc::clone(&rust);
+    let waiter = tokio::spawn(async move {
+        let lease = waiting
+            .try_acquire("shared:1", Duration::from_secs(10), LONG)
+            .await;
+        (lease.unwrap().is_some(), Instant::now())
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let released = Instant::now();
+    assert_eq!(java.unlock("ekbatan-lock:shared:1").await, Some(1));
+    let (took, at) = waiter.await.unwrap();
+    let woken = at.duration_since(released);
+    assert!(
+        took && woken < Duration::from_millis(500),
+        "{took} {woken:?}"
+    );
+
+    // Rust holds it: Java's script finds it taken, with the time Rust's lease has left. Java's
+    // waiter, on Redisson's channel, gets Redisson's unlock message from Rust's release, and
+    // takes the key.
+    let lease = rust.acquire("shared:2", LONG).await.unwrap();
+    let left = java.lock("ekbatan-lock:shared:2").await;
+    assert!(
+        left.is_some_and(|left| (50_000..=60_000).contains(&left)),
+        "{left:?}"
+    );
+    let mut announced = listen(&url, "redisson_lock__channel:{ekbatan-lock:shared:2}").await;
+    lease.release().await;
+    let message = tokio::time::timeout(Duration::from_secs(2), announced.next()).await;
+    let message = message.expect("announced").expect("a message");
+    assert_eq!(
+        message.get_payload::<String>().unwrap(),
+        "0",
+        "Redisson's unlock message"
+    );
+    assert_eq!(
+        java.lock("ekbatan-lock:shared:2").await,
+        None,
+        "Java takes it"
+    );
+    assert_eq!(java.unlock("ekbatan-lock:shared:2").await, Some(1));
+
+    // A key with `{` in it: Redisson adds no braces of its own to the channel's name, and nor
+    // does Rust.
+    let lease = rust.acquire("{tenant-7}:shared:3", LONG).await.unwrap();
+    let mut announced = listen(
+        &url,
+        "redisson_lock__channel:ekbatan-lock:{tenant-7}:shared:3",
+    )
+    .await;
+    lease.release().await;
+    let message = tokio::time::timeout(Duration::from_secs(2), announced.next()).await;
+    assert!(
+        message.is_ok_and(|m| m.is_some()),
+        "announced on Redisson's channel for the key"
+    );
+    println!("shared with Java and Python: each waits for the other, and is woken by its release");
+}
+
+/// Redisson 4.8.0's `RedissonLock.tryLockInnerAsync` script, as Java's provider sends it and
+/// Python's copy does.
+const REDISSON_LOCK: &str = concat!(
+    "if ((redis.call('exists', KEYS[1]) == 0) ",
+    "or (redis.call('hexists', KEYS[1], ARGV[2]) == 1)) then ",
+    "redis.call('hincrby', KEYS[1], ARGV[2], 1); ",
+    "redis.call('pexpire', KEYS[1], ARGV[1]); ",
+    "return nil; ",
+    "end; ",
+    "return redis.call('pttl', KEYS[1]);",
+);
+
+/// Redisson 4.8.0's `RedissonLock.unlockInnerAsync` script.
+const REDISSON_UNLOCK: &str = concat!(
+    "local val = redis.call('get', KEYS[3]); ",
+    "if val ~= false then ",
+    "return tonumber(val);",
+    "end; ",
+    "if (redis.call('hexists', KEYS[1], ARGV[3]) == 0) then ",
+    "return nil;",
+    "end; ",
+    "local counter = redis.call('hincrby', KEYS[1], ARGV[3], -1); ",
+    "if (counter > 0) then ",
+    "redis.call('pexpire', KEYS[1], ARGV[2]); ",
+    "redis.call('set', KEYS[3], 0, 'px', ARGV[5]); ",
+    "return 0; ",
+    "else ",
+    "redis.call('del', KEYS[1]); ",
+    "redis.call(ARGV[4], KEYS[2], ARGV[1]); ",
+    "redis.call('set', KEYS[3], 1, 'px', ARGV[5]); ",
+    "return 1; ",
+    "end; ",
+);
+
+/// A Java or Python service's side of a lock: Redisson's scripts, with its own owner, a 60 s hold.
+struct OtherPort {
+    raw: MultiplexedConnection,
+    owner: String,
+}
+
+impl OtherPort {
+    /// nil when taken, else the holder's time left in milliseconds.
+    async fn lock(&mut self, stored: &str) -> Option<i64> {
+        redis::Script::new(REDISSON_LOCK)
+            .key(stored)
+            .arg(60_000)
+            .arg(&self.owner)
+            .invoke_async(&mut self.raw)
+            .await
+            .unwrap()
+    }
+
+    /// 1 when deleted, as Redisson's `unlockAsync(threadId)` runs it (for a key without `{`).
+    async fn unlock(&mut self, stored: &str) -> Option<i64> {
+        redis::Script::new(REDISSON_UNLOCK)
+            .key(stored)
+            .key(format!("redisson_lock__channel:{{{stored}}}"))
+            .key(format!(
+                "redisson_unlock_latch:{{{stored}}}:4f6c1d0e9a2b47c3b8e5a1f2d3c4b5a6"
+            ))
+            .arg(0)
+            .arg(60_000)
+            .arg(&self.owner)
+            .arg("publish")
+            .arg(13_500)
+            .invoke_async(&mut self.raw)
+            .await
+            .unwrap()
+    }
+}
+
+/// A subscription to `channel`, as a Redisson waiter listens.
+async fn listen(url: &str, channel: &str) -> redis::aio::PubSubStream {
+    let mut pubsub = redis::Client::open(url)
+        .unwrap()
+        .get_async_pubsub()
+        .await
+        .unwrap();
+    pubsub.subscribe(channel).await.unwrap();
+    pubsub.into_on_message()
+}
+
+/// A Redis ACL user with only what the docs list: the keys and channels Redisson's lock uses
+/// under the namespace (both name shapes: a key with `{` in it gets no braces added), and the
+/// commands the provider sends, its scripts' own included. Another namespace is out of reach.
 #[tokio::test(flavor = "multi_thread")]
 async fn with_only_the_permissions_the_docs_list() {
     logs();
     let (_container, url) = server("redis", "8.12-alpine", &[]).await;
     let client = redis::Client::open(url.as_str()).unwrap();
     let mut admin = client.get_multiplexed_async_connection().await.unwrap();
-    let rules = "on >locks-pass ~ekbatan-lock:* &ekbatan-lock:* \
-                 +evalsha +script|load +subscribe +set +get +del +pttl +publish";
+    let rules = "on >locks-pass \
+                 ~ekbatan-lock:* ~redisson_unlock_latch:{ekbatan-lock:* \
+                 ~redisson_unlock_latch:ekbatan-lock:* ~redisson_lock__channel:{ekbatan-lock:* \
+                 ~redisson_lock__channel:ekbatan-lock:* \
+                 &redisson_lock__channel:{ekbatan-lock:* &redisson_lock__channel:ekbatan-lock:* \
+                 +evalsha +script|load +subscribe \
+                 +exists +hexists +hincrby +pexpire +pttl +get +set +del +publish";
     let _: () = redis::cmd("ACL")
         .arg("SETUSER")
         .arg("locks")
@@ -456,19 +689,26 @@ async fn with_only_the_permissions_the_docs_list() {
         let url = format!("redis://locks:locks-pass@{host}");
         RedisKeyedLockProvider::new(redis::Client::open(url).unwrap())
     };
-    let (a, b) = (user(), user());
-    let lease = a.acquire("wallet:1", LONG).await.unwrap();
-    let waiter = tokio::spawn(async move {
-        b.try_acquire("wallet:1", Duration::from_secs(5), LONG)
-            .await
-            .map(|lease| lease.is_some())
-    });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    lease.release().await;
-    assert!(
-        waiter.await.unwrap().unwrap(),
-        "the waiter was handed the key"
-    );
+    let (a, b) = (Arc::new(user()), Arc::new(user()));
+    for key in ["acl:1", "{tenant-7}:acl:1"] {
+        let lease = a.acquire(key, LONG).await.unwrap();
+        let waiting = Arc::clone(&b);
+        let waiter = tokio::spawn(async move {
+            waiting
+                .try_acquire(key, Duration::from_secs(5), LONG)
+                .await
+                .map(|lease| lease.is_some())
+        });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        lease.release().await;
+        assert!(
+            waiter.await.unwrap().unwrap(),
+            "{key}: the waiter was handed the key; {:?}",
+            logged_about(key)
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(logged_about(key).is_empty(), "{:?}", logged_about(key));
+    }
     let elsewhere = user().namespace("other").unwrap();
     let refused = elsewhere
         .try_acquire("wallet:1", Duration::ZERO, LONG)
