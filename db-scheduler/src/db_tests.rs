@@ -32,6 +32,12 @@ use crate::resolver::TaskResolver;
 /// The name the repositories of the cases pick under.
 pub(crate) const SCHEDULER_NAME: &str = "scheduler1";
 
+/// Taken by the load cases (`test_concurrency_*`), so they run one database at a time. The four
+/// database tests run side by side, and four of those loads at once on a 4-CPU CI runner left
+/// them short of their own time limits (10,000 runs in a minute; no heartbeat missed), which they
+/// meet with the machine to themselves. The light cases still run side by side.
+static LOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test]
 async fn on_postgresql() {
     run_all(Server::Postgresql).await;
@@ -169,6 +175,11 @@ async fn run_all(server: Server) {
             url: db.url.clone(),
             data_source: data_source.clone(),
             table: format!("t{index}"),
+        };
+        let _load = if name.starts_with("test_concurrency_") {
+            Some(LOAD.lock().await)
+        } else {
+            None
         };
         let began = std::time::Instant::now();
         let outcome = AssertUnwindSafe(async move {
