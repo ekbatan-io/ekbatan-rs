@@ -26,7 +26,8 @@ pub enum Error {
     UnknownShard(ShardIdentifier),
     /// A row that doesn't make a valid model.
     Mapping(String),
-    /// A value a model or entity can't have: Java's `Validate` failures (`IllegalArgumentException`).
+    /// A value that can't be used: one a model or entity can't have (Java's `Validate` failures),
+    /// or an argument such as a blank lock key (Java's `IllegalArgumentException`).
     Invalid(String),
     /// Models on two shards in one call that must stay on one: Java's `CrossShardException`.
     CrossShard {
@@ -61,6 +62,13 @@ pub enum Error {
     /// What the scheduler under the distributed jobs refused or failed at (the db-scheduler
     /// port's error): a schedule that can't be built, a setting it refuses, a failed poll.
     Scheduler(db_scheduler::Error),
+    /// A keyed lock's database failed: no connection, or the lock's query failed. Java's
+    /// `LockAcquisitionException`. A key that stays taken is not an error: `try_acquire`
+    /// answers `None`.
+    Lock {
+        key: String,
+        source: Box<Error>,
+    },
 }
 
 impl Error {
@@ -155,6 +163,9 @@ impl fmt::Display for Error {
             Error::Migration { target, source } => write!(f, "{target}: {source}"),
             Error::Action(error) => write!(f, "{error}"),
             Error::Scheduler(error) => write!(f, "{error}"),
+            Error::Lock { key, source } => {
+                write!(f, "lock '{key}' could not be acquired: {source}")
+            }
         }
     }
 }
@@ -167,6 +178,7 @@ impl std::error::Error for Error {
             Error::Migration { source, .. } => Some(source),
             Error::Action(error) => Some(&**error),
             Error::Scheduler(error) => Some(error),
+            Error::Lock { source, .. } => Some(&**source),
             _ => None,
         }
     }

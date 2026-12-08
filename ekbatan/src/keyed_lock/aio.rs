@@ -8,8 +8,8 @@ use futures_util::future::BoxFuture;
 use tokio::sync::OwnedMutexGuard;
 use tracing::warn;
 
-use crate::keyed_lock::mysql_name;
-use crate::{Connection, Dialect, Error};
+use super::sql::SqlHold;
+use crate::Error;
 
 /// A keyed lock, waited on with `.await`: the async twin of `KeyedLockProvider`.
 pub trait AsyncKeyedLockProvider: Send + Sync {
@@ -34,13 +34,8 @@ pub trait AsyncKeyedLockProvider: Send + Sync {
 /// What a lease releases.
 pub(crate) enum Held {
     InProcess(OwnedMutexGuard<()>),
-    Sql {
-        /// Boxed: a pooled connection is large, and the in-process variant is a pointer.
-        connection: Box<Connection>,
-        dialect: Dialect,
-        hashed: i64,
-        dirty: bool,
-    },
+    /// Boxed: a pooled connection is large, and the in-process variant is a pointer.
+    Sql(Box<SqlHold>),
 }
 
 struct LeaseState {
@@ -96,14 +91,23 @@ impl AsyncLease {
 
 impl Drop for AsyncLease {
     fn drop(&mut self) {
-        let state = self.state.clone();
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let state = self.state.clone();
             runtime.spawn(async move {
                 release(&state).await;
             });
+        } else if let Some(watchdog) = self
+            .state
+            .watchdog
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+        {
+            // No runtime here (a plain thread), so nothing can run the release. The lock goes
+            // with the lease all the same: its connection is closed, not pooled (see
+            // `LockConnection`), and the database frees the lock with the session.
+            watchdog.abort();
         }
-        // Without a runtime the lock can't be released by SQL; the connection drops with the
-        // lease and the database frees its session lock when it closes.
     }
 }
 
@@ -123,32 +127,7 @@ async fn release(state: &LeaseState) -> bool {
     }
     match held {
         Held::InProcess(guard) => drop(guard),
-        Held::Sql {
-            mut connection,
-            dialect,
-            hashed,
-            dirty,
-        } => {
-            let sql = match dialect {
-                Dialect::Postgres => {
-                    format!("SELECT pg_advisory_unlock({hashed})::int::int8 AS value")
-                }
-                Dialect::MySql | Dialect::MariaDb => {
-                    format!(
-                        "SELECT CAST(RELEASE_LOCK('{}') AS SIGNED) AS value",
-                        mysql_name(hashed)
-                    )
-                }
-            };
-            match connection.scalar_generated(sql).await {
-                Ok(Some(1)) if !dirty => {}
-                Ok(_) | Err(_) => {
-                    // Not released cleanly, or the session is left changed: close it, so the
-                    // database drops whatever it still holds.
-                    connection.evict();
-                }
-            }
-        }
+        Held::Sql(hold) => hold.release(&state.key).await,
     }
     true
 }

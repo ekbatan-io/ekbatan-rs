@@ -1,17 +1,22 @@
 //! Keyed locks: Java's `io.ekbatan.core.concurrent`. Mutual exclusion on a text key: different
 //! keys are independent, the same key serializes. Derive keys per type (`"wallet:" + id`).
 //!
-//! - `InProcessKeyedLockProvider`: within one process.
 //! - `PostgresKeyedLockProvider`: `pg_advisory_lock`, across instances.
 //! - `MySqlKeyedLockProvider` / `MariaDbKeyedLockProvider`: `GET_LOCK`, across instances.
+//! - `InProcessKeyedLockProvider`: within one process, the stand-in for tests (an app can't
+//!   build an `AsyncLease` of its own to fake one).
 //!
 //! Every lease has a `max_hold`: when it passes, the lock is released even if the holder never
-//! released it - a safety net against a holder that hangs or forgets.
+//! released it - a safety net against a holder that hangs or forgets. A blank key or a zero
+//! `max_hold` is refused (`Error::Invalid`), and a failing database is `Error::Lock`; a key that
+//! stays taken is not an error.
 //!
 //! Differences from Java: **not re-entrant** - Java's leases are re-entrant per thread, and an
-//! async task has no thread of its own; acquiring a key the same task already holds waits for it
-//! like any other caller. And a SQL acquire dropped part-way closes its connection rather than
-//! returning it to the pool, so a lock granted late can't leak into the pool.
+//! async task has no thread of its own (futures joined in one task share it); acquiring a key the
+//! same task already holds waits for it like any other caller. And a SQL lock's connection goes
+//! back to the pool only after a clean unlock: an acquire or release cancelled part way, or a
+//! lease dropped where no runtime can run its release, closes it, so a pooled connection never
+//! holds a lock.
 //!
 //! A lock is taken through a provider in its blocking kind (`blocking::KeyedLockProvider`,
 //! `blocking::Lease`) or its async kind (`aio::AsyncKeyedLockProvider`, `aio::AsyncLease`); the
@@ -23,6 +28,8 @@ mod in_process;
 mod sql;
 
 use sha2::{Digest, Sha256};
+
+use crate::Error;
 
 pub use in_process::InProcessKeyedLockProvider;
 pub use sql::{
@@ -41,20 +48,76 @@ pub(crate) fn mysql_name(hashed: i64) -> String {
     format!("{:x}", hashed as u64)
 }
 
+/// What every provider refuses, as Java's and Python's do: a blank key, and a `max_hold` of
+/// zero (a lease that would be taken back as soon as it was given).
+pub(crate) fn check_arguments(key: &str, max_hold: std::time::Duration) -> Result<(), Error> {
+    if key.trim().is_empty() {
+        return Err(Error::Invalid("a lock key can't be blank".to_owned()));
+    }
+    if max_hold.is_zero() {
+        return Err(Error::Invalid(
+            "a lock's max_hold must be more than zero".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{InProcessKeyedLockProvider, lock_key_hash, mysql_name};
+    use super::{InProcessKeyedLockProvider, SqlKeyedLockProvider, lock_key_hash, mysql_name};
     use crate::aio::AsyncKeyedLockProvider;
-    use sha2::{Digest, Sha256};
+    use crate::{ConnectionProvider, DataSourceConfig, Dialect, Error};
     use std::time::Duration;
+
+    const LONG: Duration = Duration::from_secs(60);
 
     #[test]
     fn keys_hash_as_javas_lock_key_hash() {
-        // SHA-256("wallet:1") starts 0x3f6f...; the first 8 bytes, big-endian, signed.
-        let digest = Sha256::digest(b"wallet:1");
-        let expected = i64::from_be_bytes(digest[..8].try_into().unwrap());
-        assert_eq!(lock_key_hash("wallet:1"), expected);
+        // The values of Java's LockKeyHashTest.
+        assert_eq!(lock_key_hash("") as u64, 0xe3b0c44298fc1c14);
+        assert_eq!(lock_key_hash("abc") as u64, 0xba7816bf8f01cfea);
+        assert_eq!(mysql_name(lock_key_hash("abc")), "ba7816bf8f01cfea");
         assert_eq!(mysql_name(-1), "ffffffffffffffff");
+    }
+
+    /// A pool for a database nobody listens on: anything that reached for a connection fails
+    /// with a pool error.
+    fn nowhere() -> SqlKeyedLockProvider {
+        let mut config = DataSourceConfig::new(Dialect::Postgres, "postgres://127.0.0.1:1/none", 1);
+        config.connection_timeout = Some(Duration::from_secs(2));
+        SqlKeyedLockProvider::new(ConnectionProvider::from_config(&config).unwrap())
+    }
+
+    #[tokio::test]
+    async fn blank_keys_and_zero_holds_are_refused_before_any_connection() {
+        let sql = nowhere();
+        let local = InProcessKeyedLockProvider::new();
+        let providers: [&dyn AsyncKeyedLockProvider; 2] = [&sql, &local];
+        for locks in providers {
+            for (key, hold) in [("", LONG), (" \t", LONG), ("wallet:1", Duration::ZERO)] {
+                let acquired = locks.acquire(key, hold).await;
+                assert!(
+                    matches!(acquired, Err(Error::Invalid(_))),
+                    "{key:?} {hold:?}"
+                );
+                let tried = locks.try_acquire(key, Duration::ZERO, hold).await;
+                assert!(matches!(tried, Err(Error::Invalid(_))), "{key:?} {hold:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_database_out_of_reach_is_a_lock_error_naming_the_key() {
+        match nowhere()
+            .try_acquire("wallet:1", Duration::ZERO, LONG)
+            .await
+        {
+            Err(Error::Lock { key, source }) => {
+                assert_eq!(key, "wallet:1");
+                assert!(matches!(*source, Error::Pool(_)), "{source:?}");
+            }
+            other => panic!("{:?}", other.map(|lease| lease.is_some())),
+        }
     }
 
     #[tokio::test]

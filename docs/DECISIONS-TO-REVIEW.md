@@ -142,12 +142,15 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    per key), PostgreSQL (`pg_advisory_lock` / `pg_try_advisory_lock`, `SET lock_timeout` for a
    bounded wait), MySQL and MariaDB (`GET_LOCK` / `RELEASE_LOCK`). Keys hashed as Java's
    `LockKeyHash` (first 8 bytes of SHA-256; hex for MySQL lock names). One
-   `SqlKeyedLockProvider`, with Java's three names as aliases.
+   `SqlKeyedLockProvider`, with Java's three names as aliases. (2026-12-08: the in-process one is
+   kept on purpose although Java and Python dropped theirs; see "Keyed locks as Java's and
+   Python's", item 1.)
 2. **Not re-entrant.** Java's leases are re-entrant per thread; an async task has no thread of
    its own. Taking a key the same task holds waits like any other caller.
 3. **Cancellation**: an acquire dropped mid-wait closes its connection (rather than returning it
    to the pool), so a lock the database grants late dies with the session.
-4. A lease dropped without `release()` is released in the background.
+4. A lease dropped without `release()` is released in the background. (2026-12-08: on a thread
+   with no runtime, by closing its connection; see "Keyed locks as Java's and Python's", item 2.)
 5. No Redis provider (Java has `ekbatan-keyed-lock-redis`): would be a new dependency; ask.
 
 ## Item 8: local event handler (2026-11-03)
@@ -1180,3 +1183,44 @@ and ekbatan-py's helper does in Python.
 11. **`embed_migrations!` and new files** (T2): a macro can't make Cargo watch a folder, so a file
     added is picked up only with a `cargo:rerun-if-changed` line in `build.rs`. Documented; the
     wallet example's build script now watches its MySQL and MariaDB folders.
+
+## Keyed locks as Java's and Python's (2026-12-08, the user's request; plan in LOCKS-LEDGER.md)
+
+The user asked for these decisions to be made here, with each finding and each fix re-checked by a
+run before the fix.
+
+1. **The in-process provider stays**, though Java and Python removed theirs (no use in the
+   framework; a fake serves tests better). In Rust an app can't build an `AsyncLease` (its
+   constructor is private, compile error E0624), so it can't write a fake provider; the in-process
+   one is the database-free stand-in for tests. Its docs say so.
+2. **A lock's connection goes back to the pool only after a clean unlock.** Found: a lease dropped
+   on a thread with no runtime (all three databases) and a `release()` cancelled part way
+   (PostgreSQL) left the lock held by a pooled connection, so no other instance got the key until
+   the pool closed that connection. The old comment said the database freed the lock; it didn't.
+   Now any other path closes the connection, inside ekbatan's runtime when none is current (bb8
+   may open a replacement in the background, which needs one).
+3. **PostgreSQL's lock timeout is read by its code, 55P03**, as Java and Python read it. It was
+   read by its English message, so on a server answering in another language a timed-out wait was
+   an error and `acquire` failed after its first 5 s. A comment said Diesel hides the code; Diesel
+   2.4 gives it (`sqlstate()`, checked on an English and a German server). My first idea, a PL/pgSQL
+   block raising a message of ours, was dropped for it.
+4. **The round given all the time left ends the wait.** MySQL rounds a GET_LOCK wait to the
+   nearest second, and Rust asked again until the clock ran out: a 300 ms try sent about 295
+   statements. Now MySQL's rounding happens once, as with Java and Python (300 ms gives up at once,
+   700 ms waits a second). The other choice, rounding up so it never gives up early, would wait
+   longer than `max_wait`.
+5. **A wait too long to count (`Duration::MAX`) is no limit**, like `acquire`; it panicked
+   ("overflow when adding duration to instant"). tokio's `timeout` treats it the same way.
+6. **A blank key and a zero `max_hold` are refused** (`Error::Invalid`), as Java and Python refuse
+   them, before any connection is taken; in the in-process provider too.
+7. **`Error::Lock { key, source }`** for a failing lock backend (Java's `LockAcquisitionException`,
+   Python's `LockAcquisitionError`), in place of `Error::Unexpected(text)`, which lost the cause.
+   It prints as before: `lock '<key>' could not be acquired: <cause>`.
+8. **Failed releases are logged**, as in Java and Python but in Rust's wording: ERROR when the
+   unlock fails, WARN when the database says the lock was no longer held, WARN when PostgreSQL's
+   `lock_timeout` can't be set back (that connection is then closed, not reused).
+9. **Found while re-checking 3: a timed-out wait whose `lock_timeout` reset failed went back to the
+   pool with the wait's timeout still set on it.** Now it is closed, as Java closes it. No test:
+   the reset can't be made to fail on a live connection.
+10. **Still no Redis provider** (Java and Python have one): it needs the `redis` crate, so it waits
+    for the user (item 9b.5).

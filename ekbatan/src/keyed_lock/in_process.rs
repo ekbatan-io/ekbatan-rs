@@ -7,10 +7,13 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 
 use super::aio::Held;
+use super::check_arguments;
 use crate::Error;
 use crate::aio::{AsyncKeyedLockProvider, AsyncLease};
 
-/// Within one process: Java's in-process `KeyedLockProvider`. FIFO per key.
+/// Within one process, a tokio mutex per key (FIFO): for tests and single-process apps. An app
+/// can't build an `AsyncLease` of its own, so this is the database-free stand-in for
+/// `SqlKeyedLockProvider` in tests. Java and Python dropped theirs; their apps can write a fake.
 #[derive(Default)]
 pub struct InProcessKeyedLockProvider {
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -36,6 +39,7 @@ impl AsyncKeyedLockProvider for InProcessKeyedLockProvider {
         max_hold: Duration,
     ) -> BoxFuture<'a, Result<AsyncLease, Error>> {
         Box::pin(async move {
+            check_arguments(key, max_hold)?;
             let guard = self.mutex(key).lock_owned().await;
             Ok(AsyncLease::new(key, Held::InProcess(guard), max_hold))
         })
@@ -48,6 +52,7 @@ impl AsyncKeyedLockProvider for InProcessKeyedLockProvider {
         max_hold: Duration,
     ) -> BoxFuture<'a, Result<Option<AsyncLease>, Error>> {
         Box::pin(async move {
+            check_arguments(key, max_hold)?;
             let mutex = self.mutex(key);
             let guard = if max_wait.is_zero() {
                 mutex.try_lock_owned().ok()
