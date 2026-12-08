@@ -45,7 +45,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    stop at the first failure and log which targets were already migrated.
 2. **Java's file names** (`V0001__eventlog.sql`), so Java's migration files copy over as they
    are. Only whole-number versions (sqlx keeps one integer): `V1_1__` / `V1.1__` are refused,
-   as are repeatable (`R__`) and undo (`U`) files.
+   as are repeatable (`R__`) and undo (`U`) files. (Changed 2026-12-08: repeatable files run; see
+   "Migrations as Java's and Python's".)
 3. **History table is sqlx's `_sqlx_migrations`**, not Flyway's `flyway_schema_history`: a
    database migrated by Java's Flyway is not seen as migrated here, and the other way round.
 4. **Outside a transaction:** sqlx's first-line marker `-- no-transaction`, and Flyway's
@@ -1122,3 +1123,60 @@ one controversial item, told to the user: 14 (no shutdown hook).
     app's own stats registry, set through `customize_scheduler`, replaces it; `build_manual` has
     none (tested: `job_metrics.rs`). Java's ekbatan reports no job metrics; the only reason I had
     for off was that. What I had first written: **job metrics stay off unless asked for.**
+
+## Migrations as Java's and Python's (2026-12-08, the user's request; plan in MIGRATOR-LEDGER.md)
+
+The user agreed C1, C2, C2a, C4, C5, C5a, C5b, C6, C7 and C7a, and kept K1-K8. C3 (files in
+folders, `.SQL` in capitals) is not done: the user wasn't sure it is useful, and it stays theirs
+to decide. sqlx still runs each file; the framework now decides what runs, as Flyway does in Java
+and ekbatan-py's helper does in Python.
+
+1. **Needs your review: a newer release's repeatable migrations are left alone** (C7a, taken
+   further than agreed). Agreed was: one a newer release *added* is warned about, not refused.
+   I also leave alone one a newer release *changed*, *marked deleted*, or *failed* on: the older
+   release warns and does not apply its own text over it. Flyway (and so Java and Python) would
+   apply the older text, as it can't tell. Why: during a rolling deploy or a rollback the newer
+   release's code is still running, and its view or function is the one it was written for; an
+   added column is something older code copes with, a column taken away from under newer code is
+   not. How: each `_ekbatan_migrations` row records the newest numbered version of the release
+   that wrote it (`newest_version`). The limit: two releases with the same numbered files can't
+   be told apart, and each applies its own text over the other's. The other choice is Flyway's:
+   always apply this release's text.
+2. **Renaming an applied file is now refused** (`DescriptionMismatch`), as Flyway and ekbatan-py
+   refuse it; sqlx ignored the name. It wasn't in the list as such. `repair()` records the new
+   name.
+3. **Found and fixed: the migration lock was never taken on MariaDB.** sqlx asks for it with
+   `GET_LOCK(name, -1)`; MariaDB refuses -1 (NULL, warning 1411) and sqlx ignores the answer. So
+   two instances starting together could run one file twice (seen in the test: "Duplicate
+   entry"). Now the framework takes it itself, `GET_LOCK(name, 10)` in a loop, on sqlx's own lock
+   name, logging once that it waits. This was so since EKB-0008.
+4. **Found and fixed while checking T1: the app's PostgreSQL connections dropped an `sslmode`
+   written into the URL.** `?sslmode=require` on a server without TLS connected unencrypted
+   (measured: `pg_stat_ssl.ssl = false`); the URL's value now counts, and a property wins over it,
+   as with sqlx, libpq and Java's driver. Also for migrations, two of sqlx's own meanings now
+   follow the app's connections: `allow` tries TLS first, and `require` with `sslrootcert` checks
+   the chain. MySQL logins without TLS: see Diesel item 9.
+5. **A file marked deleted moves out of `_sqlx_migrations`** into a `DELETE` row in
+   `_ekbatan_migrations`. sqlx's table has the version as its key and no place for a mark, and so
+   it keeps holding exactly the files the release has, which a plain sqlx migrator then agrees
+   with. Put back, such a file is below the newest version, so it is refused.
+6. **A failed row counts towards the current version** (`initial_version`), as Flyway counts it.
+7. **Failed rows are what sqlx writes**: none on PostgreSQL (the file and its row roll back
+   together, or, outside a transaction, the row is written only after the file), one on MySQL and
+   MariaDB when a schema change had committed. MySQL and MariaDB run every file in a transaction,
+   marked or not, as sqlx does there.
+8. **Old checksums still match.** The checksum is now taken over the text with Windows line
+   endings and a byte-order mark taken out (C4). A history written before, from a checkout with
+   either, still matches: those forms of the file are accepted too.
+9. **The error changed shape.** `Error::Migration { target, source: MigrationError }`, with
+   `Validate(problems)`, `Failed { migration, kept_as_failed, source }` and `Database { step,
+   source }`; it prints as `<target>: <what went wrong>`. Every problem with the files is listed
+   at once, each with what to do, as Flyway's validate lists them.
+10. **Smaller ones.** `_ekbatan_migrations` is made only when first needed, and `repair()` on a
+    database never migrated creates nothing. Its `execution_time` is in nanoseconds, as sqlx's.
+    A row type it doesn't know (one a newer release might add) is warned about and skipped.
+    Repeatable files run in Java's string order of their descriptions, as Flyway's; two with one
+    description are refused with Flyway's message. A lock wait has no time limit, as before.
+11. **`embed_migrations!` and new files** (T2): a macro can't make Cargo watch a folder, so a file
+    added is picked up only with a `cargo:rerun-if-changed` line in `build.rs`. Documented; the
+    wallet example's build script now watches its MySQL and MariaDB folders.

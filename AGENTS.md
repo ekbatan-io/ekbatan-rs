@@ -26,7 +26,9 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `action/` `ActionPlan`, `ActionRegistry`, `ExecutionConfiguration`, the event log
     (`event_persister.rs`); `blocking/` (`Action`, `ActionExecutor`), `aio/` (`AsyncAction`,
     `AsyncActionExecutor`: the engine).
-  - `migration.rs` `Migrator`: Java's `FlywayMigrator` on sqlx's migrator (Flyway file names).
+  - `migration.rs` `Migrator`: Java's `FlywayMigrator` on sqlx's migrator (Flyway file names);
+    `migration/files.rs` reads the files, `migration/plan.rs` decides what runs and what
+    `repair()` changes, as Flyway does (no database in it: unit-tested).
   - `keyed_lock/` `lock_key_hash`, `InProcessKeyedLockProvider`, `SqlKeyedLockProvider`;
     `blocking.rs` (`KeyedLockProvider`, `Lease`), `aio.rs` (`AsyncKeyedLockProvider`, `AsyncLease`).
   - `distributed_jobs/` `JobRegistry`, `JobRegistryBuilder` and `ManualJobRegistry`

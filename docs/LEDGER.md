@@ -44,7 +44,9 @@
   against Java's recorded output; `Id` / `ShardedId` as `{"id":...,"value":...}`.
 - Migrations (item 5): `migration::Migrator` (Java's `FlywayMigrator`) on sqlx's migrator:
   Flyway file names, per-shard targets, no-transaction files, `embed_migrations!`. Example:
-  Java's migration files per database; tests migrate with it.
+  Java's migration files per database; tests migrate with it. Since EKB-0069 the framework
+  decides what runs, as Flyway does: Flyway's checks, older releases, repeatable migrations,
+  `repair()`, and the lock on MariaDB (docs/MIGRATOR-LEDGER.md).
 - Code generation (item 6): `ekbatan-schemagen` from `build.rs` (Docker, migrations, reflect,
   write `$OUT_DIR/schema.rs`), `ekbatan::include_schema!()`, `ForcedType`. The example's schema
   is generated now.
@@ -76,7 +78,7 @@ the database), linted, and committed before the next starts.
 | 2 | Model layer: `Model` / `Entity`, builders, `ModelEvent`; the `#[model]`, `#[entity]`, `#[model_event]` macros; entities; sharding strategies (`NoShardingStrategy`, embedded bits) | `domain/`, `repository/`, `shard/`; py `domain.py`, `repository.py`, `sharding.py` | done (EKB-0006) |
 | 3 | Actions: `Action`, `ActionPlan`, `ActionExecutor` (persist plan and events in one transaction per shard, retries on stale records, cross-shard check), `ActionRegistry`; action test support (`ActionSpec` / `ActionAssert`) | `action/`, `ekbatan-test-support`; py `action/`, `testing.py` | done (EKB-0007) |
 | 4 | Events: event log tables, `EventPersister` (single-table JSON), event serialization byte-compatible with Java's | `action/persister/event`, `ekbatan-action-event-json`; py `events/`, `_json.py` | done (EKB-0007) |
-| 5 | Migrations: framework tables per database, the app's own migrations | Flyway; py `migrations.py` (yoyo) | done (EKB-0008) |
+| 5 | Migrations: framework tables per database, the app's own migrations | Flyway; py `migrations.py` (yoyo) | done (EKB-0008; as Flyway decides, EKB-0069) |
 | 6 | Code generation: schemagen from a test database with the migrations applied | jOOQ codegen; py `schemagen/` | done (EKB-0009) |
 | 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); file format open |
 | 8 | Local event handler: listen to our own events | `ekbatan-events/local-event-handler`; py `events/` | done (EKB-0014) |

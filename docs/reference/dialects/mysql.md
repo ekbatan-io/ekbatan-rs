@@ -86,7 +86,7 @@ The `_no_result` forms skip even that.
 
 **Every schema change commits on its own**, the moment it runs, transaction or not. A migration
 that fails after one leaves it behind and is recorded as failed; the next run refuses to go on
-until you have put it right and removed the failed row from `_sqlx_migrations`. Keep **one schema
+until you have put it right and run `repair()`, which removes the failed row. Keep **one schema
 change per migration file**. See [Migrations](/reference/migrations/#when-a-migration-fails).
 
 **A lock wait is counted in whole seconds.** `GET_LOCK` takes its wait in seconds, and MySQL

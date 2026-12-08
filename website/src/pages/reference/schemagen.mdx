@@ -239,8 +239,9 @@ by a rule in their `build.rs`. Without `.sql_type(...)`, its table gets only the
 
 ## The framework's own tables
 
-Left out of the module: `scheduled_tasks`, the migration history (`_sqlx_migrations`, and
-`flyway_schema_history` if one is there), and everything outside the default schema - which
+Left out of the module: `scheduled_tasks`, the migration history (`_sqlx_migrations`,
+`_ekbatan_migrations`, and `flyway_schema_history` if one is there), and everything outside the
+default schema - which
 leaves out `eventlog.events` and `eventlog.event_notifications`. The framework reads and writes
 those itself; your code does not need their definitions.
 

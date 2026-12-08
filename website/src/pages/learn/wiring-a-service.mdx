@@ -204,12 +204,13 @@ sqlx's migrator from inside your program. There is no separate tool to install.
 - Each shard's primary database is migrated in turn. The first failure stops the run, and the
   log names the shards that were already migrated.
 - Each applied file is recorded in `_sqlx_migrations` with a checksum. An applied file that has
-  since been edited, or deleted, is refused, so the files and the database never quietly
-  disagree.
+  since been edited, renamed or deleted is refused, so the files and the database never quietly
+  disagree; `repair()` records a change that was meant.
 - The database is locked while it is migrated, so several replicas starting at once is safe:
   one migrates, the others wait.
 - `embed_migrations!("migrations")` builds the files into the binary, so a deployed service
-  needs no `migrations` folder beside it.
+  needs no `migrations` folder beside it. A `build.rs` line,
+  `println!("cargo:rerun-if-changed=migrations");`, makes a build pick up a file added later.
 
 `from_sharding_config` opens no connection yet: each pool connects on first use. So the order is
 a rule you keep, not one ekbatan checks: migrate first, then serve. See
