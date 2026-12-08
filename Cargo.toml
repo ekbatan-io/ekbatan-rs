@@ -84,3 +84,12 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "=1.28.0", features = ["v4", "serde"] }
+# The Redis keyed lock provider (ekbatan's `redis` feature): tokio, the reconnecting connection,
+# scripts, and TLS on rustls with Mozilla's roots, as the database connections have it.
+redis = { version = "1.8.4", default-features = false, features = [
+    "tokio-comp",
+    "connection-manager",
+    "script",
+    "tokio-rustls-comp",
+    "tls-rustls-webpki-roots",
+] }

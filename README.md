@@ -8,7 +8,7 @@ event-driven systems on PostgreSQL, MySQL and MariaDB.
   with the events the models carry, in **one transaction per shard** (the outbox pattern, built
   in).
 - **Sharding** packed into each id, with the routing done for you.
-- **Optimistic locking**, retries, keyed locks, **distributed jobs** that run once per slot
+- **Optimistic locking**, retries, keyed locks (on the database or in Redis), **distributed jobs** that run once per slot
   across a cluster, and a **local event handler** that delivers your own events to your own code.
 - **Two APIs over one engine**: `ekbatan::blocking` (plain functions) and `ekbatan::aio`
   (`async`), so the same rules hold either way.

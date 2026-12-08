@@ -8,6 +8,8 @@ use futures_util::future::BoxFuture;
 use tokio::sync::OwnedMutexGuard;
 use tracing::warn;
 
+#[cfg(feature = "redis")]
+use super::redis::RedisHold;
 use super::sql::SqlHold;
 use crate::Error;
 
@@ -36,12 +38,36 @@ pub(crate) enum Held {
     InProcess(OwnedMutexGuard<()>),
     /// Boxed: a pooled connection is large, and the in-process variant is a pointer.
     Sql(Box<SqlHold>),
+    #[cfg(feature = "redis")]
+    Redis(Box<RedisHold>),
+}
+
+impl Held {
+    /// Whether dropping it frees the lock: a mutex guard does, and so does a lock connection,
+    /// which closes. A Redis lock is a key with an expiry: before that, only a release frees it.
+    fn freed_by_drop(&self) -> bool {
+        match self {
+            Held::InProcess(_) | Held::Sql(_) => true,
+            #[cfg(feature = "redis")]
+            Held::Redis(_) => false,
+        }
+    }
+}
+
+/// Why a lease lets go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// `release()`, or a drop.
+    Released,
+    /// The watchdog: `max_hold` passed.
+    MaxHold,
 }
 
 struct LeaseState {
     key: String,
     held: tokio::sync::Mutex<Option<Held>>,
     watchdog: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    freed_by_drop: bool,
 }
 
 /// A held lock, the async twin of `Lease`. `release().await` frees it; dropping it frees it in
@@ -54,6 +80,7 @@ impl AsyncLease {
     pub(crate) fn new(key: &str, held: Held, max_hold: Duration) -> AsyncLease {
         let state = Arc::new(LeaseState {
             key: key.to_owned(),
+            freed_by_drop: held.freed_by_drop(),
             held: tokio::sync::Mutex::new(Some(held)),
             watchdog: Mutex::new(None),
         });
@@ -61,7 +88,7 @@ impl AsyncLease {
         let watchdog = tokio::spawn(async move {
             tokio::time::sleep(max_hold).await;
             if let Some(state) = watched.upgrade()
-                && release(&state).await
+                && release(&state, Why::MaxHold).await
             {
                 warn!(
                     "Lock '{}' force-released: held longer than its max hold",
@@ -85,7 +112,7 @@ impl AsyncLease {
 
     /// Releases the lock. Releasing twice is harmless.
     pub async fn release(self) {
-        release(&self.state).await;
+        release(&self.state, Why::Released).await;
     }
 }
 
@@ -94,7 +121,14 @@ impl Drop for AsyncLease {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let state = self.state.clone();
             runtime.spawn(async move {
-                release(&state).await;
+                release(&state, Why::Released).await;
+            });
+        } else if !self.state.freed_by_drop {
+            // No runtime here (a plain thread), and only a release frees this lock before its
+            // expiry: it runs on ekbatan's own runtime.
+            let state = self.state.clone();
+            crate::blocking::runtime().spawn(async move {
+                release(&state, Why::Released).await;
             });
         } else if let Some(watchdog) = self
             .state
@@ -112,7 +146,10 @@ impl Drop for AsyncLease {
 }
 
 /// Frees the lock if still held. True if this call freed it.
-async fn release(state: &LeaseState) -> bool {
+async fn release(
+    state: &LeaseState,
+    #[cfg_attr(not(feature = "redis"), allow(unused_variables))] why: Why,
+) -> bool {
     let Some(held) = state.held.lock().await.take() else {
         return false;
     };
@@ -128,6 +165,14 @@ async fn release(state: &LeaseState) -> bool {
     match held {
         Held::InProcess(guard) => drop(guard),
         Held::Sql(hold) => hold.release(&state.key).await,
+        // At `max_hold` the key's expiry, which is `max_hold`, has freed it already: an unlock
+        // now could only meet the next holder's key. Java and Python send nothing then either.
+        #[cfg(feature = "redis")]
+        Held::Redis(hold) => {
+            if why == Why::Released {
+                hold.release(&state.key).await;
+            }
+        }
     }
     true
 }

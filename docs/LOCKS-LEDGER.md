@@ -20,7 +20,7 @@ started with German messages), not from reading.
 | LC6 | a failed release logged nothing (holder's session killed) | Java and Python log ERROR, and WARN when MySQL answers "not held" and when PostgreSQL's `lock_timeout` can't be set back | log those three, in Rust's wording | done | `keyed_locks` "holder's session killed": the release logs an ERROR, 3 DBs (nothing was logged before) |
 | LC7 | lock failures were `Error::Unexpected(text)`: the cause was lost | Java has `LockAcquisitionException(key, cause)`, Python `LockAcquisitionError(key)`; Rust already has `Error::Migration { target, source }` | `Error::Lock { key, source }`; busy stays `Ok(None)` | done | unit test `a_database_out_of_reach_is_a_lock_error_naming_the_key` |
 | LC8 | `InProcessKeyedLockProvider` has no use in the framework; Java and Python removed theirs | an app can't build its own `AsyncLease` (compile error E0624: `new` is private), so unlike Java and Python, Rust apps can't write a fake | **kept**: it is the database-free stand-in for tests. Its docs say so | kept | compile probe |
-| LC9 | no Redis provider (Java and Python have one) | needs the `redis` crate | not built; ask first (DECISIONS item 9b.5) | not built | |
+| LC9 | no Redis provider (Java and Python have one) | needs the `redis` crate | the user asked for it ("do the redis as well, it's important"): see "The Redis provider" below | done | R1-R12 |
 | LC10 | found while re-checking LC2: a timed-out round whose `SET lock_timeout = 0` failed returned its connection to the pool with the wait's `lock_timeout` still set | Java closes that connection | close it | done | no test: the reset can't be made to fail on a live connection |
 
 ## Kept (checked)
@@ -37,6 +37,30 @@ started with German messages), not from reading.
 | LK8 | PostgreSQL's unlock answering "not held" closes the connection (Java and Python ignore it) | stricter, kept |
 | LK9 | the blocking API panics with a message on a single-threaded runtime | same idea as Python's refusal |
 
+## The Redis provider (asked 2026-12-08)
+
+Java's is a Redisson `RLock` (`ekbatan-keyed-lock-redis`); Python writes Redisson's hash and
+scripts byte for byte so Java and Python services share a lock. Sharing with Java is not a goal
+here (no-cross-port-sharing), so the layout is chosen on its merits; the behaviour is Java's.
+
+| ID | What | Java / Python | Rust | Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| R1 | opt-in | a separate module / an optional extra | the `redis` cargo feature; `ekbatan::redis` re-exports the client crate (Java's `api` dependency on Redisson) | done | `cargo clippy -p ekbatan` with and without the feature; `cargo tree`: one rustls, `ring` only |
+| R2 | building it | builder: `redissonClient`, `namespace` (blank refused) | `RedisKeyedLockProvider::new(client)`, `.namespace(ns)?`, `.connection_config(config)`; the app owns the `redis::Client` | done | unit test `blank_keys_zero_holds_and_blank_namespaces_are_refused_without_redis` |
+| R3 | the data | Redisson's hash at `<namespace>:<key>`, TTL `max_hold` | a string at `<namespace>:<key>` (default `ekbatan-lock`) holding a random owner token, `PX` = `max_hold` in ms (at least 1; past Redis's range, capped). No hash: Rust doesn't re-enter | done | `redis_locks`: the key, its 36-character token, its expiry; `my-app-locks:<key>`; unit test of the milliseconds; `Duration::MAX` held for good |
+| R4 | waiting | Redisson subscribes to the key's channel and retries on each release or when the holder's TTL runs out | the same: try; subscribe; try again on each release message or at the holder's TTL, until `max_wait`. One connection per waiter while it waits (as Python) | done | `redis_locks`: handed over 1.5-2.3 ms after the release with a 30 s expiry; a 1 s wait ends at 1.006 s |
+| R5 | release | owner-checked; "not held" at DEBUG; a failure at ERROR, the key stays until its TTL | the same, in a Lua script that deletes only its own token and publishes the release | done | `redis_locks`: the next holder's key survives a late release (DEBUG logged); a stopped server: ERROR logged |
+| R6 | `max_hold` | a local watchdog marks the lease not held and sends nothing; the TTL frees the key | the same | done | `redis_locks`: no script runs at `max_hold` (seen failing when the watchdog unlocked) |
+| R7 | errors | Java lets Redisson's exceptions through; Python `LockAcquisitionError` | `Error::Lock { key, source }` with the Redis error; `source` widens to any error (Java's `Throwable` cause) | done | unit test `a_redis_out_of_reach_is_a_lock_error_naming_the_key`; `redis_locks`: a stopped server |
+| R8 | given up part way | Python sends the release for the owner when cancelled mid-script | the same for a cancelled or failed acquire; a lease dropped anywhere releases, with no runtime on ekbatan's | done | `redis_locks`: an acquire cancelled, and one whose answers time out, while Redis is paused: each gives back the key Redis takes for it afterwards (each seen failing without it); a refused one gives nothing back (seen logging a WARN per call when it did); drops with no runtime (seen failing without it) |
+| R9 | the connection | Redisson reconnects and retries (3 s timeout) | redis's `ConnectionManager` (reconnects); a script is retried once after a dropped connection or a timeout (safe: each is idempotent for its token); 3 s response timeout | done | `redis_locks`: a runtime that ended (seen failing without the retry); a stopped server fails calls in 1.2 s (9.5 s with redis's 6 attempts) |
+| R10 | TLS | `rediss://` | `rediss://` on rustls, Mozilla's roots like ekbatan's database TLS | done | `redis_locks` `over_tls`: works with the CA given; Mozilla's roots refuse the self-made certificate |
+| R11 | secrets | Python proves no password is printed | no password in Debug, logs or errors, proved with a real password | done | `redis_locks` `no_password_is_ever_printed`: every log field, `Debug`, the error and its causes, right and wrong password |
+| R12 | tests | Java's integration cases; Python's on a real Redis | on Redis 8.12 and Valkey 9.2: Java's cases, Python's extras, cancellation, drops with and without a runtime, a runtime that ended, a stopped server, TLS (Valkey), the password | done | `redis_locks`: 5 tests on Redis 8.12 and Valkey 9.2 (TLS on Valkey), all passing |
+
+Not done, as in Java: Redlock (multi-master). Not done, unlike Java: Redis Cluster and Sentinel
+(Redisson supports them; Python, like this, takes one server's client).
+
 ## Log
 
 - 2026-12-08: Java and Python mapped; probes P1-P9 run; re-checks above. The user asked for the
@@ -46,3 +70,6 @@ started with German messages), not from reading.
   plain-thread drop on PostgreSQL and MariaDB, the 300 ms wait on MySQL, the timed-out wait on the
   German server). A test stops at its first failure, so the checks after those were seen failing
   only in the probes, not in the test itself.
+- 2026-12-08: the user asked for Redis too. R1-R12 done with tests on Redis 8.12 and Valkey 9.2;
+  six guards were each broken on purpose, one at a time, and each break was caught by a test.
+  EKB-0076.

@@ -152,6 +152,7 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
 4. A lease dropped without `release()` is released in the background. (2026-12-08: on a thread
    with no runtime, by closing its connection; see "Keyed locks as Java's and Python's", item 2.)
 5. No Redis provider (Java has `ekbatan-keyed-lock-redis`): would be a new dependency; ask.
+   (2026-12-08: the user asked for it; built, see "The Redis keyed lock provider".)
 
 ## Item 8: local event handler (2026-11-03)
 
@@ -1223,4 +1224,55 @@ run before the fix.
    pool with the wait's timeout still set on it.** Now it is closed, as Java closes it. No test:
    the reset can't be made to fail on a live connection.
 10. **Still no Redis provider** (Java and Python have one): it needs the `redis` crate, so it waits
-    for the user (item 9b.5).
+    for the user (item 9b.5). (The user asked for it the same day: see the next section.)
+
+## The Redis keyed lock provider (2026-12-08, the user's request; plan in LOCKS-LEDGER.md)
+
+"do the redis as well, it's important". Settled here, each with its reason; Java's behaviour
+throughout, measured on Redis 8.12 and Valkey 9.2.
+
+1. **Its own layout, not Redisson's.** Python writes Redisson's hash and scripts byte for byte, so
+   Java and Python services share one lock. Sharing with Java is not a goal, and Rust leases don't
+   re-enter (Redisson's hash exists to count re-entries), so a held lock is a plain string holding
+   a random token (`SET NX PX`), released by a Lua script that deletes only its own token and
+   publishes the release. Java's key names (`ekbatan-lock:<key>`, `namespace`) stay. The other
+   choice: Redisson's layout, to share locks with Java and Python services.
+2. **The `redis` feature, and `ekbatan::redis`**: opt-in, as Java's separate module; the client
+   crate re-exported, as Java's `api` dependency on Redisson. redis 1.8.4, the newest stable (two
+   days old; the two-week rule is suspended), with tokio, its reconnecting connection, scripts, and
+   TLS on rustls with Mozilla's roots: one rustls, one crypto backend (`ring`), checked.
+3. **`Error::Lock`'s `source` is now any error** (`Box<dyn Error + Send + Sync>`), as Java's
+   `Throwable` cause: an ekbatan `Error` from the SQL provider, a `redis::RedisError` from the
+   Redis one; reaching the SQL cause takes `downcast_ref::<Error>()`. It was `Box<Error>` since
+   EKB-0074, not pushed.
+4. **Redisson's numbers for timeouts and reconnection**: 3 seconds for an answer (redis's own is
+   500 ms) and 3 reconnection attempts (redis's 6, with growing pauses, kept every lock call
+   waiting 9.5 s while Redis was down, measured; now 1.2 s). `connection_config()` takes the
+   app's own.
+5. **A script is sent once more after a dropped connection or a timeout.** Both scripts are safe
+   to repeat for their token (a lock script finding its own token counts as taken). This is what
+   carries a provider over a Redis restart, and over a runtime that ended: the first command on
+   the dead connection fails, the second goes through the reconnected one (seen failing without
+   it).
+6. **Anything given up part way gives the key back**: an acquire cancelled, or failing because its
+   answer was lost (a timeout, a connection dropped while it waited), sends its token's release
+   in the background (Python does this for a cancellation). One refused outright (a refused
+   connection, a wrong password, an error reply) sent nothing and gives nothing back, so a Redis
+   that is down doesn't add a WARN to every failed call. One out of reach (the network down)
+   still does: redis gives the same "timed out" for a connection never made and an answer never
+   received, and giving back when unsure is the safe side. A lease dropped with no runtime is
+   released on ekbatan's own runtime (the SQL provider closes its connection instead). Each seen
+   failing when broken: no give-back, none after a lost answer, one after a refusal, no release
+   without a runtime.
+7. **At `max_hold` nothing is sent**, as in Java and Python: the expiry, which is `max_hold`, has
+   freed the key. Checked by counting the scripts Redis ran.
+8. **Java's log levels**: a release finding its token gone DEBUG, a failed release ERROR; a failed
+   give-back WARN. No metric: Java has none (Python added one).
+9. **One connection per waiter while it waits**, as Python; Redisson shares a few among all
+   waiters. Simpler, and documented: a thousand waiters are a thousand connections.
+10. **One server only: no Redis Cluster, no Sentinel**, which Java's Redisson takes and Python
+    doesn't; and no Redlock, as in Java. Documented. Cluster support would need redis's cluster
+    client and another way to listen for releases.
+11. **The ACL list in the docs is tested**, with a user holding exactly that list.
+12. **TLS is tested on Valkey**: its image has `openssl` to make a certificate at start-up, and
+    Redis's doesn't; the client side is the same code either way.

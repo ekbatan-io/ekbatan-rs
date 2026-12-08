@@ -1,6 +1,6 @@
 # Keyed locks
 
-A lock named by a string, in-process or on the database, and how a lease behaves. A keyed lock lets one caller at a time run the work you wrap in it, for a key you choose, such as one wallet. A second caller waits, then goes ahead.
+A lock named by a string, in-process, on the database or in Redis, and how a lease behaves. A keyed lock lets one caller at a time run the work you wrap in it, for a key you choose, such as one wallet. A second caller waits, then goes ahead.
 
 Every write already has optimistic locking: each row carries a version, and when two callers
 race, the loser's version check misses and it gets `Error::StaleRecord`. That is correct, but it
@@ -57,22 +57,24 @@ The rules that come with it:
   for the work inside.
 - **Busy is not broken.** `try_acquire` returns `Ok(None)` when the key stays taken for all of
   `max_wait`; a `max_wait` of zero is one try, and one too long to count (`Duration::MAX`) has no
-  limit, like `acquire`, which keeps waiting. A broken backend, an unreachable database included,
-  returns `Error::Lock { key, source }` (`lock 'wallet:42' could not be acquired: ...`), with the
-  database's own error as its source. Busy means "come back shortly"; broken means a bug or an
-  outage. Keeping them apart is what lets an HTTP handler answer "busy, retry" instead of a server
-  error.
+  limit, like `acquire`, which keeps waiting. A broken backend, an unreachable database or Redis
+  included, returns `Error::Lock { key, source }` (`lock 'wallet:42' could not be acquired: ...`),
+  with the backend's own error as its source: an ekbatan `Error` from the SQL provider, a
+  `redis::RedisError` from the Redis one (`source.downcast_ref::<...>()`). Busy means "come back
+  shortly"; broken means a bug or an outage. Keeping them apart is what lets an HTTP handler answer
+  "busy, retry" instead of a server error.
 - **A blank key and a zero `max_hold` are refused** with `Error::Invalid`, before anything is
-  asked of the database: the first is almost always a bug, the second a lease taken back the
-  moment it is given.
+  asked of the database or Redis: the first is almost always a bug, the second a lease taken back
+  the moment it is given.
 - **The key is a string you choose**, and how much it covers is the whole design.
   `wallet:{id}` makes callers take turns on one wallet. `wallets` makes them take turns on every
   wallet, which is a different product.
 - **Release it, or drop it.** `release()` lets go. A lease that is dropped without it - an early
   return, a `?`, a panic - is released too: an `AsyncLease` in the background, a blocking `Lease`
   before the drop returns (or in the background, when it is dropped on an async runtime's
-  thread). An `AsyncLease` dropped on a thread with no runtime at all frees its lock by closing
-  its connection. Releasing twice is harmless.
+  thread). An `AsyncLease` dropped on a thread with no runtime at all still frees its lock: the
+  SQL provider's by closing its connection, the Redis provider's by a release run on ekbatan's own
+  runtime. Releasing twice is harmless.
 - **`is_held()`** says whether the lease still holds the lock: false after `release()`, or once
   `max_hold` has passed.
 
@@ -151,6 +153,7 @@ Python task, back in.)
 | `InProcessKeyedLockProvider` | one process | a tokio mutex per key | for tests and single-process apps. Callers of one key are served in the order they came. Keys nobody holds or waits for are forgotten |
 | `SqlKeyedLockProvider` on PostgreSQL | every process on the database | `pg_advisory_lock`, held by a session | one connection per lease |
 | `SqlKeyedLockProvider` on MySQL or MariaDB | every process on the server | `GET_LOCK` | one connection per lease. Lock names are server-wide |
+| `RedisKeyedLockProvider` (the `redis` feature) | every process on the Redis | a key with an expiry | no connection while held; one per waiter while it waits. A holder that dies frees the key only when `max_hold` runs out |
 
 `PostgresKeyedLockProvider`, `MySqlKeyedLockProvider` and `MariaDbKeyedLockProvider` are other
 names for `SqlKeyedLockProvider`; it picks its SQL from the pool's dialect.
@@ -169,8 +172,8 @@ instances, use the SQL provider. In tests it is the stand-in for a database: an 
 an `AsyncLease` of its own, so it can't write a fake provider. (Ekbatan for Java and Python have
 no in-process provider; their apps can.)
 
-**There is no Redis provider.** The SQL provider's lock lives inside one database (on MySQL and
-MariaDB, one server), so services that share a lock must share that database.
+**Services that share a lock must share where it lives:** the SQL provider's in one database (on
+MySQL and MariaDB, one server), the Redis provider's in one Redis.
 
 A provider is a plain value: build it, wrap it in an `Arc`, and hand it to whatever needs it.
 Nothing finds it for you.
@@ -240,10 +243,81 @@ rounds a fraction to the nearest whole second: a 300 ms wait gives up at once, a
 a second. The last segment's wait is sent once, as Ekbatan for Java and Python send it, so MySQL's
 rounding happens once. MariaDB keeps the fraction.
 
+### The Redis provider
+
+Ekbatan for Java has it in `ekbatan-keyed-lock-redis`. Here it is behind the `redis` feature:
+
+```toml
+ekbatan = { path = "../ekbatan", features = ["redis"] }
+```
+
+```rust
+use std::sync::Arc;
+use ekbatan::keyed_lock::RedisKeyedLockProvider;
+
+let client = ekbatan::redis::Client::open("redis://redis.internal:6379/")?;
+let locks = Arc::new(RedisKeyedLockProvider::new(client).namespace("my-app-locks")?);
+```
+
+`ekbatan::redis` is the `redis` crate, so the client is built with the version the provider runs
+on. `namespace` is optional; a blank one is refused.
+
+What it keeps in Redis, and what follows from it:
+
+- **A held lock is a key with an expiry.** `ekbatan-lock:wallet:42` (Java's name; `namespace`
+  changes the first part) holds the lease's own random token and expires after `max_hold`.
+  Nothing stays open on the client while it is held.
+- **A holder that dies frees the key only when `max_hold` runs out.** Unlike the SQL provider's,
+  the lock isn't tied to a connection, so nobody else gets the key until its expiry. Keep
+  `max_hold` an honest upper bound for the work, not a generous one.
+- **A release deletes only its own token**, in one Lua script, and announces it on the channel
+  of the same name. A lease whose time ran out never deletes the next holder's key. A release that
+  finds its token gone logs at DEBUG (its time had just run out); one that can't reach Redis logs
+  an ERROR (`Lock 'wallet:42' could not be released (...)`), and the key stays until its expiry.
+- **At `max_hold`, nothing is sent.** The lease stops saying `is_held()`, and the key's expiry,
+  which is `max_hold`, has freed it already. A `release()` after that is harmless.
+- **A waiter listens for the release.** After a first try it subscribes to the key's channel and
+  tries again on each release, or when the holder's expiry comes, until `max_wait`. It gets the
+  key a few milliseconds after the holder lets go. Each waiter keeps a connection of its own to
+  Redis while it waits.
+- **Anything given up part way gives the key back.** An `acquire` cancelled while its command is
+  on the way, or failing because the answer was lost (a timeout, a dropped connection), may have
+  taken the key, so a release for its token is sent in the background. One refused outright
+  (Redis down, a wrong password) sent nothing, and gives nothing back. A lease dropped where no
+  runtime runs is released on ekbatan's own runtime. Tested on Redis 8.12 and Valkey 9.2
+  (`wallet-example/tests/redis_locks.rs`).
+
+**The connection.** Commands share one connection, redis's `ConnectionManager`, which reconnects
+on its own: 3 attempts, and 3 seconds for an answer - the numbers of Redisson, Java's client
+(`connection_config` sets your own). A command that meets a dropped connection is sent once more;
+each is safe to repeat. While Redis is down, a lock call fails with `Error::Lock` after about a
+second.
+
+**TLS** is a `rediss://` URL. The trusted certificate authorities are Mozilla's list, as for the
+database connections. To trust your own CA, build the client with
+`ekbatan::redis::Client::build_with_tls(url, TlsCertificates { root_cert: Some(pem), client_tls:
+None })`; it then trusts only that CA.
+
+**A password in the URL is never printed**: not by the provider's `Debug`, its logs, or its
+errors.
+
+**With Redis ACLs**, the user needs the keys and channels under the namespace, and the commands
+the provider and its scripts send:
+
+```
+ACL SETUSER locks on >password ~ekbatan-lock:* &ekbatan-lock:* +evalsha +script|load +subscribe +set +get +del +pttl +publish
+```
+
+(and `+select` for a database other than 0 in the URL). Tested with exactly that user.
+
+**One Redis server, or a primary with replicas.** It is not Redlock (several primaries), and it
+doesn't take Redis Cluster or Sentinel, which Java's Redisson does. A failover that loses the key
+loses the lock, as with Java's.
+
 ## Not the right tool at very high concurrency
 
 A keyed lock makes everyone who wants one key take turns, and the SQL one costs a connection per
-lease while it does. Both are fine for a busy wallet, a tenant-wide import, or a job that must not
+lease while it does (the Redis one costs none while held, but one per waiter). Both are fine for a busy wallet, a tenant-wide import, or a job that must not
 overlap itself. Neither scales to thousands of callers wanting the same key at once.
 
 Two signs tell you that you are past it: `try_acquire` returns `None` under normal traffic, not

@@ -28,6 +28,12 @@ sqlx.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
 uuid.workspace = true
+redis = { workspace = true, optional = true }
+
+[features]
+# Java's `ekbatan-keyed-lock-redis`: `keyed_lock::RedisKeyedLockProvider`, and `ekbatan::redis`,
+# the client crate it runs on.
+redis = ["dep:redis"]
 
 [dev-dependencies]
 tokio = { workspace = true }

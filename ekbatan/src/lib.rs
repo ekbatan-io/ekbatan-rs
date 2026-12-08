@@ -50,6 +50,10 @@ pub use persistence::{
     DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend, TransactionManager,
     UnknownShardPolicy,
 };
+/// The Redis client crate the Redis keyed lock provider runs on (the `redis` feature), so an app
+/// builds its `redis::Client` with the same version: `ekbatan::redis::Client::open(url)`.
+#[cfg(feature = "redis")]
+pub use redis;
 pub use repository::{AbstractRepository, Condition, RepositoryDatabases, TableRecord};
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};
 

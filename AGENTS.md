@@ -29,8 +29,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `migration.rs` `Migrator`: Java's `FlywayMigrator` on sqlx's migrator (Flyway file names);
     `migration/files.rs` reads the files, `migration/plan.rs` decides what runs and what
     `repair()` changes, as Flyway does (no database in it: unit-tested).
-  - `keyed_lock/` `lock_key_hash`, `InProcessKeyedLockProvider`, `SqlKeyedLockProvider`;
-    `blocking.rs` (`KeyedLockProvider`, `Lease`), `aio.rs` (`AsyncKeyedLockProvider`, `AsyncLease`).
+  - `keyed_lock/` `lock_key_hash`, `InProcessKeyedLockProvider`, `SqlKeyedLockProvider`,
+    `RedisKeyedLockProvider` (`redis.rs`, only with the `redis` feature, which also re-exports the
+    client crate as `ekbatan::redis`); `blocking.rs` (`KeyedLockProvider`, `Lease`), `aio.rs`
+    (`AsyncKeyedLockProvider`, `AsyncLease`).
   - `distributed_jobs/` `JobRegistry`, `JobRegistryBuilder` and `ManualJobRegistry`
     (`registry.rs`) on the `db-scheduler` crate: one scheduler, each job a recurring task;
     `JobsConfig` (`config.rs`); `blocking.rs` (`DistributedJob`), `aio.rs`
@@ -83,3 +85,5 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
 - Never print secrets: no password in any `Debug`, log, error or result. `DataSourceConfig`
   redacts its password, and one put in the URL.
 - Before calling work done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test`.
+  The workspace build turns the `redis` feature on (the wallet example's tests use it), so after
+  touching code it gates, also run `cargo clippy -p ekbatan --all-targets -- -D warnings` (off).

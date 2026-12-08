@@ -62,12 +62,13 @@ pub enum Error {
     /// What the scheduler under the distributed jobs refused or failed at (the db-scheduler
     /// port's error): a schedule that can't be built, a setting it refuses, a failed poll.
     Scheduler(db_scheduler::Error),
-    /// A keyed lock's database failed: no connection, or the lock's query failed. Java's
-    /// `LockAcquisitionException`. A key that stays taken is not an error: `try_acquire`
-    /// answers `None`.
+    /// A keyed lock's backend failed: no connection, or the lock's command failed. Java's
+    /// `LockAcquisitionException`, with its cause: an ekbatan `Error` from the SQL provider
+    /// (`Database`, `Pool`), a `redis::RedisError` from the Redis one. A key that stays taken is
+    /// not an error: `try_acquire` answers `None`.
     Lock {
         key: String,
-        source: Box<Error>,
+        source: Box<dyn std::error::Error + Send + Sync>,
     },
 }
 

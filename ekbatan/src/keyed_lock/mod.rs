@@ -3,12 +3,14 @@
 //!
 //! - `PostgresKeyedLockProvider`: `pg_advisory_lock`, across instances.
 //! - `MySqlKeyedLockProvider` / `MariaDbKeyedLockProvider`: `GET_LOCK`, across instances.
+//! - `RedisKeyedLockProvider` (the `redis` feature): a key with an expiry in Redis, across
+//!   instances.
 //! - `InProcessKeyedLockProvider`: within one process, the stand-in for tests (an app can't
 //!   build an `AsyncLease` of its own to fake one).
 //!
 //! Every lease has a `max_hold`: when it passes, the lock is released even if the holder never
 //! released it - a safety net against a holder that hangs or forgets. A blank key or a zero
-//! `max_hold` is refused (`Error::Invalid`), and a failing database is `Error::Lock`; a key that
+//! `max_hold` is refused (`Error::Invalid`), and a failing backend is `Error::Lock`; a key that
 //! stays taken is not an error.
 //!
 //! Differences from Java: **not re-entrant** - Java's leases are re-entrant per thread, and an
@@ -25,6 +27,8 @@
 pub(crate) mod aio;
 pub(crate) mod blocking;
 mod in_process;
+#[cfg(feature = "redis")]
+mod redis;
 mod sql;
 
 use sha2::{Digest, Sha256};
@@ -32,6 +36,8 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 pub use in_process::InProcessKeyedLockProvider;
+#[cfg(feature = "redis")]
+pub use redis::RedisKeyedLockProvider;
 pub use sql::{
     MariaDbKeyedLockProvider, MySqlKeyedLockProvider, PostgresKeyedLockProvider,
     SqlKeyedLockProvider,
@@ -114,7 +120,10 @@ mod tests {
         {
             Err(Error::Lock { key, source }) => {
                 assert_eq!(key, "wallet:1");
-                assert!(matches!(*source, Error::Pool(_)), "{source:?}");
+                assert!(
+                    matches!(source.downcast_ref::<Error>(), Some(Error::Pool(_))),
+                    "{source:?}"
+                );
             }
             other => panic!("{:?}", other.map(|lease| lease.is_some())),
         }
@@ -149,5 +158,74 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[cfg(feature = "redis")]
+    mod on_redis {
+        use super::LONG;
+        use crate::Error;
+        use crate::aio::AsyncKeyedLockProvider;
+        use crate::keyed_lock::RedisKeyedLockProvider;
+        use crate::keyed_lock::redis::hold_millis;
+        use std::time::Duration;
+
+        /// A provider for a Redis nobody listens on, giving up on it at once.
+        fn nowhere() -> RedisKeyedLockProvider {
+            let client = redis::Client::open("redis://127.0.0.1:1/").unwrap();
+            RedisKeyedLockProvider::new(client).connection_config(
+                redis::aio::ConnectionManagerConfig::new().set_number_of_retries(0),
+            )
+        }
+
+        #[test]
+        fn max_hold_becomes_whole_milliseconds_never_zero_never_past_redis_clock() {
+            // Java's RedisKeyedLockProviderLeaseTest.
+            assert_eq!(hold_millis(Duration::from_micros(1)), 1);
+            assert_eq!(hold_millis(Duration::from_micros(999)), 1);
+            assert_eq!(hold_millis(Duration::from_millis(250)), 250);
+            let century = Duration::from_secs(100 * 365 * 24 * 3600);
+            assert_eq!(hold_millis(century), 3_153_600_000_000);
+            assert_eq!(hold_millis(Duration::MAX), i64::MAX as u64 / 2);
+        }
+
+        #[tokio::test]
+        async fn blank_keys_zero_holds_and_blank_namespaces_are_refused_without_redis() {
+            let locks = nowhere();
+            for (key, hold) in [("", LONG), (" \t", LONG), ("wallet:1", Duration::ZERO)] {
+                let acquired = locks.acquire(key, hold).await;
+                assert!(
+                    matches!(acquired, Err(Error::Invalid(_))),
+                    "{key:?} {hold:?}"
+                );
+                let tried = locks.try_acquire(key, Duration::ZERO, hold).await;
+                assert!(matches!(tried, Err(Error::Invalid(_))), "{key:?} {hold:?}");
+            }
+            for blank in ["", "  "] {
+                assert!(matches!(nowhere().namespace(blank), Err(Error::Invalid(_))));
+            }
+            let named = nowhere().namespace("my-app-locks").unwrap();
+            assert_eq!(
+                format!("{named:?}"),
+                "RedisKeyedLockProvider { namespace: \"my-app-locks\", .. }"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_redis_out_of_reach_is_a_lock_error_naming_the_key() {
+            match nowhere()
+                .try_acquire("wallet:1", Duration::ZERO, LONG)
+                .await
+            {
+                Err(Error::Lock { key, source }) => {
+                    assert_eq!(key, "wallet:1");
+                    let cause = source.downcast_ref::<redis::RedisError>();
+                    assert!(
+                        cause.is_some_and(|e| e.is_connection_refusal()),
+                        "{source:?}"
+                    );
+                }
+                other => panic!("{:?}", other.map(|lease| lease.is_some())),
+            }
+        }
     }
 }
