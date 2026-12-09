@@ -129,10 +129,7 @@ impl Connection {
     /// For a connection whose session state is in doubt. (Marked broken, the pool discards it
     /// when it comes back.)
     pub fn evict(mut self) {
-        <AnyConnection as AsyncConnection>::TransactionManager::transaction_manager_status_mut(
-            &mut self.inner,
-        )
-        .set_in_error();
+        mark_broken(&mut self.inner);
     }
 
     /// Runs SQL the framework wrote itself (no user input in it), as plain text.
@@ -191,4 +188,13 @@ impl db_scheduler::jdbc::LentConnection for Connection {
             AnyConnection::Mariadb(connection) => DbConnection::Mariadb(connection),
         }
     }
+}
+
+/// Marks `connection` broken: the pool throws it away when it comes back instead of lending it
+/// again (its transaction state is set in error, which the pool's check reads).
+pub(crate) fn mark_broken(connection: &mut AnyConnection) {
+    <AnyConnection as AsyncConnection>::TransactionManager::transaction_manager_status_mut(
+        connection,
+    )
+    .set_in_error();
 }

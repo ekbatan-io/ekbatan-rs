@@ -1,7 +1,9 @@
 //! How the pool keeps broken connections away from callers, on each database, with Java's
 //! half-second rule (HikariCP's): a connection given back within the last half second is lent
 //! as it is; one unused for longer is asked `SELECT 1` first; and one its driver knows is broken
-//! (closed, or left mid-command by a query cut off halfway) is never lent again.
+//! (closed, or left mid-command by a query cut off halfway), or whose query failed because the
+//! connection is gone (HikariCP's rule: the driver lost it, or the SQLSTATE says so), is never
+//! lent again.
 //!
 //! Each scenario uses a pool of one connection, so "lent again" can't hide behind a second one.
 
@@ -69,7 +71,10 @@ async fn scenarios(dialect: Dialect) {
     say("1. a connection the server closed while it sat unused was replaced before lending");
 
     // 2. A query failed on a connection the server had closed: given back, it is thrown away at
-    //    once (its driver knows it is broken), never lent again, even within the half second.
+    //    once, never lent again, even within the half second. Its error says the connection is
+    //    gone ("connection closed", or PostgreSQL's 57P01), and PostgreSQL's driver, which hears
+    //    of the close on its own task, may not know it yet: without the error rule about one try
+    //    in ten lent the dead connection again.
     let pool = one_connection(&cluster);
     let mut held = pool.acquire().await.unwrap();
     let dead: i64 = held.db().get_result(session_id(dialect)).await.unwrap();
@@ -82,6 +87,46 @@ async fn scenarios(dialect: Dialect) {
     say(
         "2. a connection that failed a query was thrown away; the next call, at once, got a new one",
     );
+
+    // 2b. The error alone decides it: a query failing with "connection gone" (raised on purpose,
+    //     on a connection that is in fact fine) has its connection thrown away all the same.
+    let (gone, code) = match dialect {
+        Dialect::Postgres => (
+            "DO $$ BEGIN RAISE EXCEPTION 'gone' USING ERRCODE = 'admin_shutdown'; END $$",
+            "57P01",
+        ),
+        Dialect::MySql | Dialect::MariaDb => {
+            // MySQL won't run SIGNAL as a prepared statement; a procedure can.
+            cluster
+                .run_sql(GLOBAL, "DROP PROCEDURE IF EXISTS raise_connection_gone")
+                .await;
+            cluster
+                .run_sql(
+                    GLOBAL,
+                    "CREATE PROCEDURE raise_connection_gone() \
+                     SIGNAL SQLSTATE '08S01' SET MESSAGE_TEXT = 'gone'",
+                )
+                .await;
+            ("CALL raise_connection_gone()", "08S01")
+        }
+    };
+    let pool = one_connection(&cluster);
+    let mut held = pool.acquire().await.unwrap();
+    let fine: i64 = held.db().get_result(session_id(dialect)).await.unwrap();
+    let failed = held.db().execute(diesel::sql_query(gone)).await;
+    let raised = match &failed {
+        Err(ekbatan::Error::Database(diesel::result::Error::DatabaseError(_, info))) => {
+            info.sqlstate().map(|state| state.to_string())
+        }
+        _ => None,
+    };
+    assert_eq!(raised.as_deref(), Some(code), "{failed:?}");
+    drop(held);
+    let next: i64 = pool.db().get_result(session_id(dialect)).await.unwrap();
+    assert_ne!(fine, next);
+    say(&format!(
+        "2b. a query that failed with {code} had its (healthy) connection thrown away"
+    ));
 
     // 3. A query cut off halfway (a timeout drops it while the server is still working). MySQL's
     //    and MariaDB's connection is left mid-command: thrown away. PostgreSQL's is not (its

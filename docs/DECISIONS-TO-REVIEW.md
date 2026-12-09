@@ -1297,3 +1297,28 @@ throughout, measured on Redis 8.12 and Valkey 9.2.
     a key with a `{` gets Redisson's channel name (seen failing with another message or channel
     name). Outside it, once: Java's provider and Python's provider against the same Redis as
     Rust's (LOCKS-LEDGER R13).
+
+## A connection whose query lost it is never lent again (2026-12-09, from CI's failure after EKB-0077)
+
+CI failed on `pool_health.rs` step 2 on PostgreSQL: a connection the server had just closed was lent
+again. Settled here, each with its reason; the log is in DIESEL-REWRITE.md.
+
+1. **HikariCP's rule, as the docs already promise "the way Java's HikariCP does it".** A query that
+   fails because its connection is gone marks the connection broken, and the pool throws it away
+   when it comes back: the driver lost it, or the SQLSTATE is class 08, `0A000`, `01002` or
+   `57P01`-`57P03` (HikariCP 7.1.0's list, read from its class file). Left out: two codes only
+   Sybase sends, and three vendor error numbers, which Diesel doesn't pass on.
+2. **`0A000` kept**, as in Java, though it also means a plain unsupported statement: the cost is one
+   new connection after such an error.
+3. **No log line.** HikariCP logs a WARN when it marks a connection broken. The Rust pool logs
+   nothing anywhere, and the caller already gets the error.
+4. **Tested without luck:** step 2b raises "connection gone" on a healthy connection; without the
+   rule it fails on all three databases every time. The race itself was measured once outside the
+   suite: 31 of 300 kills lent the dead connection again without the rule, 0 of 300 with it.
+5. **Where the rule runs: every query through `Db` / `AsyncDb`** (repositories, actions, the event
+   writers, the app's own queries). Not the job scheduler's own queries: the db-scheduler crate runs
+   them on the connection it is lent, in eight places, so ekbatan never sees their errors. Left so:
+   on PostgreSQL the race costs at most one more failed query, after which the driver knows and the
+   connection is thrown away; hooking it in means a change to the crate's `LentConnection`. (The
+   SQL keyed lock throws its connection away after any error already.)
+

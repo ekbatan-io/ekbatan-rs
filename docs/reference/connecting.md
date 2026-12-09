@@ -46,7 +46,11 @@ is handed out, the way Java's HikariCP does it:
 
 - one its driver knows is broken - closed, or left mid-command by a query cut off halfway (a
   timeout) - is thrown away, without asking the database. The same check runs when a connection
-  comes back, so one that failed is never lent again;
+  comes back;
+- one whose query failed because the connection is gone is thrown away when it comes back, even
+  if its driver hasn't noticed yet. "Gone" is decided as HikariCP decides it: the driver lost the
+  connection, or the database answered with a SQLSTATE of class `08`, `0A000`, `01002`, or
+  PostgreSQL's `57P01` to `57P03` (sent when the server ends the session or shuts down);
 - one given back within the last half second is handed out as it is;
 - one unused for longer is asked `SELECT 1` first, so one the server closed meanwhile is
   replaced, not lent.

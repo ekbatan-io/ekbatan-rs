@@ -199,3 +199,12 @@ Each step leaves the build green and its tests passing on all three databases.
     after 0.7 s unused sends one (counted in MySQL's / MariaDB's general log; PostgreSQL counted once from its
     statement log: 0 and 1). Breaking each part on purpose made the tests fail: without the drivers' check,
     step 2 fails on all three; without the half-second skip, step 4 counts 20 checks.
+- 2026-12-09, a connection whose query lost it (from CI's failure after EKB-0077): step 2 failed on PostgreSQL
+  about one run in six here, and once on CI. PostgreSQL's driver hears of a close on its own task, so a query
+  answered with 57P01 ("terminating connection") could come back before the driver knew; the connection went
+  back to the pool as healthy and was lent again within the half second. Now a query that fails because its
+  connection is gone marks it broken first, by HikariCP's rule: the driver lost it, or the SQLSTATE is class 08,
+  0A000, 01002 or 57P01-57P03 (HikariCP 7.1.0's list, read from its class file; its two Sybase codes and its
+  vendor error numbers left out). 300 kills on PostgreSQL: 31 lent the dead connection again without the rule,
+  0 with it. New step 2b raises "connection gone" on a healthy connection (57P01; 08S01 on MySQL and MariaDB,
+  from a procedure, as MySQL won't prepare SIGNAL): without the rule it fails on all three every time (EKB-0078).
