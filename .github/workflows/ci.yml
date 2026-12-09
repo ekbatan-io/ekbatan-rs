@@ -46,7 +46,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: workspace }
-      - run: cargo test
+      # --no-fail-fast: a failing test file doesn't stop the others from running and reporting.
+      - run: cargo test --no-fail-fast
 
   examples:
     name: example ${{ matrix.example }}
