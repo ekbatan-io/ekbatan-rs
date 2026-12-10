@@ -29,7 +29,7 @@ impl TransactionManager {
                     Ok(value)
                 }
                 Err(error) => {
-                    let _ = transaction.rollback();
+                    transaction.roll_back_after(&error);
                     Err(error)
                 }
             }
@@ -85,6 +85,11 @@ impl Transaction {
     pub fn rollback(mut self) -> Result<(), Error> {
         let transaction = self.inner.take().expect("taken only here");
         block_on(transaction.rollback())
+    }
+
+    fn roll_back_after(mut self, cause: &Error) {
+        let transaction = self.inner.take().expect("taken only here");
+        block_on(transaction.roll_back_after(cause));
     }
 }
 

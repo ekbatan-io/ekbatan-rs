@@ -5,8 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
-/// Which database a row lives on: Java's `ShardIdentifier`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// Which database a row lives on: Java's `ShardIdentifier`. It prints (`Display`) as
+/// `group/member`, `1/0`; its `Debug` is Java's `toString()`, `ShardIdentifier(1, 0)`, so a log
+/// line naming shards reads as Java's.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ShardIdentifier {
     pub group: u8,
     pub member: u8,
@@ -49,6 +51,12 @@ impl ShardIdentifier {
 impl fmt::Display for ShardIdentifier {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.group, self.member)
+    }
+}
+
+impl fmt::Debug for ShardIdentifier {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ShardIdentifier({}, {})", self.group, self.member)
     }
 }
 
@@ -210,6 +218,17 @@ impl<T: ShardKey + ?Sized> ShardKey for &T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shard_prints_as_group_slash_member_and_debugs_as_javas_to_string() {
+        let shard = ShardIdentifier::new(1, 0);
+        assert_eq!(shard.to_string(), "1/0");
+        assert_eq!(format!("{shard:?}"), "ShardIdentifier(1, 0)");
+        assert_eq!(
+            format!("{:?}", [ShardIdentifier::DEFAULT, shard]),
+            "[ShardIdentifier(0, 0), ShardIdentifier(1, 0)]"
+        );
+    }
 
     #[test]
     fn an_id_keeps_its_shard_in_javas_layout() {

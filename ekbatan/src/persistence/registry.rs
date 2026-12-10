@@ -90,7 +90,14 @@ impl Shards {
             return Ok(shard);
         }
         match self.unknown_shard_policy {
-            UnknownShardPolicy::UseDefaultShard => Ok(self.default_shard),
+            UnknownShardPolicy::UseDefaultShard => {
+                tracing::warn!(
+                    "Shard {shard:?} is not registered, routing to default {:?} [registered={:?}]",
+                    self.default_shard,
+                    self.pools.keys().collect::<Vec<_>>()
+                );
+                Ok(self.default_shard)
+            }
             UnknownShardPolicy::Fail => Err(Error::UnknownShard(shard)),
         }
     }

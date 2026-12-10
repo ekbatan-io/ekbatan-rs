@@ -10,9 +10,7 @@ use crate::aio::AsyncAction;
 /// The simple name of an action type, as Java's `getSimpleName()`: the event log's
 /// `action_name`. Generic arguments are left out, as Java's are: `Echo<Wallet>` is `Echo`.
 pub fn action_name<A: AsyncAction>() -> &'static str {
-    let full = std::any::type_name::<A>();
-    let path = full.split('<').next().unwrap_or(full);
-    path.rsplit("::").next().unwrap_or(path)
+    crate::domain::short_name(std::any::type_name::<A>())
 }
 
 /// Every action, by type: Java's `ActionRegistry`.

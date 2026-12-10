@@ -34,7 +34,8 @@ see [Ids that carry their shard](#ids-that-carry-their-shard-shardedid).
 | `MIN_GROUP`, `MAX_GROUP`, `MIN_MEMBER`, `MAX_MEMBER` | `0`, `255`, `0`, `63` |
 | `shard.group`, `shard.member` | the two numbers, as `u8`s |
 
-A shard prints as `group/member`: `1/0`. It sorts by group, then member.
+A shard prints as `group/member`: `1/0`. Its `Debug` form is Java's text, `ShardIdentifier(1, 0)`,
+which is how the log lines write shards. It sorts by group, then member.
 
 The members of one group are expected to sit close together: same region, same network. Nothing
 checks it, but a read that visits every shard is slower when they are far apart.
@@ -342,8 +343,13 @@ An id naming a shard this deployment has no database for **goes to the default s
 what lets a staging database with one shard read ids made where there are four.
 
 A mistyped shard number does exactly the same thing, and that one writes to the wrong database.
-Nothing at the call site can tell the two apart. **No warning is logged** when it happens, so a
-deployment that holds the **whole** layout should make it an error instead:
+Nothing at the call site can tell the two apart. A warning is logged each time, as in Java:
+
+```
+Shard ShardIdentifier(9, 9) is not registered, routing to default ShardIdentifier(0, 0) [registered=[ShardIdentifier(0, 0), ShardIdentifier(1, 0)]]
+```
+
+A deployment that holds the **whole** layout should make it an error instead:
 
 ```rust
 ShardingConfig {

@@ -264,7 +264,9 @@ async fn run(dialect: Dialect) {
     assert_eq!(raised.len(), 1, "{raised:?}");
     assert_eq!(raised[0].0, Level::ERROR);
     assert!(
-        raised[0].1.contains("Error: it panicked."),
+        raised[0]
+            .1
+            .contains("Error: Panic: the call panicked before this shard committed."),
         "{}",
         raised[0].1
     );
@@ -285,7 +287,7 @@ async fn run(dialect: Dialect) {
     assert!(
         raised[0]
             .1
-            .contains("Error: the call was dropped before this shard committed."),
+            .contains("Error: Cancelled: the call was dropped before this shard committed."),
         "{}",
         raised[0].1
     );

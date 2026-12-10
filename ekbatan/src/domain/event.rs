@@ -86,5 +86,6 @@ pub fn event_type_name<E: AnyModelEvent>() -> &'static str {
 }
 
 pub(crate) fn short_name(full: &'static str) -> &'static str {
-    full.rsplit("::").next().unwrap_or(full)
+    let path = full.split('<').next().unwrap_or(full);
+    path.rsplit("::").next().unwrap_or(path)
 }

@@ -14,6 +14,7 @@ use crate::action::plan::{ActionPlan, AnyChanges};
 use crate::action::{ActionRegistry, action_name};
 use crate::aio::AsyncAction;
 use crate::aio::AsyncDatabaseRegistry;
+use crate::domain::short_name;
 use crate::repository::RepositoryRegistry;
 use crate::telemetry::{FutureExt, Span, transaction_span};
 use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
@@ -104,7 +105,7 @@ impl AsyncActionExecutor {
                     warn!(
                         "Retrying {name} (retry {retry_count}/{}) due to {}: {error}",
                         config.max_retries,
-                        on.name()
+                        short_name(on.name())
                     );
                     tokio::time::sleep(config.delay).await;
                 }
@@ -112,7 +113,7 @@ impl AsyncActionExecutor {
                     span.set("ekbatan.action.retry.count", i64::from(retry_count));
                     span.set("ekbatan.action.outcome", "error");
                     span.fail(&error);
-                    error!("{name} failed: {error}");
+                    error!("{name} failed: {}: {error}", error.kind());
                     return Err(error);
                 }
             }
@@ -163,10 +164,11 @@ impl AsyncActionExecutor {
         span: &Span,
     ) -> Result<(), Error> {
         let action_params = serialize_action_params(params)?;
+        let entity_types = plan.changes().count();
         let mut changes_by_shard = self.group_changes_by_shard(plan)?;
         if !changes_by_shard.is_empty() {
             debug!(
-                "Resolved changes across {} shards [shards={:?}]",
+                "Resolved {entity_types} entity types across {} shards [shards={:?}]",
                 changes_by_shard.len(),
                 shard_list(&changes_by_shard)
             );
@@ -216,7 +218,14 @@ impl AsyncActionExecutor {
             if let Err(error) = written {
                 alarm.done = true;
                 if !alarm.committed.is_empty() {
-                    raise_partial_commit_alarm(name, span, &alarm.committed, *shard, &error);
+                    raise_partial_commit_alarm(
+                        name,
+                        span,
+                        &alarm.committed,
+                        *shard,
+                        error.kind(),
+                        &error,
+                    );
                 }
                 return Err(error);
             }
@@ -308,7 +317,7 @@ impl AsyncActionExecutor {
         match written {
             Ok(()) => tx.commit().await,
             Err(error) => {
-                let _ = tx.rollback().await;
+                tx.roll_back_after(&error).await;
                 Err(error)
             }
         }
@@ -473,12 +482,13 @@ fn raise_partial_commit_alarm(
     span: &Span,
     committed: &[ShardIdentifier],
     failed: ShardIdentifier,
+    kind: &str,
     error: &dyn std::fmt::Display,
 ) {
     error!(
         "CRITICAL: Cross-shard action {name} PARTIALLY COMMITTED! Committed shards: \
-         {committed:?}, Failed shard: {failed}. Error: {error}. Data on committed shards remains \
-         persisted and will NOT roll back automatically."
+         {committed:?}, Failed shard: {failed:?}. Error: {kind}: {error}. Data on committed \
+         shards remains persisted and will NOT roll back automatically."
     );
     span.set("ekbatan.shard.partial_commit_failure", true);
     let committed: Vec<String> = committed.iter().map(ToString::to_string).collect();
@@ -508,12 +518,15 @@ impl Drop for PartialCommitAlarm<'_> {
         if self.done || self.committed.is_empty() {
             return;
         }
-        let why = if std::thread::panicking() {
-            "it panicked"
+        let (kind, why) = if std::thread::panicking() {
+            ("Panic", "the call panicked before this shard committed")
         } else {
-            "the call was dropped before this shard committed"
+            (
+                "Cancelled",
+                "the call was dropped before this shard committed",
+            )
         };
-        raise_partial_commit_alarm(self.name, self.span, &self.committed, writing, &why);
+        raise_partial_commit_alarm(self.name, self.span, &self.committed, writing, kind, &why);
     }
 }
 

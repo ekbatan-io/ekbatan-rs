@@ -124,7 +124,7 @@ impl bb8::ManageConnection for ConnectionManager {
 /// client closed, or MySQL's / MariaDB's connection left mid-command (a query cut off halfway, a
 /// connection the server closed). `AnyConnection`'s own check, as Diesel derives it, looks only at
 /// the transaction state, so the driver's is asked here.
-fn is_broken(connection: &mut AnyConnection) -> bool {
+pub(crate) fn is_broken(connection: &mut AnyConnection) -> bool {
     PoolableConnection::is_broken(connection)
         || match connection {
             AnyConnection::Postgresql(c) => PoolableConnection::is_broken(c),

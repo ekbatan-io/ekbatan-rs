@@ -1355,8 +1355,9 @@ A cross-shard call cancelled after its first shard committed kept that shard's r
 nothing; the docs said so. Java catches every `Throwable` there and raises its CRITICAL line.
 
 1. **A guard in the loop over the shards raises the same line**, with Java's words, when the loop
-   stops without returning: on a panic (the error reads "it panicked") or when the caller drops
-   the call (the error reads "the call was dropped before this shard committed"). The span flags
+   stops without returning: on a panic (the error reads "Panic: the call panicked before this
+   shard committed") or when the caller drops the call ("Cancelled: the call was dropped before
+   this shard committed"). The span flags
    are set as for an error.
 2. **Only for a partial commit.** A call stopped before any shard committed leaves nothing written
    (the open transaction's connection is thrown away and the database rolls it back), so nothing
@@ -1378,3 +1379,30 @@ nothing; the docs said so. Java catches every `Throwable` there and raises its C
    a hand-written `to_json`. It costs one more parse of the event's JSON, which allocates nothing;
    only top-level keys count. Not chosen: letting the model's value win (or the event's), which
    drops the other without a word.
+
+## Log lines in Java's words (2026-12-10, from ACTIONS-LEDGER.md A5)
+
+1. **Transactions log Java's four lines**: `Transaction started` and `Transaction committed` at
+   DEBUG; `Transaction rolled back [shard=(0,0)]: <kind>` at WARN when an error ended it (a failed
+   `COMMIT` included, as Java's catch covers it); `Evicting connection from pool - rollback failed
+   ...` at WARN when the rollback failed too (`commit failed` when a failed `COMMIT` left the
+   connection broken: Diesel doesn't always follow one with a `ROLLBACK`). A `rollback()` called on purpose, which Java has no
+   form of, logs `Transaction rolled back` at DEBUG without a kind: nothing failed.
+2. **Shards in log lines are Java's text**: `ShardIdentifier`'s `Debug` is now Java's
+   `toString()`, `ShardIdentifier(1, 0)`, so lists print as Java's do; the transaction lines use
+   Java's `[shard=(1,0)]`. `Display` stays `1/0`: it is documented, and error messages and span
+   attributes use it. Not chosen: changing `Display`, which changes documented errors and the span
+   values dashboards read.
+3. **An error's kind stands in for Java's exception class**: the variant's name (`StaleRecord`,
+   `Database`, `Action`), in the rolled-back, failed and `CRITICAL` lines. An app's own error is
+   `Action`: the boxed error's type has no name at run time. The retry line names what matched:
+   `StaleRecord`, or the simple name of `RetryOn::error::<E>()`'s type, as Java names the class
+   (it gave the full path before).
+4. **An unknown shard routed to the default logs a WARN each time**, as Java's `effectiveShard`
+   does. A deployment that sees it often and means it can raise that target's level.
+5. **"Resolved N entity types"** counts the plan's model and entity types, as Java's
+   `plan.changes().size()`.
+6. **After a failed rollback the framework marks the connection broken itself**, so it is thrown
+   away whatever Diesel's own state says.
+7. **A panic or a dropped call in the shard loop** is named `Panic` or `Cancelled` in the
+   `CRITICAL` line.

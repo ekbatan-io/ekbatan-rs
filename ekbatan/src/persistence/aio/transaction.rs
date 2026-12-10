@@ -2,9 +2,12 @@
 //! `blocking::Transaction` and `TransactionManager::begin` / `in_transaction` are the blocking twins.
 
 use diesel_async::{AsyncConnection, TransactionManager as _};
+use tracing::{debug, warn};
 
 use crate::TransactionManager;
 use crate::aio::AsyncDb;
+use crate::persistence::connect::is_broken;
+use crate::persistence::connection::mark_broken;
 use crate::persistence::transaction::ShardPools;
 use crate::telemetry::{FutureExt, transaction_span};
 use crate::{AnyConnection, Connection, ConnectionProvider, Dialect, Error, ShardIdentifier};
@@ -98,7 +101,7 @@ impl AsyncTransactionManager {
                     Ok(value)
                 }
                 Err(error) => {
-                    let _ = tx.rollback().await;
+                    tx.roll_back_after(&error).await;
                     Err(error)
                 }
             }
@@ -134,6 +137,10 @@ impl AsyncTransaction {
         shard_identifier: ShardIdentifier,
     ) -> Result<Self, Error> {
         Manager::begin_transaction(connection.connection()).await?;
+        debug!(
+            "Transaction started [shard=({},{})]",
+            shard_identifier.group, shard_identifier.member
+        );
         Ok(AsyncTransaction {
             connection,
             shard_identifier,
@@ -157,10 +164,67 @@ impl AsyncTransaction {
     /// Diesel's transaction manager follows a failed `COMMIT` with a `ROLLBACK`, as Java does;
     /// a connection it couldn't bring back is discarded by the pool.
     pub async fn commit(mut self) -> Result<(), Error> {
-        Ok(Manager::commit_transaction(self.connection.connection()).await?)
+        let (group, member) = (self.shard_identifier.group, self.shard_identifier.member);
+        match Manager::commit_transaction(self.connection.connection()).await {
+            Ok(()) => {
+                debug!("Transaction committed [shard=({group},{member})]");
+                Ok(())
+            }
+            Err(failed) => {
+                let error = Error::from(failed);
+                warn!(
+                    "Transaction rolled back [shard=({group},{member})]: {}",
+                    error.kind()
+                );
+                if is_broken(self.connection.connection()) {
+                    self.evicting("commit", &error);
+                }
+                Err(error)
+            }
+        }
     }
 
+    /// Rolls back on purpose: no warning, as nothing failed.
     pub async fn rollback(mut self) -> Result<(), Error> {
-        Ok(Manager::rollback_transaction(self.connection.connection()).await?)
+        match Manager::rollback_transaction(self.connection.connection()).await {
+            Ok(()) => {
+                debug!(
+                    "Transaction rolled back [shard=({},{})]",
+                    self.shard_identifier.group, self.shard_identifier.member
+                );
+                Ok(())
+            }
+            Err(failed) => {
+                let error = Error::from(failed);
+                self.evicting("rollback", &error);
+                Err(error)
+            }
+        }
+    }
+
+    /// Rolls back after `cause` ended the work: Java's warning naming the cause's kind, and
+    /// another if the rollback failed too, which leaves the connection to be thrown away.
+    pub(crate) async fn roll_back_after(mut self, cause: &Error) {
+        let rolled_back = Manager::rollback_transaction(self.connection.connection()).await;
+        warn!(
+            "Transaction rolled back [shard=({},{})]: {}",
+            self.shard_identifier.group,
+            self.shard_identifier.member,
+            cause.kind()
+        );
+        if let Err(failed) = rolled_back {
+            self.evicting("rollback", &Error::from(failed));
+        }
+    }
+
+    /// The connection's state is in doubt after `what` failed: the pool throws it away when it
+    /// comes back. Java's line, which names its own rollback or auto-commit reset.
+    fn evicting(&mut self, what: &str, error: &Error) {
+        mark_broken(self.connection.connection());
+        warn!(
+            "Evicting connection from pool - {what} failed leaving it in unknown state \
+             [shard=({},{})]: {error}",
+            self.shard_identifier.group, self.shard_identifier.member
+        );
     }
 }

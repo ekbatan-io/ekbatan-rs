@@ -282,6 +282,15 @@ Each `in_transaction` is one `ekbatan.transaction` span, with `ekbatan.shard.gro
 `ekbatan.shard.member`. A transaction opened with `begin()` makes no span. See
 [Observability](/reference/runtime/observability/).
 
+Every transaction logs, in Java's words:
+
+| line | level |
+| --- | --- |
+| `Transaction started [shard=(0,0)]`, `Transaction committed [shard=(0,0)]` | DEBUG |
+| `Transaction rolled back [shard=(0,0)]: StaleRecord`: an error ended it, named by its kind | WARN |
+| `Transaction rolled back [shard=(0,0)]`: your own `rollback()` | DEBUG |
+| `Evicting connection from pool - rollback failed ...` (or `commit failed`): the connection is thrown away | WARN |
+
 ## See also
 
 - [Action](/reference/action/) - the usual way to write, which uses this inside

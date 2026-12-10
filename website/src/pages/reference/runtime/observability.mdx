@@ -200,6 +200,8 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | target | logs |
 | --- | --- |
 | `ekbatan::action::aio::executor` | each action: executing, completed (INFO), retrying, cross-shard (WARN), failed, rejected cross-shard, `CRITICAL:` partial commit (ERROR); shards and row counts (DEBUG). Both executors log here |
+| `ekbatan::persistence::aio::transaction` | each transaction: started, committed, rolled back on purpose (DEBUG); rolled back after an error, and a connection thrown away after a failed rollback (WARN). Blocking transactions log here too |
+| `ekbatan::persistence::registry` | a shard with no database, routed to the default shard (WARN, each time) |
 | `ekbatan::migration` | each database migrated, and a failed migration |
 | `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run starting and finishing (INFO); a failed or panicking run (ERROR) |
 | `db_scheduler` | the scheduler under the jobs: a row it could not write at start, a failed heartbeat, a revived dead run, a job cancelled at shutdown, a row whose job is unknown |
@@ -207,7 +209,11 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | `ekbatan::keyed_lock::aio` | a lock force-released because it was held past its max hold |
 
 The executor's lines read like Java's: `Executing WalletDepositMoneyAction [principal=alice]`,
-`WalletDepositMoneyAction completed in 12ms [principal=alice]`.
+`WalletDepositMoneyAction completed in 12ms [principal=alice]`. So do the others, shards
+included: Java's `ShardIdentifier(1, 0)`, and `[shard=(1,0)]` in the transaction lines. Where
+Java names an exception's class, a line names the error's kind (`StaleRecord`, `Database`,
+`Action`): `WalletDepositMoneyAction failed: StaleRecord: wallets 0193... is no longer at
+version 3`.
 
 The libraries underneath log under their own names: `mysql_async` through `tracing`,
 `tokio_postgres` through the `log` crate (seen only with a `log` bridge such as `tracing-log`),

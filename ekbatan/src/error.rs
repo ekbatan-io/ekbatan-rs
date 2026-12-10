@@ -73,6 +73,31 @@ pub enum Error {
 }
 
 impl Error {
+    /// The variant's name, `StaleRecord`: what a log line gives where Java gives the exception's
+    /// class, as in `Transaction rolled back [shard=(0,0)]: StaleRecord`.
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Error::Database(_) => "Database",
+            Error::Pool(_) => "Pool",
+            Error::NotFound { .. } => "NotFound",
+            Error::StaleRecord { .. } => "StaleRecord",
+            Error::WrongShard { .. } => "WrongShard",
+            Error::UnknownShard(_) => "UnknownShard",
+            Error::Mapping(_) => "Mapping",
+            Error::Invalid(_) => "Invalid",
+            Error::CrossShard { .. } => "CrossShard",
+            Error::StaleRecords { .. } => "StaleRecords",
+            Error::TooManyRows { .. } => "TooManyRows",
+            Error::Unexpected(_) => "Unexpected",
+            Error::Config(_) => "Config",
+            Error::Migration { .. } => "Migration",
+            Error::Json(_) => "Json",
+            Error::Action(_) => "Action",
+            Error::Scheduler(_) => "Scheduler",
+            Error::Lock { .. } => "Lock",
+        }
+    }
+
     /// A panic caught at a boundary the framework guards (a job's run, a handler's delivery),
     /// as a failure carrying the panic's message: Java's scheduler catches every `Throwable`.
     pub(crate) fn from_panic(what: &str, panic: Box<dyn std::any::Any + Send>) -> Self {
