@@ -94,6 +94,13 @@ committed).
 | AK12 | Params that aren't a JSON object (a unit struct is `null`) are refused; Python stores `{}` | Rust is Java's: Java refuses them too |
 | AK13 | Log targets are module paths (`ekbatan::action::aio::executor`), not Java's logger names | `tracing`'s convention: one filter on `ekbatan` covers them all; the table in observability lists each target |
 
+## Open (small, not run yet)
+
+- transaction-manager says "A failed `COMMIT` is followed by a `ROLLBACK`". Diesel-async 0.10.1
+  sends that `ROLLBACK` only when a statement in the transaction had already failed. In the
+  PostgreSQL run of a failed `COMMIT` (`logs.rs`) the outcome was the same: nothing committed,
+  the connection kept and working. Reword after a MySQL and MariaDB run.
+
 ## For the other ports (reported, not changed here)
 
 - **Java**: `ShardedUUID.from(uuid).resolveShardIdentifier()` reads shard bits from a version-4
@@ -111,6 +118,8 @@ committed).
 - 2026-12-10: both comparisons in; leads listed. Probes run on both sides: A1-A5 confirmed; P9,
   P11, P15-P17, P21, P25 found to be Java's behaviour already; "events carried" is all three
   ports' behaviour (Java's `nextVersion()` keeps the events: run).
-- 2026-12-10: A2-A7 done (EKB-0082..0087), each checked on the three databases and failing
-  without its fix; kept rows AK2-AK13 written; Java run `ProbeRetry` confirmed Java's retry event
+- 2026-12-10: A2-A7 done (EKB-0082..0087); A2-A6 each checked on the three databases and
+  failing without its fix, A7 a docs decision; kept rows AK2-AK13 written; Java run `ProbeRetry` confirmed Java's retry event
   and log lines; Rust already refuses a namespace with a hyphen, as Java does.
+- 2026-12-10: final checks: full workspace suite (examples included) 914 passed, 0 failed;
+  clippy and fmt clean; website built (50 pages); examples sync check passes.
