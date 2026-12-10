@@ -8,10 +8,11 @@ use crate::Error;
 use crate::aio::AsyncAction;
 
 /// The simple name of an action type, as Java's `getSimpleName()`: the event log's
-/// `action_name`.
+/// `action_name`. Generic arguments are left out, as Java's are: `Echo<Wallet>` is `Echo`.
 pub fn action_name<A: AsyncAction>() -> &'static str {
     let full = std::any::type_name::<A>();
-    full.rsplit("::").next().unwrap_or(full)
+    let path = full.split('<').next().unwrap_or(full);
+    path.rsplit("::").next().unwrap_or(path)
 }
 
 /// Every action, by type: Java's `ActionRegistry`.
@@ -53,5 +54,45 @@ impl ActionRegistryBuilder {
         ActionRegistry {
             actions: self.actions,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::marker::PhantomData;
+
+    use super::*;
+    use crate::action::ActionPlan;
+
+    struct Plain;
+
+    impl AsyncAction for Plain {
+        type Params = ();
+        type Result = ();
+
+        async fn perform(&self, _: &mut ActionPlan, _: Option<&str>, _: &()) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    struct Echo<T>(PhantomData<fn() -> T>);
+
+    impl<T: 'static> AsyncAction for Echo<T> {
+        type Params = ();
+        type Result = ();
+
+        async fn perform(&self, _: &mut ActionPlan, _: Option<&str>, _: &()) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_action_is_named_by_its_type_without_path_or_generic_arguments() {
+        assert_eq!(action_name::<Plain>(), "Plain");
+        assert_eq!(action_name::<Echo<String>>(), "Echo");
+        assert_eq!(
+            action_name::<Echo<Echo<std::collections::HashMap<u8, u8>>>>(),
+            "Echo"
+        );
     }
 }

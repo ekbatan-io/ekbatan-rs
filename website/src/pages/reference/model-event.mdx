@@ -94,7 +94,7 @@ Each row's columns come from four places:
 |---|---|
 | `namespace` | the executor's namespace |
 | `action_id` | one new UUID per call, the same on every shard the call writes |
-| `action_name` | the action's type name: `WalletDepositMoneyAction` |
+| `action_name` | the action's type name, without its path or generic arguments: `WalletDepositMoneyAction` |
 | `action_params` | the action's params, as JSON |
 | `started_date` | the executor's clock, when this attempt began |
 | `completion_date` · `event_date` | the executor's clock, inside the shard's transaction |

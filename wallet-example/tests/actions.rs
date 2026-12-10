@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -68,6 +69,7 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
             calls: flaky_calls.clone(),
         })
         .with_action(DoesNothing)
+        .with_action(Echo::<Wallet>(PhantomData))
         .with_action(StagesTwice)
         .build();
     let repositories = RepositoryRegistry::builder()
@@ -336,6 +338,15 @@ async fn run(dialect: Dialect) {
     assert_eq!(rows.len(), 1);
     say("no changes: one action row on the default shard");
 
+    // A generic action is named without its generic arguments, as Java's `getSimpleName()`.
+    app.executor
+        .execute::<Echo<Wallet>>(None, OwnerParams { owner_id: owner })
+        .await
+        .unwrap();
+    let rows = events_where(&app.registry, GLOBAL, |e| e.action_name == "Echo").await;
+    assert_eq!(rows.len(), 1);
+    say("a generic action: its rows are named Echo, not Wallet>");
+
     // The same row staged twice is refused, and nothing is written.
     let twice = app
         .executor
@@ -545,6 +556,23 @@ impl AsyncAction for FailsTwice {
         if self.calls.fetch_add(1, Ordering::SeqCst) < 2 {
             return Err(Error::action(Flaky));
         }
+        Ok(())
+    }
+}
+
+/// Generic, so its name must leave the generic arguments out.
+struct Echo<T>(PhantomData<fn() -> T>);
+
+impl<T: 'static> AsyncAction for Echo<T> {
+    type Params = OwnerParams;
+    type Result = ();
+
+    async fn perform(
+        &self,
+        _plan: &mut ActionPlan,
+        _principal: Option<&str>,
+        _params: &OwnerParams,
+    ) -> Result<(), Error> {
         Ok(())
     }
 }
