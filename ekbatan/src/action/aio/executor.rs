@@ -194,8 +194,15 @@ impl AsyncActionExecutor {
             changes_by_shard.push((self.database_registry.default_shard(), Vec::new()));
         }
         let action_event_id = Uuid::new_v4();
-        let mut committed_shards = Vec::new();
+        let mut alarm = PartialCommitAlarm {
+            name,
+            span,
+            committed: Vec::new(),
+            writing: None,
+            done: false,
+        };
         for (shard, shard_changes) in &changes_by_shard {
+            alarm.writing = Some(*shard);
             let written = self
                 .persist_shard(
                     name,
@@ -207,26 +214,15 @@ impl AsyncActionExecutor {
                 )
                 .await;
             if let Err(error) = written {
-                if !committed_shards.is_empty() {
-                    error!(
-                        "CRITICAL: Cross-shard action {name} PARTIALLY COMMITTED! Committed \
-                         shards: {committed_shards:?}, Failed shard: {shard}. Error: {error}. \
-                         Data on committed shards remains persisted and will NOT roll back \
-                         automatically."
-                    );
-                    span.set("ekbatan.shard.partial_commit_failure", true);
-                    let committed: Vec<String> =
-                        committed_shards.iter().map(ToString::to_string).collect();
-                    span.set(
-                        "ekbatan.shard.committed_shards",
-                        format!("[{}]", committed.join(", ")),
-                    );
-                    span.set("ekbatan.shard.failed_shard", shard.to_string());
+                alarm.done = true;
+                if !alarm.committed.is_empty() {
+                    raise_partial_commit_alarm(name, span, &alarm.committed, *shard, &error);
                 }
                 return Err(error);
             }
-            committed_shards.push(*shard);
+            alarm.committed.push(*shard);
         }
+        alarm.done = true;
         Ok(())
     }
 
@@ -467,6 +463,57 @@ impl AsyncActionExecutorBuilder {
                 .default_execution_configuration
                 .unwrap_or_default(),
         })
+    }
+}
+
+/// Java's alarm for a cross-shard call that committed some shards and not the rest: they stay
+/// committed, and nothing rolls them back.
+fn raise_partial_commit_alarm(
+    name: &str,
+    span: &Span,
+    committed: &[ShardIdentifier],
+    failed: ShardIdentifier,
+    error: &dyn std::fmt::Display,
+) {
+    error!(
+        "CRITICAL: Cross-shard action {name} PARTIALLY COMMITTED! Committed shards: \
+         {committed:?}, Failed shard: {failed}. Error: {error}. Data on committed shards remains \
+         persisted and will NOT roll back automatically."
+    );
+    span.set("ekbatan.shard.partial_commit_failure", true);
+    let committed: Vec<String> = committed.iter().map(ToString::to_string).collect();
+    span.set(
+        "ekbatan.shard.committed_shards",
+        format!("[{}]", committed.join(", ")),
+    );
+    span.set("ekbatan.shard.failed_shard", failed.to_string());
+}
+
+/// The same alarm when the loop over the shards stops without returning: a panic, or the caller
+/// dropping the call (a timeout, a client gone) after a shard committed. Java catches every
+/// `Throwable` there; a Rust call can also be dropped midway, which Java's can't.
+struct PartialCommitAlarm<'a> {
+    name: &'static str,
+    span: &'a Span,
+    committed: Vec<ShardIdentifier>,
+    writing: Option<ShardIdentifier>,
+    done: bool,
+}
+
+impl Drop for PartialCommitAlarm<'_> {
+    fn drop(&mut self) {
+        let Some(writing) = self.writing else {
+            return;
+        };
+        if self.done || self.committed.is_empty() {
+            return;
+        }
+        let why = if std::thread::panicking() {
+            "it panicked"
+        } else {
+            "the call was dropped before this shard committed"
+        };
+        raise_partial_commit_alarm(self.name, self.span, &self.committed, writing, &why);
     }
 }
 

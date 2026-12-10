@@ -1348,3 +1348,18 @@ writes them. Settled here:
 5. **A stale row in a split update:** the counts of the statements are added up and checked as one
    statement's count. Without a transaction (`update_all_no_result(None, ..)`), the other rows
    stay written and the stale error is raised, as Java's one statement does outside a transaction.
+
+## The partial-commit alarm on a panic or a dropped call (2026-12-10, from ACTIONS-LEDGER.md A2)
+
+A cross-shard call cancelled after its first shard committed kept that shard's rows and logged
+nothing; the docs said so. Java catches every `Throwable` there and raises its CRITICAL line.
+
+1. **A guard in the loop over the shards raises the same line**, with Java's words, when the loop
+   stops without returning: on a panic (the error reads "it panicked") or when the caller drops
+   the call (the error reads "the call was dropped before this shard committed"). The span flags
+   are set as for an error.
+2. **Only for a partial commit.** A call stopped before any shard committed leaves nothing written
+   (the open transaction's connection is thrown away and the database rolls it back), so nothing
+   is logged for it, as before; a cancelled request is common and not an error.
+3. **Dropped during a `COMMIT`:** the shard may have committed. The line still names it as the one
+   that failed: the executor can't know, and the line's job is to make someone look.

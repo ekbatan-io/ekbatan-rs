@@ -279,10 +279,10 @@ What the executor does about it:
   failure `ekbatan.shard.partial_commit_failure`, `ekbatan.shard.committed_shards` and
   `ekbatan.shard.failed_shard`.
 
-That alarm fires when a shard's write or commit **returns an error**. It does not fire if the
-call stops in some other way between two commits: a panic, or an async call whose future is
-dropped (a cancelled request, a timeout). The shards already committed stay committed, and
-nothing is logged about it.
+The alarm also fires when the call stops between two commits without returning an error: a
+panic, or an async call whose future is dropped (a cancelled request, a timeout). The line then
+gives that as the error. A call dropped while a shard's `COMMIT` is on its way may have committed
+that shard too; the line still names it as the one that failed.
 
 Prefer allowing it per call, where the risk is visible, not as the executor's default. If a
 partial commit would need undoing, write a [saga](/learn/sagas/) instead.
