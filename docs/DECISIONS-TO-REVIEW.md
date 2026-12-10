@@ -1406,3 +1406,13 @@ nothing; the docs said so. Java catches every `Throwable` there and raises its C
    away whatever Diesel's own state says.
 7. **A panic or a dropped call in the shard loop** is named `Panic` or `Cancelled` in the
    `CRITICAL` line.
+
+## An action's params keep serde's keys (2026-12-10, from ACTIONS-LEDGER.md A7)
+
+1. **The framework doesn't rename params keys.** Java writes its field names (`ownerId`) and
+   Python converts `owner_id` to `ownerId`, but once Rust params are JSON the framework can't tell
+   a struct's fields from a map's keys, and a renamed key would no longer read back through the
+   app's own `Deserialize`. The docs say to put `#[serde(rename_all = "camelCase")]` on params, as
+   all the examples do. Not chosen: a `#[action_params]` macro, which is that same one line in a
+   new place.
+

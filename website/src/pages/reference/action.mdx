@@ -156,7 +156,10 @@ struct NoParams {}
 A unit struct (`struct NoParams;`) is written as `null`, and is refused.
 
 The examples put `#[serde(rename_all = "camelCase")]` on params, so their keys look like the keys
-of the event payloads, which are always camelCase.
+of the event payloads, which are always camelCase, and like the params Ekbatan for Java writes
+(its field names, `ownerId`). Without it the keys are the Rust field names, `owner_id`. The
+framework doesn't rename them: once params are JSON it can't tell a struct's fields from a map's
+keys, and your own `Deserialize` would no longer read them back.
 
 ## Registering an action
 
