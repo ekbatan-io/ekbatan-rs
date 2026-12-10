@@ -81,6 +81,28 @@ committed).
 | ID | What stays | Evidence |
 | --- | --- | --- |
 | AK1 | create, deposit and close write Java's rows: the wallet row, and each `eventlog.events` row column for column (namespace, action name and params - a wallet id's `{"id", "value"}` shape included - dates, model id and type, event type, payload, `delivered`) | twin run 1 on PostgreSQL 17, ids replaced by placeholders: every column the same |
+| AK2 | An action's params are turned into JSON and checked once, before any shard's transaction; Java does it inside each shard's transaction | Same outcome either way (refused, nothing written): Java fails on the first shard, before any commit. Code: `serialize_action_params` runs before the shard loop |
+| AK3 | On MariaDB, where `payload` is text, keys stay in the order written: Rust's `modelId`, `modelName`, then the fields as declared; Java's in Jackson's order (alphabetical for an event without a `@JsonCreator`) | Run J2. A JSON object's keys have no order for any reader, and PostgreSQL and MySQL store both alike (AK1) |
+| AK4 | A sharded id from a UUID that isn't version 7 goes to the default shard; Java's `ShardedUUID.from(uuid)` reads shard bits from any version, so a random UUID can land on a registered shard | Run J3. Rust's rule is the safer one, and the same as Java's own `resolveShardIdentifierById`. Java's side reported to the user |
+| AK5 | An event row's `model_id` and `model_type` come from the model the event is attached to; a Java event holds `modelId` and `modelName` itself | The rows are the same (AK1); an event can't name another model, and since A4 one that writes those keys itself is refused |
+| AK6 | The default clock cuts to whole microseconds before the executor dates the event rows; Java's `Clock.systemUTC()` may carry nanoseconds, which the database cuts or rounds when storing | At most one microsecond apart, and only on an OS clock with nanoseconds. Models cut to microseconds in both (Java's `Model` constructor, Rust's builder), so a model reads back equal in both |
+| AK7 | Error types and texts are Rust's own: `Error` variants, each naming the Java exception it stands for | A language's own error API. Since A5 the log lines name the variant where Java names the exception class |
+| AK8 | A retry is keyed on a whole Rust error type (`RetryOn::error::<E>()`) or on stale records; Java's on an exception class and its subclasses | Rust has no subclasses: an app wanting one retry for a family of errors gives them one enum |
+| AK9 | The blocking API panics on a current-thread tokio runtime, with a message naming the fix | Rust's rule for blocking inside async code (as `reqwest::blocking`); documented in blocking-and-async |
+| AK10 | No custom sharding strategy: only `EmbeddedBits` and `NoSharding` | Decided and documented (sharding: There are no custom strategies) |
+| AK11 | Ids are UUIDs (`ModelId` gives a `Uuid`: `Id`, `ShardedId`), where Java's `Persistable` takes any `Comparable` id; the event persister takes text and slices; one `base` field holds what Java's base classes hold | Shapes the language forces, or decided with the domain types; code: `domain/mod.rs` `ModelId`, Java `Persistable<ID extends Comparable<?>>` |
+| AK12 | Params that aren't a JSON object (a unit struct is `null`) are refused; Python stores `{}` | Rust is Java's: Java refuses them too |
+| AK13 | Log targets are module paths (`ekbatan::action::aio::executor`), not Java's logger names | `tracing`'s convention: one filter on `ekbatan` covers them all; the table in observability lists each target |
+
+## For the other ports (reported, not changed here)
+
+- **Java**: `ShardedUUID.from(uuid).resolveShardIdentifier()` reads shard bits from a version-4
+  UUID, so a random id can route to a registered shard without a word (AK4, run J3).
+- **Python**: `DIVERGENCE.md` (lines 1046-1050) says Java's `nextVersion()` drops the model's
+  events; a run shows Java keeps them, as Rust and Python do ("events carried").
+- **Python**: its cross-shard refusal names a sorted pair of shards, where Java and Rust name the
+  first two met (P11); and it treats a bulk update matching more rows than expected differently
+  from Java, which raises its stale error on any mismatch (P9).
 
 ## Log
 
@@ -89,3 +111,6 @@ committed).
 - 2026-12-10: both comparisons in; leads listed. Probes run on both sides: A1-A5 confirmed; P9,
   P11, P15-P17, P21, P25 found to be Java's behaviour already; "events carried" is all three
   ports' behaviour (Java's `nextVersion()` keeps the events: run).
+- 2026-12-10: A2-A7 done (EKB-0082..0087), each checked on the three databases and failing
+  without its fix; kept rows AK2-AK13 written; Java run `ProbeRetry` confirmed Java's retry event
+  and log lines; Rust already refuses a namespace with a hyphen, as Java does.
