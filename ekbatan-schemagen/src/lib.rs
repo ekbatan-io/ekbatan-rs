@@ -856,6 +856,7 @@ fn render_diesel(out: &mut String, table: &GenTable) {
     let code = DIESEL_TABLE_TEMPLATE
         .replace("@RECORD@", &record)
         .replace("@TABLE@", module)
+        .replace("@COLUMN_COUNT@", &table.columns.len().to_string())
         .replace("@ID@", &id.field)
         .replace("@VERSION@", &version.field)
         .replace("@STATE@", &state.field)
@@ -921,6 +922,7 @@ impl @RECORD@ {
 #[allow(clippy::type_complexity)]
 impl ::ekbatan::TableRecord for @RECORD@ {
     const TABLE: &'static str = "@TABLE@";
+    const COLUMNS: usize = @COLUMN_COUNT@;
     type Table = @TABLE@::table;
 
     async fn insert(

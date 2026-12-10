@@ -12,7 +12,9 @@ mod registry;
 mod table_record;
 
 pub use registry::{AnyRepository, RepositoryRegistry, RepositoryRegistryBuilder};
-pub use table_record::{Condition, TableRecord, update_all_sql};
+pub use table_record::{
+    Condition, MAX_VALUES_PER_STATEMENT, TableRecord, rows_per_statement, update_all_sql,
+};
 
 use crate::aio::AsyncDatabaseRegistry;
 use crate::{Error, Persistable, ShardIdentifier, ShardKey, ShardingStrategy};

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::aio::{AsyncDb, AsyncDbs, AsyncTransaction};
 use crate::repository::IdOf;
-use crate::repository::{Condition, TableRecord};
+use crate::repository::{Condition, TableRecord, rows_per_statement};
 use crate::telemetry::Span;
 use crate::{
     AbstractRepository, Dialect, Error, ModelId, Persistable, ShardIdentifier, ShardKey,
@@ -153,10 +153,10 @@ pub trait AsyncRepository: AbstractRepository {
             let shard = self.shard_of_all(models)?;
             let mut db = self.tx_db_else_db(tx, shard)?;
             if db.dialect() == Dialect::MySql {
-                Self::Record::insert(&mut db, &records).await?;
+                insert_records(&mut db, &records).await?;
                 return Ok(models.to_vec());
             }
-            let returned = Self::Record::insert_returning(&mut db, &records).await?;
+            let returned = insert_records_returning(&mut db, &records).await?;
             if returned.len() != models.len() {
                 return Err(Error::Unexpected(format!(
                     "{} {} were queried for insert, while {} rows were inserted",
@@ -184,7 +184,7 @@ pub trait AsyncRepository: AbstractRepository {
                 let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
                 let shard = self.shard_of_all(models)?;
                 let mut db = self.tx_db_else_db(tx, shard)?;
-                Self::Record::insert(&mut db, &records).await?;
+                insert_records(&mut db, &records).await?;
                 Ok(())
             }
             .await;
@@ -274,13 +274,13 @@ pub trait AsyncRepository: AbstractRepository {
             let shard = self.shard_of_all(models)?;
             let mut db = self.tx_db_else_db(tx, shard)?;
             if db.dialect() == Dialect::Postgres {
-                let returned = Self::Record::update_all_returning(&mut db, &records).await?;
+                let returned = update_records_returning(&mut db, &records).await?;
                 if returned.len() != models.len() {
                     return Err(stale(returned.len()));
                 }
                 return returned.into_iter().map(Self::from_record).collect();
             }
-            let affected = Self::Record::update_all(&mut db, &records).await?;
+            let affected = update_records(&mut db, &records).await?;
             if affected < models.len() {
                 return Err(stale(affected));
             }
@@ -306,7 +306,7 @@ pub trait AsyncRepository: AbstractRepository {
                 let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
                 let shard = self.shard_of_all(models)?;
                 let mut db = self.tx_db_else_db(tx, shard)?;
-                let affected = Self::Record::update_all(&mut db, &records).await?;
+                let affected = update_records(&mut db, &records).await?;
                 if affected != models.len() {
                     return Err(Error::StaleRecords {
                         table: Self::Record::TABLE.to_owned(),
@@ -493,4 +493,83 @@ fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usi
             KeyValue::new("ekbatan.batch.size", size as i64),
         ],
     )
+}
+
+// ---- A batch past one statement's limit on values (`MAX_VALUES_PER_STATEMENT`) is written in
+// ---- statements of `rows_per_statement(R::COLUMNS)` rows, all or nothing, in the rows' order.
+
+/// `R::insert` of every record. Returns how many rows were written.
+async fn insert_records<R: TableRecord>(
+    db: &mut AsyncDb<'_>,
+    records: &[R],
+) -> Result<usize, Error> {
+    let per_statement = rows_per_statement(R::COLUMNS);
+    if records.len() <= per_statement {
+        return R::insert(db, records).await;
+    }
+    db.atomically(async |db| {
+        let mut written = 0;
+        for chunk in records.chunks(per_statement) {
+            written += R::insert(db, chunk).await?;
+        }
+        Ok(written)
+    })
+    .await
+}
+
+/// `R::insert_returning` of every record: the rows as written, in the records' order.
+async fn insert_records_returning<R: TableRecord>(
+    db: &mut AsyncDb<'_>,
+    records: &[R],
+) -> Result<Vec<R>, Error> {
+    let per_statement = rows_per_statement(R::COLUMNS);
+    if records.len() <= per_statement {
+        return R::insert_returning(db, records).await;
+    }
+    db.atomically(async |db| {
+        let mut returned = Vec::with_capacity(records.len());
+        for chunk in records.chunks(per_statement) {
+            returned.extend(R::insert_returning(db, chunk).await?);
+        }
+        Ok(returned)
+    })
+    .await
+}
+
+/// `R::update_all` of every record. Returns how many rows changed.
+async fn update_records<R: TableRecord>(
+    db: &mut AsyncDb<'_>,
+    records: &[R],
+) -> Result<usize, Error> {
+    let per_statement = rows_per_statement(R::COLUMNS);
+    if records.len() <= per_statement {
+        return R::update_all(db, records).await;
+    }
+    db.atomically(async |db| {
+        let mut changed = 0;
+        for chunk in records.chunks(per_statement) {
+            changed += R::update_all(db, chunk).await?;
+        }
+        Ok(changed)
+    })
+    .await
+}
+
+/// `R::update_all_returning` of every record: the rows as written.
+async fn update_records_returning<R: TableRecord>(
+    db: &mut AsyncDb<'_>,
+    records: &[R],
+) -> Result<Vec<R>, Error> {
+    let per_statement = rows_per_statement(R::COLUMNS);
+    if records.len() <= per_statement {
+        return R::update_all_returning(db, records).await;
+    }
+    db.atomically(async |db| {
+        let mut returned = Vec::with_capacity(records.len());
+        for chunk in records.chunks(per_statement) {
+            returned.extend(R::update_all_returning(db, chunk).await?);
+        }
+        Ok(returned)
+    })
+    .await
 }

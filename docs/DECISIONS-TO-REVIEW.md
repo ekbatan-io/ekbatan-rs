@@ -1322,3 +1322,29 @@ again. Settled here, each with its reason; the log is in DIESEL-REWRITE.md.
    connection is thrown away; hooking it in means a change to the crate's `LentConnection`. (The
    SQL keyed lock throws its connection away after any error already.)
 
+
+## A batch too big for one statement (2026-12-10, from ACTIONS-LEDGER.md A1)
+
+An action adding 6000 wallets failed on all three databases (PostgreSQL "error encoding message to
+server", MySQL and MariaDB "Prepared statement contains too many placeholders"); Java's same action
+writes them. Settled here:
+
+1. **Split, as the values allow.** One statement carries at most 65535 values on all three
+   databases (PostgreSQL's wire protocol counts them in 16 bits; MySQL and MariaDB cap
+   placeholders there). A batch with more is written in statements of
+   `rows_per_statement(columns)` rows, in order. Java's jOOQ instead writes the values into the
+   SQL text past its limit; Diesel has no such mode, and building SQL text from values is what
+   bound values exist to avoid.
+2. **All or nothing, as one statement is.** The statements run in a transaction of their own, or
+   in a savepoint when one is open already (an action's). A batch that is small enough is still
+   one statement, as before: nothing changes for it.
+3. **Split by the count of values only, not by bytes.** MySQL refuses a statement over
+   `max_allowed_packet` (64 MB by default; MariaDB's is 16 MB), so 5041 event rows of 3 KB each
+   could still fail there. Java's one statement would hit that sooner; left.
+4. **Where:** the four ready-made batch writes (`add_all`, `add_all_no_result`, `update_all`,
+   `update_all_no_result`), the event rows, and the local event handler's notification rows.
+   `TableRecord` has a new `COLUMNS` constant, which schemagen writes; a hand-written
+   `TableRecord` must add it.
+5. **A stale row in a split update:** the counts of the statements are added up and checked as one
+   statement's count. Without a transaction (`update_all_no_result(None, ..)`), the other rows
+   stay written and the stale error is raised, as Java's one statement does outside a transaction.

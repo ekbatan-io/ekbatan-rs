@@ -49,6 +49,11 @@ pub trait TableRecord: Sized + Send + Sync + 'static {
     /// The table's name, for errors and spans.
     const TABLE: &'static str;
 
+    /// How many columns a row has: the values one row carries in `insert` and `update_all`. A
+    /// batch with more rows than one statement can carry is written in several
+    /// ([`rows_per_statement`]).
+    const COLUMNS: usize;
+
     /// The `table!` type (`wallets::table`), which conditions are typed against.
     type Table: diesel::Table + Send + Sync + 'static;
 
@@ -132,6 +137,17 @@ pub trait TableRecord: Sized + Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, Error>> + Send;
 }
 
+/// The most values one statement can carry on the three databases: PostgreSQL's wire protocol
+/// counts them in 16 bits, and MySQL and MariaDB refuse more placeholders than that.
+pub const MAX_VALUES_PER_STATEMENT: usize = u16::MAX as usize;
+
+/// How many rows of `values_per_row` values one statement can carry (at least one). The
+/// ready-made batch writes split a larger batch into statements of this many rows, run all or
+/// nothing; Java's jOOQ writes such a batch as one statement with its values inlined.
+pub fn rows_per_statement(values_per_row: usize) -> usize {
+    (MAX_VALUES_PER_STATEMENT / values_per_row.max(1)).max(1)
+}
+
 /// The SQL of the bulk UPDATE (`TableRecord::update_all`) for `rows` rows of `columns` (the
 /// first two must be `id` and `version`), with a placeholder for every value, row after row, in
 /// `columns`' order: Java's `updateAll` for each database. For the code schemagen generates.
@@ -213,5 +229,20 @@ pub fn update_all_sql(
                 sets = sets.join(", "),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_statement_holds_as_many_rows_as_its_values_allow_and_at_least_one() {
+        assert_eq!(rows_per_statement(8), 8191);
+        assert_eq!(rows_per_statement(13), 5041);
+        assert_eq!(rows_per_statement(19), 3449);
+        assert_eq!(rows_per_statement(65535), 1);
+        assert_eq!(rows_per_statement(100_000), 1);
+        assert_eq!(rows_per_statement(0), 65535);
     }
 }

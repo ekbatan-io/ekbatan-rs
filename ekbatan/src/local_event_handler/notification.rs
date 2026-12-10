@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::AsyncDb;
 use crate::persistence::tables::event_notifications;
+use crate::repository::rows_per_statement;
 use crate::{AnyConnection, DbJson, DbUuid, Error, Instant, truncate_to_micros};
 
 /// A notification's state: Java's `EventNotificationState`.
@@ -62,6 +63,30 @@ pub struct EventNotification {
     pub next_retry_at: Instant,
     pub created_date: Instant,
     pub updated_date: Instant,
+}
+
+/// The columns of `Row`: the values one notification row carries in an INSERT.
+const NOTIFICATION_COLUMNS: usize = 19;
+
+/// One multi-row INSERT of `notifications`.
+async fn insert_notifications(
+    db: &mut AsyncDb<'_>,
+    notifications: &[EventNotification],
+) -> Result<(), Error> {
+    if notifications.is_empty() {
+        return Ok(());
+    }
+    let values: Vec<Row> = notifications.iter().map(Row::from).collect();
+    let insert = diesel::insert_into(event_notifications::table).values(values);
+    db.with_connection(async move |connection| {
+        match connection {
+            AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
+            AnyConnection::Mysql(connection) => insert.execute(connection).await?,
+            AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+        };
+        Ok(())
+    })
+    .await
 }
 
 #[derive(Queryable, Selectable, Insertable)]
@@ -157,22 +182,19 @@ pub struct EventNotificationRepository;
 
 impl EventNotificationRepository {
     /// One multi-row INSERT (on each database's own connection: the multi-connection can't
-    /// write one).
+    /// write one); more rows than one statement can carry go in several, all or nothing.
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         notifications: &[EventNotification],
     ) -> Result<(), Error> {
-        if notifications.is_empty() {
-            return Ok(());
+        let per_statement = rows_per_statement(NOTIFICATION_COLUMNS);
+        if notifications.len() <= per_statement {
+            return insert_notifications(db, notifications).await;
         }
-        let values: Vec<Row> = notifications.iter().map(Row::from).collect();
-        let insert = diesel::insert_into(event_notifications::table).values(values);
-        db.with_connection(async move |connection| {
-            match connection {
-                AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
-                AnyConnection::Mysql(connection) => insert.execute(connection).await?,
-                AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
-            };
+        db.atomically(async |db| {
+            for chunk in notifications.chunks(per_statement) {
+                insert_notifications(db, chunk).await?;
+            }
             Ok(())
         })
         .await

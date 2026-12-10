@@ -14,6 +14,7 @@ use crate::AsyncDb;
 use opentelemetry::KeyValue;
 
 use crate::persistence::tables::events;
+use crate::repository::rows_per_statement;
 use crate::telemetry::{FutureExt, Span};
 use crate::{
     AnyConnection, AnyModelEvent, AsyncTransaction, DbJson, DbUuid, Error, Instant, ShardIdentifier,
@@ -189,6 +190,27 @@ pub struct EventEntity {
     pub delivered: bool,
 }
 
+/// The columns of `EventRow`: the values one event row carries in an INSERT.
+const EVENT_COLUMNS: usize = 13;
+
+/// One multi-row INSERT of `entities`.
+async fn insert_events(db: &mut AsyncDb<'_>, entities: &[EventEntity]) -> Result<(), Error> {
+    if entities.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<EventRow> = entities.iter().map(EventRow::from).collect();
+    let insert = diesel::insert_into(events::table).values(rows);
+    db.with_connection(async move |connection| {
+        match connection {
+            AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
+            AnyConnection::Mysql(connection) => insert.execute(connection).await?,
+            AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+        };
+        Ok(())
+    })
+    .await
+}
+
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = events)]
 struct EventRow {
@@ -253,22 +275,19 @@ pub struct EventEntityRepository;
 
 impl EventEntityRepository {
     /// One multi-row INSERT (on each database's own connection: the multi-connection can't
-    /// write one).
+    /// write one); more rows than one statement can carry go in several, all or nothing.
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         entities: &[EventEntity],
     ) -> Result<(), Error> {
-        if entities.is_empty() {
-            return Ok(());
+        let per_statement = rows_per_statement(EVENT_COLUMNS);
+        if entities.len() <= per_statement {
+            return insert_events(db, entities).await;
         }
-        let rows: Vec<EventRow> = entities.iter().map(EventRow::from).collect();
-        let insert = diesel::insert_into(events::table).values(rows);
-        db.with_connection(async move |connection| {
-            match connection {
-                AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
-                AnyConnection::Mysql(connection) => insert.execute(connection).await?,
-                AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
-            };
+        db.atomically(async |db| {
+            for chunk in entities.chunks(per_statement) {
+                insert_events(db, chunk).await?;
+            }
             Ok(())
         })
         .await

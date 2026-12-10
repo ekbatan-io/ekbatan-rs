@@ -1,0 +1,89 @@
+# Actions and the event log: as Java's and Python's where it matters (ledger)
+
+Started on 2026-12-09, a mission of my own choice after the user's "start a mission by your own
+choice": the core write path - `Action`, `ActionPlan`, the executor (transactions per shard,
+retries on stale records, the cross-shard check), the change persister, the event log rows - set
+against Java's (the reference) and Python's.
+
+How: two read-only comparisons (Rust against Java, Rust against Python) give leads, with file and
+line on both sides. A lead is not a finding. Each one is checked by running the same scenario on
+both sides, or dropped; only what a run showed goes under "Changes" or "Kept". Judgement calls go
+in DECISIONS-TO-REVIEW.md; only the controversial ones are reported to the user.
+
+## Twin runs
+
+One PostgreSQL 17 server, two databases. Java's half runs Java's own `postgres-simple` integration
+module (its wallet, its create / deposit / close actions, its Flyway migrations) from a one-file
+program on that module's test classpath, printed by a Gradle init script: nothing in the Java
+repo changes. The clock is frozen at 2026-01-02T03:04:05.123456Z, the owner id fixed. Its tables
+are column for column the Rust wallet example's (`wallets`, `eventlog.events`), so the rows
+compare directly. Rust's half runs the same scenario with actions written to match Java's.
+
+Java's rows, first run: the wallet at version 3 after create, deposit and close; every date the
+frozen instant; one `eventlog.events` row per model event, each carrying the action's namespace,
+name, params and dates, and a payload of the event's fields plus `modelId` and `modelName`.
+
+## Leads
+
+From the two comparisons (J = against Java, P = against Python; the reports' numbers). Where the
+two name the same thing, one row carries both. "Run" means a probe run on both sides
+(`wallet-example/tests/zz_probe.rs` and one-file Java programs on Java's test classpaths, none
+committed).
+
+| Lead | What the reading said | Outcome |
+| --- | --- | --- |
+| J1, P12 | params are checked before the transactions, Java checks inside each | kept (AK2) |
+| J2 | payload key order on MariaDB, where JSON is text | run; kept (AK3) |
+| J3 | a sharded id holding a non-version-7 UUID routes differently | run; kept (AK4); Java side reported |
+| J4, P4 | `model_id` / `model_type` come from the row, not the event | kept (AK5) |
+| J5 | sub-microsecond digits of the default clock | kept (AK6) |
+| J6 | a unit or tuple struct event fails when the action runs | run: confirmed, A4 |
+| J7, P6 | a generic action's name comes out as `Wallet>` | run: confirmed, A3 |
+| J8, P10, P13, P14, P31 | error types and texts | kept (AK7) |
+| J9 | a retry can be keyed only on whole Rust error types | kept (AK8) |
+| J10, J11, P19 | a cancel or a panic after a shard committed leaves no trace | run: confirmed, A2 |
+| J12, P18 | a blocking action on a single-threaded runtime panics | kept (AK9) |
+| J13, P29 | no transaction logs; a failed rollback is silent | run: confirmed, A5 |
+| J14, P20 | an unknown shard falls back to the default without a warning | run: confirmed, A5 |
+| J15, P27 | shards written as `ShardIdentifier { group: 0, member: 0 }` in logs | run: confirmed, A5 |
+| J16, P23, P24, P26, P28 | log wording | run: confirmed where the words differ, A5 |
+| J17, P30 | no `retry` span event | to check, A6 |
+| J18, P8 | no custom sharding strategy | kept (AK10) |
+| J19-J22 | non-UUID ids, the persister's inputs, language-forced shapes | kept (AK11) |
+| P1 | Python stores `{}` for no params, Rust refuses | Rust is Java's (AK12) |
+| P2 | params keys follow serde: snake_case unless the app renames them | to check, A7 |
+| P3 | bytes, local date-times, map order, big decimals in JSON | kept: DECISIONS actions item 7 |
+| P5 | an event with its own `model_id` field writes `modelId` twice | to run, A4 |
+| P7 | Rust writes every column | kept: Java's `toRecord` sets every column too; NULL is written as NULL |
+| P9 | a batch update matching more rows than expected is retried | Rust is Java's: Java's `updateAllNoResult` raises its stale error on any mismatch |
+| P11 | the cross-shard refusal names the first two shards met | Rust is Java's; Python's sorted pair reported |
+| P15, P16 | registering twice: the last one wins | Rust is Java's |
+| P17, P21, P25 | builder rules, retry policy order, "completed in" timed on the injected clock | Rust is Java's |
+| P22 | log targets are module paths, not Java's logger names | kept (AK13) |
+| P "large" | one INSERT for all rows; PostgreSQL and MySQL cap the values per statement | run: confirmed, A1 |
+| P "events carried" | `next_version` keeps the row's events | run: Java's `nextVersion()` keeps them too; all three alike |
+| P "NULL batch" | a PostgreSQL batch update with a column NULL in every row | run: fine on all three (typed binds); kept |
+
+## Changes
+
+| ID | Finding (from a run) | Re-check before fixing | Fix | Status | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| A1 | An action adding 6000 or 9000 wallets fails on all three databases: PostgreSQL "error encoding message to server", MySQL and MariaDB "Prepared statement contains too many placeholders". Java's same action writes all 15000 wallets and their events. | The rows go in one multi-row INSERT (wallets and event rows alike); tokio-postgres sends at most 32767 values per statement, MySQL and MariaDB 65535. jOOQ inlines the values when a statement would pass the limit. | Split a batch into statements under the limit, inside a transaction (a savepoint when one is open), so it stays all or nothing | done (EKB-0081) | probe `bulk`; Java `ProbeBulk`; `large_batches.rs` on the three databases (fails without the split: the original errors) |
+| A2 | A cross-shard action cancelled after its first shard committed: GLOBAL keeps its wallet, MEXICO has none, and nothing is logged (no CRITICAL line, no error, no span flag). | The commit loop handles only `Err`; a dropped future or a panic skips it. Java catches every `Throwable` there; there is no cancelling a Java call midway. | A guard in the loop that, when dropped before the loop ends with a shard committed, logs Java's CRITICAL line and sets the span flags | open | probe J10 |
+| A3 | `Echo<Wallet>` is stored as `action_name = "Wallet>"` and logged as "Executing Wallet>"; Java's `EchoAction<T>` is stored as `EchoAction`. | `action_name` takes the text after the last `::` of the full type name, generic arguments included. Events can't be generic (the macro refuses). | Cut the generic arguments before taking the last segment | open | probe J7; Java `ProbeJava` |
+| A4 | `#[model_event] struct WalletPingedEvent;` compiles, and every action that emits it fails with "event must serialize to a JSON object". | A unit struct serializes to `null`, a tuple struct to a value or a list; the event log needs an object. Java's events are always objects (`modelId`, `modelName`). | Refuse unit and tuple structs at compile time, with a hint to write `{}` | open | probe J6 |
+| A5 | No transaction logs, no warning for an unknown shard, shards written as `ShardIdentifier { group: 0, member: 0 }`; Java logs DEBUG "Transaction started / committed [shard=(0,0)]", WARN "Transaction rolled back [shard=(0,0)]: StaleRecordException", WARN "Shard ShardIdentifier(2, 0) is not registered, routing to default ShardIdentifier(0, 0) [registered=[ShardIdentifier(0, 0)]]", and "Resolved 1 entity types across 1 shards [shards=[ShardIdentifier(0, 0)]]". | DECISIONS actions item 9 promises logs "at Java's levels and words". | Java's lines, levels and shard text | open | probes J13, J14; Java `ProbeJava`, `ProbeSharded` |
+
+## Kept (checked)
+
+| ID | What stays | Evidence |
+| --- | --- | --- |
+| AK1 | create, deposit and close write Java's rows: the wallet row, and each `eventlog.events` row column for column (namespace, action name and params - a wallet id's `{"id", "value"}` shape included - dates, model id and type, event type, payload, `delivered`) | twin run 1 on PostgreSQL 17, ids replaced by placeholders: every column the same |
+
+## Log
+
+- 2026-12-09: ledger opened; the two comparisons started.
+- 2026-12-09: twin run 1 (create, deposit, close): Java's and Rust's rows the same (AK1).
+- 2026-12-10: both comparisons in; leads listed. Probes run on both sides: A1-A5 confirmed; P9,
+  P11, P15-P17, P21, P25 found to be Java's behaviour already; "events carried" is all three
+  ports' behaviour (Java's `nextVersion()` keeps the events: run).

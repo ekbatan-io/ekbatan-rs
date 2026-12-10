@@ -5,13 +5,16 @@
 //! to carry in the `Send` futures these return.
 
 use diesel::result::{DatabaseErrorKind, OptionalExtension};
-use diesel_async::RunQueryDsl;
 use diesel_async::methods::{ExecuteDsl, LoadQuery};
+use diesel_async::{AsyncConnection, RunQueryDsl, TransactionManager as _};
 use futures_util::future::try_join_all;
+use tracing::warn;
 
 use crate::persistence::DieselPool;
 use crate::persistence::connection::mark_broken;
 use crate::{AnyConnection, Dialect, Error};
+
+type Manager = <AnyConnection as AsyncConnection>::TransactionManager;
 
 /// Where Diesel queries run: jOOQ's `DSLContext`. On a pool, each query borrows a connection
 /// just while it runs; on a held connection (a transaction's), every query uses that one.
@@ -61,6 +64,33 @@ impl<'a> AsyncDb<'a> {
                 discard_if_lost(connection, result)
             }
         }
+    }
+
+    /// Runs `work` all or nothing on one connection (the held one, or one borrowed from the pool
+    /// just for it): in a transaction of its own, or in a savepoint when the connection has one
+    /// open already, as an action's has. For one write that takes several statements.
+    pub(crate) async fn atomically<R>(
+        &mut self,
+        work: impl AsyncFnOnce(&mut AsyncDb<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let dialect = self.dialect;
+        self.with_connection(async move |connection| {
+            Manager::begin_transaction(connection).await?;
+            let result = work(&mut AsyncDb::on_connection(connection, dialect)).await;
+            match result {
+                Ok(value) => {
+                    Manager::commit_transaction(connection).await?;
+                    Ok(value)
+                }
+                Err(error) => {
+                    if let Err(failed) = Manager::rollback_transaction(connection).await {
+                        warn!("Failed to roll back a write of several statements: {failed}");
+                    }
+                    Err(error)
+                }
+            }
+        })
+        .await
     }
 
     /// Every row a query gives back.
