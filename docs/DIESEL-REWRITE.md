@@ -84,8 +84,10 @@ Each step leaves the build green and its tests passing on all three databases.
    - [x] dependencies: sea-query, sea-query-sqlx go; sqlx stays for the migrator and schemagen only.
 8. [x] (folded into 7) Keyed locks on Diesel.
 9. [x] Examples (all seven, `sync-examples.py`), docs and website (twins), AGENTS.md.
-10. [ ] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
-    build and checks; then report.
+10. [x] Full verification: the framework suite and every example on the three databases, clippy, fmt, site
+    build and checks; then report. Done 2026-12-09: CI run 48205928384 on EKB-0079, all 16 jobs green (the
+    suite on the three databases, fmt, clippy, the 14 examples), the Website run green; locally the whole suite,
+    837 tests, passed; reported to the user.
 
 ## Log
 - 2026-12-05, step 1: plan and decisions committed (EKB-0039).

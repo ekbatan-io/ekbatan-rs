@@ -91,7 +91,7 @@ the database), linted, and committed before the next starts.
 | 10 | OpenTelemetry tracing and metrics | `TRACER` spans; py `_tracing.py`, `_metrics.py` | done (EKB-0019) |
 | 11 | Example apps (`ekbatan-rs-examples`), web framework integration | `ekbatan-examples`; `ekbatan-py-examples` | done (EKB-0022..0027) |
 | 12 | Docs, website, GitHub Actions (CI on the three databases, dependency checks, release) | `docs/`, `website/`, `.github/` in both | in progress (see below) |
-| 13 | The database layer on Diesel: typed queries like jOOQ's, no Hibernate-like behaviour (the user's decision, 2026-12-05) | jOOQ | switch done (EKB-0045); docs in progress; ledger `docs/DIESEL-REWRITE.md` |
+| 13 | The database layer on Diesel: typed queries like jOOQ's, no Hibernate-like behaviour (the user's decision, 2026-12-05) | jOOQ | done: switch (EKB-0045), docs (EKB-0046), the full check (step 10, CI all green, EKB-0080); ledger `docs/DIESEL-REWRITE.md` |
 
 ## Differences from Java to keep in mind
 
@@ -131,4 +131,4 @@ like Python's; no release workflow yet.
 | 12b | Website scaffold: Python's Astro project (same stack, its pinned npm versions), rebranded for Rust | done (EKB-0035) |
 | 12c | Content: each topic as a `docs/` page and its website page, written together, from the Rust code | done (EKB-0035): 12 Learn + 27 Reference pages, each with its `docs/` twin |
 | 12d | Deploy workflow (GitHub Pages; turning Pages on is a repo setting: ask) | written (EKB-0035); Pages not turned on yet |
-| 12e | Dependency-check workflow (2-week rule, advisories) | written (EKB-0030); not pushed yet |
+| 12e | Dependency-check workflow (2-week rule, advisories) | done (EKB-0030); runs weekly on GitHub, green on 2026-12-08 |
