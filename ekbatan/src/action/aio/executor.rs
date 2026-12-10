@@ -107,6 +107,13 @@ impl AsyncActionExecutor {
                         config.max_retries,
                         short_name(on.name())
                     );
+                    span.add_event(
+                        "retry",
+                        vec![
+                            KeyValue::new("retry.count", i64::from(retry_count)),
+                            KeyValue::new("retry.exception", short_name(on.name())),
+                        ],
+                    );
                     tokio::time::sleep(config.delay).await;
                 }
                 _ => {

@@ -46,8 +46,10 @@ ekbatan.action.execute               the whole call
 - A single-shard action gives one `ekbatan.transaction`. A cross-shard action gives one per shard,
   each with its own `ekbatan.repository` and `ekbatan.event.persist` spans inside.
 - A **retried** action gives one `ekbatan.action.perform`, and one `ekbatan.action.persist` if it
-  got that far, **per attempt**, all under the one `ekbatan.action.execute`. There is no separate
-  span or event per retry; `ekbatan.action.retry.count` on the top span says how many there were.
+  got that far, **per attempt**, all under the one `ekbatan.action.execute`. Each retry adds a
+  `retry` event to that span, as Java's does, with `retry.count` (1 for the first retry) and
+  `retry.exception`, what matched: `StaleRecord`, or the simple name of the error type given to
+  `RetryOn::error`. `ekbatan.action.retry.count` on the span says how many there were.
 - An action whose `perform()` fails has no `ekbatan.action.persist` span.
 - An action that was never registered is refused before any span starts.
 

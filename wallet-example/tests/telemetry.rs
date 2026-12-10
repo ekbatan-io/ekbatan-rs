@@ -355,6 +355,25 @@ async fn run(
         attribute(execute, "ekbatan.action.retry.count"),
         Some(&Value::I64(1))
     );
+    // Java's `retry` event on the execute span, one per retry.
+    let retries: Vec<_> = execute
+        .events
+        .iter()
+        .filter(|e| e.name == "retry")
+        .collect();
+    assert_eq!(retries.len(), 1, "{:#?}", execute.events);
+    let event_attribute = |key: &str| {
+        retries[0]
+            .attributes
+            .iter()
+            .find(|kv| kv.key.as_str() == key)
+            .map(|kv| kv.value.clone())
+    };
+    assert_eq!(event_attribute("retry.count"), Some(Value::I64(1)));
+    assert_eq!(
+        event_attribute("retry.exception"),
+        Some(Value::from("StaleRecord"))
+    );
     let performs = named(&finished, "ekbatan.action.perform");
     assert_eq!(performs.len(), 2);
     assert!(performs.iter().all(|p| child_of(p, execute)));
@@ -373,7 +392,9 @@ async fn run(
                 == Some("BATCH_UPDATE".into())),
         "{update:#?}"
     );
-    say("a retried blocking action: retry.count 1, both attempts under one execute span");
+    say(
+        "a retried blocking action: retry.count 1, a retry event, both attempts under one execute span",
+    );
 
     // Cross-shard, allowed: the persist span says so, with one transaction span per shard.
     spans.reset();

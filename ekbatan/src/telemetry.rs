@@ -94,6 +94,11 @@ impl Span {
         self.cx.span().set_attribute(KeyValue::new(key, value));
     }
 
+    /// An event on the span, such as Java's `retry`.
+    pub(crate) fn add_event(&self, name: &'static str, attributes: Vec<KeyValue>) {
+        self.cx.span().add_event(name, attributes);
+    }
+
     /// Status `ERROR` with the error's text, and the error as an exception event.
     pub(crate) fn fail(&self, error: &Error) {
         let span = self.cx.span();
