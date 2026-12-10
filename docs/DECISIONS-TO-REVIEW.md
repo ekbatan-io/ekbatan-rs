@@ -1363,3 +1363,18 @@ nothing; the docs said so. Java catches every `Throwable` there and raises its C
    is logged for it, as before; a cancelled request is common and not an error.
 3. **Dropped during a `COMMIT`:** the shard may have committed. The line still names it as the one
    that failed: the executor can't know, and the line's job is to make someone look.
+
+## An event's shape (2026-12-10, from ACTIONS-LEDGER.md A4 and lead P5)
+
+1. **A unit or tuple struct is refused at compile time.** It used to compile and fail every
+   action that emitted it ("event must serialize to a JSON object"). The message says to write
+   `{}` for an event with no fields.
+2. **A field written as `modelId` or `modelName` is refused at compile time.** A run showed the
+   damage: PostgreSQL and MySQL kept the event's value in place of the model's id; MariaDB stored
+   the key twice. The macro reads serde's `rename` and `skip` on the field, so a `model_id` field
+   given another key is fine. Java can't have it: its event class holds `modelId` itself.
+3. **Any other way such a key gets in is refused when the payload is built**, with
+   `Error::Invalid`, and the shard rolls back: a `#[serde(flatten)]` field, a container attribute,
+   a hand-written `to_json`. It costs one more parse of the event's JSON, which allocates nothing;
+   only top-level keys count. Not chosen: letting the model's value win (or the event's), which
+   drops the other without a word.

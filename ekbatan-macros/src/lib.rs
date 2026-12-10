@@ -332,6 +332,33 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
         .into_compile_error()
         .into();
     }
+    let Data::Struct(data) = &input.data else {
+        unreachable!("checked above");
+    };
+    let Fields::Named(fields) = &data.fields else {
+        return syn::Error::new_spanned(
+            &name,
+            "#[model_event] needs named fields: the event log writes an event as a JSON object \
+             of them, as Java's. For an event with none, write `pub struct ... {}`",
+        )
+        .into_compile_error()
+        .into();
+    };
+    for field in &fields.named {
+        if let Some(key) = serialized_name(field)
+            && (key == "modelId" || key == "modelName")
+        {
+            return syn::Error::new_spanned(
+                field,
+                format!(
+                    "#[model_event]: this field would be written as `{key}`, which the event log \
+                     writes itself, from the model the event is attached to; rename the field"
+                ),
+            )
+            .into_compile_error()
+            .into();
+        }
+    }
     input.attrs.push(syn::parse_quote! {
         #[derive(
             ::core::clone::Clone,
@@ -359,6 +386,84 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
         impl ::ekbatan::ModelEvent<#model> for #name {}
     }
     .into()
+}
+
+/// The JSON key serde writes an event's field under, given the `rename_all = "camelCase"` the
+/// event gets: the field's `#[serde(rename = "..")]` (or `rename(serialize = "..")`) if it has
+/// one, else its name in camelCase. `None` if serde skips writing it.
+fn serialized_name(field: &Field) -> Option<String> {
+    use proc_macro2::TokenTree;
+
+    let ident = field.ident.as_ref()?.to_string();
+    let mut name = camel_case(ident.trim_start_matches("r#"));
+    let unquote = |literal: &proc_macro2::Literal| {
+        syn::parse_str::<syn::LitStr>(&literal.to_string())
+            .ok()
+            .map(|text| text.value())
+    };
+    for attr in &field.attrs {
+        if !attr.path().is_ident("serde") {
+            continue;
+        }
+        let syn::Meta::List(list) = &attr.meta else {
+            continue;
+        };
+        let tokens: Vec<TokenTree> = list.tokens.clone().into_iter().collect();
+        for (i, token) in tokens.iter().enumerate() {
+            let TokenTree::Ident(word) = token else {
+                continue;
+            };
+            if word == "skip" || word == "skip_serializing" {
+                return None;
+            }
+            if word != "rename" {
+                continue;
+            }
+            match (tokens.get(i + 1), tokens.get(i + 2)) {
+                (Some(TokenTree::Punct(eq)), Some(TokenTree::Literal(literal)))
+                    if eq.as_char() == '=' =>
+                {
+                    name = unquote(literal).unwrap_or(name);
+                }
+                (Some(TokenTree::Group(group)), _) => {
+                    let inner: Vec<TokenTree> = group.stream().into_iter().collect();
+                    for (j, token) in inner.iter().enumerate() {
+                        if let (
+                            TokenTree::Ident(key),
+                            Some(TokenTree::Punct(eq)),
+                            Some(TokenTree::Literal(literal)),
+                        ) = (token, inner.get(j + 1), inner.get(j + 2))
+                            && key == "serialize"
+                            && eq.as_char() == '='
+                        {
+                            name = unquote(literal).unwrap_or(name);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(name)
+}
+
+/// serde's `camelCase` for a field: `model_id` -> `modelId`.
+fn camel_case(field: &str) -> String {
+    let mut out = String::with_capacity(field.len());
+    let mut capitalize = false;
+    for ch in field.chars() {
+        if ch == '_' {
+            capitalize = !out.is_empty();
+        } else if capitalize {
+            out.push(ch.to_ascii_uppercase());
+            capitalize = false;
+        } else if out.is_empty() {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// `embed_migrations!("migrations/postgres")`: the folder's migration files (`*.sql`, and

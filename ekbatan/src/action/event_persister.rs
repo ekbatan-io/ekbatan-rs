@@ -160,6 +160,7 @@ pub fn event_payload(emitted: &EmittedEvent<'_>) -> Result<String, Error> {
                 .to_owned(),
         ));
     };
+    refuse_model_keys(emitted, &fields)?;
     let mut payload = String::with_capacity(fields.len() + 64);
     payload.push_str("{\"modelId\":");
     payload.push_str(&serde_json::to_string(emitted.model_id)?);
@@ -170,6 +171,41 @@ pub fn event_payload(emitted: &EmittedEvent<'_>) -> Result<String, Error> {
     }
     payload.push_str(rest);
     Ok(payload)
+}
+
+/// The payload's `modelId` and `modelName` come from the model the event is attached to. An event
+/// whose own JSON has either key would write it twice, and PostgreSQL and MySQL keep the last:
+/// the event's value would replace the model's. `#[model_event]` refuses a field written under
+/// those names; this catches the rest (a `#[serde(flatten)]` field, a container attribute, a
+/// hand-written `to_json`). Only the top level counts: a nested object may have them.
+fn refuse_model_keys(emitted: &EmittedEvent<'_>, fields: &str) -> Result<(), Error> {
+    use serde::de::{Deserialize, Deserializer, IgnoredAny};
+
+    fn present<'de, D: Deserializer<'de>>(value: D) -> Result<bool, D::Error> {
+        IgnoredAny::deserialize(value).map(|_| true)
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Keys {
+        #[serde(rename = "modelId", default, deserialize_with = "present")]
+        model_id: bool,
+        #[serde(rename = "modelName", default, deserialize_with = "present")]
+        model_name: bool,
+    }
+
+    let keys: Keys = serde_json::from_str(fields)?;
+    let key = match (keys.model_id, keys.model_name) {
+        (true, _) => "modelId",
+        (_, true) => "modelName",
+        _ => return Ok(()),
+    };
+    Err(Error::Invalid(format!(
+        "event {} writes its own `{key}`, which the event log writes from the model the event is \
+         attached to ({} {}); rename it",
+        emitted.event.event_type(),
+        emitted.model_name,
+        emitted.model_id,
+    )))
 }
 
 /// One row of `eventlog.events`: Java's `EventEntity`. JSON columns as text.
@@ -354,5 +390,78 @@ impl EventEntityRepository {
             )
             .await?;
         Ok(changed as u64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+
+    use super::*;
+
+    /// An event whose JSON is given as is: what a hand-written `to_json` can produce.
+    #[derive(Debug)]
+    struct Written(&'static str);
+
+    impl AnyModelEvent for Written {
+        fn to_json(&self) -> Result<String, Error> {
+            Ok(self.0.to_owned())
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    fn payload(json: &'static str) -> Result<String, Error> {
+        event_payload(&EmittedEvent {
+            model_id: "w-1",
+            model_name: "Wallet",
+            event: &Written(json),
+        })
+    }
+
+    #[test]
+    fn the_model_comes_first_then_the_events_own_fields() {
+        assert_eq!(
+            payload(r#"{"amount":5,"note":"x"}"#).unwrap(),
+            r#"{"modelId":"w-1","modelName":"Wallet","amount":5,"note":"x"}"#
+        );
+        assert_eq!(
+            payload("{}").unwrap(),
+            r#"{"modelId":"w-1","modelName":"Wallet"}"#
+        );
+    }
+
+    #[test]
+    fn an_event_that_writes_its_own_model_id_or_model_name_is_refused() {
+        for json in [
+            r#"{"modelId":"not-the-wallet"}"#,
+            r#"{"amount":5,"modelId":null}"#,
+            r#"{"modelName":"Purse","amount":5}"#,
+            r#"{"model\u0049d":"escaped"}"#,
+        ] {
+            let refused = payload(json).unwrap_err();
+            assert!(
+                matches!(&refused, Error::Invalid(m) if m.contains("writes its own `model")
+                    && m.contains("(Wallet w-1)")),
+                "{json}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_objects_may_have_those_keys() {
+        assert_eq!(
+            payload(r#"{"source":{"modelId":"other","modelName":"Purse"}}"#).unwrap(),
+            r#"{"modelId":"w-1","modelName":"Wallet","source":{"modelId":"other","modelName":"Purse"}}"#
+        );
+    }
+
+    #[test]
+    fn an_event_that_is_not_a_json_object_is_refused() {
+        for json in ["null", "5", r#""text""#, "[1,2]"] {
+            assert!(matches!(payload(json), Err(Error::Invalid(_))), "{json}");
+        }
     }
 }

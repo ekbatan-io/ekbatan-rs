@@ -10,6 +10,53 @@ use crate::Error;
 ///
 /// Java's event holds `modelId` and `modelName` itself; here the event log takes them from the
 /// model the event is attached to, and writes them first in the payload as Java's JSON has them.
+///
+/// ```
+/// # struct Wallet;
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletMoneyDepositedEvent {
+///     pub amount: i64,
+///     #[serde(rename = "note")]
+///     pub model_id: String,
+/// }
+///
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletClosedEvent {}
+/// ```
+///
+/// Refused at compile time, because the event log writes an event as a JSON object of its fields
+/// with `modelId` and `modelName` first: a unit struct and a tuple struct (write
+/// `pub struct WalletClosedEvent {}` for an event with no fields), and a field that would be
+/// written as `modelId` or `modelName`.
+///
+/// ```compile_fail
+/// # struct Wallet;
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletClosedEvent;
+/// ```
+///
+/// ```compile_fail
+/// # struct Wallet;
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletMoneyDepositedEvent(i64);
+/// ```
+///
+/// ```compile_fail
+/// # struct Wallet;
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletTaggedEvent {
+///     pub model_id: String,
+/// }
+/// ```
+///
+/// ```compile_fail
+/// # struct Wallet;
+/// #[ekbatan::model_event(Wallet)]
+/// pub struct WalletTaggedEvent {
+///     #[serde(rename = "modelName")]
+///     pub tag: String,
+/// }
+/// ```
 pub trait ModelEvent<M>: AnyModelEvent {}
 
 /// What every event can do whatever its model: name its type, write its JSON, be downcast.

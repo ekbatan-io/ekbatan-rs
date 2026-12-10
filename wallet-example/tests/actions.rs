@@ -71,6 +71,7 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
         .with_action(DoesNothing)
         .with_action(Echo::<Wallet>(PhantomData))
         .with_action(StagesTwice)
+        .with_action(WritesItsOwnModelId)
         .build();
     let repositories = RepositoryRegistry::builder()
         .with_repository(wallets.clone())
@@ -358,6 +359,31 @@ async fn run(dialect: Dialect) {
     );
     say("one row staged twice: refused");
 
+    // An event whose flattened field writes `modelId`: the macro can't see it, the event log
+    // refuses it, and the shard's transaction rolls back.
+    let other = Uuid::new_v4();
+    let relabelled = app
+        .executor
+        .execute::<WritesItsOwnModelId>(None, OwnerParams { owner_id: other })
+        .await;
+    assert!(
+        matches!(&relabelled, Err(Error::Invalid(m)) if m.contains("WalletRelabelledEvent writes its own `modelId`")),
+        "{relabelled:?}"
+    );
+    assert!(
+        app.wallets
+            .find_all_by_owner_id(other)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let rows = events_where(&app.registry, GLOBAL, |e| {
+        e.action_name == "WritesItsOwnModelId"
+    })
+    .await;
+    assert!(rows.is_empty(), "{rows:?}");
+    say("an event writing its own modelId: refused, nothing written");
+
     // Not registered: refused before anything runs.
     let bare = AsyncActionExecutor::builder()
         .namespace("x")
@@ -589,6 +615,49 @@ impl AsyncAction for DoesNothing {
         _principal: Option<&str>,
         _params: &OwnerParams,
     ) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Its flattened field writes `modelId`, the key the event log writes from the wallet.
+#[ekbatan::model_event(Wallet)]
+pub struct WalletRelabelledEvent {
+    #[serde(flatten)]
+    pub source: Source,
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub model_id: String,
+}
+
+struct WritesItsOwnModelId;
+
+impl AsyncAction for WritesItsOwnModelId {
+    type Params = OwnerParams;
+    type Result = ();
+
+    async fn perform(
+        &self,
+        plan: &mut ActionPlan,
+        _principal: Option<&str>,
+        params: &OwnerParams,
+    ) -> Result<(), Error> {
+        let wallet = Wallet::create_wallet(
+            GLOBAL,
+            params.owner_id,
+            "EUR",
+            Decimal::ONE,
+            SystemClock.instant(),
+        )
+        .with_event(WalletRelabelledEvent {
+            source: Source {
+                model_id: "not-the-wallet".to_owned(),
+            },
+        })
+        .build()?;
+        plan.add(wallet)?;
         Ok(())
     }
 }

@@ -29,7 +29,11 @@ and `Deserialize`. Your app needs no serde dependency for the derive itself: the
 one inside `ekbatan`.
 
 The event holds only its own fields. It has no model id: the event log takes the id and the type
-name from the model the event is attached to.
+name from the model the event is attached to. So no field may be written as `modelId` or
+`modelName`: a field named `model_id` or `model_name`, or renamed to either, doesn't compile
+(rename the field, or give it another key with `#[serde(rename = "...")]`). One that gets into
+the JSON another way, through a `#[serde(flatten)]` field or a hand-written `to_json`, fails the
+write with `Error::Invalid`, and the action's changes on that shard roll back.
 
 **An event with no fields needs braces**:
 
@@ -38,8 +42,9 @@ name from the model the event is attached to.
 pub struct WalletClosedEvent {}
 ```
 
-A unit struct (`pub struct WalletClosedEvent;`) is written as JSON `null`, and the write is
-refused with `Error::Invalid`: an event must be a JSON object.
+A unit struct (`pub struct WalletClosedEvent;`) or a tuple struct
+(`pub struct WalletClosedEvent(i64);`) doesn't compile: an event is written as a JSON object of
+its named fields.
 
 ```rust
 // ekbatan::AnyModelEvent
