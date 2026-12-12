@@ -1,5 +1,5 @@
 //! Runs the worker until Ctrl-C or SIGTERM, configured by the file `EKBATAN_CONFIG` names
-//! (`ekbatan.json`), on the async API: the app's own tokio runtime.
+//! (`ekbatan.toml`), on the async API: the app's own tokio runtime.
 
 use ekbatan::EkbatanConfig;
 use job_worker_async_pg::app::Worker;
@@ -14,8 +14,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .init();
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let worker = Worker::start(&config).await?;
     println!("worker running: wallet-report every 5s, wallet-stipend every 2s; Ctrl-C stops it");
 

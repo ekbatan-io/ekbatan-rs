@@ -2,7 +2,7 @@
 """Writes each example's MySQL and MariaDB copies from its PostgreSQL source.
 
 The `-pg` project is the source. Its `src/` is copied byte for byte (with the crate name
-changed); its `Cargo.toml`, `build.rs`, `ekbatan.json`, `README.md` and `tests/` are copied with
+changed); its `Cargo.toml`, `build.rs`, `ekbatan.toml`, `README.md` and `tests/` are copied with
 the few database-specific lines changed. A copy's `migrations/` is its own and is never
 touched: the DDL differs per database (native UUID and JSONB against CHAR(36) and JSON).
 
@@ -26,7 +26,7 @@ DATABASES = {
         "container": ("mysql::Mysql", "Mysql", "8.4", 3306),
         "test_url": "jdbc:mysql://127.0.0.1:{port}/test",
         "env": ("MYSQL_USER", "MYSQL_PASSWORD"),
-        "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.json` defaults to.
+        "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
 # create the `eventlog` database the first migration makes.
 services:
@@ -51,7 +51,7 @@ services:
         "container": ("mariadb::Mariadb", "Mariadb", "11.8", 3306),
         "test_url": "jdbc:mariadb://127.0.0.1:{port}/test",
         "env": ("MARIADB_USER", "MARIADB_PASSWORD"),
-        "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.json` defaults to.
+        "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
 # create the `eventlog` database the first migration makes.
 services:
@@ -78,17 +78,24 @@ def rewrite(text: str, source: str, db: str) -> str:
     text = text.replace(crate, target).replace(crate.replace("-", "_"), target.replace("-", "_"))
     text = text.replace("ekbatan::Dialect::Postgres", f"ekbatan::Dialect::{d['dialect']}")
     text = text.replace("jdbc:postgresql://localhost:5432/wallet", d["jdbc"])
-    # A driver setting of each database's own, read back by the test: PostgreSQL's application
-    # name, MySQL's and MariaDB's session collation (not either server's default).
+    # The driver setting each database's twins in Java and Python set, read back by the test:
+    # PostgreSQL's application name; on MySQL and MariaDB, a lock wait that gives up after ten
+    # seconds (Java's `sessionVariables`, Python's `init_command`).
     text = text.replace(
-        '"dataSourceProperties": { "application_name": "wallet-service" }',
-        '"dataSourceProperties": { "collation": "utf8mb4_unicode_ci" }',
+        """# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
+# the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
+# is in UTC without a setting: ekbatan's connections set it.
+dataSourceProperties = { application_name = "wallet-service" }""",
+        """# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
+# the URL, never printed. init_command runs on each new connection: here a lock wait gives up
+# after ten seconds. Every session is in UTC without a setting: ekbatan's connections set it.
+dataSourceProperties = { init_command = "SET SESSION innodb_lock_wait_timeout = 10" }""",
     )
     text = text.replace(
         """("current_setting('application_name')", "wallet-service")""",
-        """("@@collation_connection", "utf8mb4_unicode_ci")""",
+        """("CAST(@@session.innodb_lock_wait_timeout AS CHAR)", "10")""",
     )
-    text = text.replace("`ekbatan.json` (`application_name`)", "`ekbatan.json` (`collation`)")
+    text = text.replace("`ekbatan.toml` (`application_name`)", "`ekbatan.toml` (`init_command`)")
     # The test's container.
     module, image, tag, port = d["container"]
     text = text.replace("testcontainers_modules::postgres::Postgres", f"testcontainers_modules::{module}")

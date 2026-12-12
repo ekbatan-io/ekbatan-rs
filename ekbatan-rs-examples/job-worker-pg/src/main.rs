@@ -1,4 +1,4 @@
-//! Runs the worker until Ctrl-C, configured by the file `EKBATAN_CONFIG` names (`ekbatan.json`).
+//! Runs the worker until Ctrl-C, configured by the file `EKBATAN_CONFIG` names (`ekbatan.toml`).
 //! A plain `fn main`: no async runtime of the app's own.
 
 use std::sync::mpsc;
@@ -15,8 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .init();
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let worker = Worker::start(&config)?;
     println!("worker running: wallet-report every 5s, wallet-stipend every 2s; Ctrl-C stops it");
 

@@ -7,7 +7,7 @@
 //! - `currency`: `Currency`, the type schemagen gives every `CHAR(3)` column (a forced type).
 //! - `handler`: reacts to a committed deposit by recording a notification (a second action).
 //! - `web`: the HTTP endpoints.
-//! - `app`: builds it all from `ekbatan.json`: migrations, pools, executor, locks, jobs.
+//! - `app`: builds it all from `ekbatan.toml`: migrations, pools, executor, locks, jobs.
 
 pub mod action;
 pub mod app;

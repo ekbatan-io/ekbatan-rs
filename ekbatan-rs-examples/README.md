@@ -1,9 +1,14 @@
 # Examples
 
 Standalone apps, each its own crate: it imports only `ekbatan` and what its `Cargo.toml` names,
-and nothing imports it. Each has a README, its migrations, its config, a generated schema (in
-`build.rs`, from a throwaway database with its migrations applied, so Docker is needed to
-build), and a test against a real database.
+and nothing imports it. Each has a README, its migrations, its config (`ekbatan.toml`), a
+generated schema (in `build.rs`, from a throwaway database with its migrations applied, so Docker
+is needed to build), and a test against a real database.
+
+Each app reads its `ekbatan.toml` with `EkbatanConfig::load`, and its test reads the same file,
+with the containers' addresses in its placeholders, then checks on a live connection that the
+file's driver setting took effect. The settings match the Java and Python twins', and the file's
+comments say what each is for.
 
 They are members of the repository's workspace, so they share its lock file. They are not
 default members: `cargo test` at the root is the framework's. Build or test one with `-p`:
@@ -43,7 +48,7 @@ a keyed lock, and an event handler recording a notification after each deposit. 
 repositories have Java's queries (`find_all_by_owner_id`, `find_all_on_shard`,
 `exists_on_shard`, `find_open_with_balance_below`, `find_all_by_wallet_id`), plus one join.
 Each also shows a forced type (schemagen makes every `CHAR(3)` column the app's `Currency`) and
-a driver setting from `ekbatan.json` that its test reads back from a live connection.
+a driver setting from `ekbatan.toml` that its test reads back from a live connection.
 
 The domain is byte-identical across the databases. Four things differ, each a real difference
 rather than a setting:

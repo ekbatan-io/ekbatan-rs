@@ -1,0 +1,34 @@
+# The story's Ekbatan settings: the database and the namespace. `src/main.rs` reads this file with
+# `EkbatanConfig::load`, and so does the test.
+#
+# One database. `${NAME:default}` is an environment variable with a default. With DATABASE_URL
+# set, `cargo run` uses that database and the file as it is; without it, `cargo run` starts a
+# throwaway PostgreSQL in Docker and fills the three variables from it, as the test does.
+# There is no event handling to switch on: the story runs no jobs.
+
+[ekbatan]
+namespace = "example.wallet"
+
+[ekbatan.sharding.defaultShard]
+group = 0
+member = 0
+
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+# The story's one pool. It takes one step at a time, so a few connections are plenty.
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+# The login lives here, never in the URL - a URL is logged and repeated.
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 5
+# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
+# the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
+# is in UTC without a setting: ekbatan's connections set it.
+dataSourceProperties = { application_name = "wallet-service" }

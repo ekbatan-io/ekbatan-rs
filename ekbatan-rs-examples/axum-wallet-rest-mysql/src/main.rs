@@ -1,5 +1,5 @@
 //! Serves the wallet API on `PORT` (8080), configured by the file `EKBATAN_CONFIG` names
-//! (`ekbatan.json`). A plain `fn main`: the app is built on the blocking API first, then axum
+//! (`ekbatan.toml`). A plain `fn main`: the app is built on the blocking API first, then axum
 //! serves it on a runtime of its own. Ctrl-C or SIGTERM (what Docker and Kubernetes send) stops
 //! it: requests in flight finish, jobs stop, pools close.
 
@@ -15,8 +15,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .init();
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let app = App::start(&config)?;
 
     // axum is async: it gets a runtime of its own, and each request's work runs off that

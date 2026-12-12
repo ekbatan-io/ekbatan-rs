@@ -1,5 +1,6 @@
-# The database `cargo run` talks to, with the login and database `ekbatan.json` defaults to.
-# `docker compose up -d` starts it; `docker compose down` removes it.
+# A database of your own for `cargo run`, with the login and database `ekbatan.toml` defaults to:
+# `docker compose up -d` starts it, then set DATABASE_URL (see the README). `docker compose down`
+# removes it. Without DATABASE_URL, `cargo run` starts a throwaway database instead.
 services:
   postgres:
     image: postgres:17-alpine

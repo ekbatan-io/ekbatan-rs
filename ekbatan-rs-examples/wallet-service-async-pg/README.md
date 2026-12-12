@@ -1,15 +1,16 @@
 # wallet-service-async-pg
 
-**Start here, async.** One wallet's life on Ekbatan's async API, each step awaited: no server,
-no configuration file. The whole walk-through is one function, `story::run` in
-`src/story.rs`, and each step is one call that says what happened.
+**Start here, async.** One wallet's life on Ekbatan's async API, each step awaited, and no server.
+The whole walk-through is one function, `story::run` in `src/story.rs`, and each step is one call
+that says what happened. The settings are in `ekbatan.toml`: the database and the namespace.
 
 ```bash
 cargo run -p wallet-service-async-pg
 ```
 
-You need only Docker. With no `DATABASE_URL` set, it starts a throwaway PostgreSQL, runs the
-story, and removes the database at the end:
+You need only Docker. With no `DATABASE_URL` set, it starts a throwaway PostgreSQL, puts its
+address and login in `ekbatan.toml`'s placeholders, runs the story, and removes the database at
+the end:
 
 ```
 no DATABASE_URL: starting a throwaway PostgreSQL in Docker
@@ -25,9 +26,11 @@ no DATABASE_URL: starting a throwaway PostgreSQL in Docker
 To use a database of your own, `docker compose up -d` starts one, then:
 
 ```bash
-DATABASE_URL=jdbc:postgresql://localhost:5432/wallet DATABASE_USER=wallet \
-    DATABASE_PASSWORD=wallet cargo run -p wallet-service-async-pg
+DATABASE_URL=jdbc:postgresql://localhost:5432/wallet cargo run -p wallet-service-async-pg
 ```
+
+With `DATABASE_URL` set, `ekbatan.toml` is read as it is: its login (`wallet`) is compose.yaml's,
+and `DATABASE_USER` and `DATABASE_PASSWORD` override it.
 
 ## Blocking or async
 
@@ -62,4 +65,6 @@ awaited on `ekbatan::aio`, from `#[tokio::main]`. The blocking twin makes the sa
 cargo test -p wallet-service-async-pg
 ```
 
-Runs the story against a PostgreSQL in Docker and checks every step's result.
+Runs the story against a PostgreSQL in Docker, from `ekbatan.toml` read as `main` reads it,
+checks every step's result, and checks the file's driver setting (`application_name`) on a live
+connection.

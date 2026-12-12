@@ -10,7 +10,7 @@
 //! - `repository`: `WalletRepository`, `TransferStepRepository`.
 //! - `handler`: the two handlers that run step 2 and the compensation.
 //! - `web`: the HTTP endpoints.
-//! - `app`: builds it all from `ekbatan.json`: migrations, pools, executor, locks, jobs.
+//! - `app`: builds it all from `ekbatan.toml`: migrations, pools, executor, locks, jobs.
 
 pub mod action;
 pub mod app;

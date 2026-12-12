@@ -1,5 +1,5 @@
 //! Serves the wallet API on `PORT` (8080), configured by the file `EKBATAN_CONFIG` names
-//! (`ekbatan.json`). Ctrl-C or SIGTERM (what Docker and Kubernetes send) stops it: requests
+//! (`ekbatan.toml`). Ctrl-C or SIGTERM (what Docker and Kubernetes send) stops it: requests
 //! in flight finish, jobs stop, pools close.
 
 use axum_wallet_rest_async_mysql::app::App;
@@ -15,8 +15,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }),
         )
         .init();
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let app = App::start(&config).await?;
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_owned());

@@ -6,9 +6,7 @@ use ekbatan::action::{ActionRegistry, EventEntityRepository};
 use ekbatan::blocking::{ActionExecutor, Repository, block_on};
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{
-    DataSourceConfig, DatabaseRegistry, Error, Model, Persistable, ShardingConfig, SystemClock,
-};
+use ekbatan::{DatabaseRegistry, EkbatanConfig, Error, Model, Persistable, SystemClock};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -27,14 +25,17 @@ pub struct Ending {
     pub refused: String,
 }
 
-/// Runs the story against `database`, printing each step through `say`.
-pub fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Result<Ending, Error> {
+/// Runs the story against the database `config` names, printing each step through `say`.
+pub fn run(config: &EkbatanConfig, mut say: impl FnMut(String)) -> Result<Ending, Error> {
     // 1. The schema: the migrations in `migrations/`, applied once. Migrations have no blocking
     //    twin, so `block_on` runs the async call to its end.
-    let sharding = ShardingConfig::single(database);
+    let sharding = config
+        .sharding
+        .as_ref()
+        .ok_or_else(|| Error::Config("ekbatan.sharding is required".to_owned()))?;
     let applied = block_on(
         Migrator::builder()
-            .with_sharding_config(&sharding)
+            .with_sharding_config(sharding)
             .locations([concat!(env!("CARGO_MANIFEST_DIR"), "/migrations")])
             .migrate(),
     )?;
@@ -42,10 +43,10 @@ pub fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Result<En
     say(format!("1. migrated: {executed} migration file(s) applied"));
 
     // 2. The pieces: one database, two repositories, three actions, one executor.
-    let registry = DatabaseRegistry::from_sharding_config(&sharding)?;
+    let registry = DatabaseRegistry::from_sharding_config(sharding)?;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = ActionExecutor::builder()
-        .namespace("example.wallet")
+        .namespace(config.namespace.clone().unwrap_or_default())
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()

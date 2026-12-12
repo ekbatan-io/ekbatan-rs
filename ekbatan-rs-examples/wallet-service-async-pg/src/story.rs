@@ -6,7 +6,7 @@ use ekbatan::action::{ActionRegistry, EventEntityRepository};
 use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{DataSourceConfig, Error, Model, Persistable, ShardingConfig, SystemClock};
+use ekbatan::{EkbatanConfig, Error, Model, Persistable, SystemClock};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -25,12 +25,15 @@ pub struct Ending {
     pub refused: String,
 }
 
-/// Runs the story against `database`, printing each step through `say`.
-pub async fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Result<Ending, Error> {
+/// Runs the story against the database `config` names, printing each step through `say`.
+pub async fn run(config: &EkbatanConfig, mut say: impl FnMut(String)) -> Result<Ending, Error> {
     // 1. The schema: the migrations in `migrations/`, applied once.
-    let sharding = ShardingConfig::single(database);
+    let sharding = config
+        .sharding
+        .as_ref()
+        .ok_or_else(|| Error::Config("ekbatan.sharding is required".to_owned()))?;
     let applied = Migrator::builder()
-        .with_sharding_config(&sharding)
+        .with_sharding_config(sharding)
         .locations([concat!(env!("CARGO_MANIFEST_DIR"), "/migrations")])
         .migrate()
         .await?;
@@ -39,10 +42,10 @@ pub async fn run(database: DataSourceConfig, mut say: impl FnMut(String)) -> Res
 
     // 2. The pieces: one database, two repositories, three actions, one executor.
     // The async registry: only async methods, so nothing here can block by mistake.
-    let registry = AsyncDatabaseRegistry::from_sharding_config(&sharding)?;
+    let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = AsyncActionExecutor::builder()
-        .namespace("example.wallet")
+        .namespace(config.namespace.clone().unwrap_or_default())
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()

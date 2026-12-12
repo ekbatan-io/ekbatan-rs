@@ -1,0 +1,57 @@
+# The service's Ekbatan settings: the database, its pools, the namespace and the event handling.
+# `src/main.rs` reads this file with `EkbatanConfig::load`, and so does the test.
+#
+# One database, with a pool for each kind of work. `${NAME:default}` is an environment variable
+# with a default, so the file runs as it is against the server in compose.yaml, and the same file
+# runs anywhere else with the variables set. The test fills them from its container.
+
+[ekbatan]
+namespace = "example.wallet"
+
+[ekbatan.sharding.defaultShard]
+group = 0
+member = 0
+
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+# Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
+# at most connectionTimeout milliseconds, then fail.
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+# The login lives here, never in the URL - a URL is logged and repeated.
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 20
+connectionTimeout = 5000
+# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
+# the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
+# is in UTC without a setting: ekbatan's connections set it.
+dataSourceProperties = { application_name = "wallet-service" }
+
+# The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
+# it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
+[ekbatan.sharding.groups.members.configs.jobsConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 5
+
+# Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
+# at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
+[ekbatan.sharding.groups.members.configs.lockConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 30
+leakDetectionThreshold = 0
+
+# The event handler: its jobs record a notification after each deposit. The app registers them
+# only when this is true.
+[ekbatan.local-event-handler.handling]
+enabled = true

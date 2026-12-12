@@ -67,6 +67,10 @@ docker compose up -d
 cargo run -p axum-wallet-saga-async-pg
 ```
 
+The settings are in `ekbatan.toml`: the database, its three pools and the event handling the
+saga depends on. `DATABASE_URL`, `DATABASE_USER` and `DATABASE_PASSWORD` override the address
+and login.
+
 ```bash
 # Two wallets
 curl -X POST http://localhost:8080/wallets -H 'Content-Type: application/json' \
@@ -90,7 +94,9 @@ curl -X POST http://localhost:8080/wallets/transfers -H 'Content-Type: applicati
 cargo test -p axum-wallet-saga-async-pg
 ```
 
-It checks Java's three scenarios against a PostgreSQL in Docker:
+It builds the app from the shipped `ekbatan.toml`, read as `main` reads it (with the
+container's address in its placeholders), checks the file's driver setting (`application_name`)
+on a live connection, then checks Java's three scenarios against a PostgreSQL in Docker:
 
 1. **Happy path:** 25 from A (100) to B (0) settles at A = 75, B = 25.
 2. **Closed destination:** A is debited and then refunded to 100; B stays closed at 0.

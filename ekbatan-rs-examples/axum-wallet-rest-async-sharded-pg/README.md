@@ -38,7 +38,7 @@ cargo run -p axum-wallet-rest-async-sharded-pg
 ```
 
 The app migrates both databases at startup. `GLOBAL_DATABASE_URL`, `MEXICO_DATABASE_URL`,
-`DATABASE_USER` and `DATABASE_PASSWORD` override the addresses and login in `ekbatan.json`.
+`DATABASE_USER` and `DATABASE_PASSWORD` override the addresses and login in `ekbatan.toml`.
 
 ```bash
 # A wallet on the Mexico shard: the response's shardGroup is 1
@@ -58,7 +58,9 @@ curl -X POST http://localhost:8080/wallets/<id>/deposits \
 cargo test -p axum-wallet-rest-async-sharded-pg
 ```
 
-It starts two PostgreSQL servers in Docker and builds the app from the shipped `ekbatan.json`.
+It starts two PostgreSQL servers in Docker and builds the app from the shipped `ekbatan.toml`,
+read as `main` reads it, and checks its driver setting (`application_name`) on both shards' live
+connections.
 It opens a wallet on each shard and checks with `WalletRepository::exists_on_shard` that each
 row is only in its own database. Then it deposits to both and waits for the two notifications
 the event handler writes.

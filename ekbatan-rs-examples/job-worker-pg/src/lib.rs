@@ -4,7 +4,7 @@
 //! - `jobs`: `WalletReportJob` (a scheduled query) and `WalletStipendJob` (a job that runs an
 //!   action under a keyed lock).
 //! - `handler`: each deposit becomes a notification.
-//! - `app`: the wiring, from `ekbatan.json`.
+//! - `app`: the wiring, from `ekbatan.toml`.
 
 pub mod action;
 pub mod app;

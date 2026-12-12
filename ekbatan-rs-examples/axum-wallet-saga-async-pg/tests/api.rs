@@ -17,7 +17,7 @@ use axum_wallet_saga_async_pg::action::{
 };
 use axum_wallet_saga_async_pg::app::App;
 use axum_wallet_saga_async_pg::web::{TransferResponse, WalletResponse};
-use ekbatan::{EkbatanConfig, ShardedId};
+use ekbatan::{EkbatanConfig, ShardIdentifier, ShardedId};
 use http_body_util::BodyExt;
 use rust_decimal::Decimal;
 use serde_json::{Value, json};
@@ -26,6 +26,10 @@ use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+/// The config file `main` reads. The test reads the same file, its placeholders filled from the
+/// containers.
+const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.toml");
 
 async fn call(
     router: &Router,
@@ -107,22 +111,31 @@ async fn transfers_settle_or_compensate() {
         .await
         .unwrap();
     let port = container.get_host_port_ipv4(5432).await.unwrap();
-    let mut tree: Value = serde_json::from_str(
-        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.json")).unwrap(),
-    )
-    .unwrap();
-    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "PT0.2S" });
-    tree["ekbatan"]["local-event-handler"]["fanoutPollDelay"] = json!("PT0.2S");
-    tree["ekbatan"]["local-event-handler"]["handlingPollDelay"] = json!("PT0.2S");
     let url = format!("jdbc:postgresql://127.0.0.1:{port}/postgres");
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("postgres".to_owned()),
         _ => None,
     };
-    let app = App::start(&EkbatanConfig::from_tree_with_env(&tree, &env).unwrap())
+    let mut config = EkbatanConfig::load_with_env(CONFIG, &env).unwrap();
+    // The jobs poll fast, so the test needn't wait for them.
+    config.jobs = Some(json!({ "pollingInterval": "PT0.2S" }));
+    let handler = config.local_event_handler.as_mut().unwrap();
+    handler["fanoutPollDelay"] = json!("PT0.2S");
+    handler["handlingPollDelay"] = json!("PT0.2S");
+    let app = App::start(&config).await.unwrap();
+
+    // The driver setting in `ekbatan.toml` reached the live connection, not only the file.
+    let name: String = app
+        .registry
+        .primary(ShardIdentifier::DEFAULT)
+        .unwrap()
+        .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "current_setting('application_name')",
+        )))
         .await
         .unwrap();
+    assert_eq!(name, "wallet-service");
     let router = &app.router;
 
     // 1. The happy path.

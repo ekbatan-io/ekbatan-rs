@@ -21,12 +21,12 @@ the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan:
 | Repositories | `WalletRepository`, `NotificationRepository` in `src/repository/`, one file each |
 | Event handler | `WalletMoneyDepositedEventHandler` in `src/handler.rs` |
 | HTTP endpoints | `src/web.rs` |
-| Wiring from config | `src/app.rs`, reading `ekbatan.json` |
+| Wiring from config | `src/app.rs`, reading `ekbatan.toml` |
 | Migrations | `migrations/`, run by the app at startup |
 | Local database | `compose.yaml` |
 | Generated schema | `build.rs` (needs Docker) |
 | A forced type | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`) instead of plain text |
-| A driver setting | `dataSourceProperties` in `ekbatan.json` (`application_name`); the test reads it back from a live connection |
+| A driver setting | `dataSourceProperties` in `ekbatan.toml` (`application_name`); the test reads it back from a live connection |
 | Test against a real database | `tests/api.rs` |
 
 ### What happens on a deposit
@@ -54,7 +54,7 @@ cargo run -p axum-wallet-rest-async-pg
 ```
 
 The app runs its migrations at startup; the API is at `http://localhost:8080/wallets`. The
-database address comes from `ekbatan.json`, where `DATABASE_URL`, `DATABASE_USER` and
+database address comes from `ekbatan.toml`, where `DATABASE_URL`, `DATABASE_USER` and
 `DATABASE_PASSWORD` override the defaults; `PORT` changes the port.
 
 ```bash
@@ -85,13 +85,16 @@ stops the server: requests in flight finish, the jobs stop, the pools close.
 cargo test -p axum-wallet-rest-async-pg
 ```
 
-The test starts PostgreSQL in Docker, builds the app from the shipped `ekbatan.json` (with the
-container's address in its placeholders), calls every endpoint, sends two deposits at once, and
-waits for the notifications the handler writes.
+The test starts PostgreSQL in Docker, builds the app from the shipped `ekbatan.toml`, read as `main`
+reads it (with the container's address in its placeholders), calls every endpoint, sends two
+deposits at once, and waits for the notifications the handler writes.
 
 ## Configuration
 
-`ekbatan.json` holds the `ekbatan` section, with the same keys as Java's `application.yml`. One
-database has three pools: `primaryConfig` for requests, `jobsConfig` for the background jobs, and
-`lockConfig` for keyed locks. Kept apart, held locks and polling jobs never take a connection a
-request needs. `local-event-handler.handling.enabled` turns the event handler on.
+`ekbatan.toml` holds the `ekbatan` section, with the same keys as Java's `application.yml`. One
+database has three pools: `primaryConfig` for requests (a request waits at most 5 seconds for a
+connection), `jobsConfig` for the background jobs, and `lockConfig` for keyed locks. Kept apart,
+held locks and polling jobs never take a connection a request needs.
+`local-event-handler.handling.enabled` turns the event handler on. The file's comments say what
+each setting is for and how each pool is sized. In TOML every placeholder is quoted, a number's too:
+`maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20 once filled in.

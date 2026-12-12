@@ -1,4 +1,4 @@
-//! Everything the service needs, built from `ekbatan.json` (Java's `ekbatan:` section): the
+//! Everything the service needs, built from `ekbatan.toml` (Java's `ekbatan:` section): the
 //! wiring Spring does in Java's example, written out.
 //!
 //! 1. Migrations run first, to every shard's primary (Java's `EkbatanShardFlywayMigrator`).

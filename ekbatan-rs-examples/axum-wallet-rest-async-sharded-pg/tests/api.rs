@@ -1,5 +1,5 @@
 //! The sharded service end to end on two real PostgreSQL servers, one per shard. The app is
-//! built from its own `ekbatan.json` (each server's address filled in through the file's
+//! built from its own `ekbatan.toml` (each server's address filled in through the file's
 //! placeholders). Java's sharded `WalletControllerIntegrationTest`: a wallet per shard, each row
 //! only in its own database, deposits routed by the id, the handler's notifications.
 
@@ -20,6 +20,10 @@ use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+/// The config file `main` reads. The test reads the same file, its placeholders filled from the
+/// containers.
+const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.toml");
 
 const GLOBAL: ShardIdentifier = ShardIdentifier::new(0, 0);
 const MEXICO: ShardIdentifier = ShardIdentifier::new(1, 0);
@@ -70,20 +74,33 @@ async fn wallets_live_on_the_shard_their_id_names() {
     let global_url = url(global.get_host_port_ipv4(5432).await.unwrap());
     let mexico_url = url(mexico.get_host_port_ipv4(5432).await.unwrap());
 
-    let mut tree: Value = serde_json::from_str(
-        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.json")).unwrap(),
-    )
-    .unwrap();
-    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "PT0.2S" });
-    tree["ekbatan"]["local-event-handler"]["fanoutPollDelay"] = json!("PT0.2S");
-    tree["ekbatan"]["local-event-handler"]["handlingPollDelay"] = json!("PT0.2S");
     let env = move |name: &str| match name {
         "GLOBAL_DATABASE_URL" => Some(global_url.clone()),
         "MEXICO_DATABASE_URL" => Some(mexico_url.clone()),
         _ => None,
     };
-    let config = EkbatanConfig::from_tree_with_env(&tree, &env).unwrap();
+    let mut config = EkbatanConfig::load_with_env(CONFIG, &env).unwrap();
+    // The jobs poll fast, so the test needn't wait for them.
+    config.jobs = Some(json!({ "pollingInterval": "PT0.2S" }));
+    let handler = config.local_event_handler.as_mut().unwrap();
+    handler["fanoutPollDelay"] = json!("PT0.2S");
+    handler["handlingPollDelay"] = json!("PT0.2S");
     let app = App::start(&config).await.unwrap();
+
+    // The driver setting in `ekbatan.toml` reached both shards' live connections, not only the
+    // file.
+    for shard in [ShardIdentifier::new(0, 0), ShardIdentifier::new(1, 0)] {
+        let name: String = app
+            .registry
+            .primary(shard)
+            .unwrap()
+            .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+                "current_setting('application_name')",
+            )))
+            .await
+            .unwrap();
+        assert_eq!(name, "wallet-service", "{shard:?}");
+    }
     let router = &app.router;
 
     // One wallet per shard: "MX" goes to Mexico, anything else to the global shard.

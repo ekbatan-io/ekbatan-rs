@@ -1,4 +1,4 @@
-//! Everything the service needs, built from `ekbatan.json` (Java's `ekbatan:` section), all on the
+//! Everything the service needs, built from `ekbatan.toml` (Java's `ekbatan:` section), all on the
 //! blocking API: the wiring Spring does in Java's example, written out. Built before the HTTP
 //! server's runtime starts, from plain code.
 //!

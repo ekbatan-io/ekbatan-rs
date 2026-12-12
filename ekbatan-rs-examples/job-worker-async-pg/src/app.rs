@@ -1,4 +1,4 @@
-//! The worker, built from `ekbatan.json`, all async: migrations, pools, the executor, the keyed
+//! The worker, built from `ekbatan.toml`, all async: migrations, pools, the executor, the keyed
 //! lock provider, and a job registry running the two jobs and the event handler's jobs.
 
 use std::sync::Arc;

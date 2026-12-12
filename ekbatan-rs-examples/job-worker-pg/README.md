@@ -35,7 +35,7 @@ stipend re-reads the balances on every run, and the deposit itself is guarded by
 and the optimistic lock.
 
 A job runs when its next time has come **and** the scheduler polls. This worker polls every
-second (`ekbatan.jobs.pollingInterval` in `ekbatan.json`). With the default of 10 seconds, a
+second (`ekbatan.jobs.pollingInterval` in `ekbatan.toml`). With the default of 10 seconds, a
 2-second job would run about every 10 seconds.
 
 ## Run it
@@ -64,6 +64,8 @@ finish, then the pools close.
 cargo test -p job-worker-pg
 ```
 
-Plain blocking code against a PostgreSQL in Docker. It opens one wallet at 0 and one at 500,
-then checks that the stipend tops up the first only and that each top-up leaves a notification.
-It also checks that `stop()` returns promptly.
+Plain blocking code against a PostgreSQL in Docker. The worker is built from the shipped
+`ekbatan.toml`, read as `main` reads it (with the container's address in its placeholders), and the
+file's driver setting (`application_name`) is checked on a live connection. It opens one wallet at 0
+and one at 500, then checks that the stipend tops up the first only and that each top-up leaves a
+notification. It also checks that `stop()` returns promptly.

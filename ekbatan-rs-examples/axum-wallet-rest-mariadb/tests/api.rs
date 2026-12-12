@@ -1,5 +1,5 @@
 //! The service end to end on a real MariaDB, from plain blocking code: the app is built from
-//! its own `ekbatan.json` (the database's address filled in through the file's `${DATABASE_URL}`
+//! its own `ekbatan.toml` (the database's address filled in through the file's `${DATABASE_URL}`
 //! placeholders), every endpoint is called through the router (on a runtime of the test's own,
 //! as axum is async), and the notification the event handler writes after a deposit is waited
 //! for. Java's `WalletControllerIntegrationTest`.
@@ -22,9 +22,13 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-/// A driver setting `ekbatan.json` passes to the connection (`dataSourceProperties`), and the SQL
+/// The config file `main` reads. The test reads the same file, its placeholders filled from the
+/// containers.
+const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.toml");
+
+/// A driver setting `ekbatan.toml` passes to the connection (`dataSourceProperties`), and the SQL
 /// that reads it back from the database.
-const SETTING: (&str, &str) = ("@@collation_connection", "utf8mb4_unicode_ci");
+const SETTING: (&str, &str) = ("CAST(@@session.innodb_lock_wait_timeout AS CHAR)", "10");
 
 async fn call(
     router: &Router,
@@ -72,28 +76,26 @@ fn the_wallet_api_end_to_end() {
     .unwrap();
     let port = block_on(container.get_host_port_ipv4(3306)).unwrap();
 
-    // The shipped config file, with the container's address in its placeholders, and the jobs
-    // polling fast so the test needn't wait.
-    let mut tree: Value = serde_json::from_str(
-        &std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.json")).unwrap(),
-    )
-    .unwrap();
-    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "PT0.2S" });
-    tree["ekbatan"]["local-event-handler"]["fanoutPollDelay"] = json!("PT0.2S");
-    tree["ekbatan"]["local-event-handler"]["handlingPollDelay"] = json!("PT0.2S");
+    // The shipped config file, read as `main` reads it, with the container's address in its
+    // placeholders.
     let url = format!("jdbc:mariadb://127.0.0.1:{port}/test");
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("wallet".to_owned()),
         _ => None,
     };
-    let config = EkbatanConfig::from_tree_with_env(&tree, &env).unwrap();
+    let mut config = EkbatanConfig::load_with_env(CONFIG, &env).unwrap();
+    // The jobs poll fast, so the test needn't wait for them.
+    config.jobs = Some(json!({ "pollingInterval": "PT0.2S" }));
+    let handler = config.local_event_handler.as_mut().unwrap();
+    handler["fanoutPollDelay"] = json!("PT0.2S");
+    handler["handlingPollDelay"] = json!("PT0.2S");
     let app = App::start(&config).unwrap();
     let router = &app.router;
     // axum is async: the router's calls run on a runtime of the test's own.
     let http = tokio::runtime::Runtime::new().unwrap();
 
-    // The driver setting in `ekbatan.json` reached the live connection, not only the file.
+    // The driver setting in `ekbatan.toml` reached the live connection, not only the file.
     let (read_back, expected) = SETTING;
     let value: String = app
         .registry
@@ -104,7 +106,7 @@ fn the_wallet_api_end_to_end() {
         )))
         .unwrap();
     assert_eq!(value, expected);
-    println!("the driver setting from ekbatan.json reached the connection: {value}");
+    println!("the driver setting from ekbatan.toml reached the connection: {value}");
 
     // Open.
     let owner = Uuid::new_v4();
