@@ -304,8 +304,8 @@ here.** The executor opens the transaction *after* `perform` returns.
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId, action_params};
+use ekbatan::blocking::Repository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 
 use crate::model::Wallet;
@@ -319,25 +319,12 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl WalletDepositMoneyAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        WalletDepositMoneyAction { wallet_repository }
-    }
-}
-
-impl Action for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -351,8 +338,8 @@ impl Action for WalletDepositMoneyAction {
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId, action_params};
+use ekbatan::aio::AsyncRepository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 
 use crate::model::Wallet;
@@ -366,31 +353,22 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl WalletDepositMoneyAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        WalletDepositMoneyAction { wallet_repository }
-    }
-}
-
-impl AsyncAction for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
     }
 }
 ```
+
+`#[action]` makes the block the action. From `perform`'s signature it writes `impl Action`, or
+`impl AsyncAction` for an `async fn`, with `Params` as the input and `Wallet` as the result.
+The repository is a `pub` field, so the action is built with a plain struct literal.
 
 `plan.update` **writes nothing.** It stages. Nothing finds this action by itself either: you
 register it when you build the executor, as in the next step. See [Actions](/learn/actions/).
@@ -412,8 +390,12 @@ let executor = ActionExecutor::builder()
     .database_registry(registry.clone())
     .action_registry(
         ActionRegistry::builder()
-            .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-            .with_action(WalletDepositMoneyAction::new(wallets.clone()))
+            .with_action(WalletCreateAction {
+                clock: Arc::new(SystemClock),
+            })
+            .with_action(WalletDepositMoneyAction {
+                wallet_repository: wallets.clone(),
+            })
             .build(),
     )
     .repository_registry(
@@ -435,8 +417,12 @@ let executor = Arc::new(
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-                .with_action(WalletDepositMoneyAction::new(wallets.clone()))
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
+                .with_action(WalletDepositMoneyAction {
+                    wallet_repository: wallets.clone(),
+                })
                 .build(),
         )
         .repository_registry(
@@ -585,7 +571,9 @@ written. Here with the wallet-opening action, which reads nothing:
 ```rust
 use ekbatan_test_support::blocking::ActionSpec;
 
-let action = WalletCreateAction::new(Arc::new(SystemClock));
+let action = WalletCreateAction {
+    clock: Arc::new(SystemClock),
+};
 let owner = Uuid::new_v4();
 ActionSpec::of(&action)
     .with_principal("alice")
@@ -605,7 +593,9 @@ ActionSpec::of(&action)
 ```rust
 use ekbatan_test_support::aio::AsyncActionSpec;
 
-let action = WalletCreateAction::new(Arc::new(SystemClock));
+let action = WalletCreateAction {
+    clock: Arc::new(SystemClock),
+};
 let owner = Uuid::new_v4();
 AsyncActionSpec::of(&action)
     .with_principal("alice")

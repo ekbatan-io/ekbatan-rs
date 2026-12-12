@@ -67,8 +67,8 @@ version. But the database has not seen it, and won't until `perform` returns.
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId, action_params};
+use ekbatan::blocking::Repository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 
 use crate::model::Wallet;
@@ -82,25 +82,12 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl WalletDepositMoneyAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        WalletDepositMoneyAction { wallet_repository }
-    }
-}
-
-impl Action for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -115,8 +102,8 @@ impl Action for WalletDepositMoneyAction {
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId, action_params};
+use ekbatan::aio::AsyncRepository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 
 use crate::model::Wallet;
@@ -130,25 +117,12 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl WalletDepositMoneyAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        WalletDepositMoneyAction { wallet_repository }
-    }
-}
-
-impl AsyncAction for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -159,17 +133,18 @@ impl AsyncAction for WalletDepositMoneyAction {
 </div>
 </ModeTabs>
 
-In async code the action implements `AsyncAction`, `perform` is `async fn`, and each read is
-awaited. What it stages is the same, and so is everything else on this page. A blocking `Action`
-is also an `AsyncAction`, so either kind registers in the same registry and runs in either
-executor.
+`#[action]` turns the block into the action: it writes the trait impl from `perform`, `Action`
+for a plain `fn` and `AsyncAction` for an `async fn`. In async code each read is awaited. What
+it stages is the same, and so is everything else on this page. A blocking `Action` is also an
+`AsyncAction`, so either kind registers in the same registry and runs in either executor.
 
 Typed parameters in, a model out. The action reads through a repository, gets a new wallet with
 an event already attached (that happened inside `wallet.deposit`), and stages it. **No database
 write happens in `perform`.**
 
-`Params` and `Result` are the action's input and output types. The compiler holds the call site
-to them: `execute::<WalletDepositMoneyAction>` takes these params and returns a `Wallet`.
+The action's input and output types are the ones in `perform`'s signature, `Params` and
+`Wallet`. The compiler holds the call site to them: `execute::<WalletDepositMoneyAction>` takes
+these params and returns a `Wallet`.
 
 The params are written to the event row as a JSON **object** with camelCase keys, the way
 Ekbatan for Java writes them. `#[action_params]` makes the struct that, and actions don't compile
@@ -187,9 +162,15 @@ let executor = ActionExecutor::builder()
     .database_registry(registry.clone())
     .action_registry(
         ActionRegistry::builder()
-            .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-            .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-            .with_action(WalletCloseAction::new(wallets.clone()))
+            .with_action(WalletCreateAction {
+                clock: Arc::new(SystemClock),
+            })
+            .with_action(WalletDepositMoneyAction {
+                wallet_repository: wallets.clone(),
+            })
+            .with_action(WalletCloseAction {
+                wallet_repository: wallets.clone(),
+            })
             .build(),
     )
     .repository_registry(
@@ -209,9 +190,15 @@ let executor = AsyncActionExecutor::builder()
     .database_registry(registry.clone())
     .action_registry(
         ActionRegistry::builder()
-            .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-            .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-            .with_action(WalletCloseAction::new(wallets.clone()))
+            .with_action(WalletCreateAction {
+                clock: Arc::new(SystemClock),
+            })
+            .with_action(WalletDepositMoneyAction {
+                wallet_repository: wallets.clone(),
+            })
+            .with_action(WalletCloseAction {
+                wallet_repository: wallets.clone(),
+            })
             .build(),
     )
     .repository_registry(
@@ -291,8 +278,8 @@ Three rules:
 
 There is one instance of each action, shared by every call running at the same time. That is why
 `perform` takes `&self`, and why an action must be `Send + Sync`. Its only state is what its
-constructor was given: repositories, a clock. Everything that belongs to one call, its plan, its
-principal and its params, is passed to `perform`.
+fields were given when it was registered: repositories, a clock. Everything that belongs to one
+call is passed to `perform`: its plan, its params and, if `perform` takes it, its principal.
 
 Running work in parallel inside `perform` is allowed. Wait for every result, then stage. For
 reads, it is often simpler to do the parallel work **before** `execute`, in the caller.

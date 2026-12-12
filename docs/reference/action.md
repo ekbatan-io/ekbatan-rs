@@ -9,7 +9,7 @@ An action is one unit of business work. Its perform() reads what it needs and st
 ```rust
 // ekbatan::blocking::Action
 pub trait Action: Send + Sync + 'static {
-    type Params: Serialize + Send + Sync;
+    type Params: ActionParams + Send + Sync;
     type Result: Send;
 
     fn perform(
@@ -26,7 +26,7 @@ pub trait Action: Send + Sync + 'static {
 ```rust
 // ekbatan::aio::AsyncAction
 pub trait AsyncAction: Send + Sync + 'static {
-    type Params: Serialize + Send + Sync;
+    type Params: ActionParams + Send + Sync;
     type Result: Send;
 
     fn perform(
@@ -51,12 +51,15 @@ other. So both kinds go in the same `ActionRegistry`, and both executors run bot
 
 ## Declaring an action
 
+Put `#[action]` on the action's own `impl` block, the one with `perform` in it. It writes the
+trait impl: `Action` for a plain `fn perform`, `AsyncAction` for an `async fn perform`.
+
 **Blocking**
 
 ```rust
 use ekbatan::action::ActionPlan;
-use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId, action_params};
+use ekbatan::blocking::Repository;
+use ekbatan::{Error, ShardedId, action, action_params};
 
 #[action_params]
 pub struct Params {
@@ -65,9 +68,98 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
+impl WalletDepositMoneyAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
+        let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
+        let updated = wallet.deposit(params.amount)?;
+        plan.update(updated)
+    }
+}
+```
+
+**Async**
+
+```rust
+use ekbatan::action::ActionPlan;
+use ekbatan::aio::AsyncRepository;
+use ekbatan::{Error, ShardedId, action, action_params};
+
+#[action_params]
+pub struct Params {
+    pub wallet_id: ShardedId<Wallet>,
+    pub amount: Decimal,
+}
+
+pub struct WalletDepositMoneyAction {
+    pub wallet_repository: Arc<WalletRepository>,
+}
+
+#[action]
+impl WalletDepositMoneyAction {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
+        let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
+        let updated = wallet.deposit(params.amount)?;
+        plan.update(updated)
+    }
+}
+```
+
+What the action needs - repositories, a clock - goes in its `pub` fields, set once, when the
+service starts and registers it. What one call needs comes through `params`.
+
+### What `#[action]` reads
+
+`#[action]` takes the rest from `perform`'s signature:
+
+- `type Params` is what `params` points to: `params: &Params` makes it `Params`.
+- `type Result` is the first type in the return type: `Result<Wallet, Error>` makes it `Wallet`.
+- The principal is optional. A `perform` that uses it takes `principal: Option<&str>` between
+  the plan and the params. One that leaves it out is still handed it, and ignores it.
+
+```rust
+#[action]
+impl WalletCloseAction {
+    fn perform(
+        &self,
+        plan: &mut ActionPlan,
+        principal: Option<&str>,
+        params: &Params,
+    ) -> Result<Wallet, Error> {
+        if principal.is_none() {
+            return Err(Error::Invalid("closing a wallet needs a principal".to_owned()));
+        }
+        let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
+        plan.update(wallet.close()?)
+    }
+}
+```
+
+Other methods may sit in the same block; they stay the action's own. A generic action
+(`impl<T> Echo<T>`) works like any other.
+
+The macro shares its name with the `ekbatan::action` module, and `use ekbatan::action` brings
+both. In a module that already has an `action` of its own, such as a crate root with
+`mod action;`, write `#[ekbatan::action]` instead.
+
+Refused at compile time, each with a message on the line at fault:
+
+- a block without `perform`, and `#[action]` on an `impl Action for ...`;
+- `perform` taking `self` other than as `&self`;
+- `perform` without the plan, or with the plan, principal and params in another order;
+- params taken other than as `&Params`;
+- a return type other than `Result<_, _>`;
+- `Self::Params` or `Self::Result` in the signature: name the types themselves.
+
+### Without the macro
+
+The traits stay public, and an impl written by hand works the same. It names the two types
+itself and always takes the principal:
+
+```rust
 impl Action for WalletDepositMoneyAction {
     type Params = Params;
     type Result = Wallet;
@@ -84,43 +176,6 @@ impl Action for WalletDepositMoneyAction {
     }
 }
 ```
-
-**Async**
-
-```rust
-use ekbatan::action::ActionPlan;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId, action_params};
-
-#[action_params]
-pub struct Params {
-    pub wallet_id: ShardedId<Wallet>,
-    pub amount: Decimal,
-}
-
-pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
-}
-
-impl AsyncAction for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
-        let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
-        let updated = wallet.deposit(params.amount)?;
-        plan.update(updated)
-    }
-}
-```
-
-What the action needs - repositories, a clock - comes through its constructor, once, when the
-service starts. What one call needs comes through `params`.
 
 ## Params
 
@@ -166,9 +221,15 @@ Nothing finds an action on its own. You build each one and put it in an `ActionR
 
 ```rust
 let actions = ActionRegistry::builder()
-    .with_action(WalletCreateAction::new(clock.clone()))
-    .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-    .with_action(WalletCloseAction::new(wallets.clone()))
+    .with_action(WalletCreateAction {
+        clock: clock.clone(),
+    })
+    .with_action(WalletDepositMoneyAction {
+        wallet_repository: wallets.clone(),
+    })
+    .with_action(WalletCloseAction {
+        wallet_repository: wallets.clone(),
+    })
     .build();
 ```
 
@@ -215,14 +276,15 @@ Each attempt gets a **fresh plan**. A retry runs phase one again from the start.
 
 ## perform()
 
-`perform(&self, plan, principal, params)` is your logic: read what you need, build the new
-values, stage them, return the result.
+`perform(&self, plan, params)`, or `perform(&self, plan, principal, params)` when it wants the
+principal, is your logic: read what you need, build the new values, stage them, return the
+result.
 
 - **`plan`** is where you stage changes. It is new for each call and each retry. See
   [ActionPlan](/reference/action-plan/).
-- **`principal`** is whoever the caller named: the first argument of `execute`, or `None`. It
-  is **not saved** in any column. It goes into the log line and the `ekbatan.action.principal`
-  span attribute. If "who did this" must be kept, put it in `params`.
+- **`principal`**, if `perform` takes it, is whoever the caller named: the first argument of
+  `execute`, or `None`. It is **not saved** in any column. It goes into the log line and the
+  `ekbatan.action.principal` span attribute, taken or not. If "who did this" must be kept, put it in `params`.
 - **`params`** is the call's input, by reference.
 
 ### Returning an error
@@ -249,7 +311,7 @@ Read time from a `Clock` the action was given, never from `chrono::Utc::now()`:
 
 ```rust
 pub struct WalletCreateAction {
-    clock: Arc<dyn Clock>,
+    pub clock: Arc<dyn Clock>,
 }
 
 // in perform():
@@ -282,9 +344,9 @@ or turn retries off for that call with `ExecutionConfiguration::builder().no_ret
 ## One instance serves every call
 
 The registry holds one instance per action type, shared by every call at the same time. That is
-why the trait asks for `Send + Sync + 'static`. Keep in it only what the constructor set - the
-repositories, the clock - and keep anything per call in `perform()`'s own variables or on the
-plan.
+why the trait asks for `Send + Sync + 'static`. Keep in it only what its fields were given at
+registration - the repositories, the clock - and keep anything per call in `perform()`'s own
+variables or on the plan.
 
 ## Retries
 

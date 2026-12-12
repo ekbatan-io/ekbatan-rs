@@ -231,12 +231,7 @@ CREATE TABLE transfer_steps (
 ```
 
 ```rust
-async fn perform(
-    &self,
-    plan: &mut ActionPlan,
-    _principal: Option<&str>,
-    params: &Params,
-) -> Result<Wallet, Error> {
+async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
     // A replay: this step already ran for this transfer.
     if self
         .transfer_step_repository

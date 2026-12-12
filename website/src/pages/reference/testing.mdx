@@ -43,7 +43,9 @@ use ekbatan_test_support::aio::AsyncActionSpec;
 async fn create_stages_one_wallet_and_its_event() {
     let clock = Arc::new(VirtualClock::new());
     clock.pause();
-    let action = WalletCreateAction::new(clock.clone());
+    let action = WalletCreateAction {
+        clock: clock.clone(),
+    };
     AsyncActionSpec::of(&action)
         .with_principal("alice")
         .execute(wallet_create_action::Params {
@@ -167,7 +169,9 @@ use ekbatan_test_support::VirtualClock;
 let clock = Arc::new(VirtualClock::new());   // real time, until told otherwise
 clock.pause();                               // frozen at now
 clock.advance(TimeDelta::seconds(30))?;      // frozen, 30 s later
-let action = WalletCreateAction::new(clock.clone());
+let action = WalletCreateAction {
+    clock: clock.clone(),
+};
 ```
 
 | method | |

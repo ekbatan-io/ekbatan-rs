@@ -125,16 +125,9 @@ the action is done.
 **Blocking**
 
 ```rust
-impl Action for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletDepositMoneyAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -145,16 +138,9 @@ impl Action for WalletDepositMoneyAction {
 **Async**
 
 ```rust
-impl AsyncAction for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletDepositMoneyAction {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -162,7 +148,10 @@ impl AsyncAction for WalletDepositMoneyAction {
 }
 ```
 
-`principal` is who is acting, such as a user id, or `None`. `params` is what the caller passed in.
+`#[action]` makes the block an action: blocking for a plain `fn perform`, async for an
+`async fn perform`. `params` is what the caller passed in. A `perform` that needs to know who is
+acting also takes `principal: Option<&str>`, between the plan and the params: a user id, say,
+or `None`.
 
 Samples that differ come twice. **Blocking** is the blocking API, `ekbatan::blocking`: plain
 functions. **Async** is `ekbatan::aio`, where database calls are awaited. Both run the

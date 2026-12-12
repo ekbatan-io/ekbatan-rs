@@ -1464,3 +1464,56 @@ only".
    before it is introduced"; run on 2026-12-12). Not part of this change; the same one-line
    reorder would fix it.
 
+## `#[action]` writes an action's trait impl (2026-12-12, the user's design; ACTIONS-LEDGER.md A8)
+
+The user's design: `#[ekbatan::action]` on the action's own `impl` block holding `perform`; a
+plain `fn` makes `impl Action`, an `async fn` makes `impl AsyncAction`; `type Params` comes from
+`params: &P`, `type Result` from `Result<R, _>`; the principal is optional; both traits stay
+public and unchanged; actions are built with struct literals, so no `new()`; the clock stays a
+field the caller sets. Settled here:
+
+1. **Other methods in the `#[action]` block are allowed.** They are written back as an inherent
+   `impl` with the block's attributes and generics. The examples' helpers (`resolve_shard`,
+   `fail_on_source`) moved into their action's `#[action]` block, after `perform`: one block per
+   action. Leaving them in a block of their own would compile just as well.
+2. **Generic actions work.** The impl's generics and `where` clause go on both impls
+   (`#[action] impl<T: 'static> Echo<T>`; `tests/actions.rs` runs `Echo<Wallet>` on the three
+   databases).
+3. **Each refusal points at the user's own code.** It is a `syn::Error` spanned on the receiver,
+   the parameter or the return type at fault, and says what `perform` should look like. Six of
+   the eight refused shapes would fail without the macro too, but with the trait's mismatch
+   errors (E0050, E0053), or a misleading one: a swapped plan and params gives "`ActionPlan` is
+   not action params" (run, with an unchecked macro). So their `compile_fail` doctests can't
+   notice a lost check. The macro crate's unit tests check each message instead, and each fails
+   with its check switched off (11 checks, run one at a time).
+4. **Two hand-written impls are kept as tests, labelled.** `SyncDeposit` (`tests/blocking.rs`,
+   `impl Action`) and `DoesNothing` (`tests/actions.rs`, `impl AsyncAction`). The `ekbatan`
+   crate's own registry tests (`Plain`, `Echo`) stay hand-written too, because of item 5.
+5. **The generated code names `::ekbatan::blocking::Action` and `::ekbatan::aio::AsyncAction`,**
+   as the other macros name `::ekbatan`. So the `ekbatan` crate's own unit tests can't use it, as
+   they can't use `#[action_params]`. No `extern crate self as ekbatan`.
+6. **What `perform` may look like.**
+   - Accepted: `Result<R, E>`, and a one-argument alias `Result<R>`, whose first argument is the
+     result.
+   - `pub fn perform` is accepted, and the `pub` dropped: a trait method has none.
+   - Refused: `self: &Self` (write `&self`); a `const`, `unsafe` or `extern` `perform`; generics
+     on `perform` itself (put them on the impl); `Self::Params` or `Self::Result` in the
+     signature (the associated type would name itself).
+   - A principal of a type other than `Option<..>` is refused. A plan of the wrong type gets the
+     compiler's own mismatch error, on the user's line.
+7. **The macro is named `action`, like the module `ekbatan::action`.** Macros and modules live
+   apart, so `use ekbatan::{action, ..}` brings both, and `action::ActionPlan` still means the
+   module. A scope with its own `action` item can't take that import: `mod action {}` plus
+   `use ekbatan::action;` fails with E0255 (run). The reference page says to write
+   `#[ekbatan::action]` there. The wallet example's root has `mod action;`, but its action files,
+   where the macro is used, have no `action` of their own. A test file's own `macro_rules! action`
+   (`tests/logs.rs`) compiled next to `#[action]`, but was renamed `staging_action!` so readers
+   don't mix the two up.
+8. **syn's `full` feature is turned on for `ekbatan-macros`,** to parse an `impl` block. syn was
+   already a dependency; nothing new was downloaded, and `Cargo.lock` is unchanged.
+9. **Struct literals.** The 49 `new()`s that only moved their arguments into fields are gone,
+   and those fields are `pub`. Registrations are struct literals:
+   `WalletCreateAction { clock: Arc::new(SystemClock) }`. A constructor that does more would stay
+   (none in the repo).
+10. **A `perform` that leaves the principal out is still handed it, and ignores it.** The
+    executor's log line and its `ekbatan.action.principal` span attribute carry it either way.

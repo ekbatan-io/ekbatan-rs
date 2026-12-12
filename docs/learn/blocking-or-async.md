@@ -90,7 +90,7 @@ reason.
 | | blocking | async |
 | --- | --- | --- |
 | import from | `ekbatan::blocking` | `ekbatan::aio` |
-| action | `Action`, `fn perform` | `AsyncAction`, `async fn perform` |
+| action | `#[action]` on `fn perform` (an `Action`) | `#[action]` on `async fn perform` (an `AsyncAction`) |
 | executor | `ActionExecutor`, `executor.execute::<A>(principal, params)?` | `AsyncActionExecutor`, `executor.execute::<A>(principal, params).await?` |
 | repository methods | `Repository` | `AsyncRepository` |
 | registry | `DatabaseRegistry`: `registry.primary(shard)`, `registry.close()` | `AsyncDatabaseRegistry`: `registry.primary(shard)`, `registry.close().await` |
@@ -111,18 +111,11 @@ A deposit, both ways:
 **Blocking**
 
 ```rust
-use ekbatan::blocking::{Action, Repository};
+use ekbatan::blocking::Repository;
 
-impl Action for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletDepositMoneyAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)
@@ -135,18 +128,11 @@ let wallet = executor.execute::<WalletDepositMoneyAction>(Some("alice"), params)
 **Async**
 
 ```rust
-use ekbatan::aio::{AsyncAction, AsyncRepository};
+use ekbatan::aio::AsyncRepository;
 
-impl AsyncAction for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletDepositMoneyAction {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id).await?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)

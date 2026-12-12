@@ -94,16 +94,9 @@ Then the create action decides *which* shard, from what it knows about the walle
 pub const GLOBAL_SHARD: ShardIdentifier = ShardIdentifier::new(0, 0);
 pub const MEXICO_SHARD: ShardIdentifier = ShardIdentifier::new(1, 0);
 
-impl Action for WalletCreateAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletCreateAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = Wallet::create_wallet(
             Self::resolve_shard(params.country_code.as_deref()),
             params.owner_id,
@@ -123,16 +116,9 @@ impl Action for WalletCreateAction {
 pub const GLOBAL_SHARD: ShardIdentifier = ShardIdentifier::new(0, 0);
 pub const MEXICO_SHARD: ShardIdentifier = ShardIdentifier::new(1, 0);
 
-impl AsyncAction for WalletCreateAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl WalletCreateAction {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = Wallet::create_wallet(
             Self::resolve_shard(params.country_code.as_deref()),
             params.owner_id,
