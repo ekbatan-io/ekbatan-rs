@@ -13,6 +13,9 @@ use crate::action::{ActionParams, ActionPlan};
 ///
 /// `perform` returns `Err` to abort: nothing it staged is written. An app's own error goes in
 /// `Error::action(...)`.
+///
+/// `#[ekbatan::action]` on the action's own impl block writes this impl when `perform` is an
+/// `async fn` (see `blocking::Action` for the macro and what it refuses).
 pub trait AsyncAction: Send + Sync + 'static {
     /// The input, written to the event log as a JSON object with Java's camelCase keys: a struct
     /// marked `#[ekbatan::action_params]` (see `ActionParams`).

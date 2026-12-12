@@ -10,6 +10,9 @@
 //!   serde's `Serialize` / `Deserialize` with Java's camelCase names.
 //! - `#[action_params]`: an action's input; the same derives and camelCase names, as Java's
 //!   params record is written. Both `Action` traits require it of their params.
+//! - `#[action]`: on an action's `impl` block holding `perform`, writes `impl Action` (or
+//!   `impl AsyncAction` for an `async fn perform`), its `Params` and `Result` read from
+//!   `perform`'s signature, which may leave out the principal.
 //! - `#[repository]` / `#[repository(sharding = EmbeddedBits)]`: what Java's repositories pass
 //!   to the `AbstractRepository` constructor. Adds the `database_registry` field and `new()`,
 //!   and implements `RepositoryDatabases`; the mapping (`impl AbstractRepository`) stays yours.
@@ -504,6 +507,293 @@ pub fn action_params(args: TokenStream, item: TokenStream) -> TokenStream {
     .into()
 }
 
+/// `#[action]` on an action's `impl` block that holds `perform`: writes `impl Action` for the
+/// action, or `impl AsyncAction` when `perform` is an `async fn`. `type Params` is read from the
+/// `params: &Params` parameter and `type Result` from the return type, `Result<Wallet, Error>`.
+///
+/// ```ignore
+/// #[action]
+/// impl WalletCloseAction {
+///     fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
+///         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
+///         plan.update(wallet.close()?)
+///     }
+/// }
+/// ```
+///
+/// `perform` takes `&self`, the plan and the params, in that order. The principal (who runs the
+/// action) is optional: an action that uses it takes `principal: Option<&str>` between the plan
+/// and the params; one that leaves it out is handed it and ignores it. Other methods in the block
+/// stay the action's own. The traits themselves stay public, so `impl Action for ...` written by
+/// hand works as before.
+#[proc_macro_attribute]
+pub fn action(args: TokenStream, item: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new_spanned(
+            proc_macro2::TokenStream::from(args),
+            "#[action] takes no arguments",
+        )
+        .into_compile_error()
+        .into();
+    }
+    let input = parse_macro_input!(item as syn::ItemImpl);
+    match action_impl(input) {
+        Ok(tokens) => tokens.into(),
+        Err(error) => error.to_compile_error().into(),
+    }
+}
+
+/// What `perform` looks like, for the messages.
+const PERFORM: &str =
+    "fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<..., Error>";
+
+fn action_impl(mut input: syn::ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
+    let refuse = |spanned: &dyn quote::ToTokens, message: String| {
+        Err(syn::Error::new_spanned(spanned, message))
+    };
+    if let Some((_, path, _)) = &input.trait_ {
+        return refuse(
+            path,
+            "#[action] goes on the action's own impl block (`#[action] impl WalletCloseAction { .. \
+             }`) and writes the `impl Action` itself; leave it off a hand-written `impl Action \
+             for ..`"
+                .to_owned(),
+        );
+    }
+    if let Some(unsafety) = &input.unsafety {
+        return refuse(
+            unsafety,
+            "#[action] goes on a plain impl block, not an `unsafe impl`".to_owned(),
+        );
+    }
+    let Some(at) = input
+        .items
+        .iter()
+        .position(|item| matches!(item, syn::ImplItem::Fn(f) if f.sig.ident == "perform"))
+    else {
+        return refuse(
+            &input.self_ty,
+            format!("#[action] needs `{PERFORM}` in this impl block"),
+        );
+    };
+    let syn::ImplItem::Fn(perform) = input.items.remove(at) else {
+        unreachable!("found as a fn above")
+    };
+    let sig = &perform.sig;
+    if let Some(constness) = &sig.constness {
+        return refuse(constness, "`perform` can't be a `const fn`".to_owned());
+    }
+    if let Some(unsafety) = &sig.unsafety {
+        return refuse(unsafety, "`perform` can't be `unsafe`".to_owned());
+    }
+    if let Some(abi) = &sig.abi {
+        return refuse(abi, "`perform` can't name an ABI".to_owned());
+    }
+    if !sig.generics.params.is_empty() || sig.generics.where_clause.is_some() {
+        return refuse(
+            &sig.generics,
+            "`perform` takes no generic parameters of its own: put them on the impl block \
+             (`impl<T> Echo<T>`)"
+                .to_owned(),
+        );
+    }
+    if let Some(variadic) = &sig.variadic {
+        return refuse(variadic, format!("`perform` is `{PERFORM}`"));
+    }
+
+    // `&self`, then the plan, the principal if it is wanted, and the params.
+    let mut inputs = sig.inputs.iter();
+    let receiver = match inputs.next() {
+        Some(syn::FnArg::Receiver(receiver))
+            if receiver.reference.is_some()
+                && receiver.mutability.is_none()
+                && receiver.colon_token.is_none() =>
+        {
+            receiver
+        }
+        Some(other) => {
+            return refuse(
+                other,
+                "`perform` takes `&self`: one action serves every call, so it only borrows \
+                 itself; what one call stages goes on the plan"
+                    .to_owned(),
+            );
+        }
+        None => {
+            return refuse(
+                &sig.ident,
+                format!("`perform` takes `&self` first: `{PERFORM}`"),
+            );
+        }
+    };
+    let mut typed = Vec::new();
+    for arg in inputs {
+        match arg {
+            syn::FnArg::Typed(pat_type) => typed.push(pat_type),
+            syn::FnArg::Receiver(receiver) => {
+                return refuse(receiver, "`self` comes first, once".to_owned());
+            }
+        }
+    }
+    let is_option = |ty: &syn::Type| {
+        matches!(ty, syn::Type::Path(path)
+            if path.qself.is_none()
+                && path.path.segments.last().is_some_and(|last| last.ident == "Option"))
+    };
+    let (plan, principal, params) = match typed.as_slice() {
+        [plan, params] => (*plan, None, *params),
+        [plan, principal, params] => (*plan, Some(*principal), *params),
+        _ => {
+            return refuse(
+                &sig.inputs,
+                format!(
+                    "`perform` takes the plan and the params: `{PERFORM}`; an action that uses \
+                     who runs it takes `principal: Option<&str>` between the two"
+                ),
+            );
+        }
+    };
+    if !matches!(&*plan.ty, syn::Type::Reference(reference) if reference.mutability.is_some()) {
+        return refuse(
+            &plan.ty,
+            "the plan comes first after `&self`: `plan: &mut ActionPlan`".to_owned(),
+        );
+    }
+    if let Some(principal) = principal
+        && !is_option(&principal.ty)
+    {
+        return refuse(
+            &principal.ty,
+            "the principal goes between the plan and the params: `principal: Option<&str>`"
+                .to_owned(),
+        );
+    }
+    let params_ty = match &*params.ty {
+        syn::Type::Reference(reference) if reference.mutability.is_none() => &*reference.elem,
+        syn::Type::Reference(reference) => {
+            return refuse(
+                reference,
+                "the params are only read: `params: &Params`, not `&mut`".to_owned(),
+            );
+        }
+        other if is_option(other) && principal.is_none() => {
+            return refuse(
+                other,
+                "the params come last: `params: &Params`, with the principal before them"
+                    .to_owned(),
+            );
+        }
+        other => {
+            return refuse(
+                other,
+                "the params are borrowed: `params: &Params`; #[action] writes `type Params` from \
+                 it"
+                .to_owned(),
+            );
+        }
+    };
+    if names_self(params_ty) {
+        return refuse(
+            params_ty,
+            "name the params type itself (`params: &Params`): #[action] writes `type Params` from \
+             it"
+            .to_owned(),
+        );
+    }
+
+    // `Result<Wallet, Error>`: `Wallet` is the action's result.
+    let result_ty = match &sig.output {
+        syn::ReturnType::Type(_, ty) => match &**ty {
+            syn::Type::Path(path) if path.qself.is_none() => path
+                .path
+                .segments
+                .last()
+                .filter(|last| last.ident == "Result")
+                .and_then(|last| match &last.arguments {
+                    // `Result<Wallet, Error>`, or an alias's `Result<Wallet>`.
+                    syn::PathArguments::AngleBracketed(args)
+                        if matches!(args.args.len(), 1 | 2) =>
+                    {
+                        match args.args.first() {
+                            Some(syn::GenericArgument::Type(result)) => Some(result),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }),
+            _ => None,
+        },
+        syn::ReturnType::Default => None,
+    };
+    let Some(result_ty) = result_ty else {
+        let spanned: &dyn quote::ToTokens = match &sig.output {
+            syn::ReturnType::Type(_, ty) => ty,
+            syn::ReturnType::Default => &sig.ident,
+        };
+        return refuse(
+            spanned,
+            "`perform` returns `Result<..., Error>`: #[action] writes `type Result` from its \
+             first type (`Result<Wallet, Error>` makes the action's result a `Wallet`)"
+                .to_owned(),
+        );
+    };
+    if names_self(result_ty) {
+        return refuse(
+            result_ty,
+            "name the result type itself (`Result<Wallet, Error>`): #[action] writes `type \
+             Result` from it"
+                .to_owned(),
+        );
+    }
+
+    let trait_path = if sig.asyncness.is_some() {
+        quote!(::ekbatan::aio::AsyncAction)
+    } else {
+        quote!(::ekbatan::blocking::Action)
+    };
+    let principal = match principal {
+        Some(principal) => quote!(#principal),
+        None => quote!(_: ::core::option::Option<&str>),
+    };
+    let impl_attrs = &input.attrs;
+    let (impl_generics, _, where_clause) = input.generics.split_for_impl();
+    let self_ty = &input.self_ty;
+    let own = (!input.items.is_empty()).then(|| {
+        let items = &input.items;
+        quote! {
+            #(#impl_attrs)*
+            impl #impl_generics #self_ty #where_clause {
+                #(#items)*
+            }
+        }
+    });
+    let fn_attrs = &perform.attrs;
+    let asyncness = &sig.asyncness;
+    let fn_token = &sig.fn_token;
+    let ident = &sig.ident;
+    let output = &sig.output;
+    let body = &perform.block;
+    Ok(quote! {
+        #own
+
+        #(#impl_attrs)*
+        impl #impl_generics #trait_path for #self_ty #where_clause {
+            type Params = #params_ty;
+            type Result = #result_ty;
+
+            #(#fn_attrs)*
+            #asyncness #fn_token #ident(#receiver, #plan, #principal, #params) #output #body
+        }
+    })
+}
+
+/// Whether `ty` names `Self` (`Self::Params`): `type Params = Self::Params` would name itself.
+fn names_self(ty: &syn::Type) -> bool {
+    quote!(#ty)
+        .into_iter()
+        .any(|token| matches!(token, proc_macro2::TokenTree::Ident(ident) if ident == "Self"))
+}
+
 /// The JSON key serde writes an event's field under, given the `rename_all = "camelCase"` the
 /// event gets: the field's `#[serde(rename = "..")]` (or `rename(serialize = "..")`) if it has
 /// one, else its name in camelCase. `None` if serde skips writing it.
@@ -743,4 +1033,253 @@ fn repository_impl(
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::action_impl;
+
+    /// The message `#[action]` refuses `block` with.
+    fn refusal(block: syn::ItemImpl) -> String {
+        match action_impl(block) {
+            Ok(tokens) => panic!("not refused; wrote: {tokens}"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// What `#[action]` writes for `block`, as one line of tokens.
+    fn written(block: syn::ItemImpl) -> String {
+        action_impl(block).expect("accepted").to_string()
+    }
+
+    #[test]
+    fn a_plain_fn_writes_the_blocking_action_with_its_params_and_result() {
+        let out = written(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
+                    plan.update(params.wallet)
+                }
+            }
+        });
+        assert!(
+            out.starts_with("impl :: ekbatan :: blocking :: Action for Close"),
+            "{out}"
+        );
+        assert!(out.contains("type Params = Params ;"), "{out}");
+        assert!(out.contains("type Result = Wallet ;"), "{out}");
+        // Without a principal of its own, `perform` is handed one and ignores it.
+        assert!(
+            out.contains(
+                "fn perform (& self , plan : & mut ActionPlan , _ : :: core :: option :: Option < \
+                 & str > , params : & Params)"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn an_async_fn_writes_the_async_action_and_keeps_a_principal_it_takes() {
+        let out = written(syn::parse_quote! {
+            impl Close {
+                async fn perform(
+                    &self,
+                    plan: &mut ActionPlan,
+                    principal: Option<&str>,
+                    params: &Params,
+                ) -> ekbatan::Result<()> {
+                    Ok(())
+                }
+            }
+        });
+        assert!(
+            out.starts_with("impl :: ekbatan :: aio :: AsyncAction for Close"),
+            "{out}"
+        );
+        assert!(out.contains("type Result = () ;"), "{out}");
+        assert!(
+            out.contains(
+                "async fn perform (& self , plan : & mut ActionPlan , principal : Option < & str \
+                 > , params : & Params)"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn other_methods_stay_the_actions_own_and_generics_carry_over() {
+        let out = written(syn::parse_quote! {
+            impl<T: Send + 'static> Echo<T> where T: Sync {
+                fn perform(&self, _: &mut ActionPlan, params: &P<T>) -> Result<T, Error> {
+                    todo!()
+                }
+
+                fn helper(&self) {}
+            }
+        });
+        assert!(
+            out.contains("impl < T : Send + 'static > Echo < T > where T : Sync { fn helper"),
+            "{out}"
+        );
+        assert!(
+            out.contains(
+                "impl < T : Send + 'static > :: ekbatan :: blocking :: Action for Echo < T > \
+                 where T : Sync { type Params = P < T > ; type Result = T ;"
+            ),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_block_without_perform_is_refused() {
+        let message = refusal(syn::parse_quote! { impl Close { fn close(&self) {} } });
+        assert!(
+            message.starts_with("#[action] needs `fn perform("),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_hand_written_trait_impl_is_refused() {
+        let message = refusal(syn::parse_quote! {
+            impl Action for Close {
+                fn perform(&self, _: &mut ActionPlan, _: Option<&str>, _: &P) -> Result<(), E> {
+                    Ok(())
+                }
+            }
+        });
+        assert!(
+            message.contains("leave it off a hand-written `impl Action for ..`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn perform_without_the_plan_or_with_too_many_parameters_is_refused() {
+        for block in [
+            syn::parse_quote! {
+                impl Close { fn perform(&self, params: &P) -> Result<(), E> { Ok(()) } }
+            },
+            syn::parse_quote! {
+                impl Close {
+                    fn perform(&self, plan: &mut Plan, who: Option<&str>, p: &P, q: &P)
+                        -> Result<(), E> { Ok(()) }
+                }
+            },
+        ] {
+            let message = refusal(block);
+            assert!(
+                message.starts_with("`perform` takes the plan and the params"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_plan_principal_and_params_in_another_order_are_refused() {
+        let message = refusal(syn::parse_quote! {
+            impl Close { fn perform(&self, params: &P, plan: &mut Plan) -> Result<(), E> { Ok(()) } }
+        });
+        assert!(
+            message.starts_with("the plan comes first after `&self`"),
+            "{message}"
+        );
+        let message = refusal(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut Plan, params: &P, who: Option<&str>) -> Result<(), E> {
+                    Ok(())
+                }
+            }
+        });
+        assert!(
+            message.starts_with("the principal goes between the plan and the params"),
+            "{message}"
+        );
+        let message = refusal(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut Plan, who: Option<&str>) -> Result<(), E> { Ok(()) }
+            }
+        });
+        assert!(message.starts_with("the params come last"), "{message}");
+    }
+
+    #[test]
+    fn self_other_than_borrowed_is_refused() {
+        for block in [
+            syn::parse_quote! {
+                impl Close { fn perform(self, plan: &mut Plan, params: &P) -> Result<(), E> { Ok(()) } }
+            },
+            syn::parse_quote! {
+                impl Close {
+                    fn perform(&mut self, plan: &mut Plan, params: &P) -> Result<(), E> { Ok(()) }
+                }
+            },
+            syn::parse_quote! {
+                impl Close { fn perform(plan: &mut Plan, params: &P) -> Result<(), E> { Ok(()) } }
+            },
+        ] {
+            let message = refusal(block);
+            assert!(message.starts_with("`perform` takes `&self`"), "{message}");
+        }
+    }
+
+    #[test]
+    fn params_other_than_borrowed_are_refused() {
+        let message = refusal(syn::parse_quote! {
+            impl Close { fn perform(&self, plan: &mut Plan, params: P) -> Result<(), E> { Ok(()) } }
+        });
+        assert!(
+            message.starts_with("the params are borrowed: `params: &Params`"),
+            "{message}"
+        );
+        let message = refusal(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut Plan, params: &mut P) -> Result<(), E> { Ok(()) }
+            }
+        });
+        assert!(message.starts_with("the params are only read"), "{message}");
+    }
+
+    #[test]
+    fn a_return_type_other_than_result_is_refused() {
+        for block in [
+            syn::parse_quote! {
+                impl Close { fn perform(&self, plan: &mut Plan, params: &P) -> Option<()> { None } }
+            },
+            syn::parse_quote! {
+                impl Close { fn perform(&self, plan: &mut Plan, params: &P) {} }
+            },
+        ] {
+            let message = refusal(block);
+            assert!(
+                message.starts_with("`perform` returns `Result<..., Error>`"),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn params_or_result_named_through_self_are_refused() {
+        let message = refusal(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut Plan, params: &Self::Params) -> Result<(), E> {
+                    Ok(())
+                }
+            }
+        });
+        assert!(
+            message.starts_with("name the params type itself"),
+            "{message}"
+        );
+        let message = refusal(syn::parse_quote! {
+            impl Close {
+                fn perform(&self, plan: &mut Plan, params: &P) -> Result<Self::Result, E> {
+                    Ok(())
+                }
+            }
+        });
+        assert!(
+            message.starts_with("name the result type itself"),
+            "{message}"
+        );
+    }
 }

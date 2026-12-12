@@ -10,4 +10,5 @@ proc-macro = true
 [dependencies]
 proc-macro2.workspace = true
 quote.workspace = true
-syn.workspace = true
+# `full`: `#[action]` reads an `impl` block.
+syn = { workspace = true, features = ["full"] }
