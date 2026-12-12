@@ -12,11 +12,12 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntity, EventEntityRepository, ExecutionConfiguration,
     RetryConfig, RetryOn,
 };
-use ekbatan::action_params;
 use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::repository::RepositoryRegistry;
+use ekbatan::{
+    Clock, Dialect, Error, Model, Persistable, ShardIdentifier, SystemClock, action, action_params,
+};
 
-use ekbatan::{Clock, Dialect, Error, Model, Persistable, ShardIdentifier, SystemClock};
 use rust_decimal::Decimal;
 use serde::Serialize;
 use uuid::Uuid;
@@ -58,9 +59,15 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let flaky_calls = Arc::new(AtomicU32::new(0));
     let actions = ActionRegistry::builder()
-        .with_action(WalletCreateAction::new(clock.clone()))
-        .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-        .with_action(WalletCloseAction::new(wallets.clone()))
+        .with_action(WalletCreateAction {
+            clock: clock.clone(),
+        })
+        .with_action(WalletDepositMoneyAction {
+            wallet_repository: wallets.clone(),
+        })
+        .with_action(WalletCloseAction {
+            wallet_repository: wallets.clone(),
+        })
         .with_action(CreateNotificationAction)
         .with_action(OpenOnBothShards)
         .with_action(StaleOnce {
@@ -425,7 +432,9 @@ async fn run(dialect: Dialect) {
         .database_registry(app.registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
                 .build(),
         )
         .repository_registry(
@@ -513,16 +522,13 @@ struct WalletParams {
 /// Opens one wallet on each shard.
 struct OpenOnBothShards;
 
-impl AsyncAction for OpenOnBothShards {
-    type Params = OwnerParams;
-    type Result = Vec<ekbatan::ShardedId<Wallet>>;
-
+#[action]
+impl OpenOnBothShards {
     async fn perform(
         &self,
         plan: &mut ActionPlan,
-        _principal: Option<&str>,
         params: &OwnerParams,
-    ) -> Result<Self::Result, Error> {
+    ) -> Result<Vec<ekbatan::ShardedId<Wallet>>, Error> {
         let both = plan.add_all(vec![
             open(GLOBAL, params.owner_id),
             open(MEXICO, params.owner_id),
@@ -536,16 +542,9 @@ struct StaleOnce {
     wallets: Arc<WalletRepository>,
 }
 
-impl AsyncAction for StaleOnce {
-    type Params = WalletParams;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &WalletParams,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl StaleOnce {
+    async fn perform(&self, plan: &mut ActionPlan, params: &WalletParams) -> Result<Wallet, Error> {
         let id = ekbatan::ShardedId::from_uuid(params.wallet_id);
         let wallet = self.wallets.get_by_id(&id).await?;
         if *wallet.balance() == Decimal::ONE {
@@ -580,16 +579,9 @@ struct FailsTwice {
     calls: Arc<AtomicU32>,
 }
 
-impl AsyncAction for FailsTwice {
-    type Params = OwnerParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        _plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        _params: &OwnerParams,
-    ) -> Result<(), Error> {
+#[action]
+impl FailsTwice {
+    async fn perform(&self, _plan: &mut ActionPlan, _params: &OwnerParams) -> Result<(), Error> {
         if self.calls.fetch_add(1, Ordering::SeqCst) < 2 {
             return Err(Error::action(Flaky));
         }
@@ -600,20 +592,15 @@ impl AsyncAction for FailsTwice {
 /// Generic, so its name must leave the generic arguments out.
 struct Echo<T>(PhantomData<fn() -> T>);
 
-impl<T: 'static> AsyncAction for Echo<T> {
-    type Params = OwnerParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        _plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        _params: &OwnerParams,
-    ) -> Result<(), Error> {
+#[action]
+impl<T: 'static> Echo<T> {
+    async fn perform(&self, _plan: &mut ActionPlan, _params: &OwnerParams) -> Result<(), Error> {
         Ok(())
     }
 }
 
+/// Its `impl AsyncAction` written by hand: the trait stays public, and an impl without
+/// `#[action]` works as before.
 struct DoesNothing;
 
 impl AsyncAction for DoesNothing {
@@ -645,16 +632,9 @@ pub struct Source {
 
 struct WritesItsOwnModelId;
 
-impl AsyncAction for WritesItsOwnModelId {
-    type Params = OwnerParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &OwnerParams,
-    ) -> Result<(), Error> {
+#[action]
+impl WritesItsOwnModelId {
+    async fn perform(&self, plan: &mut ActionPlan, params: &OwnerParams) -> Result<(), Error> {
         let wallet = Wallet::create_wallet(
             GLOBAL,
             params.owner_id,
@@ -675,16 +655,9 @@ impl AsyncAction for WritesItsOwnModelId {
 
 struct StagesTwice;
 
-impl AsyncAction for StagesTwice {
-    type Params = OwnerParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &OwnerParams,
-    ) -> Result<(), Error> {
+#[action]
+impl StagesTwice {
+    async fn perform(&self, plan: &mut ActionPlan, params: &OwnerParams) -> Result<(), Error> {
         let wallet = plan.add(open(GLOBAL, params.owner_id))?;
         plan.update(wallet)?;
         Ok(())

@@ -9,16 +9,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration, RetryConfig, RetryOn};
-use ekbatan::action_params;
 use ekbatan::aio::{
     AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
 };
-use ekbatan::blocking::{self, Action};
+use ekbatan::blocking::{self};
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob,
 };
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{Dialect, Error, Model, Persistable, ShardedId, SystemClock};
+use ekbatan::{Dialect, Error, Model, Persistable, ShardedId, SystemClock, action, action_params};
 use opentelemetry::trace::{SpanId, Status};
 use opentelemetry::{KeyValue, Value, global};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
@@ -71,16 +70,9 @@ struct StaleParams {
     wallet_id: ShardedId<Wallet>,
 }
 
-impl Action for StaleOnce {
-    type Params = StaleParams;
-    type Result = ();
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &StaleParams,
-    ) -> Result<(), Error> {
+#[action]
+impl StaleOnce {
+    fn perform(&self, plan: &mut ActionPlan, params: &StaleParams) -> Result<(), Error> {
         use ekbatan::blocking::Repository;
         let wallet = Repository::get_by_id(&*self.wallets, &params.wallet_id)?;
         if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
@@ -97,16 +89,9 @@ struct OpenOnBothShards;
 #[action_params]
 struct NoParams {}
 
-impl Action for OpenOnBothShards {
-    type Params = NoParams;
-    type Result = ();
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        _params: &NoParams,
-    ) -> Result<(), Error> {
+#[action]
+impl OpenOnBothShards {
+    fn perform(&self, plan: &mut ActionPlan, _params: &NoParams) -> Result<(), Error> {
         for shard in [GLOBAL, MEXICO] {
             let wallet =
                 Wallet::create_wallet(shard, Uuid::new_v4(), "EUR", Decimal::ONE, now()).build()?;
@@ -211,8 +196,12 @@ async fn run(
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-                .with_action(WalletDepositMoneyAction::new(wallets.clone()))
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
+                .with_action(WalletDepositMoneyAction {
+                    wallet_repository: wallets.clone(),
+                })
                 .with_action(CreateNotificationAction)
                 .with_action(OpenOnBothShards)
                 .with_action(StaleOnce {

@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::blocking::Action;
 use ekbatan::blocking::Repository;
-use ekbatan::{Error, ShardedId};
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 
 use crate::model::Wallet;
@@ -19,25 +17,12 @@ pub struct Params {
 }
 
 pub struct WalletDepositMoneyAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl WalletDepositMoneyAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        WalletDepositMoneyAction { wallet_repository }
-    }
-}
-
-impl Action for WalletDepositMoneyAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = self.wallet_repository.get_by_id(&params.wallet_id)?;
         let updated = wallet.deposit(params.amount)?;
         plan.update(updated)

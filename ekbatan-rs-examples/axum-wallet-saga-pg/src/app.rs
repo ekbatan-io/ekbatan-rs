@@ -67,18 +67,26 @@ impl App {
                 .database_registry(registry.clone())
                 .action_registry(
                     ActionRegistry::builder()
-                        .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-                        .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-                        .with_action(WalletCloseAction::new(wallets.clone()))
-                        .with_action(InitiateTransferAction::new(wallets.clone()))
-                        .with_action(CompleteTransferAction::new(
-                            wallets.clone(),
-                            transfer_steps.clone(),
-                        ))
-                        .with_action(RefundTransferAction::new(
-                            wallets.clone(),
-                            transfer_steps.clone(),
-                        ))
+                        .with_action(WalletCreateAction {
+                            clock: Arc::new(SystemClock),
+                        })
+                        .with_action(WalletDepositMoneyAction {
+                            wallet_repository: wallets.clone(),
+                        })
+                        .with_action(WalletCloseAction {
+                            wallet_repository: wallets.clone(),
+                        })
+                        .with_action(InitiateTransferAction {
+                            wallet_repository: wallets.clone(),
+                        })
+                        .with_action(CompleteTransferAction {
+                            wallet_repository: wallets.clone(),
+                            transfer_step_repository: transfer_steps.clone(),
+                        })
+                        .with_action(RefundTransferAction {
+                            wallet_repository: wallets.clone(),
+                            transfer_step_repository: transfer_steps.clone(),
+                        })
                         .build(),
                 )
                 .repository_registry(

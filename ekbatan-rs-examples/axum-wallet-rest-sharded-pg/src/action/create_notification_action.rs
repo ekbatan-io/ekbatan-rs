@@ -1,7 +1,5 @@
-use ekbatan::Error;
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::blocking::Action;
+use ekbatan::{Error, action, action_params};
 use uuid::Uuid;
 
 use crate::model::Notification;
@@ -19,16 +17,9 @@ pub struct Params {
 #[derive(Default)]
 pub struct CreateNotificationAction;
 
-impl Action for CreateNotificationAction {
-    type Params = Params;
-    type Result = Notification;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Notification, Error> {
+#[action]
+impl CreateNotificationAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Notification, Error> {
         let notification = Notification::create_notification(
             params.wallet_id,
             &params.kind,

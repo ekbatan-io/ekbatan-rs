@@ -137,7 +137,9 @@ async fn a_panicking_handler_is_a_failed_delivery() {
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
                 .build(),
         )
         .repository_registry(

@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::aio::AsyncAction;
-use ekbatan::{Clock, Error, ShardIdentifier};
+use ekbatan::{Clock, Error, ShardIdentifier, action, action_params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -23,32 +21,12 @@ pub struct Params {
 
 /// Opens a wallet: on the Mexico shard for country `MX`, on the global shard otherwise.
 pub struct WalletCreateAction {
-    clock: Arc<dyn Clock>,
+    pub clock: Arc<dyn Clock>,
 }
 
+#[action]
 impl WalletCreateAction {
-    pub fn new(clock: Arc<dyn Clock>) -> Self {
-        WalletCreateAction { clock }
-    }
-
-    fn resolve_shard(country_code: Option<&str>) -> ShardIdentifier {
-        match country_code {
-            Some(code) if code.eq_ignore_ascii_case("MX") => MEXICO_SHARD,
-            _ => GLOBAL_SHARD,
-        }
-    }
-}
-
-impl AsyncAction for WalletCreateAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         let wallet = Wallet::create_wallet(
             Self::resolve_shard(params.country_code.as_deref()),
             params.owner_id,
@@ -58,5 +36,12 @@ impl AsyncAction for WalletCreateAction {
         )
         .build()?;
         plan.add(wallet)
+    }
+
+    fn resolve_shard(country_code: Option<&str>) -> ShardIdentifier {
+        match country_code {
+            Some(code) if code.eq_ignore_ascii_case("MX") => MEXICO_SHARD,
+            _ => GLOBAL_SHARD,
+        }
     }
 }

@@ -12,13 +12,12 @@ use std::sync::Arc;
 use diesel::{ExpressionMethods, QueryableByName};
 use diesel_async::RunQueryDsl;
 use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration};
-use ekbatan::action_params;
 use ekbatan::aio::{
-    AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
+    AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
 };
 use ekbatan::local_event_handler::{EventEnvelope, EventFanoutJob, EventHandlerRegistry};
 use ekbatan::repository::{RepositoryRegistry, rows_per_statement};
-use ekbatan::{Clock, Dialect, Error, Persistable, SystemClock};
+use ekbatan::{Clock, Dialect, Error, Persistable, SystemClock, action, action_params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 use wallet_example::model::{Wallet, WalletCreatedEvent};
@@ -53,16 +52,9 @@ struct OwnerParams {
 /// Opens `MANY` wallets for one owner, each with its created event.
 struct OpenMany;
 
-impl AsyncAction for OpenMany {
-    type Params = OwnerParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _: Option<&str>,
-        params: &OwnerParams,
-    ) -> Result<(), Error> {
+#[action]
+impl OpenMany {
+    async fn perform(&self, plan: &mut ActionPlan, params: &OwnerParams) -> Result<(), Error> {
         plan.add_all((0..MANY).map(|_| open(params.owner_id)).collect())?;
         Ok(())
     }
@@ -81,16 +73,9 @@ struct DepositParams {
     bump: Option<Uuid>,
 }
 
-impl AsyncAction for DepositIntoAll {
-    type Params = DepositParams;
-    type Result = ();
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _: Option<&str>,
-        params: &DepositParams,
-    ) -> Result<(), Error> {
+#[action]
+impl DepositIntoAll {
+    async fn perform(&self, plan: &mut ActionPlan, params: &DepositParams) -> Result<(), Error> {
         let owner = params.owner_id;
         let wallets = self
             .wallets

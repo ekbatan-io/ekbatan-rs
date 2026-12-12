@@ -14,7 +14,6 @@ use diesel_async::RunQueryDsl;
 use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntityRepository, ExecutionConfiguration, RetryConfig, RetryOn,
 };
-use ekbatan::action_params;
 use ekbatan::blocking::{
     self, Action, ActionExecutor, DistributedJob, EventHandler, KeyedLockProvider, Repository,
     block_on,
@@ -27,7 +26,7 @@ use ekbatan::local_event_handler::{
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{
     Clock, ConnectionProvider, DatabaseRegistry, Dialect, Error, Model, Persistable, ShardedId,
-    SystemClock, TransactionManager,
+    SystemClock, TransactionManager, action, action_params,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -53,7 +52,8 @@ fn on_mariadb() {
     run(Dialect::MariaDb);
 }
 
-/// A deposit whose `perform` is a plain `fn`.
+/// A deposit whose `perform` is a plain `fn`, its `impl Action` written by hand: the trait stays
+/// public, and an impl without `#[action]` works as before.
 struct SyncDeposit {
     wallets: Arc<WalletRepository>,
 }
@@ -85,16 +85,9 @@ struct SyncStaleOnce {
     calls: Arc<AtomicU32>,
 }
 
-impl Action for SyncStaleOnce {
-    type Params = DepositParams;
-    type Result = Wallet;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &DepositParams,
-    ) -> Result<Wallet, Error> {
+#[action]
+impl SyncStaleOnce {
+    fn perform(&self, plan: &mut ActionPlan, params: &DepositParams) -> Result<Wallet, Error> {
         let wallet = self.wallets.get_by_id(&params.wallet_id)?;
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
             self.wallets
@@ -203,7 +196,9 @@ fn run(dialect: Dialect) {
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(clock.clone()))
+                .with_action(WalletCreateAction {
+                    clock: clock.clone(),
+                })
                 .with_action(SyncDeposit {
                     wallets: wallets.clone(),
                 })

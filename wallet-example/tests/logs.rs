@@ -14,10 +14,11 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EmittedEvent, EventPersister, ExecutionConfiguration, RetryConfig,
     RetryOn, SingleTableJsonEventPersister,
 };
-use ekbatan::action_params;
-use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncTransaction};
+use ekbatan::aio::{AsyncActionExecutor, AsyncTransaction};
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock};
+use ekbatan::{
+    Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock, action, action_params,
+};
 use futures_util::future::BoxFuture;
 use rust_decimal::Decimal;
 use tracing::field::{Field, Visit};
@@ -130,18 +131,15 @@ fn open(shard: ShardIdentifier, owner: Uuid) -> Wallet {
 }
 
 /// An action that stages what `stage` returns.
-macro_rules! action {
+macro_rules! staging_action {
     ($name:ident, |$plan:ident, $owner:ident| $stage:expr) => {
         struct $name;
 
-        impl AsyncAction for $name {
-            type Params = OwnerParams;
-            type Result = ();
-
+        #[action]
+        impl $name {
             async fn perform(
                 &self,
                 $plan: &mut ActionPlan,
-                _: Option<&str>,
                 params: &OwnerParams,
             ) -> Result<(), Error> {
                 let $owner = params.owner_id;
@@ -151,43 +149,43 @@ macro_rules! action {
     };
 }
 
-action!(OpenOne, |plan, owner| {
+staging_action!(OpenOne, |plan, owner| {
     plan.add(open(GLOBAL, owner))?;
     Ok(())
 });
 
-action!(OpenOnBoth, |plan, owner| {
+staging_action!(OpenOnBoth, |plan, owner| {
     plan.add_all(vec![open(GLOBAL, owner), open(MEXICO, owner)])?;
     Ok(())
 });
 
-action!(FailsOnMexico, |plan, owner| {
+staging_action!(FailsOnMexico, |plan, owner| {
     plan.add_all(vec![open(GLOBAL, owner), open(MEXICO, owner)])?;
     Ok(())
 });
 
 // Shard 9/0 has no database here: routed to the default shard.
-action!(OpenOnUnknown, |plan, owner| {
+staging_action!(OpenOnUnknown, |plan, owner| {
     plan.add(open(ShardIdentifier::new(9, 0), owner))?;
     Ok(())
 });
 
 // A wallet that was never written, updated: no row at its version, so a stale record.
-action!(UpdatesAGhost, |plan, owner| {
+staging_action!(UpdatesAGhost, |plan, owner| {
     plan.update(open(GLOBAL, owner).deposit(Decimal::ONE)?)?;
     Ok(())
 });
 
-action!(FailsInPerform, |_plan, _owner| {
+staging_action!(FailsInPerform, |_plan, _owner| {
     Err(Error::action(Flaky))
 });
 
-action!(KillsItsConnection, |plan, owner| {
+staging_action!(KillsItsConnection, |plan, owner| {
     plan.add(open(GLOBAL, owner))?;
     Ok(())
 });
 
-action!(FailsAtCommit, |plan, owner| {
+staging_action!(FailsAtCommit, |plan, owner| {
     plan.add(open(GLOBAL, owner))?;
     Ok(())
 });

@@ -4,9 +4,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::blocking::Repository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -26,25 +25,12 @@ pub struct Initiated {
 }
 
 pub struct InitiateTransferAction {
-    wallet_repository: Arc<WalletRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
 }
 
+#[action]
 impl InitiateTransferAction {
-    pub fn new(wallet_repository: Arc<WalletRepository>) -> Self {
-        InitiateTransferAction { wallet_repository }
-    }
-}
-
-impl Action for InitiateTransferAction {
-    type Params = Params;
-    type Result = Initiated;
-
-    fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Initiated, Error> {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Initiated, Error> {
         let transfer_id = Uuid::new_v4();
         let source = self.wallet_repository.get_by_id(&params.from_wallet_id)?;
         let debited =

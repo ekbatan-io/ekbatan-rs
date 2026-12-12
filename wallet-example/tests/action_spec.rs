@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use ekbatan::{Error, Model, Persistable};
+use ekbatan::{Error, Model, Persistable, action};
 use ekbatan_test_support::VirtualClock;
 use ekbatan_test_support::aio::AsyncActionSpec;
 use ekbatan_test_support::blocking::ActionSpec;
@@ -21,7 +21,9 @@ use wallet_example::model::{
 async fn create_stages_one_wallet_and_its_event() {
     let clock = Arc::new(VirtualClock::new());
     clock.pause();
-    let action = WalletCreateAction::new(clock.clone());
+    let action = WalletCreateAction {
+        clock: clock.clone(),
+    };
     let owner = Uuid::new_v4();
     AsyncActionSpec::of(&action)
         .with_principal("alice")
@@ -108,14 +110,11 @@ impl std::fmt::Display for NoNegativeBalance {
 
 impl std::error::Error for NoNegativeBalance {}
 
-impl ekbatan::blocking::Action for SyncOpen {
-    type Params = wallet_create_action::Params;
-    type Result = Wallet;
-
+#[action]
+impl SyncOpen {
     fn perform(
         &self,
         plan: &mut ekbatan::action::ActionPlan,
-        _principal: Option<&str>,
         params: &wallet_create_action::Params,
     ) -> Result<Wallet, Error> {
         if params.initial_balance.is_sign_negative() {

@@ -17,10 +17,11 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EmittedEvent, EventPersister, ExecutionConfiguration,
     SingleTableJsonEventPersister,
 };
-use ekbatan::action_params;
-use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncTransaction};
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncTransaction};
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock};
+use ekbatan::{
+    Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock, action, action_params,
+};
 use futures_util::future::BoxFuture;
 use rust_decimal::Decimal;
 use tracing::field::{Field, Visit};
@@ -126,14 +127,11 @@ macro_rules! open_on_both_shards {
     ($name:ident) => {
         struct $name;
 
-        impl AsyncAction for $name {
-            type Params = OwnerParams;
-            type Result = ();
-
+        #[action]
+        impl $name {
             async fn perform(
                 &self,
                 plan: &mut ActionPlan,
-                _: Option<&str>,
                 params: &OwnerParams,
             ) -> Result<(), Error> {
                 plan.add_all(vec![

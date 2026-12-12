@@ -5,9 +5,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, Model, ShardedId};
+use ekbatan::aio::AsyncRepository;
+use ekbatan::{Error, Model, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -23,51 +22,13 @@ pub struct Params {
 }
 
 pub struct CompleteTransferAction {
-    wallet_repository: Arc<WalletRepository>,
-    transfer_step_repository: Arc<TransferStepRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
+    pub transfer_step_repository: Arc<TransferStepRepository>,
 }
 
+#[action]
 impl CompleteTransferAction {
-    pub fn new(
-        wallet_repository: Arc<WalletRepository>,
-        transfer_step_repository: Arc<TransferStepRepository>,
-    ) -> Self {
-        CompleteTransferAction {
-            wallet_repository,
-            transfer_step_repository,
-        }
-    }
-
-    async fn fail_on_source(
-        &self,
-        plan: &mut ActionPlan,
-        params: &Params,
-        reason: &str,
-    ) -> Result<Wallet, Error> {
-        let source = self
-            .wallet_repository
-            .get_by_id(&params.from_wallet_id)
-            .await?;
-        let marked = source.mark_transfer_failed(
-            params.transfer_id,
-            params.to_wallet_id.uuid(),
-            params.amount,
-            reason,
-        )?;
-        plan.update(marked)
-    }
-}
-
-impl AsyncAction for CompleteTransferAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         // A replay: this step already ran for this transfer.
         if self
             .transfer_step_repository
@@ -114,5 +75,24 @@ impl AsyncAction for CompleteTransferAction {
             params.amount,
         )?;
         plan.update(credited)
+    }
+
+    async fn fail_on_source(
+        &self,
+        plan: &mut ActionPlan,
+        params: &Params,
+        reason: &str,
+    ) -> Result<Wallet, Error> {
+        let source = self
+            .wallet_repository
+            .get_by_id(&params.from_wallet_id)
+            .await?;
+        let marked = source.mark_transfer_failed(
+            params.transfer_id,
+            params.to_wallet_id.uuid(),
+            params.amount,
+            reason,
+        )?;
+        plan.update(marked)
     }
 }

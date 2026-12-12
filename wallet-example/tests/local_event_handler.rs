@@ -141,9 +141,15 @@ async fn run(dialect: Dialect) {
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()
-                .with_action(WalletCreateAction::new(Arc::new(SystemClock)))
-                .with_action(WalletDepositMoneyAction::new(wallets.clone()))
-                .with_action(WalletCloseAction::new(wallets.clone()))
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
+                .with_action(WalletDepositMoneyAction {
+                    wallet_repository: wallets.clone(),
+                })
+                .with_action(WalletCloseAction {
+                    wallet_repository: wallets.clone(),
+                })
                 .build(),
         )
         .repository_registry(

@@ -5,9 +5,8 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
-use ekbatan::action_params;
-use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::aio::AsyncRepository;
+use ekbatan::{Error, ShardedId, action, action_params};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -22,32 +21,13 @@ pub struct Params {
 }
 
 pub struct RefundTransferAction {
-    wallet_repository: Arc<WalletRepository>,
-    transfer_step_repository: Arc<TransferStepRepository>,
+    pub wallet_repository: Arc<WalletRepository>,
+    pub transfer_step_repository: Arc<TransferStepRepository>,
 }
 
+#[action]
 impl RefundTransferAction {
-    pub fn new(
-        wallet_repository: Arc<WalletRepository>,
-        transfer_step_repository: Arc<TransferStepRepository>,
-    ) -> Self {
-        RefundTransferAction {
-            wallet_repository,
-            transfer_step_repository,
-        }
-    }
-}
-
-impl AsyncAction for RefundTransferAction {
-    type Params = Params;
-    type Result = Wallet;
-
-    async fn perform(
-        &self,
-        plan: &mut ActionPlan,
-        _principal: Option<&str>,
-        params: &Params,
-    ) -> Result<Wallet, Error> {
+    async fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
         if self
             .transfer_step_repository
             .exists_step(params.transfer_id, TransferStepName::RefundTransfer)
