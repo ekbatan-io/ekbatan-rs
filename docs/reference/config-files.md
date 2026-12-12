@@ -28,8 +28,8 @@ The section's layout and key names are Ekbatan for Java's `ekbatan:` section, so
 service's settings can be copied over as they are, converted to JSON. Anything outside `ekbatan`
 is left alone, so the file can hold your own settings too.
 
-A file gets the same checks as code. A URL with a login in it, a blank username, or a driver
-setting named `password` is refused exactly as it is when you build the config in code.
+A file gets the same checks as code. A URL with a login or a secret in it, a blank username, or a
+driver setting named `password` is refused exactly as it is when you build the config in code.
 
 ## The whole section
 
@@ -87,8 +87,8 @@ setting named `password` is refused exactly as it is when you build the config i
 | `jobs` | `config.jobs: Option<serde_json::Value>`, read with `JobsConfig::from_value` | `None`: the job registry's defaults |
 | `local-event-handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |
 
-`jobs` and `local-event-handler` are kept as they were read. The app turns them into settings
-when it builds the jobs:
+`jobs` and `local-event-handler` are kept as JSON, with their environment variables filled in.
+The app turns them into settings when it builds the jobs:
 
 ```rust
 let jobs_config = match &config.jobs {
@@ -102,7 +102,7 @@ let handler_config = match &config.local_event_handler {
 ```
 
 So a mistake inside those two sections is caught when the app reads them, not when the file is
-loaded. Environment variables are not filled in inside them either: write their values out.
+loaded.
 
 ## Key spellings
 
@@ -121,6 +121,16 @@ invalid configuration: ekbatan.shardng means nothing here; known keys: namespace
 ```
 
 So a misspelt key fails at startup instead of being silently ignored.
+
+**One key written twice, in two spellings, is refused** - `defaultShard` beside `default-shard`,
+or two configs named `primaryConfig` and `primary-config` - rather than one of the two winning
+without a word:
+
+```
+invalid configuration: ekbatan.sharding: 'default-shard' and 'defaultShard' are one key, written twice; keep one
+```
+
+A blank config name is refused too.
 
 ## `sharding`
 
@@ -154,10 +164,8 @@ under Ekbatan for Java's key names:
 | `idleTimeout` | no | `idle_timeout`, **in milliseconds** |
 | `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
 | `dataSourceProperties` | no | `data_source_properties`: a map of single values. Numbers and `true`/`false` are turned into text |
-| `leakDetectionThreshold` | no | milliseconds: 0 or at least 2000. Checked and kept; it does nothing |
-| `driverClassName` | no | accepted and ignored: the dialect picks the driver |
-
-The last two are there so a Java service's file loads unchanged.
+| `leakDetectionThreshold` | no | `leak_detection_threshold`, **in milliseconds**: 0 (off) or at least 2000. See [Leak detection](/reference/connecting/#leak-detection) |
+| `driverClassName` | no | accepted and ignored: the dialect picks the driver. It is there so a Java service's file loads unchanged |
 
 A number may be written as a number or as text: `"maximumPoolSize": 20` and
 `"maximumPoolSize": "${POOL:20}"` both work. A map or a list inside `dataSourceProperties` is
@@ -189,7 +197,9 @@ Read by `LocalEventHandlerConfig::from_value`.
 | `handlingRetentionWindow` | `P7D` | how long after its event a notification is still tried |
 | `handling.enabled` | `false` | your wiring's switch: the examples register the two jobs only when it is `true` |
 
-Durations must be positive; batch sizes are whole numbers above 0. See
+Durations must be positive; batch sizes are whole numbers above 0. A batch size may be written
+as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a variable:
+`"handling": { "enabled": "${HANDLING:false}" }`. See
 [Local event handler](/reference/events/local-event-handler/#configuration).
 
 ### Durations
@@ -203,8 +213,8 @@ exception: whole **milliseconds**, as in Ekbatan for Java.
 
 ## Environment variables
 
-Inside `namespace` and `sharding`, any text value may name environment variables, in the same
-form as Ekbatan for Java's files:
+Anywhere under `ekbatan` - `namespace`, `sharding`, `jobs` and `local-event-handler` - any text
+value may name environment variables, in the same form as Ekbatan for Java's files:
 
 | written | becomes |
 | --- | --- |
@@ -224,11 +234,12 @@ form as Ekbatan for Java's files:
 
 ## Errors
 
-Every error names the key's path, or the variable's name, and never a value:
+Every error names the key's path, or the variable's name, and never a value. Read with
+`load_json`, it names the file first:
 
 ```
-invalid configuration: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
-invalid configuration: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.jdbcUrl uses ${HOST}, which is not set and has no default
+invalid configuration: config/ekbatan.json: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
+invalid configuration: config/ekbatan.json: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.jdbcUrl uses ${HOST}, which is not set and has no default
 ```
 
 A file that is not valid JSON is reported by its line and column only, never the text there,

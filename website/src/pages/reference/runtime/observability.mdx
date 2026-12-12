@@ -205,6 +205,8 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | `ekbatan::persistence::aio::transaction` | each transaction: started, committed, rolled back on purpose (DEBUG); rolled back after an error, and a connection thrown away after a failed rollback (WARN). Blocking transactions log here too |
 | `ekbatan::persistence::registry` | a shard with no database, routed to the default shard (WARN, each time) |
 | `ekbatan::migration` | each database migrated, and a failed migration |
+| `ekbatan::config::data_source` | no username set, so the driver picks the user (WARN, as each pool and the migrator start) |
+| `ekbatan::persistence::connect` | a connection held past `leak_detection_threshold`, with where it was taken (WARN), and given back after that (INFO); a `.pgpass` others can read, ignored (WARN, Linux) |
 | `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run starting and finishing (INFO); a failed or panicking run (ERROR) |
 | `db_scheduler` | the scheduler under the jobs: a row it could not write at start, a failed heartbeat, a revived dead run, a job cancelled at shutdown, a row whose job is unknown |
 | `ekbatan::local_event_handler::jobs` | a failed fan-out or handling round; a handler that failed or is missing (WARN); `DISCARDED` notifications (ERROR) |

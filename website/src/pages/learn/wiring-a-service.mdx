@@ -140,7 +140,7 @@ the `ekbatan:` section of a Java service's `application.yml`:
   the variable is missing.
 - `jdbcUrl` keeps Java's form: `jdbc:postgresql://`, `jdbc:mysql://` or `jdbc:mariadb://`. The
   database type comes from it. The login goes in `username` and `password`, never in the URL:
-  a URL with a login in it is refused, because URLs get logged.
+  a URL with a login or a secret in it is refused, because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
 - The file is JSON. ekbatan has no YAML or TOML reader. If you keep your settings in another

@@ -102,8 +102,9 @@ with it, every time; no setting turns that off. Java's MySQL drivers do it only 
 key and read the password. Tested (`wallet-example/tests/tls.rs`).
 
 **Driver settings**: `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`, `collation`,
-`statement-cache-capacity`, `socket`, `timezone`. See
-[Connecting](/reference/connecting/#driver-settings).
+`statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`. See
+[Connecting](/reference/connecting/#driver-settings). With no `username`, the login is the
+operating-system user's, as with the `mysql` client.
 
 ## See also
 

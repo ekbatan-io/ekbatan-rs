@@ -91,8 +91,11 @@ straight at the database.
 read. See [Connecting](/reference/connecting/#tls).
 
 **Driver settings**: `sslmode`, `sslrootcert`, `sslcert`, `sslkey`,
-`statement-cache-capacity`, `application_name`. A Java driver's `ApplicationName` is refused;
-write `application_name`.
+`statement-cache-capacity`, `application_name`, `options`, `connect_timeout`. A Java driver's
+`ApplicationName` is refused; write `application_name`. What the config leaves out - the user, the
+password, `sslmode` and the rest - is read from libpq's environment (`PGUSER`, `PGPASSWORD` ...)
+and `~/.pgpass`, as psql reads them; see
+[Connecting](/reference/connecting/#postgresqls-environment-and-pgpass).
 
 ## See also
 

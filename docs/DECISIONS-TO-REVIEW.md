@@ -112,10 +112,12 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    every value as a secret. So Java's `ApplicationName` must be written `application_name`.
 5. **Accepted and unused**: `driverClassName` (sqlx picks the driver from the URL) and
    `leakDetectionThreshold` (checked as Java checks it; sqlx has no leak detection), so Java's
-   config files load unchanged.
+   config files load unchanged. *(Since 2026-12-12 leak detection works: see "Database configs
+   like Java's and Python's" below.)*
 6. **Checks added beyond Java's**: the default shard must be a configured one; a group or a
    member twice is refused. `DataSourceConfig::validate` now runs when a pool is built.
-7. `jobs` and `local-event-handler` are kept as read; items 8 and 9 read them.
+7. `jobs` and `local-event-handler` are kept as read; items 8 and 9 read them. *(Since
+   2026-12-12 their variables are filled in when the file is read, as Java and Python do.)*
 
 ## Item 9a: distributed jobs (2026-11-03)
 
@@ -1517,3 +1519,63 @@ field the caller sets. Settled here:
    (none in the repo).
 10. **A `perform` that leaves the principal out is still handed it, and ignores it.** The
     executor's log line and its `ekbatan.action.principal` span attribute carry it either way.
+
+## Database configs like Java's and Python's (2026-12-12, asked by the user; docs/DB-CONFIG-LEDGER.md)
+
+The ledger has 67 rows; 21 gaps were closed. The calls made on the way:
+
+1. **On PostgreSQL the app reads libpq's environment and `~/.pgpass`, as the migrator always did
+   (C31).** sqlx, under the migrator, fills what the config leaves out from `PGUSER`,
+   `PGPASSWORD`, `PGSSLMODE`, `PGSSLROOTCERT`, `PGAPPNAME`, `PGOPTIONS` ... and `.pgpass`;
+   tokio-postgres, under the app, read none of them. So one config could log in one way for
+   migrations and another for the app (a `PGSSLMODE=require` on the machine encrypted only the
+   migrations). The app now reads them the same way, in sqlx's order, with sqlx's `.pgpass`
+   rules (the Linux-only permission check included), so the two agree; the config and the URL
+   still win. The other way to make them agree - stop sqlx reading them - is not open: sqlx
+   reads them when its options are made, and some (the password, `PGOPTIONS`, the root
+   certificate) can be added to there but not cleared. psql and Python (libpq) read them too.
+2. **With no username, MySQL and MariaDB log in as the operating-system user, on both paths
+   (C67).** Before, the app sent an empty user name and the migrator logged in as `root`
+   (sqlx's default): two different users from one config. The OS user is what the `mysql`
+   client and PyMySQL use, and what PostgreSQL's drivers use (after `PGUSER`). `root` was
+   dropped because a config that silently logs in as root is the worse surprise. A WARN says so
+   as each pool and the migrator start (Java's `DataSources` warns too). `whoami` became a
+   direct dependency for this: tokio-postgres and sqlx already built it, nothing was downloaded.
+3. **A URL with several hosts is refused (C4); failover is not built.** tokio-postgres reads
+   several hosts but sqlx reads one, so such a URL connected the app and failed the migrations.
+   Java's drivers' other forms (`jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://`,
+   `jdbc:postgresql:db`) are refused by name, with the form that is read (C3).
+4. **Every URL is checked for a login and for secrets, however the config was made (C32-C35).**
+   Before, only `from_jdbc_url` checked for `user@`, and a `?password=` in a URL built with
+   `DataSourceConfig::new` was printed by `Debug` and used by tokio-postgres (probe P1). Now
+   `validate` - which every pool and the migrator run - refuses a login before `@` and a
+   login or secret in the query with Java's `JdbcUrlCredentials` names and message, and `Debug`
+   hides every query value. An empty `//@host` is no login, as in Java.
+5. **Three driver settings were added; the allowlist stays (C23-C26).** `connect_timeout` (all
+   three databases), `options` (PostgreSQL) and `init_command` (MySQL, MariaDB): the ones Python
+   has and Rust lacked that both drivers can honour alike. Each reaches the app's and the
+   migrator's connections. Names stay checked against a list: the values feed two drivers
+   (Diesel's and sqlx's), so a name passed through unread on one of them would mean different
+   things on the two.
+6. **`connect_timeout` bounds the whole connect - TCP, TLS and the login - on both paths,** by a
+   timer around it. tokio-postgres' own `connect_timeout` covers only the TCP connect, and sqlx
+   has none, so neither driver's own was used.
+7. **`%XX` in a JDBC URL's settings is decoded; a `+` stays a `+` (C27).** MySQL's Connector/J
+   keeps `+` too, which `timezone=+05:30` needs; pgjdbc alone turns it into a space. Text that
+   is not UTF-8 after decoding is kept as written.
+8. **Leak detection works (C17).** Hikari's behaviour: a WARN with a backtrace of where the
+   connection was taken, an INFO "(unleaked)" when it comes back; nothing is closed. The
+   backtrace is captured on every lend while the threshold is set, which costs a little per
+   borrow; with it unset (the default) nothing is captured. Java config files that set
+   `leakDetectionThreshold` now get these warnings, as they do in Java.
+9. **Two spellings of one key, two names for one config, and a blank config name are refused
+   (C42, C43, C55),** as Python refuses them. Before, the first in byte order won without a
+   word. Spring (Java) merges them; refusing is the safer of the two ports' behaviours.
+10. **Variables are filled in under `jobs` and `local-event-handler` too (C61),** as in Java and
+    Python, so a batch size or `handling.enabled` may arrive as text and is read as a number or
+    a flag.
+11. **Left as they are:** `sslpassword` (C29, an encrypted client key: needs a new crate),
+    `statement-cache-capacity` without a size (C30), `driverClassName` ignored (C9),
+    `config_for("")` (C44), one dialect per member (C46), `sharding` optional (C53). The
+    reasons are in the ledger rows. File formats (C49, C50) wait on the user's answer.
+

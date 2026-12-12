@@ -40,6 +40,17 @@ What happens when a pool is empty:
   from requests, as the examples do: a job whose heartbeat cannot be written for 60 seconds is
   taken for dead and run again on another copy.
 
+Two settings help here:
+
+- **`connect_timeout`**, a driver setting in `dataSourceProperties` (whole seconds), bounds one
+  connect: TCP, TLS and the login together. Without it, a database that takes the connection and
+  never answers holds that attempt - and a migration at deploy - until the operating system
+  gives up, which can take minutes;
+- **`leakDetectionThreshold`** (milliseconds, at least 2000) logs a warning, with where the
+  connection was taken, for any connection held longer. Code that keeps a connection across a
+  slow call shows up there before it drains the pool. See
+  [Leak detection](/reference/connecting/#leak-detection).
+
 Every copy also runs the job scheduler. That is fine, and it is the point: each job runs once
 per slot across all copies, whichever claims it first. If you would rather not have every web
 server run jobs, start the `JobRegistry` only in a separate worker process, like
@@ -212,8 +223,6 @@ databases run with `TZ: UTC`.
   choosing. See [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out).
 - **No Redis keyed lock.** Locks are in-process, or held by PostgreSQL, MySQL or MariaDB.
 - **Keyed locks are not re-entrant.** A task that takes a key it already holds waits for itself.
-- **No connection leak detection.** `leakDetectionThreshold` is accepted, so Java's config files
-  load, but it does nothing.
 - **`Schedules::daily` and `Schedules::cron` follow the machine's zone.** Use
   `daily_in_zone` and `cron_in_zone` with `ZoneId::utc()` so every machine runs a job at the same
   moment.

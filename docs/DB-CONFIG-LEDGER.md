@@ -1,0 +1,154 @@
+# Database configs: as good as Java's and Python's (ledger)
+
+Asked by the user on 2026-12-12: "the database configs and their capabilities that both java and
+python have some good things on it, i want us to have similar good things for rust as well".
+
+How: every config source and test file of the three ports was listed and read whole, then each
+capability was set side by side. A lead was checked by a run (`ekbatan/tests/zz_probe.rs`, P1-P12,
+deleted after) before it became a row; "P" in a row names that probe.
+
+Read:
+
+| port | sources | tests |
+| --- | --- | --- |
+| Java | `ekbatan-core/.../config/`: DataSourceConfig, JdbcUrlCredentials, PropertyKeyNormalizer, ShardGroupConfig, ShardingConfig, ShardMemberConfig (6 files, 1360 lines); how they are fed: `persistence/DataSources`, `ConnectionProvider`, `shard/DatabaseRegistry`, Spring's `EkbatanCoreConfiguration` | 12 files in `ekbatan-core/src/test/.../config/` (2187 lines) |
+| Python | `src/ekbatan/config.py`, `config_files.py` (1305 lines), with `_credentials.py`, `_redact.py` | `test_config.py`, `test_config_files.py`, `test_ekbatan_config_file.py`, `test_data_source_login.py`, `test_data_source.py`, `test_documented_defaults.py`, integration `test_config_files_connect.py`, `test_data_source_properties.py`, `test_secrets_stay_secret.py` |
+| Rust | `ekbatan/src/config/` (mod, data_source, sharding: 991 lines), `persistence/connect.rs` (the Diesel connections), `migration.rs` `Conn::open` (the migrator's sqlx connection), `distributed_jobs/config.rs`, `local_event_handler/config.rs` | `ekbatan/tests/config.rs`, `wallet-example/tests/`: config_file, connection_provider, connections, tls, diesel_tls, pool_health (1598 lines) |
+
+Count the rows with:
+
+```sh
+awk -F'|' '/^\| C[0-9]+ /{gsub(/^ +| +$/,"",$7); n++; s[$7]++} END{print n" capabilities"; for(k in s) print k": "s[k]}' docs/DB-CONFIG-LEDGER.md
+```
+
+Status: `same` (Rust already had it), `built` (a gap closed here, the test that shows it in the row), `kept` (a difference left
+on purpose, the reason in the row), `waits` (on the user), `not built` (the reason in the row). C67 was found while building,
+not in the first read.
+
+## A datasource
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | the URL is required and names the database | jOOQ reads the scheme | SQLAlchemy's scheme | jdbc: and plain schemes | same | |
+| C2 | "unsupported database" and "can't read the URL" are two messages; the scheme named only when it is a plain word | yes | yes | one message for both (P10) | built | Java's two messages (`a_url_that_is_not_read_says_why`) |
+| C3 | Java's driver forms (`jdbc:mysql:aurora:`, `jdbc:mariadb:sequential:` ...) | read as MySQL / MariaDB, with the driver's failover | - | "cannot determine" (P10) | built | refused by name, pointing to `jdbc:mysql://`: one host is all Rust's drivers reach (`a_url_that_is_not_read_says_why`) |
+| C4 | several hosts in one URL (failover) | pgjdbc, `targetServerType` | libpq, `target_session_attrs` | the app connects (tokio-postgres reads several hosts), migrations fail on the URL (P10) | built | refused with a clear message, by `validate` too; failover itself not built: the migrator's driver (sqlx) reads one host (`a_url_that_is_not_read_says_why`) |
+| C5 | no error repeats the URL | yes | yes | yes | same | |
+| C6 | username optional; a blank one refused | yes | yes | yes | same | |
+| C7 | password optional; the empty string is a valid one | yes | yes | yes | same | |
+| C8 | a warning when no username is configured | yes (`DataSources`) | no | no | built | WARN from each pool and the migrator as they start (`wallet-example/tests/warnings.rs`, 3 databases) |
+| C67 | with no username, the app and the migrator log in as the same user | the driver's default | libpq: `PGUSER`, else the OS user; PyMySQL: the OS user | PostgreSQL: alike; MySQL and MariaDB: the app sent an empty user, the migrator `root` (found while building C8) | built | the OS user on both (PostgreSQL: `PGUSER` first), as the `mysql` client and PyMySQL (`driver_settings.rs` step 3: both log in as the same user, 3 databases) |
+| C9 | `driverClassName` | picks the driver; blank is none | - | accepted, unused | kept | the dialect picks the driver |
+
+## The pool
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C10 | most connections, at least 1, default 10 | `maximumPoolSize` | `pool_size` + `max_overflow` | `maximumPoolSize` | same | |
+| C11 | connections kept open, not above the most | `minimumIdle` | - | `minimumIdle` | same | |
+| C12 | how long an unused connection stays open | `idleTimeout` | - | `idleTimeout` | same | |
+| C13 | how long a caller waits for a free connection | Hikari's 30 s, not configurable | `pool_timeout` | `connectionTimeout` | same | |
+| C14 | a connection's longest life | Hikari's 30 min | `pool_recycle` | bb8's 30 min | same | as Java |
+| C15 | a connection checked before lending | Hikari's half-second rule | `pool_pre_ping` | Java's rule | same | |
+| C16 | the pool opens nothing until first used | `initializationFailTimeout = -1` | yes | yes | same | |
+| C17 | leak detection: a connection held too long is reported, with where it was taken | Hikari's WARN with the stack | - | `leakDetectionThreshold` checked, then ignored | built | Hikari's: one WARN with a backtrace of where it was taken, an INFO "(unleaked)" when given back; nothing is closed (`warnings.rs`, 3 databases) |
+
+## Driver settings
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C18 | names kept exactly as written | yes | yes | yes | same | |
+| C19 | `user` and `password` refused, in any case | yes | yes (+ `passwd`) | yes | same | |
+| C20 | one value each; a map or a list refused | yes | groups allowed (PyMySQL's `ssl`) | yes | same | as Java |
+| C21 | values as text | yes | typed (Python's drivers need it) | text | same | as Java |
+| C22 | values never printed | yes | yes | yes | same | |
+| C23 | any setting the driver reads | yes | yes | a fixed list, the rest refused | kept | each setting is mapped by hand onto two drivers (the app's and the migrator's) so it means the same on both; C24-C26 add the ones most used |
+| C24 | a connect timeout | pgjdbc `connectTimeout` | `connect_timeout` (libpq, PyMySQL) | none: a migration could wait forever on a dead host | built | `connect_timeout`, whole seconds, all three databases, app and migrator: bounds TCP, TLS and login (`driver_settings.rs` step 2: a silent server given up on after 1.0s by both) |
+| C25 | PostgreSQL startup options (`search_path`, `statement_timeout` ...) | `options` | `options` | none | built | `options`, as libpq writes it, after `PGOPTIONS` and the URL's (`driver_settings.rs` step 1, `config_file.rs`: the app's and the migrator's sessions both see it) |
+| C26 | a statement run on each new MySQL / MariaDB session | `sessionVariables` | `init_command` | none | built | `init_command`, run after the session settings, app and migrator (`driver_settings.rs` step 1, `config_file.rs`) |
+| C27 | `%XX` escapes in the URL's settings decoded | the drivers decode | SQLAlchemy decodes | kept as written (P4) | built | `%XX` decoded; `+` kept, as Connector/J keeps it (`timezone=+05:30`) (`a_jdbc_urls_settings_are_decoded`) |
+| C28 | messages name the setting's real reader | - | - | "sqlx's driver" for every setting (P12) | built | "has a value that can't be read", "is not a setting read for PostgreSQL" (`the_new_settings_are_checked_by_database`) |
+| C29 | an encrypted client key and its password (`sslpassword`) | pgjdbc | libpq | none | not built | rustls reads no encrypted key; it needs a new crate, which needs the user |
+| C30 | `statement-cache-capacity` | - | - | Diesel's cache is on or off: 0 turns it off | kept | documented already |
+| C31 | libpq's environment (`PGUSER`, `PGPASSWORD`, `PGSSLMODE` ...) and `~/.pgpass` fill what the config leaves out | `.pgpass` only | both (libpq) | the migrator reads both (sqlx does), the app neither: the two could connect differently | built | the app reads them as sqlx does, so both connect alike; the config and the URL win (`pg_environment.rs`: PGPASSWORD, PGAPPNAME, `.pgpass` right and wrong, PGSSLMODE, each for app and migrator) |
+
+## The login and secrets in the URL
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C32 | a user or password before an `@` refused, however the config was made | yes | yes | only through `from_jdbc_url`; `DataSourceConfig::new` took it (P2) | built | checked by `validate`, which every pool and the migrator run (`a_url_never_carries_a_login_or_a_secret`) |
+| C33 | an empty user before an `@` (`//@host`) is no login | accepted | accepted | refused (P3) | built | as Java; dropped from the URL kept (same test) |
+| C34 | login and secret settings in the URL's query refused, saying where each goes | yes | yes | a URL in `new` kept them and tokio-postgres read them (P1); from `from_jdbc_url` a generic message (P11) | built | Java's message and names, several in one message, each named once, never the value (same test) |
+| C35 | printing a config hides the URL's query values | - (refused before) | secret-looking ones | shown (P1: a password printed) | built | every query value hidden, as every property value (`debug_hides_every_value_of_the_urls_query`) |
+| C36 | printing a config hides the password and every property value | yes | yes | yes | same | |
+| C37 | connect errors never show the password | yes | yes | yes (tls.rs, diesel_tls.rs) | same | |
+
+## The layout
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C38 | `defaultShard` required | yes | yes | yes | same | |
+| C39 | at least one group and member; `primaryConfig` required | yes | yes | yes | same | |
+| C40 | the default shard must be configured | no | yes | yes | same | |
+| C41 | a shard configured twice refused | no | yes | yes (a group number or a member twice) | same | |
+| C42 | a blank config name refused | yes | yes | accepted (P7) | built | refused (`ekbatan/tests/config.rs` `a_key_or_a_config_given_twice_is_refused`) |
+| C43 | two names for one config (`primary-config`, `primaryConfig`) refused | - | yes | both kept, the first found (P6) | built | refused, naming both spellings (same test) |
+| C44 | `config_for` of a blank name refused | yes | yes | finds nothing | kept | Rust's `Option` says it |
+| C45 | read replica (`secondaryConfig`), named configs | yes | yes | yes | same | |
+| C46 | every shard the same database | no | yes | no | kept | as Java: each Rust shard carries its own dialect |
+| C47 | `unknownShardPolicy`: any case or separator, blank is the default | yes | yes | yes (P8) | same | |
+| C48 | group 0-255, member 0-63 | yes | yes | yes | same | |
+
+## Files, keys and placeholders
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C49 | file formats | YAML and properties (its DI frameworks) | YAML, TOML, JSON, INI | JSON | waits | a new crate per format: the user's choice |
+| C50 | the format picked by the file's extension, an unknown one refused | - | yes | - | waits | with C49 |
+| C51 | a file that does not parse: line and column, never the text | yes | yes | yes | same | |
+| C52 | errors name the file | - | yes | no | built | `load_json` puts the path first (`a_files_errors_name_the_file`) |
+| C53 | `ekbatan.sharding` required | the DI modules | yes | `Option`, the app decides | kept | the docs show the one-line check |
+| C54 | an unknown key refused with its path and the known keys | yes | yes | yes | same | |
+| C55 | one key written in two spellings refused | the last wins | refused | the first in byte order wins (P5) | built | as Python, naming both spellings (`a_key_or_a_config_given_twice_is_refused`) |
+| C56 | keys in kebab-case and camelCase | yes | yes (+ snake_case for a datasource) | all three, everywhere | same | |
+| C57 | driver setting names never folded | yes | yes | yes | same | |
+| C58 | `${VAR}`, `${VAR:default}`, `$${` | yes | yes | yes | same | |
+| C59 | an unset variable without a default stops the load, naming it | yes | yes | yes | same | |
+| C60 | a variable set but empty is used as given; a filled value is never read again | yes | yes | yes | same | |
+| C61 | placeholders in `jobs` and `local-event-handler` | yes | yes | not filled (P9) | built | filled when the file is read; a batch size or `handling.enabled` may then be text (`placeholders_fill_in_jobs_and_the_event_handler_too`) |
+| C62 | the environment can be swapped for a test | - | `environ=` | `from_tree_with_env` | same | |
+
+## TLS
+
+| ID | capability | Java | Python | Rust before | status | how / why |
+| --- | --- | --- | --- | --- | --- | --- |
+| C63 | PostgreSQL's six `sslmode`s, MySQL's five | yes | yes | yes (tls.rs) | same | |
+| C64 | a CA file, a client certificate | yes | yes | yes | same | |
+| C65 | `sslmode` in a PostgreSQL URL | yes | yes | yes | same | |
+| C66 | migrations connect with the same TLS | yes | yes | yes | same | |
+
+## Result (2026-12-12)
+
+67 rows: 37 the same before, 21 built, 6 kept, 2 waiting on the user (file formats), 1 not
+built (`sslpassword`). Code and tests in EKB-0095, docs, website and this ledger in EKB-0096.
+The judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, "Database configs like Java's and
+Python's".
+
+The tests that show the built rows, on PostgreSQL 17, MySQL 8.4 and MariaDB 11.8 where a
+database is involved:
+
+| test | rows |
+| --- | --- |
+| `ekbatan/src/config/data_source.rs` unit tests (5 new) | C2-C4, C24 checks, C27, C28, C32-C35 |
+| `ekbatan/tests/config.rs` (4 new) | C42, C43, C52, C55, C61 |
+| `wallet-example/tests/driver_settings.rs` (new) | C24, C25, C26, C67 |
+| `wallet-example/tests/pg_environment.rs` (new) | C31 |
+| `wallet-example/tests/warnings.rs` (new) | C8, C17 |
+| `wallet-example/tests/config_file.rs` (extended) | C25, C26 and `connect_timeout` from a file, with a placeholder |
+
+The twelve probes, re-run on the new code before they were deleted: P1 and P11 refused with
+Java's message, P2 refused, P3 `postgres://h/db`, P4 `wallet service`, P5-P7 refused naming both
+spellings or the blank name, P8 unchanged (it was a `same` row), P10 four distinct messages, P12
+refused as a secret; the password appeared in none of the output. P9 called
+`JobsConfig::from_value` directly, which still sees `${...}` as written: the filling happens when
+the file is read (`placeholders_fill_in_jobs_and_the_event_handler_too`).

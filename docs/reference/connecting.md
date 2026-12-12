@@ -30,15 +30,15 @@ start empty and keep the pool's defaults.
 | field | default | what it is |
 | --- | --- | --- |
 | `dialect` | - | `Dialect::Postgres`, `Dialect::MySql` or `Dialect::MariaDb` |
-| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. No login in it |
-| `username` | `None` | the user to log in as. A blank one is refused |
+| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. One host; no login and no secret in it |
+| `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username) |
 | `password` | `None` | the login password. Leave it out for a login that has none |
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
 | `minimum_idle` | `None`: 0 | connections kept open even while unused. Not above `maximum_pool_size` |
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
 | `connection_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing |
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
-| `leak_detection_threshold` | `None` | accepted so config files written for Ekbatan for Java load unchanged: 0 or at least 2 seconds. It does nothing; the pool has no leak detection |
+| `leak_detection_threshold` | `None`: off | how long a connection may be held before it is reported as leaked: 0 (off) or at least 2 seconds. See [Leak detection](#leak-detection) |
 
 The defaults in the table are the pool's. Two more rules apply and cannot be changed here. A
 connection is closed after 30 minutes however busy it is. And a connection is checked before it
@@ -84,32 +84,59 @@ let config = DataSourceConfig::from_jdbc_url(
 | `jdbc:mysql://`, `mysql://` | `MySql` |
 | `jdbc:mariadb://`, `mariadb://` | `MariaDb` |
 
-Anything else is refused: PostgreSQL, MySQL and MariaDB are the only databases. The URL's query
-parameters become `data_source_properties`, in order, and are checked as such. The URL kept is
-the address alone.
+Anything else is refused: PostgreSQL, MySQL and MariaDB are the only databases. The message tells
+two mistakes apart, as Java's does: a URL that names another database ("The URL names 'oracle',
+which Ekbatan does not support"), and one nothing can be read from ("Cannot determine the
+database dialect"). A Java driver's other forms of the three - `jdbc:mysql:aurora://`,
+`jdbc:mariadb:sequential://`, `jdbc:postgresql:database` with no host - are refused by name,
+with the form that is read.
+
+**One host.** A URL with several (`jdbc:postgresql://h1:5432,h2:5432/wallet`) is refused: there is
+no failover between hosts, and the migrator's driver reads only one.
+
+The URL's query settings become `data_source_properties`, in order, and are checked as such.
+`%XX` escapes are decoded (`application_name=wallet%20service` is `wallet service`); a `+` stays
+a `+`. The URL kept is the address alone, and an empty login (`//@host`) is dropped from it.
 
 ## The login
 
 **The login goes in `username` and `password`, never in the URL.** A URL gets logged and passed
-around, so `from_jdbc_url` - and so every config file - refuses one with `user@` or
-`user:password@` in it:
+around, so a URL with a login or a secret in it is refused - in a config file, by
+`from_jdbc_url`, and by the checks every pool and the migrator run, so a URL built in code with
+`DataSourceConfig::new` too. Refused, in Java's words:
+
+- a user, a password or both before an `@` (`app:secret@db`). An empty one (`//@db`) is no login;
+- a `user` or `password` setting in the query, in any letter case, and the secrets a driver could
+  read there (`sslpassword`, `keyPassword`, `trustStorePassword`, `password1` ...). A setting
+  with no value carries nothing and is let through.
 
 ```
-the URL carries a login (user@ or user:password@): set username and password instead - a URL gets logged
+The URL carries the login password (its 'password' setting). Set password instead: a URL is
+logged and repeated where user names and secrets must never be. The URL is not repeated here.
 ```
 
-The error does not repeat the URL. A URL built in code with `DataSourceConfig::new` is not
-checked for a login, but even there its password is hidden when the config is printed. Keep the
-login out of it anyway.
+The error names the setting and never repeats the URL or the value. Several are named in one
+message.
 
-Both are optional. Leave out `username` only when the driver should pick the user itself, and
-`password` for a login that needs none.
+Both are optional: leave out `password` for a login that needs none.
+
+### No username
+
+Left out, the driver logs in as the operating-system user the service runs as - on PostgreSQL,
+as `PGUSER` when it is set, as libpq does. The app's connections and the migrator's log in as the
+same user, and each pool (and the migrator) logs a warning when it starts:
+
+```
+WARN No username is configured: the driver logs in as PGUSER, or as the operating-system user
+```
+
+Set `username` to log in as anyone else.
 
 **The password is never printed.** `Debug` on a `DataSourceConfig`, or on anything that holds one -
 a `ShardingConfig`, a member, a migration target - shows `<redacted>` for the password, for a
-password written into the URL by mistake, and for **every** `data_source_properties` value. Only
-the property names are shown. `tracing::info!("{layout:?}")` is safe to write. No error message
-repeats a value either.
+password written into the URL by mistake, for **every** value in the URL's query
+(`?sslmode=<redacted>`), and for **every** `data_source_properties` value. Only the names are
+shown. `tracing::info!("{layout:?}")` is safe to write. No error message repeats a value either.
 
 ## Driver settings
 
@@ -126,6 +153,8 @@ names that are.
 | `sslcert`, `sslkey` | a client certificate and its key, for a certificate login |
 | `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
+| `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet` |
+| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):
 
@@ -138,6 +167,8 @@ names that are.
 | `statement-cache-capacity` | as above |
 | `socket` | a Unix socket path, instead of host and port |
 | `timezone` | the session's `time_zone`. Each session is set to `+00:00` (UTC) unless told otherwise; leave it - see [Always UTC](/reference/multi-database/#always-utc) |
+| `init_command` | one SQL statement run on every new connection, after the settings above: `SET SESSION wait_timeout = 600` |
+| `connect_timeout` | as above |
 
 The rules:
 
@@ -145,10 +176,49 @@ The rules:
   Java's `ApplicationName` is `application_name` here.
 - **`user` and `password` are refused**, in any letter case. They would quietly win over
   `username` and `password`; set those instead.
-- **A value that does not parse** (`sslmode=sometimes`, a cache size that is not a number) is
-  refused, naming the setting and not the value.
+- **A value that does not parse** (`sslmode=sometimes`, a cache size or a `connect_timeout` that
+  is not a whole number) is refused, naming the setting and not the value.
+- **The migrator's connection reads them too**, each meaning the same: `options` and
+  `init_command` shape its session, and `connect_timeout` bounds its connect.
 - **Every value is treated as a secret** and never printed, so a key path or anything else
   sensitive is safe here.
+
+## PostgreSQL's environment and `.pgpass`
+
+On PostgreSQL, what the config leaves out is read from libpq's environment variables, as psql
+reads them: the app's connections read them as the migrator's do (its driver, sqlx, reads them
+there), so the two connect alike.
+
+| variable | used for |
+| --- | --- |
+| `PGUSER` | the user, when `username` is left out |
+| `PGPASSWORD` | the password, when `password` is left out |
+| `PGPASSFILE`, else `~/.pgpass` | then the password from that file: the first `host:port:database:user:password` line that matches, `*` matching anything. On Linux, a file that others can read is ignored |
+| `PGSSLMODE` | `sslmode`, when neither a property nor the URL sets it |
+| `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` | `sslrootcert`, `sslcert`, `sslkey`, when not set as properties |
+| `PGAPPNAME` | `application_name`, when not set |
+| `PGOPTIONS` | `options`, sent before the URL's and the property's (a later `-c` wins) |
+| `PGHOST`, `PGPORT`, `PGHOSTADDR`, `PGDATABASE` | the parts the URL leaves out |
+
+The config and the URL always win. MySQL and MariaDB read no environment.
+
+## Leak detection
+
+With `leak_detection_threshold` set, a connection held longer than that is reported, as HikariCP
+reports it: one warning, with where the connection was taken, and an INFO line if it is given
+back later.
+
+```
+WARN Connection leak detection triggered: a connection taken 2s ago (leakDetectionThreshold)
+     has not been given back to the pool. It was taken here:
+        ...
+INFO A connection reported as leaked was given back to the pool after 2.6s (unleaked)
+```
+
+Nothing is closed or taken back: the report only shows where to look. Where it was taken comes
+from a backtrace captured each time a connection is lent, only while this is on: it names the
+functions, and the files and lines too when the binary has debug info. Set it in development and
+tests, or in production at a few times the longest a connection should be held.
 
 ## TLS
 
@@ -245,7 +315,9 @@ Made from code that is not async, a pool lives on the blocking API's own runtime
 ## How migrations connect
 
 The migrator connects with the same `DataSourceConfig`: the same URL, login and driver settings,
-TLS included, in a pool of one connection that it closes when it is done. See
+TLS, `connect_timeout`, `options` and `init_command` included, and on PostgreSQL the same
+environment and `.pgpass`, on one connection that it closes when it is done. It runs the same
+checks first, and warns the same way when no username is set. See
 [Migrations](/reference/migrations/).
 
 ## See also
