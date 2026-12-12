@@ -1,5 +1,5 @@
 # The two databases `cargo run` talks to, one server per shard, with the logins and databases
-# `ekbatan.toml` defaults to. `docker compose up -d` starts them; `docker compose down` removes
+# `ekbatan.yaml` defaults to. `docker compose up -d` starts them; `docker compose down` removes
 # them.
 services:
   postgres-global:

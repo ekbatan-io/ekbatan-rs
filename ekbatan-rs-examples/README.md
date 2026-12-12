@@ -1,11 +1,12 @@
 # Examples
 
 Standalone apps, each its own crate: it imports only `ekbatan` and what its `Cargo.toml` names,
-and nothing imports it. Each has a README, its migrations, its config (`ekbatan.toml`), a
-generated schema (in `build.rs`, from a throwaway database with its migrations applied, so Docker
-is needed to build), and a test against a real database.
+and nothing imports it. Each has a README, its migrations, its config (`ekbatan.toml`, or
+`ekbatan.yaml` in `axum-wallet-rest-sharded-pg`), a generated schema (in `build.rs`, from a
+throwaway database with its migrations applied, so Docker is needed to build), and a test against
+a real database.
 
-Each app reads its `ekbatan.toml` with `EkbatanConfig::load`, and its test reads the same file,
+Each app reads its config file with `EkbatanConfig::load`, and its test reads the same file,
 with the containers' addresses in its placeholders, then checks on a live connection that the
 file's driver setting took effect. The settings match the Java and Python twins', and the file's
 comments say what each is for.

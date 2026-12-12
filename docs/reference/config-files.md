@@ -18,7 +18,9 @@ let registry = DatabaseRegistry::from_sharding_config(sharding)?;   // AsyncData
 ```
 
 The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.toml` beside their
-`Cargo.toml`. `EkbatanConfig::load_json(path)` is the JSON reader, whatever the file's name.
+`Cargo.toml`; `axum-wallet-rest-sharded-pg` reads the same settings from an `ekbatan.yaml`,
+laid out as Java's `application.yml`. `EkbatanConfig::load_json(path)` is the JSON reader,
+whatever the file's name.
 
 The section's layout and key names are Ekbatan for Java's `ekbatan:` section, so a Java
 service's `application.yml` is read as it is. Only the driver settings in `dataSourceProperties`

@@ -1,5 +1,5 @@
 //! The sharded service end to end on two real PostgreSQL servers, one per shard, from plain
-//! blocking code. The app is built from its own `ekbatan.toml` (each server's address filled in
+//! blocking code. The app is built from its own `ekbatan.yaml` (each server's address filled in
 //! through the file's placeholders), and the router is called on a runtime of the test's own, as
 //! axum is async. Java's sharded `WalletControllerIntegrationTest`: a wallet per shard, each row
 //! only in its own database, deposits routed by the id, the handler's notifications.
@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 /// The config file `main` reads. The test reads the same file, its placeholders filled from the
 /// containers.
-const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.toml");
+const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.yaml");
 
 const GLOBAL: ShardIdentifier = ShardIdentifier::new(0, 0);
 const MEXICO: ShardIdentifier = ShardIdentifier::new(1, 0);
@@ -88,7 +88,7 @@ fn wallets_live_on_the_shard_their_id_names() {
     handler["handlingPollDelay"] = json!("PT0.2S");
     let app = App::start(&config).unwrap();
 
-    // The driver setting in `ekbatan.toml` reached both shards' live connections, not only the
+    // The driver setting in `ekbatan.yaml` reached both shards' live connections, not only the
     // file.
     for shard in [ShardIdentifier::new(0, 0), ShardIdentifier::new(1, 0)] {
         let name: String = app

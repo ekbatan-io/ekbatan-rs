@@ -14,6 +14,9 @@ actions, repositories and event handler on `ekbatan::aio`, awaited from axum's h
 the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan::blocking`: plain
 `fn`s, with each request's work in `spawn_blocking`.
 
+The twins also show the two config formats with the same settings. This one reads `ekbatan.toml`;
+the blocking twin reads `ekbatan.yaml`, laid out as Java's `application.yml`.
+
 ## How a wallet finds its database
 
 `Wallet`'s id is a `ShardedId`: the shard is packed into the id's bits when the wallet is

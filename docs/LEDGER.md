@@ -107,8 +107,9 @@ the database), linted, and committed before the next starts.
 Standalone apps under `ekbatan-rs-examples/`, each its own crate importing only `ekbatan` and
 what its `Cargo.toml` names; workspace members but not default members (they share the lock
 file, so the 2-week pins hold for them, while `cargo test` at the root stays the framework's).
-Web framework: axum. Each example: README, migrations, `ekbatan.toml`, schema generated in
-`build.rs`, and a test against real databases.
+Web framework: axum. Each example: README, migrations, `ekbatan.toml` (`ekbatan.yaml` in
+`axum-wallet-rest-sharded-pg`), schema generated in `build.rs`, and a test against real
+databases.
 
 | # | Example | Status |
 |---|---|---|
@@ -120,6 +121,7 @@ Web framework: axum. Each example: README, migrations, `ekbatan.toml`, schema ge
 | 11f | `wallet-service-blocking-pg`: start here, blocking API, plain `fn main` | done (EKB-0026) |
 | 11g | `ekbatan-rs-examples/README.md` and a check that the per-database copies stay identical | done (EKB-0022, EKB-0027) |
 | 11h | All 14 on `ekbatan.toml` (the user's choice, 2026-12-12), read with `EkbatanConfig::load`, the settings matched to the Java and Python twins and commented; each test reads the same file and checks its driver setting on a live connection; the wallet-service examples got a file too (DECISIONS-TO-REVIEW.md, "The examples read `ekbatan.toml`") | done (EKB-0100) |
+| 11i | One example in YAML (the user's choice, 2026-12-12): `axum-wallet-rest-sharded-pg` reads `ekbatan.yaml`, laid out as Java's `application.yml`, with the same settings as its async twin's `ekbatan.toml` (DECISIONS-TO-REVIEW.md, "One example reads `ekbatan.yaml`") | done (EKB-0102) |
 
 ## Item 12: docs, website, GitHub (ledger)
 

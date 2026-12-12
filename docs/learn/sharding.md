@@ -190,6 +190,8 @@ maximumPoolSize = 20
 
 Each `[[ekbatan.sharding.groups]]` starts a group, and the `[[...members]]` and `[...configs...]`
 tables after it belong to that group. The real file, with every setting, is in the example.
+Its blocking twin, `axum-wallet-rest-sharded-pg`, holds the same settings in YAML, laid out as
+Java's `application.yml`.
 
 That is the whole wiring change. `from_sharding_config` now builds a pool for each shard's
 `primaryConfig`. The job registry and the lock provider stay on the default shard's

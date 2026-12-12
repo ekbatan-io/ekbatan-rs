@@ -1,6 +1,8 @@
 # The service's Ekbatan settings: the shard layout, the pools, the namespace and the event
 # handling. `src/main.rs` reads this file with `EkbatanConfig::load`, and so does the test.
 #
+# The blocking twin, axum-wallet-rest-sharded-pg, holds the same settings in YAML.
+#
 # Two shards, global and mexico, each its own database on its own server. `${NAME:default}` is an
 # environment variable with a default, so the file runs as it is against the servers in
 # compose.yaml, and the same file runs anywhere else with the variables set. The test fills them

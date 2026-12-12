@@ -15,6 +15,9 @@ built from a plain `fn main`, and axum, which is async, runs each request's work
 `spawn_blocking` so the waiting happens off its threads. The async twin uses `ekbatan::aio`, with
 `.await` from the handler down.
 
+The twins also show the two config formats with the same settings. This one reads `ekbatan.yaml`,
+laid out as Java's `application.yml`; the async twin reads `ekbatan.toml`.
+
 ## How a wallet finds its database
 
 `Wallet`'s id is a `ShardedId`: the shard is packed into the id's bits when the wallet is
@@ -39,7 +42,7 @@ cargo run -p axum-wallet-rest-sharded-pg
 ```
 
 The app migrates both databases at startup. `GLOBAL_DATABASE_URL`, `MEXICO_DATABASE_URL`,
-`DATABASE_USER` and `DATABASE_PASSWORD` override the addresses and login in `ekbatan.toml`.
+`DATABASE_USER` and `DATABASE_PASSWORD` override the addresses and login in `ekbatan.yaml`.
 
 ```bash
 # A wallet on the Mexico shard: the response's shardGroup is 1
@@ -59,7 +62,7 @@ curl -X POST http://localhost:8080/wallets/<id>/deposits \
 cargo test -p axum-wallet-rest-sharded-pg
 ```
 
-It starts two PostgreSQL servers in Docker and builds the app from the shipped `ekbatan.toml`,
+It starts two PostgreSQL servers in Docker and builds the app from the shipped `ekbatan.yaml`,
 read as `main` reads it, and checks its driver setting (`application_name`) on both shards' live
 connections.
 It opens a wallet on each shard and checks with `WalletRepository::exists_on_shard` that each

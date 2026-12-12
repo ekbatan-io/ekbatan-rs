@@ -1688,3 +1688,16 @@ twins, with comments saying what each is for.
     `std::env::set_var`, which is `unsafe` in Rust 2024 because other threads may be reading the
     environment. The story takes the `EkbatanConfig` (its sharding and namespace) instead of a
     `DataSourceConfig`. The file has no event-handling section: the story runs no jobs.
+
+## One example reads `ekbatan.yaml` (2026-12-12, the user's choice)
+
+`axum-wallet-rest-sharded-pg` reads `ekbatan.yaml`, laid out as Java's `application.yml`; the
+other 13 keep `ekbatan.toml`. Its async twin, `axum-wallet-rest-async-sharded-pg`, has the same
+settings in TOML, so the two formats can be read side by side.
+
+1. **One example, not a YAML copy of all 14.** A copy would differ by one file, double the
+   examples' build and test time in CI and on disk, and make every later change twice. Java and
+   Python copy a project only when the build tool changes the whole project (Gradle or Maven;
+   pip, poetry or uv), never for a config format.
+2. **The settings are the TOML file's, unchanged.** Both files were parsed and compared: the same
+   tree. YAML needs no quotes around the `${...}` placeholders here; none sits inside `{ }`.
