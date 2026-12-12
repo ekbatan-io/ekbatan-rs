@@ -1,7 +1,9 @@
 //! Batches with more values than one statement can carry (65535 on the three databases): Java's
 //! jOOQ writes them as one statement with the values inlined; here they go in several
-//! statements, all or nothing. A wallet row has 8 columns, so 8191 wallets fill one statement;
-//! an event row has 13 (5041 per statement), a notification row 19 (3449).
+//! statements, one after another, and no transaction is opened for them: inside the caller's
+//! transaction (an action's always) they are all or nothing with it, and outside one each commits
+//! as it runs. A wallet row has 8 columns, so 8191 wallets fill one statement; an event row has 13
+//! (5041 per statement), a notification row 19 (3449).
 
 mod common;
 
@@ -211,7 +213,7 @@ async fn run(dialect: Dialect) {
     assert_eq!(count(&registry, events.to_owned()).await, 2 * MANY as i64);
     say("an action updating 9000 wallets updated them all");
 
-    // One stale wallet: the whole update, both statements, is undone.
+    // One stale wallet: the action's transaction undoes the whole update, both statements.
     let one = wallets
         .find_all_where(wallets::owner_id.eq(ekbatan::DbUuid(owner)))
         .await
@@ -238,14 +240,31 @@ async fn run(dialect: Dialect) {
     assert_eq!(count(&registry, events.to_owned()).await, 2 * MANY as i64);
     say("one stale wallet undid the whole update, both statements");
 
-    // Outside any transaction too: a batch whose second statement fails leaves nothing behind.
+    // Outside any transaction none is opened for the pieces: each statement commits as it runs,
+    // so a batch whose second statement fails keeps exactly its first statement's rows.
     let owner = Uuid::new_v4();
     let mut batch: Vec<Wallet> = (0..MANY).map(|_| open(owner)).collect();
     batch[MANY - 1] = batch[0].clone();
     let failed = wallets.add_all_no_result(None, &batch).await;
     assert!(matches!(failed, Err(Error::Database(_))), "{failed:?}");
+    assert_eq!(
+        count(&registry, owned(owner)).await,
+        rows_per_statement(8) as i64
+    );
+    say("outside a transaction, a batch insert failing in its second statement kept its first");
+
+    // Inside the caller's transaction the pieces join it, and its rollback undoes all of them.
+    let owner = Uuid::new_v4();
+    let mut batch: Vec<Wallet> = (0..MANY).map(|_| open(owner)).collect();
+    batch[MANY - 1] = batch[0].clone();
+    let failed = registry
+        .transaction_manager(GLOBAL)
+        .unwrap()
+        .in_transaction(async |tx| wallets.add_all_no_result(Some(tx), &batch).await)
+        .await;
+    assert!(matches!(failed, Err(Error::Database(_))), "{failed:?}");
     assert_eq!(count(&registry, owned(owner)).await, 0);
-    say("a batch insert failing in its second statement left nothing behind");
+    say("inside a transaction, the same failure left nothing behind");
 
     // The fan-out writes more notifications than one statement carries in one round.
     let fanout = EventFanoutJob::new(

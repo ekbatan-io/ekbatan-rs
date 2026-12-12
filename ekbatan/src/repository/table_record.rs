@@ -142,8 +142,10 @@ pub trait TableRecord: Sized + Send + Sync + 'static {
 pub const MAX_VALUES_PER_STATEMENT: usize = u16::MAX as usize;
 
 /// How many rows of `values_per_row` values one statement can carry (at least one). The
-/// ready-made batch writes split a larger batch into statements of this many rows, run all or
-/// nothing; Java's jOOQ writes such a batch as one statement with its values inlined.
+/// ready-made batch writes split a larger batch into statements of this many rows, run one after
+/// another on the db they were given: no transaction is opened for them, so outside one a failed
+/// statement leaves the ones before it saved. Java's jOOQ writes such a batch as one statement
+/// with its values inlined.
 pub fn rows_per_statement(values_per_row: usize) -> usize {
     (MAX_VALUES_PER_STATEMENT / values_per_row.max(1)).max(1)
 }

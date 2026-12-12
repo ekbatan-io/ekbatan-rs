@@ -209,8 +209,10 @@ repo.update_all_no_result(tx, &models).await?;
 runs on its own on the shard's primary and commits at once.
 
 A batch with more values than one statement can carry (65535 on all three databases: 8191 rows
-of an 8-column table) goes in several statements, in order and all or nothing: inside `tx`, or
-in a transaction of its own when there is none.
+of an 8-column table) goes in several statements, in order. No transaction is opened for them.
+With `Some(tx)` they join it, so they are all or nothing with the rest of that transaction (an
+action's writes always are). With `None` each statement commits as it runs: if one fails, the
+ones before it stay saved. Pass a transaction when a large batch has to be all or nothing.
 
 - **`update` is the optimistic lock**: `UPDATE ... SET every column, version = version + 1 WHERE
   id = ? AND version = ?`, with the version the value was read at. No row matched means someone

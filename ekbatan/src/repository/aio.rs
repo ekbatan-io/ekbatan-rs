@@ -496,25 +496,21 @@ fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usi
 }
 
 // ---- A batch past one statement's limit on values (`MAX_VALUES_PER_STATEMENT`) is written in
-// ---- statements of `rows_per_statement(R::COLUMNS)` rows, all or nothing, in the rows' order.
+// ---- statements of `rows_per_statement(R::COLUMNS)` rows, one after another in the rows' order,
+// ---- on the db it was given. No transaction or savepoint is opened for them: inside the
+// ---- caller's transaction they join it; with none open each statement is saved as it runs, so a
+// ---- failed one leaves the ones before it saved.
 
 /// `R::insert` of every record. Returns how many rows were written.
 async fn insert_records<R: TableRecord>(
     db: &mut AsyncDb<'_>,
     records: &[R],
 ) -> Result<usize, Error> {
-    let per_statement = rows_per_statement(R::COLUMNS);
-    if records.len() <= per_statement {
-        return R::insert(db, records).await;
+    let mut written = 0;
+    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+        written += R::insert(db, chunk).await?;
     }
-    db.atomically(async |db| {
-        let mut written = 0;
-        for chunk in records.chunks(per_statement) {
-            written += R::insert(db, chunk).await?;
-        }
-        Ok(written)
-    })
-    .await
+    Ok(written)
 }
 
 /// `R::insert_returning` of every record: the rows as written, in the records' order.
@@ -522,37 +518,23 @@ async fn insert_records_returning<R: TableRecord>(
     db: &mut AsyncDb<'_>,
     records: &[R],
 ) -> Result<Vec<R>, Error> {
-    let per_statement = rows_per_statement(R::COLUMNS);
-    if records.len() <= per_statement {
-        return R::insert_returning(db, records).await;
+    let mut returned = Vec::with_capacity(records.len());
+    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+        returned.extend(R::insert_returning(db, chunk).await?);
     }
-    db.atomically(async |db| {
-        let mut returned = Vec::with_capacity(records.len());
-        for chunk in records.chunks(per_statement) {
-            returned.extend(R::insert_returning(db, chunk).await?);
-        }
-        Ok(returned)
-    })
-    .await
+    Ok(returned)
 }
 
-/// `R::update_all` of every record. Returns how many rows changed.
+/// `R::update_all` of every record. Returns how many rows changed, over all its statements.
 async fn update_records<R: TableRecord>(
     db: &mut AsyncDb<'_>,
     records: &[R],
 ) -> Result<usize, Error> {
-    let per_statement = rows_per_statement(R::COLUMNS);
-    if records.len() <= per_statement {
-        return R::update_all(db, records).await;
+    let mut changed = 0;
+    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+        changed += R::update_all(db, chunk).await?;
     }
-    db.atomically(async |db| {
-        let mut changed = 0;
-        for chunk in records.chunks(per_statement) {
-            changed += R::update_all(db, chunk).await?;
-        }
-        Ok(changed)
-    })
-    .await
+    Ok(changed)
 }
 
 /// `R::update_all_returning` of every record: the rows as written.
@@ -560,16 +542,9 @@ async fn update_records_returning<R: TableRecord>(
     db: &mut AsyncDb<'_>,
     records: &[R],
 ) -> Result<Vec<R>, Error> {
-    let per_statement = rows_per_statement(R::COLUMNS);
-    if records.len() <= per_statement {
-        return R::update_all_returning(db, records).await;
+    let mut returned = Vec::with_capacity(records.len());
+    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+        returned.extend(R::update_all_returning(db, chunk).await?);
     }
-    db.atomically(async |db| {
-        let mut returned = Vec::with_capacity(records.len());
-        for chunk in records.chunks(per_statement) {
-            returned.extend(R::update_all_returning(db, chunk).await?);
-        }
-        Ok(returned)
-    })
-    .await
+    Ok(returned)
 }

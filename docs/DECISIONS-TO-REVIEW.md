@@ -1335,9 +1335,14 @@ writes them. Settled here:
    `rows_per_statement(columns)` rows, in order. Java's jOOQ instead writes the values into the
    SQL text past its limit; Diesel has no such mode, and building SQL text from values is what
    bound values exist to avoid.
-2. **All or nothing, as one statement is.** The statements run in a transaction of their own, or
-   in a savepoint when one is open already (an action's). A batch that is small enough is still
-   one statement, as before: nothing changes for it.
+2. **No transaction of the framework's own: changed on 2026-12-12 at the user's word.** The
+   statements first ran in a transaction of their own, or in a savepoint when one was open (an
+   action's), to stay all or nothing as one statement is. The user rejected that: the framework
+   must not open a transaction or a savepoint the caller can't see. They now run one after another
+   on the db they were given. Inside the caller's transaction they join it, so an action's batch is
+   still all or nothing; outside one each commits as it runs, and a failed statement leaves the
+   ones before it saved. The docs say to pass a transaction when a large batch must be all or
+   nothing. A batch that is small enough is still one statement, as before.
 3. **Split by the count of values only, not by bytes.** MySQL refuses a statement over
    `max_allowed_packet` (64 MB by default; MariaDB's is 16 MB), so 5041 event rows of 3 KB each
    could still fail there. Java's one statement would hit that sooner; left.

@@ -182,22 +182,18 @@ pub struct EventNotificationRepository;
 
 impl EventNotificationRepository {
     /// One multi-row INSERT (on each database's own connection: the multi-connection can't
-    /// write one); more rows than one statement can carry go in several, all or nothing.
+    /// write one); more rows than one statement can carry go in several, one after another, on
+    /// the db it was given. No transaction is opened for them: inside the caller's transaction
+    /// (an action's, the fan-out job's) they join it; with none open, a failed one leaves the
+    /// ones before it saved.
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         notifications: &[EventNotification],
     ) -> Result<(), Error> {
-        let per_statement = rows_per_statement(NOTIFICATION_COLUMNS);
-        if notifications.len() <= per_statement {
-            return insert_notifications(db, notifications).await;
+        for chunk in notifications.chunks(rows_per_statement(NOTIFICATION_COLUMNS)) {
+            insert_notifications(db, chunk).await?;
         }
-        db.atomically(async |db| {
-            for chunk in notifications.chunks(per_statement) {
-                insert_notifications(db, chunk).await?;
-            }
-            Ok(())
-        })
-        .await
+        Ok(())
     }
 
     /// Up to `limit` PENDING or FAILED notifications due by `now`, soonest first: Java's
