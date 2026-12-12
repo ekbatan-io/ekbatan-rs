@@ -153,7 +153,7 @@ names that are.
 | `sslcert`, `sslkey` | a client certificate and its key, for a certificate login |
 | `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
-| `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet` |
+| `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet`. A `TimeZone` here is overridden: each session is in UTC - see [Always UTC](/reference/multi-database/#always-utc) |
 | `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):

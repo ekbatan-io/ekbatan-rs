@@ -149,6 +149,7 @@ database is involved:
 | `ekbatan/src/config/files.rs` unit tests (2 new) | C50; a TOML error's line and column |
 | `ekbatan/tests/config.rs` (6 more) | C49, C50, C51 for YAML and TOML; a TOML placeholder read as its key's type |
 | `wallet-example/tests/config_file.rs` (rewritten) | C49: the app from a YAML, a TOML and a JSON file, read the same; a wrong password in each refused by the database and shown nowhere |
+| each example's test (14) | C49, C26, C62: the example's own `ekbatan.toml`, read as `main` reads it with the containers' addresses given through `load_with_env`; its driver setting (`application_name`, or `init_command` on MySQL and MariaDB) read back on a live connection |
 
 The twelve probes, re-run on the new code before they were deleted: P1 and P11 refused with
 Java's message, P2 refused, P3 `postgres://h/db`, P4 `wallet service`, P5-P7 refused naming both

@@ -1630,3 +1630,61 @@ Python's `config_files.py` picks the format; each file becomes the JSON tree `fr
 8. **INI and properties are not read.** Python reads INI, Java's DI frameworks read properties;
    neither was asked for.
 
+## The examples read `ekbatan.toml` (2026-12-12, the user's choice: "preferably toml")
+
+All 14 examples read an `ekbatan.toml` with `EkbatanConfig::load`; `ekbatan.json` is gone. Each
+test reads the same file, with its containers' addresses in the placeholders, and checks on a live
+connection that the file's driver setting took effect. The settings follow the Java and Python
+twins, with comments saying what each is for.
+
+1. **Keys are spelled as the twins spell them:** camelCase (`jdbcUrl`, `maximumPoolSize`,
+   `dataSourceProperties`), and `local-event-handler` in kebab-case. TOML takes
+   `local-event-handler` as a plain key. The reader accepts any of the three spellings; the files
+   show Java's, so a setting can be carried between the ports as it is.
+2. **Numbers and flags are plain TOML values; only addresses and logins are placeholders.** A
+   placeholder in TOML is always quoted text. Filled in, it is read as the key's type:
+   `maximumPoolSize = "${POOL_SIZE:20}"` gives the number 20, and a value that is not one is
+   refused with the key's path and without the value (`ekbatan/tests/config.rs`,
+   `toml_placeholders_fill_numbers_and_flags_as_their_type`). The twins' files have fixed sizes
+   too.
+3. **Pool sizes are Java's: 20 for requests, 5 for jobs, 30 for locks.** The keys are Java's and
+   the JSON files had these sizes. Python's twins have 10, 8 and 5.
+4. **A request waits at most 5 seconds for a connection** (`connectionTimeout = 5000`, request
+   pool only): Python's `poolTimeout: 5`. Java's files leave Hikari's 30 seconds, which is the
+   Rust pool's (bb8's) default too.
+5. **The lock pools say `leakDetectionThreshold = 0`**, as Java's do. 0 (off) is the default
+   already; it is written out so a copied file keeps leak detection off where a connection is
+   held on purpose.
+6. **No time-zone setting.** Python's twins set `options: -c TimeZone=UTC` (PostgreSQL) and
+   `time_zone = '+00:00'` (MySQL, MariaDB); Java's set none. In Rust every session is in UTC
+   without one. Measured today on PostgreSQL: with the database's default set to `Asia/Tehran`,
+   the app's and the migrator's sessions both read `UTC`, even with
+   `options = "-c TimeZone=Asia/Tokyo"`. MySQL and MariaDB sessions read `+00:00`
+   (`wallet-example/tests/tls.rs`, `diesel_framework_types.rs`). The files' comments say so;
+   `docs/reference/multi-database.md` and `connecting.md` now say it for PostgreSQL too.
+7. **MySQL and MariaDB set `init_command = "SET SESSION innodb_lock_wait_timeout = 10"`**: the
+   twins' setting (Java's `sessionVariables`, Python's `init_command`), in place of the JSON
+   files' `collation`, which neither twin had. The test reads it back as 10. PostgreSQL keeps
+   `application_name = "wallet-service"`, the twins' value, in every example.
+8. **The sharded examples give Mexico only a `primaryConfig`.** Java's and Python's give each
+   shard all three pools, but the Rust wiring builds the jobs and the locks on the default shard
+   only, so Mexico's `jobsConfig` and `lockConfig` would never be read. The JSON files had them,
+   and the sharding page said they were unused.
+9. **The plain REST, saga and worker examples keep one database.** Java's plain REST and worker
+   files, and Python's, configure a second shard (Mexico); both twins' saga has one. Here each
+   has one database, as its JSON file had: a second shard needs a second server in its compose
+   file and its test, and `axum-wallet-rest-sharded-pg` already shows two.
+10. **Names follow the twins:** the saga's namespace is `example.wallet.saga` and its group and
+    member are `default`; the worker's namespace is `example.wallet.worker`. The JSON files had
+    `example.wallet` and `global` for both.
+11. **The worker polls every second** (`pollingInterval = "PT1S"`), as its JSON file did; both
+    twins show 10 seconds. Its stipend job is due every 2 seconds, and with 10 it would run about
+    every 10, as its README explains.
+12. **The wallet-service examples got a config file.** `main` reads the `ekbatan.toml` beside
+    the crate's `Cargo.toml` (`EKBATAN_CONFIG` overrides it), as its README runs
+    `cargo run -p` from anywhere; the other examples read it from the folder they start in, as
+    their READMEs `cd` there first. With `DATABASE_URL` set the file is read as it is. Without
+    it, the throwaway PostgreSQL's address and login go in through `load_with_env`'s lookup, not
+    `std::env::set_var`, which is `unsafe` in Rust 2024 because other threads may be reading the
+    environment. The story takes the `EkbatanConfig` (its sharding and namespace) instead of a
+    `DataSourceConfig`. The file has no event-handling section: the story runs no jobs.

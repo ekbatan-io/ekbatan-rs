@@ -17,8 +17,8 @@ let sharding = config
 let registry = DatabaseRegistry::from_sharding_config(sharding)?;   // AsyncDatabaseRegistry in async code
 ```
 
-The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.json` beside their
-`Cargo.toml`, read with `EkbatanConfig::load_json`: the JSON reader, whatever the file's name.
+The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.toml` beside their
+`Cargo.toml`. `EkbatanConfig::load_json(path)` is the JSON reader, whatever the file's name.
 
 The section's layout and key names are Ekbatan for Java's `ekbatan:` section, so a Java
 service's `application.yml` is read as it is. Only the driver settings in `dataSourceProperties`

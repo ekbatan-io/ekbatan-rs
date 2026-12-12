@@ -210,7 +210,7 @@ server shows for a held lock. Ekbatan for Java turns keys into the same numbers.
 
 Each lease keeps a connection for as long as it is held. On the request pool, a lease taken
 during a request ties up one more request connection for that long. So build the provider on a
-pool of its own - the `lockConfig` in the examples' `ekbatan.json`:
+pool of its own - the `lockConfig` in the examples' `ekbatan.toml`:
 
 ```rust
 let member = sharding.member(sharding.default_shard).expect("configured");

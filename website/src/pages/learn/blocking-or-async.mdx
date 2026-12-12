@@ -79,7 +79,7 @@ reason.
 - what the executor writes: one transaction per shard, holding the rows and their events;
 - retries, the optimistic lock, the cross-shard refusal, sharding: one copy of every rule;
 - `ActionRegistry`, `RepositoryRegistry`, `EventHandlerRegistry`, `JobRegistry`,
-  `EkbatanConfig` and `ekbatan.json`;
+  `EkbatanConfig` and `ekbatan.toml`;
 - the pools: the blocking and the async registry are two sides of one set;
 - the migrations and the generated schema;
 - **the repository**. You implement `AbstractRepository` once (`from_record`, `to_record`, the

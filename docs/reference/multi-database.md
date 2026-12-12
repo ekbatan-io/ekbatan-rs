@@ -130,7 +130,8 @@ time bugs come from. It has three parts:
    session's zone, so SQL that mixes them with your columns is off by the zone's offset. Run the
    server in UTC (`TZ=UTC` on the container; `timezone = 'UTC'` on PostgreSQL). On MySQL and
    MariaDB, each session's `time_zone` is already set to `+00:00`; leave the `timezone` driver
-   setting alone.
+   setting alone. On PostgreSQL each session's `TimeZone` is set to UTC too, whatever the
+   database's default: a `-c TimeZone=...` in the `options` driver setting is overridden.
 
 The one framework table that steps off this rule is `scheduled_tasks`, whose layout is
 db-scheduler's: its PostgreSQL times are `timestamp with time zone`. See

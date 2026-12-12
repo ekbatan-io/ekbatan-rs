@@ -74,73 +74,80 @@ impl App {
 
 ## One config file
 
-Everything starts from `ekbatan.json`. It holds an `ekbatan` section, with the same keys as
+Everything starts from `ekbatan.toml`. It holds an `ekbatan` section, with the same keys as
 the `ekbatan:` section of a Java service's `application.yml`:
 
-```json
-{
-  "ekbatan": {
-    "namespace": "example.wallet",
-    "sharding": {
-      "defaultShard": { "group": 0, "member": 0 },
-      "groups": [
-        {
-          "group": 0,
-          "name": "global",
-          "members": [
-            {
-              "member": 0,
-              "name": "global",
-              "configs": {
-                "primaryConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
-                  "password": "${DATABASE_PASSWORD:wallet}",
-                  "dataSourceProperties": { "application_name": "wallet-service" },
-                  "maximumPoolSize": 20
-                },
-                "jobsConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
-                  "password": "${DATABASE_PASSWORD:wallet}",
-                  "maximumPoolSize": 5
-                },
-                "lockConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
-                  "password": "${DATABASE_PASSWORD:wallet}",
-                  "maximumPoolSize": 30
-                }
-              }
-            }
-          ]
-        }
-      ]
-    },
-    "local-event-handler": {
-      "handling": { "enabled": true }
-    }
-  }
-}
+```toml
+[ekbatan]
+namespace = "example.wallet"
+
+[ekbatan.sharding.defaultShard]
+group = 0
+member = 0
+
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+# Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
+# at most connectionTimeout milliseconds, then fail.
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+# The login lives here, never in the URL - a URL is logged and repeated.
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 20
+connectionTimeout = 5000
+# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
+# the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
+# is in UTC without a setting: ekbatan's connections set it.
+dataSourceProperties = { application_name = "wallet-service" }
+
+# The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
+# it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
+[ekbatan.sharding.groups.members.configs.jobsConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 5
+
+# Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
+# at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
+[ekbatan.sharding.groups.members.configs.lockConfig]
+jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 30
+leakDetectionThreshold = 0
+
+# The event handler: its jobs record a notification after each deposit. The app registers them
+# only when this is true.
+[ekbatan.local-event-handler.handling]
+enabled = true
 ```
 
 - `${DATABASE_URL:jdbc:postgresql://...}` reads the environment variable `DATABASE_URL`, and
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
-  the variable is missing.
+  the variable is missing. In TOML a placeholder is always quoted, a number's too:
+  `maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20.
 - `jdbcUrl` keeps Java's form: `jdbc:postgresql://`, `jdbc:mysql://` or `jdbc:mariadb://`. The
   database type comes from it. The login goes in `username` and `password`, never in the URL:
   a URL with a login or a secret in it is refused, because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
-- The file may be YAML or TOML instead: `EkbatanConfig::load` picks the format by the
-  extension (`.yaml`, `.yml`, `.toml` or `.json`), so a Java service's `application.yml` can be
-  read as it is. The examples keep JSON, read with `load_json`.
+- The file may be YAML or JSON instead: `EkbatanConfig::load` picks the format by the
+  extension (`.toml`, `.yaml`, `.yml` or `.json`), so a Java service's `application.yml` can be
+  read as it is.
 
 Reading it is one call:
 
 ```rust
-let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-let config = EkbatanConfig::load_json(&path)?;
+let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+let config = EkbatanConfig::load(&path)?;
 ```
 
 The full list of keys is in [Config files](/reference/config-files/), and the connection
@@ -392,8 +399,8 @@ is about the handler itself.
 
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let worker = Worker::start(&config)?;
 
     let (stop, stopped) = mpsc::channel();
@@ -422,8 +429,8 @@ fn ctrlc_on(stop: mpsc::Sender<()>) {
 ```rust
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-    let config = EkbatanConfig::load_json(&path)?;
+    let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.toml".to_owned());
+    let config = EkbatanConfig::load(&path)?;
     let app = App::start(&config).await?;
 
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".to_owned());

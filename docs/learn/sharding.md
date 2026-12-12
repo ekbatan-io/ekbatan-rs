@@ -14,8 +14,9 @@ In the examples it is narrower still. The single-database
 [`axum-wallet-rest-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-pg)
 already has steps 1 to 3 below, running on one shard. Its two-database twin,
 [`axum-wallet-rest-async-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg),
-differs from it by its `ekbatan.json`, its `compose.yaml`, and one query its test uses. Not one
-action, endpoint or model changed.
+differs from it by its `ekbatan.toml`, its `compose.yaml` and its test. Not one action, endpoint
+or model changed. (The single-database example also shows a forced type and a join query, which
+its twin leaves out.)
 
 ## 1. Change the model's id type
 
@@ -153,61 +154,47 @@ migration later.
 
 ## 4. Add the second database to the config
 
-A second group in `ekbatan.json`, with its own pools:
+A second group in `ekbatan.toml`, with its own request pool:
 
-```json
-"sharding": {
-  "defaultShard": { "group": 0, "member": 0 },
-  "groups": [
-    {
-      "group": 0,
-      "name": "global",
-      "members": [
-        {
-          "member": 0,
-          "name": "global",
-          "configs": {
-            "primaryConfig": {
-              "jdbcUrl": "${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}",
-              "username": "${DATABASE_USER:wallet}",
-              "password": "${DATABASE_PASSWORD:wallet}",
-              "maximumPoolSize": 20
-            },
-            "jobsConfig": { "...": "as before" },
-            "lockConfig": { "...": "as before" }
-          }
-        }
-      ]
-    },
-    {
-      "group": 1,
-      "name": "mexico",
-      "members": [
-        {
-          "member": 0,
-          "name": "mexico",
-          "configs": {
-            "primaryConfig": {
-              "jdbcUrl": "${MEXICO_DATABASE_URL:jdbc:postgresql://localhost:5433/wallet_mexico}",
-              "username": "${DATABASE_USER:wallet}",
-              "password": "${DATABASE_PASSWORD:wallet}",
-              "maximumPoolSize": 20
-            }
-          }
-        }
-      ]
-    }
-  ]
-}
+```toml
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 20
+
+# jobsConfig and lockConfig as before
+
+[[ekbatan.sharding.groups]]
+group = 1
+name = "mexico"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "mexico"
+
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "${MEXICO_DATABASE_URL:jdbc:postgresql://localhost:5433/wallet_mexico}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD:wallet}"
+maximumPoolSize = 20
 ```
 
-(The `"...": "as before"` lines stand for the full settings; the real file is in the example.)
+Each `[[ekbatan.sharding.groups]]` starts a group, and the `[[...members]]` and `[...configs...]`
+tables after it belong to that group. The real file, with every setting, is in the example.
 
 That is the whole wiring change. `from_sharding_config` now builds a pool for each shard's
 `primaryConfig`. The job registry and the lock provider stay on the default shard's
 database, on its `jobsConfig` and `lockConfig`, as [Wiring a service](/learn/wiring-a-service/#three-pools-and-why)
-built them. The example's file also gives the Mexico member a `jobsConfig` and a `lockConfig`;
-its wiring never reads them.
+built them, so the Mexico member needs only its `primaryConfig`.
 
 A group says *where data is allowed to live*: a country, say. A member says *which of the
 databases sharing that group's load* holds the row. See

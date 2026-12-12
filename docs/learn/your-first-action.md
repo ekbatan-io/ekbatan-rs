@@ -434,8 +434,8 @@ let executor = Arc::new(
 );
 ```
 
-The blocking example builds its database settings in code; the REST one reads them from
-`ekbatan.json`. Both run the migrations before this. [Wiring a service](/learn/wiring-a-service/)
+Both examples read their database settings from their `ekbatan.toml`, and both run the
+migrations before this. [Wiring a service](/learn/wiring-a-service/)
 covers that part.
 
 Then the deposit:
