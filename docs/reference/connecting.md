@@ -322,8 +322,8 @@ checks first, and warns the same way when no username is set. See
 
 ## See also
 
-- [Config files](/reference/config-files/) - the same settings, read from JSON with Java's key
-  names
+- [Config files](/reference/config-files/) - the same settings, read from YAML, TOML or JSON
+  with Java's key names
 - [Sharding](/reference/sharding/) - where each `DataSourceConfig` sits in the layout
 - [MySQL](/reference/dialects/mysql/) · [MariaDB](/reference/dialects/mariadb/) ·
   [PostgreSQL](/reference/dialects/postgresql/)

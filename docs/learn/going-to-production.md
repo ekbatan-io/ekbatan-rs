@@ -216,8 +216,6 @@ databases run with `TZ: UTC`.
 ## What ekbatan does not do for you yet
 
 - **It is not on crates.io yet.**
-- **The config file is JSON only.** No YAML or TOML reader is built in; parse another format
-  into a `serde_json::Value` yourself and pass it to `EkbatanConfig::from_tree`.
 - **No streaming out.** No Kafka client, no Debezium transform, no Avro or Protobuf encoding.
   Streaming events to other services means reading `eventlog.events` with a tool of your own
   choosing. See [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out).

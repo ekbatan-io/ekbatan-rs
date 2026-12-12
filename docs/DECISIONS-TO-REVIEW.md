@@ -98,7 +98,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    members and named `configs`, `jdbcUrl`, `maximumPoolSize`, ...), kebab-case, snake_case or
    camelCase, with Spring's `${VAR}` / `${VAR:default}` / `$${`. Java's sharded example config
    reads as is (`ekbatan/tests/config.rs`).
-2. **Which file formats: open, for the user.** No YAML or TOML reader is in the build, and
+2. **Which file formats: settled 2026-12-12, YAML and TOML beside JSON** (the user's choice; see
+   "Config files in YAML and TOML" below). Before that: No YAML or TOML reader is in the build, and
    picking one is a new dependency. Today: a JSON file (`EkbatanConfig::load_json`), or any
    format the app parses into a `serde_json::Value` (`EkbatanConfig::from_tree`). Java's files are
    YAML; candidates: `serde_yaml` is archived; `serde_yaml_ng`, `serde_norway` and `yaml-rust2`
@@ -1577,5 +1578,55 @@ The ledger has 67 rows; 21 gaps were closed. The calls made on the way:
 11. **Left as they are:** `sslpassword` (C29, an encrypted client key: needs a new crate),
     `statement-cache-capacity` without a size (C30), `driverClassName` ignored (C9),
     `config_for("")` (C44), one dialect per member (C46), `sharding` optional (C53). The
-    reasons are in the ledger rows. File formats (C49, C50) wait on the user's answer.
+    reasons are in the ledger rows. File formats (C49, C50): built after the user chose YAML
+    and TOML, in the next section.
+
+## Config files in YAML and TOML (2026-12-12, the user's choice; DB-CONFIG-LEDGER.md C49, C50)
+
+`EkbatanConfig::load(path)` reads `.yaml`/`.yml`, `.toml` or `.json` by the extension, as
+Python's `config_files.py` picks the format; each file becomes the JSON tree `from_tree` reads.
+
+1. **YAML is read by `serde-saphyr` 3.0.0, not `yaml-rust2` 0.13.2.** Both were run on Java's
+   sharded `application.yml`, on the repo's 13 JSON configs, and on placeholders, typing and
+   broken files. Both read every file unchanged and leave `${VAR}`, `${VAR:default}` and `$${`
+   as text. They differ in what a Java user meets:
+   - merge keys (`<<: *pool`), which Spring applies: serde-saphyr applies them; yaml-rust2 keeps
+     a literal `<<` key, which the reader then refuses as unknown;
+   - text that looks like a number: serde-saphyr can keep `000123` as written; yaml-rust2 reads
+     it as 123, and a big whole number as a float, with no way to change either;
+   - a few lines of aliases expanding to millions of nodes: serde-saphyr stops at its budget;
+     yaml-rust2 expands them;
+   - serde-saphyr gives the line and column apart from the message, so the quoted line can be
+     left out; it reads straight into `serde_json::Value`, where yaml-rust2 needs a conversion.
+
+   Against it: 3.0.0 is six days old and its parser crate is younger still (next item), and it
+   brings 11 crates (`annotate-snippets`, `anstyle`, `arraydeque`, `core_detect`, `encoding_rs`,
+   `encoding_rs_io`, `granit-parser`, `multiversion_no_op`, `serde-saphyr`, `simdutf8`,
+   `unicode-width`). `serde_yaml_ng` and `serde_norway` were not probed: the brief named these
+   two.
+2. **Its parser, `granit-parser`, is held at 3.0.1**, the release serde-saphyr 3.0.0 came out
+   with; 3.1.0 was published today and only adds a way to resume after an error, which nothing
+   here uses.
+3. **serde-saphyr's options:** no snippet of the file in a message (the line may hold a
+   password; the probe showed the snippet otherwise), only `true`/`false` as booleans, numbers
+   with a leading zero kept as text, a key given twice refused, merge keys applied, its alias
+   budget left on. Several documents in one file are refused (`---`): Spring reads them as
+   profiles, which ekbatan has no notion of. An empty file has no `ekbatan` section.
+4. **`yes`, `on` and `0123` stay text.** A YAML 1.1 reader takes `yes` and `on` as true and
+   `0123` as 83 (measured with PyYAML 6.0.3). Here `enabled: yes` is refused by name ("must be
+   true or false") rather than read as true, and `password: 0123` is the password `0123`. The
+   docs tell users to quote passwords anyway: `12.50` and `0x1F` are numbers in YAML 1.2 and come
+   back as `12.5` and `31` (measured).
+5. **TOML is read by `toml` 1.2.3**, through `toml::Table`: a date or time becomes its text and
+   a float with no JSON number (an infinity) its TOML text, which the key's own check refuses.
+   The crate's message quotes the line, so only the line and column, worked out from its byte
+   offset, are kept. It adds 3 crates (`toml`, `serde_spanned`, `toml_writer`); its parser and
+   date crates were already built for `proc-macro-crate`, and move up a patch release
+   (`toml_parser` 1.1.5 to 1.1.7, `toml_datetime` 1.1.2 to 1.1.3).
+6. **Both readers are always built, not features.** Python's PyYAML is a required dependency
+   too, and a feature would make `load` refuse a format depending on how ekbatan was built.
+7. **`load_json` is unchanged**: it reads JSON whatever the file's name, with the same messages,
+   and now goes through the same code as `load`.
+8. **INI and properties are not read.** Python reads INI, Java's DI frameworks read properties;
+   neither was asked for.
 

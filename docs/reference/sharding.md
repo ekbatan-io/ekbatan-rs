@@ -92,7 +92,8 @@ let registry = DatabaseRegistry::from_sharding_config(&layout)?;
 One database is `ShardingConfig::single(config)`: the shard `0/0` in a group named `default`, as
 the default shard.
 
-The same layout can be read from a JSON file: see [Config files](/reference/config-files/).
+The same layout can be read from a YAML, TOML or JSON file: see
+[Config files](/reference/config-files/).
 
 A member's `(group, member)` pair is its `ShardIdentifier`. Its `configs` are named
 `DataSourceConfig`s, with two reserved names and room for any others:
@@ -458,7 +459,7 @@ Each target is named `<group name>/<member name>` (`member-<n>` when the member 
 - [Action executor](/reference/action-executor/) - `ExecutionConfiguration`, retries and
   cross-shard
 - [Sagas](/learn/sagas/) - for a workflow that cannot accept a partial commit
-- [Config files](/reference/config-files/) - the layout read from JSON
+- [Config files](/reference/config-files/) - the layout read from YAML, TOML or JSON
 - [Migrations](/reference/migrations/) - one call migrates every shard
 - [`axum-wallet-rest-async-sharded-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg) -
   two databases, running, with each row checked on the database its id names

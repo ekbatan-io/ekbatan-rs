@@ -143,8 +143,9 @@ the `ekbatan:` section of a Java service's `application.yml`:
   a URL with a login or a secret in it is refused, because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
-- The file is JSON. ekbatan has no YAML or TOML reader. If you keep your settings in another
-  format, parse it into a `serde_json::Value` yourself and pass it to `EkbatanConfig::from_tree`.
+- The file may be YAML or TOML instead: `EkbatanConfig::load` picks the format by the
+  extension (`.yaml`, `.yml`, `.toml` or `.json`), so a Java service's `application.yml` can be
+  read as it is. The examples keep JSON, read with `load_json`.
 
 Reading it is one call:
 

@@ -2,17 +2,17 @@
 layout: ../../layouts/DocLayout.astro
 title: Config files
 activeSection: reference
-lead: "The ekbatan section: shards, pools, jobs and the event handler, from one JSON file. You get the same objects you would build in code, with environment variables filled in, and no error ever shows a value."
+lead: "The ekbatan section: shards, pools, jobs and the event handler, from one YAML, TOML or JSON file. You get the same objects you would build in code, with environment variables filled in, and no error ever shows a value."
 ---
 
-`EkbatanConfig::load_json(path)` reads the `ekbatan` section of a JSON file and returns an
-`EkbatanConfig`:
+`EkbatanConfig::load(path)` reads the `ekbatan` section of a config file and returns an
+`EkbatanConfig`. The file's extension says the format: `.yaml` or `.yml`, `.toml`, or `.json`.
 
 ```rust
 use ekbatan::{DatabaseRegistry, EkbatanConfig, Error};
 
-let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.json".to_owned());
-let config = EkbatanConfig::load_json(&path)?;
+let path = std::env::var("EKBATAN_CONFIG").unwrap_or_else(|_| "ekbatan.yaml".to_owned());
+let config = EkbatanConfig::load(&path)?;
 let sharding = config
     .sharding
     .as_ref()
@@ -20,21 +20,160 @@ let sharding = config
 let registry = DatabaseRegistry::from_sharding_config(sharding)?;   // AsyncDatabaseRegistry in async code
 ```
 
-Every example in `ekbatan-rs-examples` starts this way, from an `ekbatan.json` beside its
-`Cargo.toml`.
-
-**JSON is the only file format read.** There is no YAML, TOML or INI reader in the framework. For
-another format, parse the file yourself into a `serde_json::Value` and hand the tree to
-`EkbatanConfig::from_tree(&tree)`: everything below applies to it the same way.
+The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.json` beside their
+`Cargo.toml`, read with `EkbatanConfig::load_json`: the JSON reader, whatever the file's name.
 
 The section's layout and key names are Ekbatan for Java's `ekbatan:` section, so a Java
-service's settings can be copied over as they are, converted to JSON. Anything outside `ekbatan`
-is left alone, so the file can hold your own settings too.
+service's `application.yml` is read as it is. Only the driver settings in `dataSourceProperties`
+are named as the Rust drivers name them (see [YAML](#yaml)). Anything outside `ekbatan` is left
+alone, so the file can hold your own settings too.
 
 A file gets the same checks as code. A URL with a login or a secret in it, a blank username, or a
 driver setting named `password` is refused exactly as it is when you build the config in code.
 
+## Formats
+
+| extension | format | read with |
+| --- | --- | --- |
+| `.yaml`, `.yml` | YAML 1.2 | the `serde-saphyr` crate |
+| `.toml` | TOML 1.1 | the `toml` crate |
+| `.json` | JSON | the `serde_json` crate |
+
+The extension's letter case does not matter: `APP.YML` is YAML. Any other extension, or none, is
+refused before the file is opened:
+
+```
+invalid configuration: config/app.ini: cannot tell the format from the extension; use .yaml, .yml, .toml or .json
+```
+
+Each format is turned into the same tree, so everything below - the keys, their checks, the
+environment variables, the errors - is the same in all three. For a format not in the table,
+parse the file into a `serde_json::Value` yourself and hand it to
+`EkbatanConfig::from_tree(&tree)`.
+
+### YAML
+
+- **Merge keys work**, as in Spring: write the shared part once under an anchor, and merge it
+  with `<<: *name`. A key written beside the merge wins over the merged one.
+- **One document per file.** A file of two, split by `---`, is refused. An empty file, or one of
+  comments only, has no `ekbatan` section.
+- **A key written twice is refused**, with its line.
+- **Only `true` and `false` are booleans, and a number with a leading zero is text.** `yes`,
+  `no`, `on`, `off` and `0123` keep the text written, where a YAML 1.1 reader would take `yes`
+  as true and `0123` as the number 83. So `enabled: yes` is refused ("must be true or false"),
+  and `password: 0123` is the password `0123`.
+- **Quote a password**, and any text that could be read as something else. `12.50` and `0x1F`
+  are numbers, and come back as the text `12.5` and `31`. A `#` after a space starts a comment,
+  so `password: abc #1` is the password `abc`.
+- **Quote a placeholder inside `{ }`**: `{ password: "${DB_PASSWORD}" }`. Outside braces it needs
+  no quotes.
+- **Driver settings are named as the Rust drivers name them**: `application_name`, where a Java
+  file has pgJDBC's `ApplicationName`. A name the driver does not read is refused, with the list
+  of the ones it does. See [Connecting](/reference/connecting/).
+
+### TOML
+
+- **Text is always quoted, placeholders too**: `password = "${DB_PASSWORD}"`. Unquoted, it is not
+  TOML, and the file is refused with its line.
+- **A number or a flag from a variable is quoted as well**, and read as the key's type once
+  filled in: `maximumPoolSize = "${POOL:20}"` is the pool size 20, `enabled = "${HANDLING:true}"`
+  is true. A value that is not one is refused by the key's path (`...primaryConfig.maximumPoolSize
+  must be a whole number`), without the value.
+- **Groups and members are arrays of tables.** Each `[[ekbatan.sharding.groups]]` starts a group,
+  and the `[[ekbatan.sharding.groups.members]]` after it adds a member to that group. The
+  member's datasources are tables under it, such as
+  `[ekbatan.sharding.groups.members.configs.primary-config]`.
+- **A date or a time is read as its text.**
+
 ## The whole section
+
+In YAML, as a Java service's `application.yml` writes it, with what the three pools share written
+once:
+
+```yaml
+# Merged into each pool below with <<.
+x-database: &database
+  jdbc-url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}
+  username: ${DATABASE_USER:wallet}
+  password: ${DATABASE_PASSWORD}
+
+ekbatan:
+  namespace: example.wallet
+  sharding:
+    default-shard:
+      group: 0
+      member: 0
+    unknown-shard-policy: FAIL
+    groups:
+      - group: 0
+        name: global
+        members:
+          - member: 0
+            name: global
+            configs:
+              primary-config:
+                <<: *database
+                data-source-properties:
+                  application_name: wallet-service
+                maximum-pool-size: 20
+              jobs-config:
+                <<: *database
+                maximum-pool-size: 5
+              lock-config:
+                <<: *database
+                maximum-pool-size: 30
+  jobs:
+    polling-interval: PT1S
+  local-event-handler:
+    handling:
+      enabled: true
+```
+
+The same in TOML:
+
+```toml
+[ekbatan]
+namespace = "example.wallet"
+
+[ekbatan.sharding]
+default-shard = { group = 0, member = 0 }
+unknown-shard-policy = "FAIL"
+
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+[ekbatan.sharding.groups.members.configs.primary-config]
+jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD}"
+data-source-properties = { application_name = "wallet-service" }
+maximum-pool-size = 20
+
+[ekbatan.sharding.groups.members.configs.jobs-config]
+jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD}"
+maximum-pool-size = 5
+
+[ekbatan.sharding.groups.members.configs.lock-config]
+jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+username = "${DATABASE_USER:wallet}"
+password = "${DATABASE_PASSWORD}"
+maximum-pool-size = 30
+
+[ekbatan.jobs]
+polling-interval = "PT1S"
+
+[ekbatan.local-event-handler.handling]
+enabled = true
+```
+
+And in JSON, in camelCase:
 
 ```json
 {
@@ -90,7 +229,8 @@ driver setting named `password` is refused exactly as it is when you build the c
 | `jobs` | `config.jobs: Option<serde_json::Value>`, read with `JobsConfig::from_value` | `None`: the job registry's defaults |
 | `local-event-handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |
 
-`jobs` and `local-event-handler` are kept as JSON, with their environment variables filled in.
+`jobs` and `local-event-handler` are kept as a `serde_json::Value`, whatever the file's format,
+with their environment variables filled in.
 The app turns them into settings when it builds the jobs:
 
 ```rust
@@ -232,21 +372,30 @@ value may name environment variables, in the same form as Ekbatan for Java's fil
   works.
 - **Several in one value** work: `jdbc:postgresql://${HOST}:${PORT:5432}/wallet`.
 - **Only values.** A key cannot come from a variable.
+- **In TOML, and inside `{ }` in YAML, a placeholder is quoted**, as any text is there.
 - To fill variables from somewhere other than the process environment - a test, a secrets
   store - use `EkbatanConfig::from_tree_with_env(&tree, &|name| lookup(name))`.
 
 ## Errors
 
-Every error names the key's path, or the variable's name, and never a value. Read with
-`load_json`, it names the file first:
+Every error names the key's path, or the variable's name, and never a value. Read from a file, it
+names the file first:
 
 ```
-invalid configuration: config/ekbatan.json: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
-invalid configuration: config/ekbatan.json: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.jdbcUrl uses ${HOST}, which is not set and has no default
+invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
+invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.jdbcUrl uses ${HOST}, which is not set and has no default
 ```
 
-A file that is not valid JSON is reported by its line and column only, never the text there,
-since that line may hold a secret.
+The path names each key in camelCase, however the file spells it.
+
+A file that is not valid YAML, TOML or JSON is reported by its line and column only, never the
+text there, since that line may hold a secret:
+
+```
+invalid configuration: config/ekbatan.yaml is not valid YAML (line 25, column 17)
+invalid configuration: config/ekbatan.toml is not valid TOML (line 19, column 13)
+invalid configuration: config/ekbatan.json is not valid JSON (line 22, column 17)
+```
 
 ## See also
 

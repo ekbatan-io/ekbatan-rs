@@ -103,10 +103,10 @@ not in the first read.
 
 | ID | capability | Java | Python | Rust before | status | how / why |
 | --- | --- | --- | --- | --- | --- | --- |
-| C49 | file formats | YAML and properties (its DI frameworks) | YAML, TOML, JSON, INI | JSON | waits | a new crate per format: the user's choice |
-| C50 | the format picked by the file's extension, an unknown one refused | - | yes | - | waits | with C49 |
-| C51 | a file that does not parse: line and column, never the text | yes | yes | yes | same | |
-| C52 | errors name the file | - | yes | no | built | `load_json` puts the path first (`a_files_errors_name_the_file`) |
+| C49 | file formats | YAML and properties (its DI frameworks) | YAML, TOML, JSON, INI | JSON | built | the user chose YAML and TOML: `serde-saphyr` and `toml`, each turned into the JSON tree, so every check is shared. Java's sharded `application.yml` reads as its JSON twin (`javas_sharded_file_reads_the_same_in_yaml_toml_and_json`); one app runs from a YAML, a TOML and a JSON file on all three databases (`wallet-example/tests/config_file.rs`). INI and properties not built: not asked |
+| C50 | the format picked by the file's extension, an unknown one refused | - | yes | - | built | `EkbatanConfig::load`: `.yaml`, `.yml`, `.toml`, `.json`, any letter case; another refused naming the file, before it is read (`a_file_whose_extension_names_no_format_is_refused`) |
+| C51 | a file that does not parse: line and column, never the text | yes | yes | yes | same | YAML and TOML the same: their readers' quoted lines are left out (`no_error_shows_the_password_in_any_format`) |
+| C52 | errors name the file | - | yes | no | built | `load` and `load_json` put the path first (`a_files_errors_name_the_file`) |
 | C53 | `ekbatan.sharding` required | the DI modules | yes | `Option`, the app decides | kept | the docs show the one-line check |
 | C54 | an unknown key refused with its path and the known keys | yes | yes | yes | same | |
 | C55 | one key written in two spellings refused | the last wins | refused | the first in byte order wins (P5) | built | as Python, naming both spellings (`a_key_or_a_config_given_twice_is_refused`) |
@@ -129,10 +129,11 @@ not in the first read.
 
 ## Result (2026-12-12)
 
-67 rows: 37 the same before, 21 built, 6 kept, 2 waiting on the user (file formats), 1 not
-built (`sslpassword`). Code and tests in EKB-0095, docs, website and this ledger in EKB-0096.
-The judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, "Database configs like Java's and
-Python's".
+67 rows: 37 the same before, 23 built, 6 kept, 1 not built (`sslpassword`). Code and tests in
+EKB-0095, docs, website and this ledger in EKB-0096. The file formats (C49, C50) followed the
+user's choice of YAML and TOML: code and tests in EKB-0097, docs in EKB-0098. The judgement
+calls are in `docs/DECISIONS-TO-REVIEW.md`, "Database configs like Java's and Python's" and
+"Config files in YAML and TOML".
 
 The tests that show the built rows, on PostgreSQL 17, MySQL 8.4 and MariaDB 11.8 where a
 database is involved:
@@ -145,6 +146,9 @@ database is involved:
 | `wallet-example/tests/pg_environment.rs` (new) | C31 |
 | `wallet-example/tests/warnings.rs` (new) | C8, C17 |
 | `wallet-example/tests/config_file.rs` (extended) | C25, C26 and `connect_timeout` from a file, with a placeholder |
+| `ekbatan/src/config/files.rs` unit tests (2 new) | C50; a TOML error's line and column |
+| `ekbatan/tests/config.rs` (6 more) | C49, C50, C51 for YAML and TOML; a TOML placeholder read as its key's type |
+| `wallet-example/tests/config_file.rs` (rewritten) | C49: the app from a YAML, a TOML and a JSON file, read the same; a wrong password in each refused by the database and shown nowhere |
 
 The twelve probes, re-run on the new code before they were deleted: P1 and P11 refused with
 Java's message, P2 refused, P3 `postgres://h/db`, P4 `wallet service`, P5-P7 refused naming both

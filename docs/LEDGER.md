@@ -51,9 +51,9 @@
   write `$OUT_DIR/schema.rs`), `ekbatan::include_schema!()`, `ForcedType`. The example's schema
   is generated now.
 - Configs (item 7): `ShardingConfig` / `ShardGroupConfig` / `ShardMemberConfig`,
-  `EkbatanConfig` (Java's `ekbatan:` section from a JSON file or a parsed tree, `${VAR}`),
-  `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (sqlx's names), Java's checks,
-  `DatabaseRegistry::from_sharding_config`, `Migrator::targets`. Open: YAML/TOML reader choice.
+  `EkbatanConfig` (Java's `ekbatan:` section from a YAML, TOML or JSON file or a parsed tree,
+  `${VAR}`), `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (sqlx's names), Java's
+  checks, `DatabaseRegistry::from_sharding_config`, `Migrator::targets`.
 - Distributed jobs and keyed locks (item 9): `distributed_jobs` (`JobRegistry` on the
   `db-scheduler` crate, as Java's on db-scheduler: each job a recurring task on
   `scheduled_tasks`, db-scheduler's schedules and `ExecutionContext`; `build_manual` for tests;
@@ -84,7 +84,7 @@ the database), linted, and committed before the next starts.
 | 4 | Events: event log tables, `EventPersister` (single-table JSON), event serialization byte-compatible with Java's | `action/persister/event`, `ekbatan-action-event-json`; py `events/`, `_json.py` | done (EKB-0007) |
 | 5 | Migrations: framework tables per database, the app's own migrations | Flyway; py `migrations.py` (yoyo) | done (EKB-0008; as Flyway decides, EKB-0069) |
 | 6 | Code generation: schemagen from a test database with the migrations applied | jOOQ codegen; py `schemagen/` | done (EKB-0009) |
-| 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); as good as Java's and Python's (EKB-0095, EKB-0096; `docs/DB-CONFIG-LEDGER.md`); file format open |
+| 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); as good as Java's and Python's (EKB-0095, EKB-0096; `docs/DB-CONFIG-LEDGER.md`); YAML and TOML files (EKB-0097, EKB-0098) |
 | 8 | Local event handler: listen to our own events | `ekbatan-events/local-event-handler`; py `events/` | done (EKB-0014) |
 | 9 | Distributed jobs and keyed locks (locks on a held `Connection`, own pool) | `ekbatan-distributed-jobs`, `concurrent/`; py `distributedjobs/`, `locks/` | done (EKB-0012, EKB-0013; on the db-scheduler crate since EKB-0066; locks as Java's and Python's, EKB-0074; Redis lock, EKB-0076, sharing Java's and Python's lock since EKB-0077) |
 | 9b | Blocking and async APIs side by side: `ekbatan::blocking` (`Action`, `ActionExecutor`, `Repository`, `Db`, `Transaction`, locks, jobs, handlers, `ActionSpec`) and `ekbatan::aio` (`Async*`) | py sync API and `ekbatan.aio` | done (EKB-0015..0017) |
