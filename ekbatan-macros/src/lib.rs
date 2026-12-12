@@ -8,6 +8,8 @@
 //!   events), implementing `Persistable` and `Entity`.
 //! - `#[model_event(Model)]`: Java's `extends ModelEvent<Model>`; derives `Clone`, `Debug` and
 //!   serde's `Serialize` / `Deserialize` with Java's camelCase names.
+//! - `#[action_params]`: an action's input; the same derives and camelCase names, as Java's
+//!   params record is written. Both `Action` traits require it of their params.
 //! - `#[repository]` / `#[repository(sharding = EmbeddedBits)]`: what Java's repositories pass
 //!   to the `AbstractRepository` constructor. Adds the `database_registry` field and `new()`,
 //!   and implements `RepositoryDatabases`; the mapping (`impl AbstractRepository`) stays yours.
@@ -384,6 +386,120 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
         }
 
         impl ::ekbatan::ModelEvent<#model> for #name {}
+    }
+    .into()
+}
+
+/// `#[action_params]`: an action's input, written to the event log as Java's Jackson writes a
+/// params record - a JSON object with camelCase keys. Derives `Clone`, `Debug` and serde's
+/// `Serialize` / `Deserialize` with `rename_all = "camelCase"`, so the params are written and read
+/// back by one rule, and implements `ekbatan::action::ActionParams`, which both `Action` traits
+/// require of their params.
+///
+/// Refused: anything but a struct with named fields (`{}` for an action with no input), a
+/// `rename_all` of the struct's own, serde's `transparent` / `into` / `from` / `try_from` (which
+/// write or read another type's JSON in place of the fields), and a `#[derive]` of what this
+/// derives itself. A struct nested in the params keeps its own serde rules.
+#[proc_macro_attribute]
+pub fn action_params(args: TokenStream, item: TokenStream) -> TokenStream {
+    let mut input = parse_macro_input!(item as DeriveInput);
+    let name = input.ident.clone();
+    let refuse = |spanned: &dyn quote::ToTokens, message: &str| -> TokenStream {
+        syn::Error::new_spanned(spanned, message)
+            .into_compile_error()
+            .into()
+    };
+    if !args.is_empty() {
+        return refuse(
+            &proc_macro2::TokenStream::from(args),
+            "#[action_params] takes no arguments",
+        );
+    }
+    let Data::Struct(data) = &input.data else {
+        return refuse(
+            &name,
+            "#[action_params] needs a struct with named fields: the event log writes params as a \
+             JSON object of them, as Java's params record",
+        );
+    };
+    if !matches!(data.fields, Fields::Named(_)) {
+        return refuse(
+            &name,
+            "#[action_params] needs named fields: the event log writes params as a JSON object of \
+             them, as Java's params record. For an action with no input, write `pub struct ... {}`",
+        );
+    }
+    for attr in &input.attrs {
+        if attr.path().is_ident("derive") {
+            let mut derived = Vec::new();
+            let _ = attr.parse_nested_meta(|meta| {
+                if let Some(last) = meta.path.segments.last() {
+                    derived.push(last.ident.to_string());
+                }
+                Ok(())
+            });
+            if let Some(twice) = derived
+                .iter()
+                .find(|d| ["Clone", "Debug", "Serialize", "Deserialize"].contains(&d.as_str()))
+            {
+                return refuse(
+                    attr,
+                    &format!(
+                        "#[action_params] derives `{twice}` itself (with `Clone`, `Debug`, \
+                         `Serialize` and `Deserialize`); take it out of this #[derive]"
+                    ),
+                );
+            }
+        }
+        if !attr.path().is_ident("serde") {
+            continue;
+        }
+        let syn::Meta::List(list) = &attr.meta else {
+            continue;
+        };
+        for token in list.tokens.clone() {
+            let proc_macro2::TokenTree::Ident(word) = token else {
+                continue;
+            };
+            let why = match word.to_string().as_str() {
+                "rename_all" | "rename_all_fields" => {
+                    "#[action_params] writes the params' keys in camelCase, as Java's; a \
+                     `rename_all` of their own would take that away"
+                }
+                "transparent" | "into" | "from" | "try_from" => {
+                    "#[action_params]: serde's `transparent`, `into`, `from` and `try_from` write or \
+                     read the params as another type's JSON; the event log needs them written and \
+                     read as their own fields, in camelCase"
+                }
+                _ => continue,
+            };
+            return refuse(attr, why);
+        }
+    }
+    // First, so a `#[serde(..)]` of the app's below the macro (`deny_unknown_fields`) comes after
+    // the derive that introduces it.
+    input.attrs.insert(
+        0,
+        syn::parse_quote! {
+            #[derive(
+                ::core::clone::Clone,
+                ::core::fmt::Debug,
+                ::ekbatan::__private::serde::Serialize,
+                ::ekbatan::__private::serde::Deserialize,
+            )]
+        },
+    );
+    input.attrs.insert(
+        1,
+        syn::parse_quote! {
+            #[serde(crate = "::ekbatan::__private::serde", rename_all = "camelCase")]
+        },
+    );
+    let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
+    quote! {
+        #input
+
+        impl #impl_generics ::ekbatan::action::ActionParams for #name #type_generics #where_clause {}
     }
     .into()
 }

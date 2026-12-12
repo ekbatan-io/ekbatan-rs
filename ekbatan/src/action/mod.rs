@@ -10,6 +10,7 @@ pub(crate) mod aio;
 pub(crate) mod blocking;
 pub(crate) mod config;
 pub(crate) mod event_persister;
+mod params;
 pub(crate) mod plan;
 mod registry;
 
@@ -18,5 +19,6 @@ pub use event_persister::{
     EmittedEvent, EventEntity, EventEntityRepository, EventPersister,
     SingleTableJsonEventPersister, event_payload,
 };
+pub use params::ActionParams;
 pub use plan::{ActionPlan, AnyChanges, PersistableChanges};
 pub use registry::{ActionRegistry, ActionRegistryBuilder, action_name};

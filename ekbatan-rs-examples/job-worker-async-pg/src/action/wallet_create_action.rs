@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
+use ekbatan::action_params;
 use ekbatan::aio::AsyncAction;
 use ekbatan::{Clock, Error, ShardIdentifier};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::Wallet;
@@ -13,8 +13,7 @@ pub const GLOBAL_SHARD: ShardIdentifier = ShardIdentifier::new(0, 0);
 pub const MEXICO_SHARD: ShardIdentifier = ShardIdentifier::new(1, 0);
 
 /// Java's `WalletCreateAction.Params`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub country_code: Option<String>,
     pub owner_id: Uuid,

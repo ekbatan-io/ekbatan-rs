@@ -1414,10 +1414,53 @@ nothing; the docs said so. Java catches every `Throwable` there and raises its C
 
 ## An action's params keep serde's keys (2026-12-10, from ACTIONS-LEDGER.md A7)
 
+> Superseded on 2026-12-12 by the user's decision below: params are camelCase, forced by
+> `#[action_params]`.
+
 1. **The framework doesn't rename params keys.** Java writes its field names (`ownerId`) and
    Python converts `owner_id` to `ownerId`, but once Rust params are JSON the framework can't tell
    a struct's fields from a map's keys, and a renamed key would no longer read back through the
    app's own `Deserialize`. The docs say to put `#[serde(rename_all = "camelCase")]` on params, as
    all the examples do. Not chosen: a `#[action_params]` macro, which is that same one line in a
    new place.
+
+## An action's params are camelCase, forced by `#[action_params]` (2026-12-12, the user's decision)
+
+The user asked for params to be written in camelCase whatever the app writes, as Java's are and
+as events already are, while nothing is released and no row is stored yet. Reverses A7's "docs
+only".
+
+1. **At compile time, not by renaming JSON keys.** `#[action_params]` puts serde's
+   `rename_all = "camelCase"` on the struct, so the params are written and read back by the same
+   rule. Renaming keys after the params are JSON can't tell the struct's fields from a map's keys
+   and can't be undone: a map key `userId` would be written `userId` and read back `user_id`, the
+   app's data changed.
+2. **Forced.** Both `Action` traits require `ActionParams`, which the macro implements; params
+   without it don't compile, with a message naming the macro (`#[diagnostic::on_unimplemented]`).
+   The trait is public and documented (as `AnyModelEvent` is), so nothing stops a hand-written
+   `impl`; the docs say not to.
+3. **The macro derives `Clone`, `Debug`, `Serialize` and `Deserialize`**, as `#[model_event]`
+   does, and refuses a `#[derive]` of any of them with a message saying so (the compiler would
+   otherwise report conflicting implementations).
+4. **Refused shapes, as `#[model_event]` refuses them:** a unit struct, a tuple struct and an enum
+   (Java's params are records: a JSON object), with a hint to write `{}`. `()` doesn't implement
+   the trait, so it's refused at compile time too; it used to fail when the action ran (`null`).
+   The run-time check that params are a JSON object stays, for a custom `Serialize`.
+5. **Refused serde container options:** a `rename_all` (or `rename_all_fields`) of the params' own,
+   and `transparent`, `into`, `from`, `try_from`, which write or read another type's JSON in place
+   of the fields. serde refuses a second `rename_all` and the compiler a second `derive(Clone)` by
+   themselves (their compile_fail doctests fail with the macro's checks taken out too); the
+   macro's checks give those a message that says why. The `transparent` doctest compiles with the
+   check taken out (run).
+6. **Generic params are allowed** (`#[model_event]` refuses generics because of its
+   `ModelEvent<Model>` impl; params have no such impl). Other serde options
+   (`deny_unknown_fields`, `default`, field `rename`s) are the app's: the macro puts its derive
+   and serde line before the app's attributes, so a `#[serde(deny_unknown_fields)]` below it
+   compiles (doctest).
+7. **A struct nested in the params keeps its own serde rules**, as one nested in an event does:
+   it needs its own `rename_all = "camelCase"`. The docs say so.
+8. **Left alone: `#[model_event]` adds its derive after the app's attributes**, so a container
+   `#[serde(deny_unknown_fields)]` below it doesn't compile ("derive helper attribute is used
+   before it is introduced"; run on 2026-12-12). Not part of this change; the same one-line
+   reorder would fix it.
 

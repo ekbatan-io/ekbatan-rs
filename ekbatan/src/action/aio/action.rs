@@ -3,10 +3,8 @@
 
 use std::future::Future;
 
-use serde::Serialize;
-
 use crate::Error;
-use crate::action::ActionPlan;
+use crate::action::{ActionParams, ActionPlan};
 
 /// One unit of domain work, with an async `perform`: the async twin of `Action` (Java's
 /// `Action<PARAM, RESULT>`). One instance serves every call, so
@@ -16,8 +14,9 @@ use crate::action::ActionPlan;
 /// `perform` returns `Err` to abort: nothing it staged is written. An app's own error goes in
 /// `Error::action(...)`.
 pub trait AsyncAction: Send + Sync + 'static {
-    /// The input. Written to the event log as JSON, so it must serialize to a JSON object.
-    type Params: Serialize + Send + Sync;
+    /// The input, written to the event log as a JSON object with Java's camelCase keys: a struct
+    /// marked `#[ekbatan::action_params]` (see `ActionParams`).
+    type Params: ActionParams + Send + Sync;
     type Result: Send;
 
     fn perform(

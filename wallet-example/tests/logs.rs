@@ -14,12 +14,12 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EmittedEvent, EventPersister, ExecutionConfiguration, RetryConfig,
     RetryOn, SingleTableJsonEventPersister,
 };
+use ekbatan::action_params;
 use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncTransaction};
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock};
 use futures_util::future::BoxFuture;
 use rust_decimal::Decimal;
-use serde::Serialize;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -118,8 +118,7 @@ fn starting(lines: &[(Level, String)], level: Level, start: &str) -> Option<usiz
 
 // -- the actions ---------------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct OwnerParams {
     owner_id: Uuid,
 }

@@ -5,17 +5,16 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
+use ekbatan::action_params;
 use ekbatan::aio::{AsyncAction, AsyncRepository};
 use ekbatan::{Error, ShardedId};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::{TransferStep, TransferStepName, Wallet};
 use crate::repository::{TransferStepRepository, WalletRepository};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub transfer_id: Uuid,
     pub from_wallet_id: ShardedId<Wallet>,

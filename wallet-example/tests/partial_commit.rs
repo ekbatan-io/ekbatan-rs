@@ -17,12 +17,12 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EmittedEvent, EventPersister, ExecutionConfiguration,
     SingleTableJsonEventPersister,
 };
+use ekbatan::action_params;
 use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncTransaction};
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{Clock, Dialect, Error, Instant, ShardIdentifier, SystemClock};
 use futures_util::future::BoxFuture;
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -116,8 +116,7 @@ fn alarms(action: &str) -> Vec<(Level, String)> {
 
 // -- the action and the event log that stops on MEXICO --------------------------------------------
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct OwnerParams {
     owner_id: Uuid,
 }

@@ -1,17 +1,16 @@
 use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
+use ekbatan::action_params;
 use ekbatan::blocking::Action;
 use ekbatan::blocking::Repository;
 use ekbatan::{Error, ShardedId};
-use serde::{Deserialize, Serialize};
 
 use crate::model::Wallet;
 use crate::repository::WalletRepository;
 
 /// Java's `WalletCloseAction.Params`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: ShardedId<Wallet>,
 }

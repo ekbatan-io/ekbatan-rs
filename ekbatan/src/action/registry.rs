@@ -60,15 +60,27 @@ mod tests {
     use std::marker::PhantomData;
 
     use super::*;
-    use crate::action::ActionPlan;
+    use crate::action::{ActionParams, ActionPlan};
+
+    /// What `#[action_params]` writes, by hand: the macro's paths name `::ekbatan`, which this
+    /// crate's own tests can't.
+    #[derive(serde::Serialize)]
+    struct NoParams {}
+
+    impl ActionParams for NoParams {}
 
     struct Plain;
 
     impl AsyncAction for Plain {
-        type Params = ();
+        type Params = NoParams;
         type Result = ();
 
-        async fn perform(&self, _: &mut ActionPlan, _: Option<&str>, _: &()) -> Result<(), Error> {
+        async fn perform(
+            &self,
+            _: &mut ActionPlan,
+            _: Option<&str>,
+            _: &NoParams,
+        ) -> Result<(), Error> {
             Ok(())
         }
     }
@@ -76,10 +88,15 @@ mod tests {
     struct Echo<T>(PhantomData<fn() -> T>);
 
     impl<T: 'static> AsyncAction for Echo<T> {
-        type Params = ();
+        type Params = NoParams;
         type Result = ();
 
-        async fn perform(&self, _: &mut ActionPlan, _: Option<&str>, _: &()) -> Result<(), Error> {
+        async fn perform(
+            &self,
+            _: &mut ActionPlan,
+            _: Option<&str>,
+            _: &NoParams,
+        ) -> Result<(), Error> {
             Ok(())
         }
     }

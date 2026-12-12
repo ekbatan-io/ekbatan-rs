@@ -14,6 +14,7 @@ use diesel_async::RunQueryDsl;
 use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntityRepository, ExecutionConfiguration, RetryConfig, RetryOn,
 };
+use ekbatan::action_params;
 use ekbatan::blocking::{
     self, Action, ActionExecutor, DistributedJob, EventHandler, KeyedLockProvider, Repository,
     block_on,
@@ -29,7 +30,6 @@ use ekbatan::{
     SystemClock, TransactionManager,
 };
 use rust_decimal::Decimal;
-use serde::Serialize;
 use uuid::Uuid;
 use wallet_example::action::{WalletCreateAction, wallet_create_action};
 use wallet_example::model::{Wallet, WalletMoneyDepositedEvent};
@@ -58,8 +58,7 @@ struct SyncDeposit {
     wallets: Arc<WalletRepository>,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct DepositParams {
     wallet_id: ShardedId<Wallet>,
     amount: Decimal,

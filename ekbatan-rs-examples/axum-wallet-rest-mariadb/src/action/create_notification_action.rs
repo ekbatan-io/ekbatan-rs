@@ -1,14 +1,13 @@
 use ekbatan::Error;
 use ekbatan::action::ActionPlan;
+use ekbatan::action_params;
 use ekbatan::blocking::Action;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::model::Notification;
 
 /// Java's `CreateNotificationAction.Params`.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: Uuid,
     pub kind: String,

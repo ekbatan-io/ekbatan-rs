@@ -60,8 +60,9 @@ pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStra
 /// The async twins, by their short path inside the crate.
 pub(crate) use aio::{AsyncDb, AsyncDbs, AsyncTransaction};
 
-/// `#[model]`, `#[entity]`, `#[model_event]`, `#[repository]`: see `ekbatan-macros`.
-pub use ekbatan_macros::{embed_migrations, entity, model, model_event, repository};
+/// `#[model]`, `#[entity]`, `#[model_event]`, `#[action_params]`, `#[repository]`: see
+/// `ekbatan-macros`.
+pub use ekbatan_macros::{action_params, embed_migrations, entity, model, model_event, repository};
 
 /// What the macros' output refers to, so an app needs no serde dependency of its own.
 #[doc(hidden)]

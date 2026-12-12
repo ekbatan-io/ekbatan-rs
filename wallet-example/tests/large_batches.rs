@@ -12,6 +12,7 @@ use std::sync::Arc;
 use diesel::{ExpressionMethods, QueryableByName};
 use diesel_async::RunQueryDsl;
 use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration};
+use ekbatan::action_params;
 use ekbatan::aio::{
     AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
 };
@@ -19,7 +20,6 @@ use ekbatan::local_event_handler::{EventEnvelope, EventFanoutJob, EventHandlerRe
 use ekbatan::repository::{RepositoryRegistry, rows_per_statement};
 use ekbatan::{Clock, Dialect, Error, Persistable, SystemClock};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use wallet_example::model::{Wallet, WalletCreatedEvent};
 use wallet_example::repository::WalletRepository;
@@ -45,8 +45,7 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct OwnerParams {
     owner_id: Uuid,
 }
@@ -76,8 +75,7 @@ struct DepositIntoAll {
     registry: AsyncDatabaseRegistry,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct DepositParams {
     owner_id: Uuid,
     bump: Option<Uuid>,

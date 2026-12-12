@@ -60,15 +60,13 @@ use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
 use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::{Error, ShardedId, action_params};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 
 use crate::model::Wallet;
 use crate::repository::WalletRepository;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: ShardedId<Wallet>,
     pub amount: Decimal,
@@ -109,15 +107,13 @@ use std::sync::Arc;
 
 use ekbatan::action::ActionPlan;
 use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::{Error, ShardedId, action_params};
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
 
 use crate::model::Wallet;
 use crate::repository::WalletRepository;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: ShardedId<Wallet>,
     pub amount: Decimal,
@@ -163,10 +159,10 @@ write happens in `perform`.**
 `Params` and `Result` are the action's input and output types. The compiler holds the call site
 to them: `execute::<WalletDepositMoneyAction>` takes these params and returns a `Wallet`.
 
-The params are written to the event row as JSON, so they must serialize to a JSON **object**: a
-struct. An action with no input uses an empty struct (`struct Params {}`); a bare value such as a
-number or `()` is refused when the action runs. `rename_all = "camelCase"` writes the keys the
-way Ekbatan for Java does.
+The params are written to the event row as a JSON **object** with camelCase keys, the way
+Ekbatan for Java writes them. `#[action_params]` makes the struct that, and actions don't compile
+without it. An action with no input uses an empty struct (`pub struct Params {}`); a unit struct,
+a tuple struct, an enum or `()` doesn't compile.
 
 Nothing finds actions for you. You register each one when you build the executor:
 

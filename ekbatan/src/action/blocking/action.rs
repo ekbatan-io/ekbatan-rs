@@ -1,10 +1,8 @@
 //! `Action`: an action whose `perform` is a plain `fn`. `aio::AsyncAction` is the async twin;
 //! every `Action` is also an `AsyncAction`.
 
-use serde::Serialize;
-
 use crate::Error;
-use crate::action::ActionPlan;
+use crate::action::{ActionParams, ActionPlan};
 use crate::aio::AsyncAction;
 
 /// One unit of domain work: Java's `Action<PARAM, RESULT>`. One instance serves every call, so
@@ -15,8 +13,9 @@ use crate::aio::AsyncAction;
 /// `Error::action(...)`. Every `Action` is also an `AsyncAction` (its async twin), so it
 /// registers with `ActionRegistry::builder().with_action(...)` like any other.
 pub trait Action: Send + Sync + 'static {
-    /// The input. Written to the event log as JSON, so it must serialize to a JSON object.
-    type Params: Serialize + Send + Sync;
+    /// The input, written to the event log as a JSON object with Java's camelCase keys: a struct
+    /// marked `#[ekbatan::action_params]` (see `ActionParams`).
+    type Params: ActionParams + Send + Sync;
     type Result: Send;
 
     fn perform(

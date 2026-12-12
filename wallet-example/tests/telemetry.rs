@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration, RetryConfig, RetryOn};
+use ekbatan::action_params;
 use ekbatan::aio::{
     AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
 };
@@ -27,7 +28,6 @@ use opentelemetry_sdk::metrics::{
 };
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider, SpanData};
 use rust_decimal::Decimal;
-use serde::Serialize;
 use uuid::Uuid;
 use wallet_example::action::{
     CreateNotificationAction, WalletCreateAction, WalletDepositMoneyAction,
@@ -66,8 +66,7 @@ struct StaleOnce {
     calls: std::sync::atomic::AtomicU32,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct StaleParams {
     wallet_id: ShardedId<Wallet>,
 }
@@ -95,7 +94,7 @@ impl Action for StaleOnce {
 /// Opens one wallet on each shard.
 struct OpenOnBothShards;
 
-#[derive(Serialize)]
+#[action_params]
 struct NoParams {}
 
 impl Action for OpenOnBothShards {

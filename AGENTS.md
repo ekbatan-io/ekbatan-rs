@@ -49,6 +49,8 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   `@AutoBuilder` give a class (the `base` field, the builder, `copy()`, `next_version()`).
   `#[repository]`: a repository's `database_registry` field, `new()` and `RepositoryDatabases`
   (Java's `super(..., databaseRegistry, shardingStrategy)`); the row mapping stays hand-written.
+  `#[action_params]`: an action's params, written to the event log in camelCase as Java's; both
+  `Action` traits require it.
 - `ekbatan-schemagen/` - generates the app's `schema.rs` in `build.rs` from a Docker database
   with the migrations applied (Java's jOOQ codegen). Building `wallet-example` needs Docker.
 - `db-scheduler/` - the port of db-scheduler (kagkarlsson/db-scheduler), a crate of its own that

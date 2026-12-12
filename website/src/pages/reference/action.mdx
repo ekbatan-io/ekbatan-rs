@@ -67,10 +67,9 @@ other. So both kinds go in the same `ActionRegistry`, and both executors run bot
 ```rust
 use ekbatan::action::ActionPlan;
 use ekbatan::blocking::{Action, Repository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::{Error, ShardedId, action_params};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: ShardedId<Wallet>,
     pub amount: Decimal,
@@ -103,10 +102,9 @@ impl Action for WalletDepositMoneyAction {
 ```rust
 use ekbatan::action::ActionPlan;
 use ekbatan::aio::{AsyncAction, AsyncRepository};
-use ekbatan::{Error, ShardedId};
+use ekbatan::{Error, ShardedId, action_params};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 pub struct Params {
     pub wallet_id: ShardedId<Wallet>,
     pub amount: Decimal,
@@ -142,24 +140,40 @@ service starts. What one call needs comes through `params`.
 ## Params
 
 `Params` is saved in full, as JSON, in the `action_params` column of every
-[event row](/reference/tables/events/) the call writes. So it must serialize to a **JSON
-object**: a struct with named fields. Anything else - `null`, a number, a list - is refused with
-`Error::Invalid`. The check runs after `perform()` and before anything is written.
+[event row](/reference/tables/events/) the call writes, with the same keys Ekbatan for Java
+writes: camelCase, so `owner_id` is written `ownerId`. Mark the params struct
+`#[action_params]`:
+
+```rust
+use ekbatan::action_params;
+
+#[action_params]
+pub struct Params {
+    pub owner_id: Uuid, // written as "ownerId"
+    pub currency: String,
+}
+```
+
+The macro derives `Clone`, `Debug`, `Serialize` and `Deserialize` with
+`#[serde(rename_all = "camelCase")]`, so params are written and read back by the same rule. Don't
+derive those yourself. Both `Action` traits require it: params without it don't compile.
 
 An action with no input still needs an object. Use an empty struct **with braces**:
 
 ```rust
-#[derive(Serialize)]
-struct NoParams {}
+#[action_params]
+pub struct NoParams {}
 ```
 
-A unit struct (`struct NoParams;`) is written as `null`, and is refused.
+Refused at compile time, because the event log writes params as a JSON object of their fields:
 
-The examples put `#[serde(rename_all = "camelCase")]` on params, so their keys look like the keys
-of the event payloads, which are always camelCase, and like the params Ekbatan for Java writes
-(its field names, `ownerId`). Without it the keys are the Rust field names, `owner_id`. The
-framework doesn't rename them: once params are JSON it can't tell a struct's fields from a map's
-keys, and your own `Deserialize` would no longer read them back.
+- params without `#[action_params]`, and `()`;
+- a unit struct (`struct NoParams;`), a tuple struct and an enum;
+- a `#[serde(rename_all = ...)]` of the params' own, and serde's `transparent`, `into`, `from`
+  and `try_from`, which write or read another type's JSON in place of the params' fields.
+
+A struct nested inside the params keeps its own field names, unless you give it
+`#[serde(rename_all = "camelCase")]` too. The same goes for a struct nested in an event.
 
 ## Registering an action
 

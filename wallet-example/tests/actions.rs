@@ -12,6 +12,7 @@ use ekbatan::action::{
     ActionPlan, ActionRegistry, EventEntity, EventEntityRepository, ExecutionConfiguration,
     RetryConfig, RetryOn,
 };
+use ekbatan::action_params;
 use ekbatan::aio::{AsyncAction, AsyncActionExecutor, AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::repository::RepositoryRegistry;
 
@@ -136,6 +137,18 @@ async fn run(dialect: Dialect) {
     assert_eq!(payload["currency"], "MXN");
     let params: serde_json::Value = serde_json::from_str(&created.action_params).unwrap();
     assert_eq!(params["countryCode"], "MX");
+    assert_eq!(params["ownerId"], owner.to_string());
+    assert!(
+        params.get("owner_id").is_none(),
+        "Java's camelCase keys only: {params}"
+    );
+    // `#[action_params]` reads the params back by the same rule it wrote them.
+    let read_back: wallet_create_action::Params =
+        serde_json::from_str(&created.action_params).unwrap();
+    assert_eq!(read_back.owner_id, owner);
+    assert_eq!(read_back.country_code.as_deref(), Some("MX"));
+    assert_eq!(read_back.initial_balance, Decimal::new(1000, 2));
+    say("params: written with Java's camelCase keys (ownerId), and read back into the struct");
     // MySQL's JSON type keeps numbers as doubles, so 10.00 comes back 10.0 there (Java's rows
     // too); PostgreSQL's jsonb and MariaDB keep the digits.
     let stored_number = if dialect == Dialect::MySql {
@@ -487,14 +500,12 @@ async fn events_where(
         .collect()
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct OwnerParams {
     owner_id: Uuid,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[action_params]
 struct WalletParams {
     wallet_id: Uuid,
 }
