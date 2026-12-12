@@ -224,7 +224,9 @@ databases run with `TZ: UTC`.
 - **No streaming out.** No Kafka client, no Debezium transform, no Avro or Protobuf encoding.
   Streaming events to other services means reading `eventlog.events` with a tool of your own
   choosing. See [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out).
-- **No Redis keyed lock.** Locks are in-process, or held by PostgreSQL, MySQL or MariaDB.
+- **The Redis keyed lock takes one server, or a primary with replicas.** Not Redis Cluster or
+  Sentinel, which Java's Redisson takes. See
+  [Keyed locks](/reference/keyed-locks/#the-redis-provider).
 - **Keyed locks are not re-entrant.** A task that takes a key it already holds waits for itself.
 - **`Schedules::daily` and `Schedules::cron` follow the machine's zone.** Use
   `daily_in_zone` and `cron_in_zone` with `ZoneId::utc()` so every machine runs a job at the same
