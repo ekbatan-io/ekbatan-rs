@@ -84,6 +84,11 @@ tracing-subscriber = { version = "=0.3.23", default-features = false, features =
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 # Already built for tokio-postgres and sqlx (their fallback login); read directly to look up the same user.
 whoami = "2.1.3"
+# Config files in YAML and TOML (`EkbatanConfig::load`). serde-saphyr over yaml-rust2: it applies
+# Spring's merge keys (`<<: *defaults`), caps alias expansion, keeps `0123` and `yes` as text, and
+# its messages can leave out the file's text (docs/DECISIONS-TO-REVIEW.md).
+serde-saphyr = { version = "=3.0.0", default-features = false, features = ["deserialize"] }
+toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "=1.28.0", features = ["v4", "serde"] }
 # The Redis keyed lock provider (ekbatan's `redis` feature): tokio, the reconnecting connection,

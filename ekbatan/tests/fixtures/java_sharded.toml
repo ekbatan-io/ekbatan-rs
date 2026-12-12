@@ -1,0 +1,87 @@
+# java_sharded.yml in TOML: the same settings, so the two read the same.
+
+[spring.application]
+name = "spring-boot-wallet-rest-gradle-sharded-pg"
+
+# Two configured shards. Each action execution in this example touches one shard only;
+# cross-shard actions are not enabled.
+[ekbatan]
+namespace = "example.wallet"
+
+[ekbatan.sharding.defaultShard]
+group = 0
+member = 0
+
+[[ekbatan.sharding.groups]]
+group = 0
+name = "global"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "global"
+
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5432/wallet_global"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 20
+
+# Extra driver settings, each name exactly as the driver spells it.
+[ekbatan.sharding.groups.members.configs.primaryConfig.dataSourceProperties]
+application_name = "wallet-service"
+
+[ekbatan.sharding.groups.members.configs.jobsConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5432/wallet_global"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 5
+
+[ekbatan.sharding.groups.members.configs.lockConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5432/wallet_global"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 30
+leakDetectionThreshold = 0
+
+[[ekbatan.sharding.groups]]
+group = 1
+name = "mexico"
+
+[[ekbatan.sharding.groups.members]]
+member = 0
+name = "mexico"
+
+[ekbatan.sharding.groups.members.configs.primaryConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5433/wallet_mexico"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 20
+
+[ekbatan.sharding.groups.members.configs.primaryConfig.dataSourceProperties]
+application_name = "wallet-service"
+
+[ekbatan.sharding.groups.members.configs.jobsConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5433/wallet_mexico"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 5
+
+[ekbatan.sharding.groups.members.configs.lockConfig]
+jdbcUrl = "jdbc:postgresql://localhost:5433/wallet_mexico"
+username = "wallet"
+password = "${DB_PASSWORD}"
+driverClassName = "org.postgresql.Driver"
+maximumPoolSize = 30
+leakDetectionThreshold = 0
+
+[ekbatan.local-event-handler.handling]
+enabled = true
+
+[logging.level]
+"io.ekbatan" = "INFO"
+"io.example.wallet" = "DEBUG"

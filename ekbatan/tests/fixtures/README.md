@@ -10,3 +10,10 @@ Recorded from Java Ekbatan's default Jackson 3 mapper, by the ekbatan-py parity 
     under 2^96).
   - `instant`: an Instant as `epochSeconds,micros` (years 1..9999).
 - `java_event.json`: one event, every kind of field, as Jackson wrote it.
+
+Config files (`tests/config.rs`):
+
+- `java_sharded.yml`: Java's `spring-boot-wallet-rest-gradle-sharded-pg` `application.yml`, with
+  two changes named at its top (`application_name` for Java's driver's `ApplicationName`, and
+  `${DB_PASSWORD}` for the password).
+- `java_sharded.toml`: the same settings written in TOML.

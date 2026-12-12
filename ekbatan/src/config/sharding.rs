@@ -3,8 +3,8 @@
 //! camelCase (Java's `PropertyKeyNormalizer`), `${VAR}` / `${VAR:default}` from the environment
 //! (Spring's syntax; `$${` is a literal `${`). So one config file serves both.
 //!
-//! The section is read from a parsed tree (`serde_json::Value`): a JSON file with
-//! `EkbatanConfig::load_json`, or any format parsed into that tree.
+//! The section is read from a parsed tree (`serde_json::Value`): a YAML, TOML or JSON file with
+//! `EkbatanConfig::load` (`files.rs`), or any format parsed into that tree.
 //!
 //! No error repeats a value - each names the key's path, or the variable.
 
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use super::files::{self, Format};
 use crate::{DataSourceConfig, Error, ShardIdentifier, UnknownShardPolicy};
 
 /// One shard's databases, by name: `primaryConfig` (required), `secondaryConfig` (a replica),
@@ -181,22 +182,12 @@ pub struct EkbatanConfig {
 }
 
 impl EkbatanConfig {
-    /// Reads `ekbatan` from a JSON file. Every error names the file.
+    /// Reads `ekbatan` from a JSON file, whatever its extension. Every error names the file.
+    /// [`EkbatanConfig::load`] reads YAML and TOML too, by the extension.
     pub fn load_json(path: impl AsRef<Path>) -> Result<EkbatanConfig, Error> {
-        let path = path.as_ref();
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| Error::Config(format!("can't read {}: {e}", path.display())))?;
-        // serde_json's message gives a line and column, never the text there.
-        let root: Value = serde_json::from_str(&text).map_err(|e| {
-            Error::Config(format!(
-                "{} is not valid JSON (line {}, column {})",
-                path.display(),
-                e.line(),
-                e.column()
-            ))
-        })?;
-        EkbatanConfig::from_tree(&root)
-            .map_err(|e| Error::Config(format!("{}: {}", path.display(), message(e))))
+        files::read(path.as_ref(), Format::Json, &|name| {
+            std::env::var(name).ok()
+        })
     }
 
     /// Reads `ekbatan` from a parsed config tree, filling in `${VAR}` from the environment.
@@ -603,7 +594,7 @@ impl Reader<'_> {
     }
 }
 
-fn message(error: Error) -> String {
+pub(super) fn message(error: Error) -> String {
     match error {
         Error::Config(message) => message,
         other => other.to_string(),

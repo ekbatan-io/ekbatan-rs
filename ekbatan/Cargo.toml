@@ -28,6 +28,8 @@ sqlx.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
 whoami.workspace = true
+serde-saphyr.workspace = true
+toml.workspace = true
 uuid.workspace = true
 redis = { workspace = true, optional = true }
 
