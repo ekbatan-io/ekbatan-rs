@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 
 use ekbatan::migration::Migrator;
-use ekbatan::{DatabaseRegistry, Dialect, EkbatanConfig, ShardIdentifier, UnknownShardPolicy};
+use ekbatan::{
+    DataSourceConfig, DatabaseRegistry, Dialect, EkbatanConfig, ShardIdentifier, ShardMemberConfig,
+    UnknownShardPolicy,
+};
 use serde_json::{Value, json};
 
 const PASSWORD: &str = "Wallet-Secret-77";
@@ -196,7 +199,7 @@ fn mistakes_are_named_by_path_never_by_value() {
         t.pointer_mut(primary).unwrap()["jdbcUrl"] =
             json!(format!("jdbc:postgresql://wallet:{PASSWORD}@h/db"))
     });
-    assert!(m.contains("carries a login"), "{m}");
+    assert!(m.contains("carries a user name and a password"), "{m}");
     let m = with(&|t| {
         t.pointer_mut(primary).unwrap()["dataSourceProperties"] = json!({"PASSWORD": PASSWORD})
     });
@@ -250,4 +253,119 @@ fn a_json_file_is_read() {
         !broken.contains(PASSWORD) && broken.contains("line 1"),
         "{broken}"
     );
+}
+
+/// One key written in two spellings, or two names for one config, is refused rather than one of
+/// them winning silently (it was the first in byte order); a blank config name too.
+#[test]
+fn a_key_or_a_config_given_twice_is_refused() {
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut tree = java_sharded_example();
+        change(&mut tree);
+        read(&tree).unwrap_err().to_string()
+    };
+    let m = with(&|t| t["ekbatan"]["sharding"]["default-shard"] = json!({"group": 1, "member": 0}));
+    assert!(
+        m.contains(
+            "ekbatan.sharding: 'default-shard' and 'defaultShard' are one key, written twice"
+        ),
+        "{m}"
+    );
+    let configs = "/ekbatan/sharding/groups/0/members/0/configs";
+    let m = with(&|t| {
+        let primary = t
+            .pointer(&format!("{configs}/primaryConfig"))
+            .unwrap()
+            .clone();
+        t.pointer_mut(configs).unwrap()["primary-config"] = primary;
+    });
+    assert!(
+        m.contains("configs: 'primary-config' and 'primaryConfig' name one config"),
+        "{m}"
+    );
+    let m = with(&|t| {
+        let primary = t
+            .pointer(&format!("{configs}/primaryConfig"))
+            .unwrap()
+            .clone();
+        t.pointer_mut(configs).unwrap()[" "] = primary;
+    });
+    assert!(m.contains("configs: a config name cannot be blank"), "{m}");
+}
+
+/// Placeholders are filled in everywhere under `ekbatan`, as in Java and Python: in `jobs` and
+/// `local-event-handler` too, where a number or a flag may then arrive as text.
+#[test]
+fn placeholders_fill_in_jobs_and_the_event_handler_too() {
+    let mut tree = java_sharded_example();
+    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "${POLL:PT5S}" });
+    tree["ekbatan"]["local-event-handler"] = json!({
+        "handling": { "enabled": "${HANDLING:false}" },
+        "fanoutBatchSize": "${FANOUT:50}"
+    });
+    let vars = env(&[("DB_PASSWORD", PASSWORD), ("HANDLING", "true")]);
+    let config = EkbatanConfig::from_tree_with_env(&tree, &vars).unwrap();
+    let jobs = ekbatan::distributed_jobs::JobsConfig::from_value(&config.jobs.unwrap()).unwrap();
+    assert_eq!(
+        jobs.polling_interval,
+        Some(std::time::Duration::from_secs(5))
+    );
+    let events = ekbatan::local_event_handler::LocalEventHandlerConfig::from_value(
+        &config.local_event_handler.unwrap(),
+    )
+    .unwrap();
+    assert!(events.handling_enabled);
+    assert_eq!(events.fanout_batch_size, Some(50));
+
+    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "${POLL}" });
+    let missing = EkbatanConfig::from_tree_with_env(&tree, &vars)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("ekbatan.jobs.pollingInterval uses ${POLL}, which is not set"),
+        "{missing}"
+    );
+}
+
+/// A file's errors name the file.
+#[test]
+fn a_files_errors_name_the_file() {
+    let path = std::env::temp_dir().join(format!("ekbatan-named-{}.json", std::process::id()));
+    let mut tree = java_sharded_example();
+    tree["ekbatan"]["shardng"] = json!({});
+    std::fs::write(&path, tree.to_string()).unwrap();
+    let message = EkbatanConfig::load_json(&path).unwrap_err().to_string();
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        message.contains(&format!(
+            "{}: ekbatan.shardng means nothing here",
+            path.display()
+        )),
+        "{message}"
+    );
+}
+
+/// The same name checks for a member built in code.
+#[test]
+fn a_member_built_in_code_gets_the_same_name_checks() {
+    let config = || DataSourceConfig::new(Dialect::Postgres, "postgres://db:5432/wallet", 5);
+    let member = |names: &[&str]| ShardMemberConfig {
+        member: 0,
+        name: None,
+        configs: names.iter().map(|n| ((*n).to_owned(), config())).collect(),
+    };
+    assert!(member(&["primaryConfig", "lockConfig"]).validate().is_ok());
+    let twice = member(&["primaryConfig", "lockConfig", "lockConfig"])
+        .validate()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        twice.contains("configs.lockConfig is given twice"),
+        "{twice}"
+    );
+    let blank = member(&["primaryConfig", " "])
+        .validate()
+        .unwrap_err()
+        .to_string();
+    assert!(blank.contains("a config name cannot be blank"), "{blank}");
 }

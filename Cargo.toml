@@ -82,6 +82,8 @@ opentelemetry = { version = "=0.33.1", default-features = false, features = ["tr
 opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["trace", "metrics", "testing"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std", "ansi", "env-filter"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+# Already built for tokio-postgres and sqlx (their fallback login); read directly to look up the same user.
+whoami = "2.1.3"
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread"] }
 uuid = { version = "=1.28.0", features = ["v4", "serde"] }
 # The Redis keyed lock provider (ekbatan's `redis` feature): tokio, the reconnecting connection,

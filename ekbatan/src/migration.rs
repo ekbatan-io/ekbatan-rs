@@ -30,7 +30,7 @@ mod plan;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use sqlx::migrate::{Migrate, MigrateError};
 use sqlx::{AssertSqlSafe, Connection, MySqlConnection, PgConnection};
@@ -713,6 +713,27 @@ struct NewRow<'a> {
     execution_time: i64,
 }
 
+/// A connect, given up after `limit` (`connect_timeout`) with an error saying so.
+async fn timed<C>(
+    limit: Option<Duration>,
+    connect: impl Future<Output = Result<C, sqlx::Error>>,
+) -> Result<C, sqlx::Error> {
+    match limit {
+        None => connect.await,
+        Some(limit) => tokio::time::timeout(limit, connect)
+            .await
+            .unwrap_or_else(|_| {
+                Err(sqlx::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "connecting timed out after {}s (connect_timeout)",
+                        limit.as_secs()
+                    ),
+                )))
+            }),
+    }
+}
+
 fn nanos(started: Instant) -> i64 {
     i64::try_from(started.elapsed().as_nanos()).unwrap_or(i64::MAX)
 }
@@ -730,24 +751,39 @@ impl Conn {
             minimum_idle: None,
             ..config.clone()
         };
-        let failed = |source: sqlx::Error| Error::Migration {
-            target: label.to_owned(),
-            source: MigrationError::Database {
-                step: "connecting",
-                source,
-            },
+        config.validate()?;
+        config.warn_without_username();
+        let failed = |step: &'static str| {
+            move |source: sqlx::Error| Error::Migration {
+                target: label.to_owned(),
+                source: MigrationError::Database { step, source },
+            }
         };
+        // `connect_timeout` bounds the whole connect (TCP, TLS, login), as for the app's pools.
+        let limit = config.connect_timeout()?;
         Ok(match config.dialect {
-            Dialect::Postgres => Conn::Postgres(
-                PgConnection::connect_with(&config.postgres_options()?)
+            Dialect::Postgres => {
+                let options = config.postgres_options()?;
+                Conn::Postgres(
+                    timed(limit, PgConnection::connect_with(&options))
+                        .await
+                        .map_err(failed("connecting"))?,
+                )
+            }
+            Dialect::MySql | Dialect::MariaDb => {
+                let options = config.mysql_options()?;
+                let mut connection = timed(limit, MySqlConnection::connect_with(&options))
                     .await
-                    .map_err(failed)?,
-            ),
-            Dialect::MySql | Dialect::MariaDb => Conn::MySql(
-                MySqlConnection::connect_with(&config.mysql_options()?)
-                    .await
-                    .map_err(failed)?,
-            ),
+                    .map_err(failed("connecting"))?;
+                // Last, as on the app's connections.
+                if let Some(init) = config.property("init_command") {
+                    sqlx::raw_sql(AssertSqlSafe(init.to_owned()))
+                        .execute(&mut connection)
+                        .await
+                        .map_err(failed("running init_command"))?;
+                }
+                Conn::MySql(connection)
+            }
         })
     }
 

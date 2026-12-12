@@ -27,6 +27,7 @@ sha2 = "0.10.9"
 sqlx.workspace = true
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
+whoami.workspace = true
 uuid.workspace = true
 redis = { workspace = true, optional = true }
 

@@ -45,14 +45,21 @@ impl ShardMemberConfig {
             .map(|(_, config)| config)
     }
 
-    /// Java's checks: `configs.primaryConfig` is required.
+    /// `configs.primaryConfig` is required and no config name is blank (Java's checks); no name
+    /// is given twice (Python's).
     pub fn validate(&self) -> Result<(), Error> {
         if self.config_for(Self::PRIMARY_CONFIG).is_none() {
             return Err(Error::Config(
                 "configs.primaryConfig is required".to_owned(),
             ));
         }
-        for (_, config) in &self.configs {
+        for (index, (name, config)) in self.configs.iter().enumerate() {
+            if name.trim().is_empty() {
+                return Err(Error::Config("a config name cannot be blank".to_owned()));
+            }
+            if self.configs[..index].iter().any(|(n, _)| n == name) {
+                return Err(Error::Config(format!("configs.{name} is given twice")));
+            }
             config.validate()?;
         }
         Ok(())
@@ -174,7 +181,7 @@ pub struct EkbatanConfig {
 }
 
 impl EkbatanConfig {
-    /// Reads `ekbatan` from a JSON file.
+    /// Reads `ekbatan` from a JSON file. Every error names the file.
     pub fn load_json(path: impl AsRef<Path>) -> Result<EkbatanConfig, Error> {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path)
@@ -189,6 +196,7 @@ impl EkbatanConfig {
             ))
         })?;
         EkbatanConfig::from_tree(&root)
+            .map_err(|e| Error::Config(format!("{}: {}", path.display(), message(e))))
     }
 
     /// Reads `ekbatan` from a parsed config tree, filling in `${VAR}` from the environment.
@@ -221,8 +229,12 @@ impl EkbatanConfig {
             sharding: get(section, "sharding")
                 .map(|v| reader.sharding(v, "ekbatan.sharding"))
                 .transpose()?,
-            jobs: get(section, "jobs").cloned(),
-            local_event_handler: get(section, "localEventHandler").cloned(),
+            jobs: get(section, "jobs")
+                .map(|v| reader.filled(v, "ekbatan.jobs"))
+                .transpose()?,
+            local_event_handler: get(section, "localEventHandler")
+                .map(|v| reader.filled(v, "ekbatan.local-event-handler"))
+                .transpose()?,
         })
     }
 }
@@ -265,21 +277,54 @@ struct Reader<'e> {
 }
 
 impl Reader<'_> {
+    /// Every key known, and none written twice in two spellings (`defaultShard` beside
+    /// `default-shard`): which one would win is no reason to guess.
     fn refuse_unknown(
         &self,
         map: &Map<String, Value>,
         path: &str,
         known: &[&str],
     ) -> Result<(), Error> {
+        let mut seen: Vec<(String, &str)> = Vec::new();
         for key in map.keys() {
-            if !known.contains(&canonical_key(key).as_str()) {
+            let canonical = canonical_key(key);
+            if !known.contains(&canonical.as_str()) {
                 return Err(Error::Config(format!(
                     "{path}.{key} means nothing here; known keys: {}",
                     known.join(", ")
                 )));
             }
+            if let Some((_, other)) = seen.iter().find(|(c, _)| *c == canonical) {
+                return Err(Error::Config(format!(
+                    "{path}: '{other}' and '{key}' are one key, written twice; keep one"
+                )));
+            }
+            seen.push((canonical, key));
         }
         Ok(())
+    }
+
+    /// A section kept as it was read (`jobs`, `local-event-handler`), with its placeholders filled
+    /// in.
+    fn filled(&self, value: &Value, path: &str) -> Result<Value, Error> {
+        Ok(match value {
+            Value::String(text) => Value::String(self.fill(text, path)?),
+            Value::Array(items) => Value::Array(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| self.filled(item, &format!("{path}[{i}]")))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, item)| {
+                        Ok((key.clone(), self.filled(item, &format!("{path}.{key}"))?))
+                    })
+                    .collect::<Result<_, Error>>()?,
+            ),
+            other => other.clone(),
+        })
     }
 
     /// Text, with `${VAR}` / `${VAR:default}` filled in. Numbers and booleans are written as
@@ -452,12 +497,25 @@ impl Reader<'_> {
             .map(|n| self.text(n, &format!("{path}.name")))
             .transpose()?;
         let configs_path = format!("{path}.configs");
-        let mut configs = Vec::new();
+        let mut configs: Vec<(String, DataSourceConfig)> = Vec::new();
         if let Some(value) = get(map, "configs") {
+            let mut written: Vec<&str> = Vec::new();
             for (key, config) in object(value, &configs_path)? {
+                if key.trim().is_empty() {
+                    return Err(Error::Config(format!(
+                        "{configs_path}: a config name cannot be blank"
+                    )));
+                }
                 let name = canonical_key(key);
+                if let Some(index) = configs.iter().position(|(n, _)| *n == name) {
+                    return Err(Error::Config(format!(
+                        "{configs_path}: '{}' and '{key}' name one config, written twice; keep one",
+                        written[index]
+                    )));
+                }
                 let config_path = format!("{configs_path}.{name}");
                 configs.push((name, self.data_source(config, &config_path)?));
+                written.push(key);
             }
         }
         let config = ShardMemberConfig {

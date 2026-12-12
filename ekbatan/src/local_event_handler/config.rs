@@ -41,9 +41,11 @@ impl LocalEventHandlerConfig {
                         ))
                     })
             };
+            // A number may come as text, filled in from an environment variable.
             let count = || -> Result<u64, Error> {
                 value
                     .as_u64()
+                    .or_else(|| value.as_str().and_then(|t| t.trim().parse().ok()))
                     .filter(|n| *n > 0)
                     .ok_or_else(|| Error::Config(format!("{path} must be a positive number")))
             };
@@ -64,9 +66,16 @@ impl LocalEventHandlerConfig {
                                 "{path}.{key} means nothing here; known keys: enabled"
                             )));
                         }
-                        config.handling_enabled = value.as_bool().ok_or_else(|| {
-                            Error::Config(format!("{path}.{key} must be true or false"))
-                        })?;
+                        config.handling_enabled = value
+                            .as_bool()
+                            .or_else(|| match value.as_str() {
+                                Some("true") => Some(true),
+                                Some("false") => Some(false),
+                                _ => None,
+                            })
+                            .ok_or_else(|| {
+                                Error::Config(format!("{path}.{key} must be true or false"))
+                            })?;
                     }
                 }
                 _ => {

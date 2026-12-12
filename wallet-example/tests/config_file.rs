@@ -29,13 +29,28 @@ async fn on_mariadb() {
 
 async fn run(dialect: Dialect) {
     let cluster = start(dialect).await;
+    // Driver settings as a file writes them: a number stays a number there.
     let (scheme, property) = match dialect {
         Dialect::Postgres => (
             "jdbc:postgresql",
-            json!({ "application_name": "wallet-service" }),
+            json!({
+                "application_name": "wallet-service",
+                "options": "-c statement_timeout=${STATEMENT_TIMEOUT:1234}",
+                "connect_timeout": 10
+            }),
         ),
-        Dialect::MySql => ("jdbc:mysql", json!({ "timezone": "+05:30" })),
-        Dialect::MariaDb => ("jdbc:mariadb", json!({ "timezone": "+05:30" })),
+        Dialect::MySql | Dialect::MariaDb => (
+            if dialect == Dialect::MySql {
+                "jdbc:mysql"
+            } else {
+                "jdbc:mariadb"
+            },
+            json!({
+                "timezone": "+05:30",
+                "init_command": "SET SESSION wait_timeout = 1234",
+                "connect_timeout": 10
+            }),
+        ),
     };
     let members = |group: u8| {
         let s = &cluster.shards[group as usize];
@@ -48,7 +63,8 @@ async fn run(dialect: Dialect) {
                 "username": s.server.username,
                 "password": s.server.password.map(|_| "${TEST_DB_PASSWORD}"),
                 "data-source-properties": property,
-                "maximum-pool-size": 4
+                "maximum-pool-size": 4,
+                "leak-detection-threshold": 30000
             }}
         }])
     };
@@ -106,7 +122,24 @@ async fn run(dialect: Dialect) {
         "+05:30"
     };
     assert_eq!(value, expected);
+    let second = match dialect {
+        Dialect::Postgres => "current_setting('statement_timeout')",
+        Dialect::MySql | Dialect::MariaDb => "CAST(@@session.wait_timeout AS CHAR)",
+    };
+    let second: String = db
+        .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            second,
+        )))
+        .await
+        .unwrap();
+    let expected = if dialect == Dialect::Postgres {
+        "1234ms"
+    } else {
+        "1234"
+    };
+    assert_eq!(second, expected);
     println!(
-        "[{dialect:?}] config file: migrated both shards, registry built, setting seen: {value}"
+        "[{dialect:?}] config file: migrated both shards, registry built, settings seen: \
+         {value}, {second}"
     );
 }

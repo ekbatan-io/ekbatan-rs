@@ -13,10 +13,18 @@
 //!   the host name.
 //!
 //! TLS is rustls with the `ring` backend; roots are `webpki-roots` unless `sslrootcert` /
-//! `sslca` names a file. No error message repeats a property's value or the password.
+//! `sslca` names a file.
+//!
+//! What a PostgreSQL config leaves out comes from libpq's environment (`PGUSER`, `PGPASSWORD`,
+//! `PGSSLMODE` ...) and `~/.pgpass`, as for the migrator's connection, where sqlx reads them: the
+//! two connect alike. With no username, every driver logs in as the operating-system user (or
+//! `PGUSER`). No message of ours repeats a property's value or the password; the database's own
+//! errors are passed on (it never repeats a password).
 
+use std::backtrace::Backtrace;
 use std::ops::{Deref, DerefMut};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -37,6 +45,7 @@ use rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
 
+use crate::config::os_user;
 use crate::persistence::any_connection::AnyConnection;
 use crate::{DataSourceConfig, Dialect, Error};
 
@@ -46,6 +55,8 @@ use crate::{DataSourceConfig, Dialect, Error};
 pub(crate) struct DieselPool {
     pool: Arc<RwLock<Option<Bb8Pool>>>,
     errors: ConnectErrors,
+    /// `leakDetectionThreshold`, when on.
+    leak_threshold: Option<Duration>,
 }
 
 type Bb8Pool = bb8::Pool<ConnectionManager>;
@@ -62,6 +73,57 @@ const CHECK_AFTER_IDLE: Duration = Duration::from_millis(500);
 pub(crate) struct TrackedConnection {
     connection: AnyConnection,
     returned_at: Instant,
+    /// While lent with leak detection on: the watch that reports it if it is held too long.
+    leak: Option<LeakWatch>,
+}
+
+/// Hikari's leak detection for one lent connection: a timer that, when the connection is still
+/// out after the threshold, logs a warning with where it was taken; given back after that, an
+/// INFO line says so. The backtrace is taken when the connection is lent, only while this is on.
+struct LeakWatch {
+    timer: tokio::task::JoinHandle<()>,
+    reported: Arc<AtomicBool>,
+    lent_at: Instant,
+}
+
+impl LeakWatch {
+    fn start(threshold: Duration) -> LeakWatch {
+        let reported = Arc::new(AtomicBool::new(false));
+        let taken_at = Backtrace::force_capture();
+        let flag = reported.clone();
+        let timer = tokio::spawn(async move {
+            tokio::time::sleep(threshold).await;
+            flag.store(true, Ordering::SeqCst);
+            tracing::warn!(
+                "Connection leak detection triggered: a connection taken {threshold:?} ago \
+                 (leakDetectionThreshold) has not been given back to the pool. It was taken \
+                 here:\n{taken_at}"
+            );
+        });
+        LeakWatch {
+            timer,
+            reported,
+            lent_at: Instant::now(),
+        }
+    }
+
+    /// The connection came back.
+    fn stop(self) {
+        self.timer.abort();
+        if self.reported.load(Ordering::SeqCst) {
+            tracing::info!(
+                "A connection reported as leaked was given back to the pool after {:.1?} \
+                 (unleaked)",
+                self.lent_at.elapsed()
+            );
+        }
+    }
+}
+
+impl Drop for LeakWatch {
+    fn drop(&mut self) {
+        self.timer.abort();
+    }
 }
 
 impl Deref for TrackedConnection {
@@ -93,6 +155,7 @@ impl bb8::ManageConnection for ConnectionManager {
         Ok(TrackedConnection {
             connection,
             returned_at: Instant::now(),
+            leak: None,
         })
     }
 
@@ -115,6 +178,9 @@ impl bb8::ManageConnection for ConnectionManager {
     /// only if it isn't broken.
     fn has_broken(&self, conn: &mut TrackedConnection) -> bool {
         conn.returned_at = Instant::now();
+        if let Some(watch) = conn.leak.take() {
+            watch.stop();
+        }
         std::thread::panicking() || is_broken(&mut conn.connection)
     }
 }
@@ -147,7 +213,7 @@ impl DieselPool {
             .handle()
             .ok_or_else(|| Error::Pool("the pool is closed".to_owned()))?;
         let mut failures = self.errors.0.count.subscribe();
-        tokio::select! {
+        let mut connection = tokio::select! {
             connection = pool.get_owned() => connection.map_err(|error| match error {
                 bb8::RunError::User(error) => Error::Pool(error.to_string()),
                 bb8::RunError::TimedOut => Error::Pool(match self.errors.latest() {
@@ -161,7 +227,11 @@ impl DieselPool {
             _ = failures.changed() => Err(Error::Pool(
                 self.errors.latest().unwrap_or_else(|| "connecting failed".to_owned()),
             )),
+        }?;
+        if let Some(threshold) = self.leak_threshold {
+            connection.leak = Some(LeakWatch::start(threshold));
         }
+        Ok(connection)
     }
 
     /// How many connections are open, and how many of those are idle.
@@ -229,6 +299,7 @@ impl bb8::ErrorSink<diesel_async::pooled_connection::PoolError> for ConnectError
 /// `connect_lazy` and Java's Hikari with `initializationFailTimeout = -1`).
 pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
     let setup = Arc::new(Setup::from_config(config)?);
+    config.warn_without_username();
     let mut manager_config = ManagerConfig::default();
     // What "check" means when a connection that sat unused is lent (see `ConnectionManager`):
     // `SELECT 1`, so one the server closed meanwhile is replaced, not lent.
@@ -263,6 +334,7 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
     Ok(DieselPool {
         pool: Arc::new(RwLock::new(Some(pool))),
         errors,
+        leak_threshold: config.leak_detection_threshold.filter(|t| !t.is_zero()),
     })
 }
 
@@ -270,6 +342,8 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
 struct Setup {
     target: Target,
     cache: Option<CacheSize>,
+    /// `connect_timeout`: the most one connect (TCP, TLS, login) may take.
+    connect_timeout: Option<Duration>,
 }
 
 // Made once per pool and never moved around, so the size gap between the variants costs nothing.
@@ -289,6 +363,8 @@ enum Target {
         /// the character sets to `utf8mb4`), so a configured `timezone`, `charset` or
         /// `collation` is what the session ends with.
         session: String,
+        /// `init_command`, run last.
+        init: Option<String>,
     },
 }
 
@@ -308,10 +384,28 @@ impl Setup {
             Dialect::Postgres => postgres(config)?,
             Dialect::MySql | Dialect::MariaDb => mysql(config)?,
         };
-        Ok(Setup { target, cache })
+        Ok(Setup {
+            target,
+            cache,
+            connect_timeout: config.connect_timeout()?,
+        })
     }
 
     async fn connect(&self) -> Result<AnyConnection, ConnectionError> {
+        match self.connect_timeout {
+            None => self.connect_now().await,
+            Some(limit) => tokio::time::timeout(limit, self.connect_now())
+                .await
+                .unwrap_or_else(|_| {
+                    Err(ConnectionError::BadConnection(format!(
+                        "connecting timed out after {}s (connect_timeout)",
+                        limit.as_secs()
+                    )))
+                }),
+        }
+    }
+
+    async fn connect_now(&self) -> Result<AnyConnection, ConnectionError> {
         // The whole chain: tokio-postgres says only \"error performing TLS handshake\" and keeps
         // the reason (\"invalid peer certificate: UnknownIssuer\") as its source. None of these
         // messages carry a login detail.
@@ -354,6 +448,7 @@ impl Setup {
                 plain,
                 mariadb,
                 session,
+                init,
             } => {
                 let conn = match mysql_async::Conn::new(options.clone()).await {
                     Err(mysql_async::Error::Driver(
@@ -373,6 +468,12 @@ impl Setup {
                     .execute(&mut connection)
                     .await
                     .map_err(ConnectionError::CouldntSetupConfiguration)?;
+                if let Some(init) = init {
+                    diesel::sql_query(init.clone())
+                        .execute(&mut connection)
+                        .await
+                        .map_err(ConnectionError::CouldntSetupConfiguration)?;
+                }
                 connection
             }
         };
@@ -387,34 +488,96 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     let mut pg: tokio_postgres::Config = config.url.parse().map_err(|_| {
         Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned())
     })?;
-    if let Some(username) = &config.username {
-        pg.user(username);
+    // What neither the config nor the URL says comes from libpq's environment, as sqlx fills it
+    // in for the migrator's connection.
+    let env = |name: &str| std::env::var(name).ok();
+    if pg.get_hosts().is_empty() {
+        pg.host(env("PGHOST").as_deref().unwrap_or("localhost"));
     }
-    if let Some(password) = &config.password {
-        pg.password(password);
+    if pg.get_ports().is_empty() {
+        pg.port(env("PGPORT").and_then(|p| p.parse().ok()).unwrap_or(5432));
+    }
+    if pg.get_hostaddrs().is_empty()
+        && let Some(address) = env("PGHOSTADDR").and_then(|a| a.parse().ok())
+    {
+        pg.hostaddr(address);
+    }
+    if pg.get_dbname().is_none()
+        && let Some(database) = env("PGDATABASE")
+    {
+        pg.dbname(database);
+    }
+    match &config.username {
+        Some(username) => {
+            pg.user(username);
+        }
+        None => {
+            if pg.get_user().is_none()
+                && let Some(username) = env("PGUSER")
+            {
+                pg.user(username);
+            }
+        }
+    }
+    match &config.password {
+        Some(password) => {
+            pg.password(password);
+        }
+        None => {
+            if pg.get_password().is_none()
+                && let Some(password) = env("PGPASSWORD").or_else(|| pgpass(&pg))
+            {
+                pg.password(password);
+            }
+        }
     }
     use tokio_postgres::config::SslMode;
-    // An `sslmode` written into the URL (`?sslmode=require`) counts, as with sqlx, libpq and
-    // Java's driver, and a property wins over it. tokio-postgres has read it already; the mode set
-    // below used to replace it with `prefer`, so a URL asking for TLS got a connection that went
-    // without it when the server had none.
-    let from_url = match pg.get_ssl_mode() {
-        SslMode::Disable => "disable",
-        SslMode::Require => "require",
-        _ => "prefer",
-    };
-    let (mut mode, mut root, mut cert, mut key) = (from_url.to_owned(), None, None, None);
+    // `sslmode`: a property, else the URL's (as with sqlx, libpq and Java's driver), else
+    // PGSSLMODE, else `prefer`. tokio-postgres has read the URL's already; the mode set below
+    // replaces it.
+    let mut mode = url_setting(&config.url, "sslmode")
+        .or_else(|| {
+            env("PGSSLMODE").filter(|m| {
+                crate::config::POSTGRES_SSL_MODES.contains(&m.to_ascii_lowercase().as_str())
+            })
+        })
+        .unwrap_or_else(|| "prefer".to_owned())
+        .to_ascii_lowercase();
+    let mut root = env("PGSSLROOTCERT").map(PathBuf::from);
+    let mut cert = env("PGSSLCERT").map(PathBuf::from);
+    let mut key = env("PGSSLKEY").map(PathBuf::from);
+    let mut application_name = None;
+    let mut startup = None;
     for (name, value) in &config.data_source_properties {
         match name.as_str() {
             "sslmode" => mode = value.to_ascii_lowercase(),
             "sslrootcert" => root = Some(PathBuf::from(value)),
             "sslcert" => cert = Some(PathBuf::from(value)),
             "sslkey" => key = Some(PathBuf::from(value)),
-            "application_name" => {
-                pg.application_name(value);
-            }
+            "application_name" => application_name = Some(value.clone()),
+            "options" => startup = Some(value.clone()),
             _ => {}
         }
+    }
+    if let Some(name) = application_name.or_else(|| {
+        pg.get_application_name()
+            .is_none()
+            .then(|| env("PGAPPNAME"))
+            .flatten()
+    }) {
+        pg.application_name(name);
+    }
+    // As sqlx sends them: PGOPTIONS, then the URL's, then the property's (a later `-c` wins).
+    let startup: Vec<String> = [
+        env("PGOPTIONS"),
+        pg.get_options().map(str::to_owned),
+        startup,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !startup.is_empty() {
+        pg.options(startup.join(" "));
     }
     let client_auth = client_identity(cert, key)?;
     let tls = match mode.as_str() {
@@ -460,14 +623,16 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     // own connections do. The scheduler's heartbeat relies on it (it can write the time already
     // there), and every count then means the same on all three databases.
     let mut builder = mysql_async::OptsBuilder::from_opts(base)
-        .user(config.username.clone())
+        .user(Some(config.username.clone().unwrap_or_else(os_user)))
         .pass(config.password.clone())
         .client_found_rows(true);
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
     let (mut charset, mut collation) = (None, None);
     let mut timezone = "+00:00".to_owned();
+    let mut init = None;
     for (name, value) in &config.data_source_properties {
         match name.as_str() {
+            "init_command" => init = Some(value.clone()),
             "sslmode" => mode = value.to_ascii_lowercase(),
             "sslca" => ca = Some(PathBuf::from(value)),
             "sslcert" => cert = Some(PathBuf::from(value)),
@@ -543,7 +708,84 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
         plain: plain.map(Into::into),
         mariadb: config.dialect == Dialect::MariaDb,
         session,
+        init,
     })
+}
+
+/// A setting written in the URL's query: what tokio-postgres and sqlx read there too.
+fn url_setting(url: &str, name: &str) -> Option<String> {
+    let query = url.split_once('?')?.1;
+    let query = query.split_once('#').map_or(query, |(query, _)| query);
+    query
+        .split('&')
+        .filter_map(|piece| piece.split_once('='))
+        .rfind(|(n, _)| *n == name)
+        .map(|(_, value)| value.to_owned())
+}
+
+/// The password `.pgpass` holds for this connection, found as sqlx finds it for the migrator
+/// (and libpq for psql): in `PGPASSFILE`, else `~/.pgpass`, the first line whose host, port,
+/// database and user match, `*` matching anything.
+fn pgpass(pg: &tokio_postgres::Config) -> Option<String> {
+    use tokio_postgres::config::Host;
+    let host = match pg.get_hosts().first()? {
+        Host::Tcp(host) => host.clone(),
+        Host::Unix(path) => path.to_string_lossy().into_owned(),
+    };
+    let port = pg.get_ports().first().copied().unwrap_or(5432).to_string();
+    let user = pg.get_user().map_or_else(os_user, str::to_owned);
+    let database = pg.get_dbname().unwrap_or("");
+    [
+        std::env::var_os("PGPASSFILE").map(PathBuf::from),
+        std::env::home_dir().map(|home| home.join(".pgpass")),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|file| pgpass_in(&file, [&host, &port, database, &user]))
+}
+
+fn pgpass_in(file: &Path, wanted: [&str; 4]) -> Option<String> {
+    let text = std::fs::read_to_string(file).ok()?;
+    // As sqlx (and libpq): a file others can read is ignored.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(file).ok()?.permissions().mode();
+        if mode & 0o77 != 0 {
+            tracing::warn!(
+                "Ignoring {}: others can read it (permissions {mode:o}; 600 is needed)",
+                file.display()
+            );
+            return None;
+        }
+    }
+    text.lines()
+        .filter(|line| !line.starts_with('#') && !line.trim_end().is_empty())
+        .filter_map(pgpass_line)
+        .find(|[host, port, database, user, _]| {
+            [host, port, database, user]
+                .iter()
+                .zip(wanted)
+                .all(|(field, value)| *field == "*" || *field == value)
+        })
+        .map(|[.., password]| password)
+}
+
+/// `host:port:database:user:password`, with `\:` and `\\` escapes; `None` for a line without
+/// the five fields.
+fn pgpass_line(line: &str) -> Option<[String; 5]> {
+    let mut fields = Vec::with_capacity(5);
+    let mut field = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => field.extend(chars.next()),
+            ':' if fields.len() < 4 => fields.push(std::mem::take(&mut field)),
+            _ => field.push(c),
+        }
+    }
+    fields.push(field);
+    fields.try_into().ok()
 }
 
 /// A charset or collation name: letters, digits and underscores only, so it can go in `SET NAMES`.

@@ -6,7 +6,7 @@ use sqlx::postgres::{PgConnectOptions, PgSslMode};
 
 use crate::{Dialect, Error};
 
-/// The `data_source_properties` sqlx's PostgreSQL driver reads, by its own names.
+/// The `data_source_properties` read for PostgreSQL, by libpq's names.
 pub const POSTGRES_PROPERTIES: &[&str] = &[
     "sslmode",
     "sslrootcert",
@@ -14,9 +14,11 @@ pub const POSTGRES_PROPERTIES: &[&str] = &[
     "sslkey",
     "statement-cache-capacity",
     "application_name",
+    "options",
+    "connect_timeout",
 ];
 
-/// The `data_source_properties` sqlx's MySQL driver (MySQL and MariaDB) reads, by its own names.
+/// The `data_source_properties` read for MySQL and MariaDB.
 pub const MYSQL_PROPERTIES: &[&str] = &[
     "sslmode",
     "sslca",
@@ -27,11 +29,30 @@ pub const MYSQL_PROPERTIES: &[&str] = &[
     "statement-cache-capacity",
     "socket",
     "timezone",
+    "init_command",
+    "connect_timeout",
+];
+
+pub(crate) const POSTGRES_SSL_MODES: &[&str] = &[
+    "disable",
+    "allow",
+    "prefer",
+    "require",
+    "verify-ca",
+    "verify-full",
+];
+const MYSQL_SSL_MODES: &[&str] = &[
+    "disabled",
+    "preferred",
+    "required",
+    "verify_ca",
+    "verify_identity",
 ];
 
 /// How to reach one database and how big its pool may grow: Java's `DataSourceConfig`.
-/// Login details go in `username` / `password`, not in the URL. `Debug` never prints the
-/// password, nor one put in the URL by mistake.
+/// Login details go in `username` / `password`, never in the URL: `validate` refuses a URL that
+/// carries a login or a secret, however the config was made. `Debug` never prints the password,
+/// a property's value, or a value from the URL's query.
 #[derive(Clone)]
 pub struct DataSourceConfig {
     pub dialect: Dialect,
@@ -47,13 +68,15 @@ pub struct DataSourceConfig {
     pub idle_timeout: Option<Duration>,
     /// How long to wait for a free connection before failing. Hikari: `connectionTimeout`.
     pub connection_timeout: Option<Duration>,
-    /// Extra settings for the driver, by the driver's own names (`application_name`,
+    /// Extra settings for the connection, by the drivers' own names (`application_name`,
     /// `sslmode`, ...): Java's `dataSourceProperties`. Every value is treated as a secret and
-    /// never printed. Only names sqlx's driver reads are accepted (`POSTGRES_PROPERTIES`,
-    /// `MYSQL_PROPERTIES`); `user` and `password` never, as in Java.
+    /// never printed. Only the names in `POSTGRES_PROPERTIES` / `MYSQL_PROPERTIES` are accepted,
+    /// each read the same by the app's connections and the migrator's; `user` and `password`
+    /// never, as in Java.
     pub data_source_properties: Vec<(String, String)>,
-    /// Java's `leakDetectionThreshold`: 0 (off) or at least 2s, as Hikari accepts. sqlx has no
-    /// leak detection, so it is checked and kept, and does nothing.
+    /// Java's `leakDetectionThreshold`: 0 (off) or at least 2s, as Hikari accepts. A connection
+    /// held longer than this is reported with a warning showing where it was taken, as Hikari
+    /// does.
     pub leak_detection_threshold: Option<Duration>,
 }
 
@@ -75,63 +98,44 @@ impl DataSourceConfig {
     }
 
     /// From Java's JDBC URL: `jdbc:postgresql://host:5432/db`, `jdbc:mysql://...`,
-    /// `jdbc:mariadb://...` (sqlx's own `postgres://` and `mysql://` too). The dialect comes from
-    /// the scheme; query parameters become `data_source_properties`. As in Java, the URL may not
-    /// carry a login: a URL gets logged.
+    /// `jdbc:mariadb://...` (`postgres://` and `mysql://` too). The dialect comes from the
+    /// scheme; query parameters become `data_source_properties`, their `%XX` escapes decoded. As
+    /// in Java, the URL may not carry a login or a secret: a URL gets logged.
     pub fn from_jdbc_url(jdbc_url: &str, maximum_pool_size: u32) -> Result<Self, Error> {
-        let (dialect, rest) = if let Some(rest) = jdbc_url.strip_prefix("jdbc:postgresql://") {
-            (Dialect::Postgres, rest)
-        } else if let Some(rest) = jdbc_url.strip_prefix("jdbc:mysql://") {
-            (Dialect::MySql, rest)
-        } else if let Some(rest) = jdbc_url.strip_prefix("jdbc:mariadb://") {
-            (Dialect::MariaDb, rest)
-        } else if let Some(rest) = jdbc_url
-            .strip_prefix("postgres://")
-            .or_else(|| jdbc_url.strip_prefix("postgresql://"))
-        {
-            (Dialect::Postgres, rest)
-        } else if let Some(rest) = jdbc_url.strip_prefix("mysql://") {
-            (Dialect::MySql, rest)
-        } else if let Some(rest) = jdbc_url.strip_prefix("mariadb://") {
-            (Dialect::MariaDb, rest)
-        } else {
-            // The URL is not repeated: it may hold a password.
-            return Err(Error::Config(
-                "Cannot determine the database dialect from the URL. A JDBC URL looks like \
-                 jdbc:postgresql://host:5432/db; PostgreSQL, MySQL and MariaDB are supported."
-                    .to_owned(),
-            ));
-        };
+        let (dialect, rest) = dialect_of(jdbc_url)?;
+        check_url(jdbc_url)?;
+        let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
         let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let authority = address.split('/').next().unwrap_or("");
-        if authority.contains('@') {
-            return Err(Error::Config(
-                "the URL carries a login (user@ or user:password@): set username and password \
-                 instead - a URL gets logged"
-                    .to_owned(),
-            ));
-        }
+        let (authority, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+        // What is left before an `@` is an empty login (`//@host`): no login, so dropped.
+        let hosts = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, hosts)| hosts);
         let scheme = match dialect {
             Dialect::Postgres => "postgres",
             Dialect::MySql | Dialect::MariaDb => "mysql",
         };
-        let mut config =
-            DataSourceConfig::new(dialect, format!("{scheme}://{address}"), maximum_pool_size);
+        let mut config = DataSourceConfig::new(
+            dialect,
+            format!("{scheme}://{hosts}{path}"),
+            maximum_pool_size,
+        );
         for pair in query.split('&').filter(|p| !p.is_empty()) {
             let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
             config
                 .data_source_properties
-                .push((name.to_owned(), value.to_owned()));
+                .push((decoded(name), decoded(value)));
         }
         Ok(config)
     }
 
-    /// Java's checks, made when a pool is built from the config and when a config file is read.
-    /// No message repeats a value.
+    /// Java's checks, made when a pool is built from the config, when the migrator connects,
+    /// and when a config file is read. No message repeats a value.
     pub fn validate(&self) -> Result<(), Error> {
         if self.url.trim().is_empty() {
             return Err(Error::Config("jdbcUrl is required".to_owned()));
         }
+        check_url(&self.url)?;
         if self
             .username
             .as_deref()
@@ -165,11 +169,13 @@ impl DataSourceConfig {
                     .to_owned(),
             ));
         }
-        let known = match self.dialect {
-            Dialect::Postgres => POSTGRES_PROPERTIES,
-            Dialect::MySql | Dialect::MariaDb => MYSQL_PROPERTIES,
+        let (known, modes, database) = match self.dialect {
+            Dialect::Postgres => (POSTGRES_PROPERTIES, POSTGRES_SSL_MODES, "PostgreSQL"),
+            Dialect::MySql | Dialect::MariaDb => {
+                (MYSQL_PROPERTIES, MYSQL_SSL_MODES, "MySQL and MariaDB")
+            }
         };
-        for (name, _) in &self.data_source_properties {
+        for (name, value) in &self.data_source_properties {
             if name.trim().is_empty() {
                 return Err(Error::Config(
                     "a dataSourceProperties name cannot be blank".to_owned(),
@@ -188,47 +194,111 @@ impl DataSourceConfig {
             }
             if !known.contains(&name.as_str()) {
                 return Err(Error::Config(format!(
-                    "dataSourceProperties '{name}' is not a setting sqlx's {:?} driver reads; it \
-                     reads: {}",
-                    self.dialect,
+                    "dataSourceProperties '{name}' is not a setting read for {database}; the \
+                     ones read: {}",
                     known.join(", ")
                 )));
+            }
+            match name.as_str() {
+                "sslmode" if !modes.contains(&value.to_ascii_lowercase().as_str()) => {
+                    return Err(Error::Config(format!(
+                        "dataSourceProperties 'sslmode' must be one of: {}",
+                        modes.join(", ")
+                    )));
+                }
+                "statement-cache-capacity" | "connect_timeout" => {
+                    parse::<u64>(name, value)?;
+                }
+                _ => {}
             }
         }
         Ok(())
     }
 
-    /// The PostgreSQL connect options: URL, login, then the properties.
+    /// The last value given for a property, if any.
+    pub(crate) fn property(&self, name: &str) -> Option<&str> {
+        self.data_source_properties
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// `connect_timeout`: how long one attempt to connect may take, in whole seconds as libpq
+    /// reads it; 0 or none is no limit.
+    pub(crate) fn connect_timeout(&self) -> Result<Option<Duration>, Error> {
+        match self.property("connect_timeout") {
+            None => Ok(None),
+            Some(value) => Ok(
+                Some(Duration::from_secs(parse::<u64>("connect_timeout", value)?))
+                    .filter(|timeout| !timeout.is_zero()),
+            ),
+        }
+    }
+
+    /// Java's warning when no username is configured: who the drivers log in as then.
+    pub(crate) fn warn_without_username(&self) {
+        if self.username.is_none() {
+            match self.dialect {
+                Dialect::Postgres => tracing::warn!(
+                    "No username is configured: the driver logs in as PGUSER, or as the \
+                     operating-system user"
+                ),
+                Dialect::MySql | Dialect::MariaDb => tracing::warn!(
+                    "No username is configured: the driver logs in as the operating-system user"
+                ),
+            }
+        }
+    }
+
+    /// The PostgreSQL connect options (sqlx's, for the migrator): URL, login, then the
+    /// properties.
     ///
     /// `sslmode` means what it means for the app's own connections (`persistence/connect.rs`),
     /// where sqlx's own meaning differs: `allow` tries TLS first, as `prefer` (sqlx's `allow`
-    /// never uses TLS), and `require` checks the certificate chain when `sslrootcert` is given,
-    /// as libpq does (sqlx's `require` never checks it).
+    /// never uses TLS), and `require` checks the certificate chain when a root certificate is
+    /// given, as libpq does (sqlx's `require` never checks it). sqlx fills what the config leaves
+    /// out from libpq's environment (`PGUSER`, `PGPASSWORD`, `PGSSLMODE` ...) and `~/.pgpass`; the
+    /// app's connections read the same.
     pub(crate) fn postgres_options(&self) -> Result<PgConnectOptions, Error> {
-        let mut options: PgConnectOptions = self.url.parse()?;
+        let mut url = self.url.clone();
+        // sqlx looks a `.pgpass` password up by the URL's user, so the configured one goes there.
+        if let Some(username) = &self.username
+            && let Some(at) = url.find("://").map(|at| at + 3)
+        {
+            url.insert_str(at, &format!("{}@", encoded(username)));
+        }
+        // sqlx takes the startup options as libpq writes them only from the URL.
+        if let Some(startup) = self.property("options") {
+            url.push(if url.contains('?') { '&' } else { '?' });
+            url.push_str(&format!("options={}", encoded(startup)));
+        }
+        let mut options: PgConnectOptions = url.parse()?;
         if let Some(username) = &self.username {
             options = options.username(username);
         }
         if let Some(password) = &self.password {
             options = options.password(password);
         }
-        let mut root_cert = false;
+        let root_cert =
+            self.property("sslrootcert").is_some() || std::env::var_os("PGSSLROOTCERT").is_some();
         for (name, value) in &self.data_source_properties {
             options = match name.as_str() {
-                "sslmode" => options.ssl_mode(parse::<PgSslMode>(name, value)?),
-                "sslrootcert" => {
-                    root_cert = true;
-                    options.ssl_root_cert(value.as_str())
+                "sslmode" => {
+                    options.ssl_mode(parse::<PgSslMode>(name, &value.to_ascii_lowercase())?)
                 }
+                "sslrootcert" => options.ssl_root_cert(value.as_str()),
                 "sslcert" => options.ssl_client_cert(value.as_str()),
                 "sslkey" => options.ssl_client_key(value.as_str()),
                 "statement-cache-capacity" => {
                     options.statement_cache_capacity(parse::<usize>(name, value)?)
                 }
                 "application_name" => options.application_name(value),
+                // In the URL above; the migrator times its own connect.
+                "options" | "connect_timeout" => options,
                 _ => {
                     return Err(Error::Config(format!(
-                        "dataSourceProperties '{name}' is not read by sqlx's PostgreSQL driver"
+                        "dataSourceProperties '{name}' is not a setting read for PostgreSQL"
                     )));
                 }
             };
@@ -241,12 +311,15 @@ impl DataSourceConfig {
         Ok(options.ssl_mode(mode))
     }
 
-    /// The MySQL / MariaDB connect options: URL, login, then the properties.
+    /// The MySQL / MariaDB connect options (sqlx's, for the migrator): URL, login, then the
+    /// properties. With no username, the operating-system user, as the app's driver does (sqlx
+    /// alone would log in as `root`).
     pub(crate) fn mysql_options(&self) -> Result<MySqlConnectOptions, Error> {
         let mut options: MySqlConnectOptions = self.url.parse()?;
-        if let Some(username) = &self.username {
-            options = options.username(username);
-        }
+        options = match &self.username {
+            Some(username) => options.username(username),
+            None => options.username(&os_user()),
+        };
         if let Some(password) = &self.password {
             options = options.password(password);
         }
@@ -263,9 +336,12 @@ impl DataSourceConfig {
                 }
                 "socket" => options.socket(value),
                 "timezone" => options.timezone(Some(value.clone())),
+                // Run by the migrator once connected; it times its own connect.
+                "init_command" | "connect_timeout" => options,
                 _ => {
                     return Err(Error::Config(format!(
-                        "dataSourceProperties '{name}' is not read by sqlx's MySQL driver"
+                        "dataSourceProperties '{name}' is not a setting read for MySQL and \
+                         MariaDB"
                     )));
                 }
             };
@@ -274,11 +350,240 @@ impl DataSourceConfig {
     }
 }
 
+/// The operating-system user: who libpq, PyMySQL and the `mysql` client log in as when no user
+/// is given.
+pub(crate) fn os_user() -> String {
+    whoami::username().unwrap_or_default()
+}
+
+/// The dialect a URL names, and the URL after its `scheme://`. No refusal repeats the URL, which
+/// can carry a password; a scheme is named only when it is a plain word.
+fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
+    const FORMS: &[(&str, Dialect)] = &[
+        ("jdbc:postgresql://", Dialect::Postgres),
+        ("jdbc:mysql://", Dialect::MySql),
+        ("jdbc:mariadb://", Dialect::MariaDb),
+        ("postgres://", Dialect::Postgres),
+        ("postgresql://", Dialect::Postgres),
+        ("mysql://", Dialect::MySql),
+        ("mariadb://", Dialect::MariaDb),
+    ];
+    for (prefix, dialect) in FORMS {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            return Ok((*dialect, rest));
+        }
+    }
+    // A Java driver's other forms of the three: `jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://`
+    // (failover across hosts), pgjdbc's `jdbc:postgresql:database`.
+    for (prefix, database) in [
+        ("jdbc:postgresql:", "PostgreSQL"),
+        ("jdbc:mysql:", "MySQL"),
+        ("jdbc:mariadb:", "MariaDB"),
+    ] {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            let named = match rest.split_once("://") {
+                Some((form, _)) if plain_word(form) => format!(" ({prefix}{form}://...)"),
+                _ => String::new(),
+            };
+            return Err(Error::Config(format!(
+                "The URL is a form of Java's {database} driver{named} that is not read here: \
+                 Ekbatan for Rust connects to one host, written {prefix}//host:port/database"
+            )));
+        }
+    }
+    let scheme = match url.strip_prefix("jdbc:") {
+        Some(rest) => rest.split(':').next(),
+        None => url.split_once("://").map(|(scheme, _)| scheme),
+    };
+    // "Can't tell" and "told, but not supported" are different mistakes with different fixes.
+    Err(Error::Config(match scheme.filter(|s| plain_word(s)) {
+        Some(scheme) => format!(
+            "The URL names '{scheme}', which Ekbatan does not support. Supported: PostgreSQL, \
+             MySQL, MariaDB."
+        ),
+        None => "Cannot determine the database dialect from the URL. A JDBC URL looks like \
+                 jdbc:postgresql://host:5432/db; PostgreSQL, MySQL and MariaDB are supported."
+            .to_owned(),
+    }))
+}
+
+fn plain_word(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
+/// What a setting in a URL's query holds, when it is a login or a secret: Java's
+/// `JdbcUrlCredentials` and Python's `_credentials` names, for the drivers read here and the
+/// Java and Python drivers a copied URL comes from. `name` is lower-cased, without spaces.
+fn secret_kind(name: &str) -> Option<Secret> {
+    match name {
+        "user" => Some(Secret::LoginUser),
+        "password" | "passwd" => Some(Secret::LoginPassword),
+        "sslpassword"
+        | "ssl_key_password"
+        | "keystorepassword"
+        | "truststorepassword"
+        | "keypassword"
+        | "secretkey"
+        | "clientcertificatekeystorepassword"
+        | "trustcertificatekeystorepassword"
+        | "oauth_client_secret"
+        | "scram_client_key"
+        | "scram_server_key" => Some(Secret::Other),
+        // MySQL's multi-factor passwords, MariaDB's PAM ones.
+        _ if name
+            .strip_prefix("password")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            Some(Secret::Other)
+        }
+        _ => None,
+    }
+}
+
+enum Secret {
+    LoginUser,
+    LoginPassword,
+    Other,
+}
+
+const WHY: &str = ": a URL is logged and repeated where user names and secrets must never be. \
+                   The URL is not repeated here.";
+
+/// Refuses a URL whose text carries a login or a secret - a user or a password before an `@`,
+/// or a setting in its query that holds one - as Java's `JdbcUrlCredentials` does, and one naming
+/// several hosts. Only names are read, never values; each refused setting is named once.
+fn check_url(url: &str) -> Result<(), Error> {
+    let Some(start) = url.find("://").map(|at| at + 3) else {
+        return Ok(());
+    };
+    let rest = &url[start..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (login, hosts) = match rest[..end].rsplit_once('@') {
+        Some((login, hosts)) => (Some(login), hosts),
+        None => (None, &rest[..end]),
+    };
+    let mut refusals: Vec<(String, &str)> = Vec::new();
+    if let Some(login) = login {
+        let (user, password) = login.split_once(':').unwrap_or((login, ""));
+        match (!user.trim().is_empty(), !password.trim().is_empty()) {
+            (true, true) => refusals.push((
+                "a user name and a password before an '@'".to_owned(),
+                "set username and password instead",
+            )),
+            (true, false) => refusals.push((
+                "a user name before an '@'".to_owned(),
+                "set username instead",
+            )),
+            (false, true) => refusals.push((
+                "a password before an '@'".to_owned(),
+                "set password instead",
+            )),
+            (false, false) => {}
+        }
+    }
+    let query = rest[end..].split_once('?').map_or("", |(_, query)| query);
+    let query = query.split_once('#').map_or(query, |(query, _)| query);
+    let mut named: Vec<String> = Vec::new();
+    for piece in query.split('&') {
+        let (name, value) = piece.split_once('=').unwrap_or((piece, ""));
+        // A setting with no value carries nothing.
+        if value.trim().is_empty() {
+            continue;
+        }
+        let name = decoded(name);
+        let name = name.trim();
+        let key: String = name
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let Some(kind) = secret_kind(&key) else {
+            continue;
+        };
+        if named.contains(&key) {
+            continue;
+        }
+        named.push(key);
+        refusals.push(match kind {
+            Secret::LoginUser => (
+                format!("the login user (its '{name}' setting)"),
+                "set username instead",
+            ),
+            Secret::LoginPassword => (
+                format!("the login password (its '{name}' setting)"),
+                "set password instead",
+            ),
+            Secret::Other => (format!("a secret (its '{name}' setting)"), "remove it"),
+        });
+    }
+    if let [(what, how)] = refusals.as_slice() {
+        let how = format!("{}{}", how[..1].to_ascii_uppercase(), &how[1..]);
+        return Err(Error::Config(format!("The URL carries {what}. {how}{WHY}")));
+    }
+    if !refusals.is_empty() {
+        let listed: Vec<String> = refusals
+            .iter()
+            .map(|(what, how)| format!("{what} - {how}"))
+            .collect();
+        return Err(Error::Config(format!(
+            "The URL carries {}{WHY}",
+            listed.join("; ")
+        )));
+    }
+    if hosts.contains(',') {
+        return Err(Error::Config(
+            "The URL names several hosts: Ekbatan for Rust connects to one, as the migrator's \
+             driver reads one. The URL is not repeated here."
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// `%XX` escapes decoded, as the drivers and SQLAlchemy decode a URL's settings. A `+` stays a
+/// `+` (a time zone's sign), and text with a malformed escape stays as written.
+fn decoded(text: &str) -> String {
+    if !text.contains('%') {
+        return text.to_owned();
+    }
+    let hex = |byte: Option<&u8>| byte.and_then(|b| (*b as char).to_digit(16));
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(high), Some(low)) = (hex(bytes.get(i + 1)), hex(bytes.get(i + 2)))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+/// Text made safe for a URL: every byte but letters, digits and `-._~` as `%XX`.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
 /// A property's value as the type sqlx wants; the error names the property, not the value.
 fn parse<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Error> {
     value.parse().map_err(|_| {
         Error::Config(format!(
-            "dataSourceProperties '{name}' has a value sqlx can't read"
+            "dataSourceProperties '{name}' has a value that can't be read"
         ))
     })
 }
@@ -307,25 +612,43 @@ impl fmt::Debug for DataSourceConfig {
     }
 }
 
-/// `scheme://user:secret@host/db` -> `scheme://user:<redacted>@host/db`.
+/// The URL as it may be printed: `scheme://user:<redacted>@host/db?name=<redacted>` - the
+/// password before an `@` and every value of the query hidden (a value there can be a secret).
 fn redact_url(url: &str) -> String {
     let Some(start) = url.find("://").map(|at| at + 3) else {
         return url.to_owned();
     };
     let rest = &url[start..];
-    let authority = &rest[..rest.find('/').unwrap_or(rest.len())];
-    let Some(at) = authority.rfind('@') else {
-        return url.to_owned();
-    };
-    let Some(colon) = authority[..at].find(':') else {
-        return url.to_owned();
-    };
-    format!(
-        "{}{}:<redacted>{}",
-        &url[..start],
-        &rest[..colon],
-        &rest[at..]
-    )
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let mut shown = url[..start].to_owned();
+    match rest[..end].rsplit_once('@') {
+        Some((login, hosts)) => {
+            let user = login.split_once(':').map_or(login, |(user, _)| user);
+            let hidden = if login.contains(':') {
+                ":<redacted>"
+            } else {
+                ""
+            };
+            shown.push_str(&format!("{user}{hidden}@{hosts}"));
+        }
+        None => shown.push_str(&rest[..end]),
+    }
+    let after = &rest[end..];
+    match after.split_once('?') {
+        Some((path, query)) => {
+            let pieces: Vec<String> = query
+                .split('&')
+                .map(|piece| match piece.split_once('=') {
+                    Some((name, _)) => format!("{name}=<redacted>"),
+                    None if piece.is_empty() => String::new(),
+                    None => "<redacted>".to_owned(),
+                })
+                .collect();
+            shown.push_str(&format!("{path}?{}", pieces.join("&")));
+        }
+        None => shown.push_str(after),
+    }
+    shown
 }
 
 #[cfg(test)]
@@ -407,6 +730,188 @@ mod tests {
                 .push(("ApplicationName".to_owned(), "x".to_owned())))
             .contains("application_name")
         );
+    }
+
+    /// Java's `JdbcUrlCredentials`, for every URL however the config was made: a login or a
+    /// secret is refused, named once, never shown; a setting with no value carries nothing.
+    #[test]
+    fn a_url_never_carries_a_login_or_a_secret() {
+        let refused = |url: &str| {
+            let config = DataSourceConfig::new(Dialect::Postgres, url, 5);
+            let message = config.validate().unwrap_err().to_string();
+            assert!(!message.contains(PASSWORD), "{message}");
+            assert!(
+                !message.contains("db.internal"),
+                "the URL is repeated: {message}"
+            );
+            message
+        };
+        let m = refused(&format!("postgres://app:{PASSWORD}@db.internal/x"));
+        assert!(
+            m.contains("a user name and a password before an '@'"),
+            "{m}"
+        );
+        assert!(m.contains("Set username and password instead"), "{m}");
+        let m = refused(&format!("postgres://:{PASSWORD}@db.internal/x"));
+        assert!(m.contains("a password before an '@'"), "{m}");
+        let m = refused(&format!(
+            "postgres://db.internal/x?sslmode=require&PassWord={PASSWORD}"
+        ));
+        assert!(
+            m.contains("the login password (its 'PassWord' setting). Set password instead"),
+            "{m}"
+        );
+        let m = refused(&format!(
+            "postgres://db.internal/x?user=app&password={PASSWORD}&password={PASSWORD}&ssl%70assword={PASSWORD}"
+        ));
+        assert!(
+            m.contains(
+                "the login user (its 'user' setting) - set username instead; the login \
+                        password (its 'password' setting) - set password instead; a secret (its \
+                        'sslpassword' setting) - remove it"
+            ),
+            "{m}"
+        );
+        assert_eq!(m.matches("'password'").count(), 1, "{m}");
+        let m = refused(&format!("postgres://db.internal/x?password2={PASSWORD}"));
+        assert!(m.contains("a secret (its 'password2' setting)"), "{m}");
+        // Not a login: an empty one before an '@', a setting with no value, a watched word in a
+        // value or in the database's name.
+        for url in [
+            "postgres://@db.internal/x",
+            "postgres://db.internal/password?password=",
+            "postgres://db.internal/x?application_name=password",
+        ] {
+            assert!(
+                DataSourceConfig::new(Dialect::Postgres, url, 5)
+                    .validate()
+                    .is_ok(),
+                "{url}"
+            );
+        }
+        // From a JDBC URL: the same, and an empty login is dropped from the URL kept.
+        let m = DataSourceConfig::from_jdbc_url(
+            &format!("jdbc:mysql://db.internal/x?password={PASSWORD}"),
+            1,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            m.contains("the login password (its 'password' setting)"),
+            "{m}"
+        );
+        let kept =
+            DataSourceConfig::from_jdbc_url("jdbc:postgresql://@db.internal:5432/x", 1).unwrap();
+        assert_eq!(kept.url, "postgres://db.internal:5432/x");
+    }
+
+    #[test]
+    fn debug_hides_every_value_of_the_urls_query() {
+        let config = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("postgres://db:5432/x?sslmode=require&password={PASSWORD}&flag"),
+            5,
+        );
+        let shown = format!("{config:?}");
+        assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(
+            shown
+                .contains("postgres://db:5432/x?sslmode=<redacted>&password=<redacted>&<redacted>"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_jdbc_urls_settings_are_decoded() {
+        let config = DataSourceConfig::from_jdbc_url(
+            "jdbc:mysql://db/x?time%3Aone=%2B05%3A30&timezone=+05:30&init_command=SET%20a%3D1&broken=%zz",
+            1,
+        )
+        .unwrap();
+        assert_eq!(
+            config.data_source_properties,
+            [
+                ("time:one".to_owned(), "+05:30".to_owned()),
+                ("timezone".to_owned(), "+05:30".to_owned()),
+                ("init_command".to_owned(), "SET a=1".to_owned()),
+                ("broken".to_owned(), "%zz".to_owned()),
+            ]
+        );
+    }
+
+    /// Java's two refusals: a URL nothing can be read from, and a database that is named but not
+    /// supported; Java's driver forms are named; several hosts are refused. No URL is repeated.
+    #[test]
+    fn a_url_that_is_not_read_says_why() {
+        let message = |url: &str| {
+            let message = DataSourceConfig::from_jdbc_url(url, 1)
+                .unwrap_err()
+                .to_string();
+            assert!(!message.contains(PASSWORD), "{message}");
+            message
+        };
+        let m = message(&format!("jdbc:oracle:thin:app/{PASSWORD}@h:1521:x"));
+        assert!(
+            m.contains("names 'oracle', which Ekbatan does not support"),
+            "{m}"
+        );
+        let m = message("jdbc:sqlserver://h;databaseName=x");
+        assert!(m.contains("names 'sqlserver'"), "{m}");
+        let m = message("jdbc:mysql:aurora://h/x");
+        assert!(
+            m.contains("Java's MySQL driver (jdbc:mysql:aurora://...)"),
+            "{m}"
+        );
+        assert!(m.contains("jdbc:mysql://host:port/database"), "{m}");
+        let m = message("jdbc:postgresql:wallets");
+        assert!(
+            m.contains("Java's PostgreSQL driver that is not read here"),
+            "{m}"
+        );
+        let m = message(PASSWORD);
+        assert!(m.contains("Cannot determine the database dialect"), "{m}");
+        let m = message("jdbc:postgresql://h1:5432,h2:5432/x");
+        assert!(m.contains("several hosts"), "{m}");
+    }
+
+    #[test]
+    fn the_new_settings_are_checked_by_database() {
+        let with = |dialect: Dialect, name: &str, value: &str| {
+            let mut config = DataSourceConfig::new(dialect, "postgres://h/x", 5);
+            if dialect != Dialect::Postgres {
+                config.url = "mysql://h/x".to_owned();
+            }
+            config
+                .data_source_properties
+                .push((name.to_owned(), value.to_owned()));
+            config.validate().map_err(|e| e.to_string())
+        };
+        assert!(with(Dialect::Postgres, "connect_timeout", "5").is_ok());
+        assert!(with(Dialect::MySql, "connect_timeout", "0").is_ok());
+        assert!(with(Dialect::Postgres, "options", "-c search_path=app").is_ok());
+        assert!(
+            with(
+                Dialect::MariaDb,
+                "init_command",
+                "SET SESSION wait_timeout = 600"
+            )
+            .is_ok()
+        );
+        let m = with(Dialect::Postgres, "connect_timeout", "5s").unwrap_err();
+        assert!(
+            m.contains("'connect_timeout' has a value that can't be read"),
+            "{m}"
+        );
+        let m = with(Dialect::Postgres, "sslmode", "sometimes").unwrap_err();
+        assert!(m.contains("must be one of: disable, allow"), "{m}");
+        assert!(with(Dialect::MySql, "sslmode", "VERIFY_IDENTITY").is_ok());
+        let m = with(Dialect::MySql, "options", "-c x=1").unwrap_err();
+        assert!(
+            m.contains("not a setting read for MySQL and MariaDB"),
+            "{m}"
+        );
+        let m = with(Dialect::Postgres, "init_command", "SET x = 1").unwrap_err();
+        assert!(m.contains("not a setting read for PostgreSQL"), "{m}");
     }
 
     #[test]
