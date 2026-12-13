@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ekbatan::migration::{MigrationError, MigrationLocation, Migrator};
 use ekbatan::{Dialect, Error, embed_migrations};
 
-use common::{Cluster, MEXICO, start};
+use common::{Cluster, MEXICO, concurrently_finishes, start};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -155,15 +155,17 @@ async fn run(dialect: Dialect) {
             "executeInTransaction=false\n",
         ),
     ];
-    let outside = Migrator::builder()
-        .with_targets(targets(&cluster))
-        .locations([
-            MigrationLocation::from(cluster.migrations()),
-            folder("no-tx", dialect, &outside_files).into(),
-        ])
-        .migrate()
-        .await
-        .unwrap();
+    let outside = concurrently_finishes(
+        Migrator::builder()
+            .with_targets(targets(&cluster))
+            .locations([
+                MigrationLocation::from(cluster.migrations()),
+                folder("no-tx", dialect, &outside_files).into(),
+            ])
+            .migrate(),
+    )
+    .await
+    .unwrap();
     assert!(
         outside
             .iter()

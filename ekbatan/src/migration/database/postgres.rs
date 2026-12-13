@@ -74,6 +74,13 @@ impl PgConn {
     }
 
     /// The rows of one of the migrator's own queries, as text; its notices are dropped.
+    ///
+    /// Sent as plain text (`simple_query`) on purpose: keep it so. A SELECT sent the prepared
+    /// way (`query`) leaves its result open until the next query, holding a view of the data.
+    /// Under the transactional lock, whose transaction stays open while a file runs, a `CREATE
+    /// INDEX CONCURRENTLY` on the other connection would then wait for that view forever, as it
+    /// does under real Flyway, whose driver sends every query the prepared way (FLYWAY-LEDGER
+    /// L10).
     async fn rows(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>, SqlError> {
         let result = self.client.simple_query(sql).await;
         self.take_notices();
@@ -550,7 +557,9 @@ impl Database for Postgres {
     async fn lock(&mut self, table: &str, retry_count: i32) -> Result<(), String> {
         let number = LOCK_MAGIC + i64::from(java_hash(&self.table(table)));
         let function = if self.transactional_lock {
-            // The lock lives as long as the main connection's transaction.
+            // The lock lives as long as the main connection's transaction, which must not keep
+            // a view of the data open, or a CREATE INDEX CONCURRENTLY waits for it forever:
+            // see `PgConn::rows`.
             self.main
                 .run("BEGIN")
                 .await

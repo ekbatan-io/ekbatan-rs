@@ -1855,8 +1855,9 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
 24. **Two differences kept on purpose** (ledger R24, L10). R24: Flyway names a duplicate
     version's two files in the order of a hash set, which changes from one start of Java to the
     next; ekbatan-rs names them in one fixed order. L10: real Flyway never finishes a `CREATE
-    INDEX CONCURRENTLY` file under its default PostgreSQL lock (the index waits for the
-    transaction that lock keeps open; measured); ekbatan-rs runs it. Copying a hang or a random
+    INDEX CONCURRENTLY` file under its default PostgreSQL lock (the index waits for the view of
+    the data that Flyway's prepared queries leave open in the transaction that lock keeps open;
+    measured); ekbatan-rs, whose queries go as plain text, runs it. Copying a hang or a random
     order would help no one. The docs say to use `postgresql_transactional_lock(false)` when
     Flyway may run the same files; under it both run them.
 25. **The twin runs run in CI** (`.github/workflows/flyway-twins.yml`) when the migrator, the

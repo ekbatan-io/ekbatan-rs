@@ -256,8 +256,11 @@ A file runs **outside a transaction**, each statement committing on its own, whe
   `DISCARD ALL`, and before PostgreSQL 12 `ALTER TYPE ... ADD VALUE`. The log line says
   `[non-transactional]`. A file holding both kinds is refused, as in Flyway, unless
   `.mixed(true)`. One difference: real Flyway never finishes a `CREATE INDEX CONCURRENTLY` file
-  under its default lock (the index waits for the transaction that lock keeps open), while this
-  migrator runs it. If Flyway may run the same files, use the session lock,
+  under its default lock, while this migrator runs it. Both keep the lock's transaction open on
+  their other connection while the file runs. Flyway's driver sends its queries there the
+  prepared way, which leaves the last SELECT's view of the data open in that transaction, and
+  the index build waits for that view. This migrator sends them as plain text, which leaves
+  none. If Flyway may run the same files, use the session lock,
   `.postgresql_transactional_lock(false)`, under which both run it;
 - on SQLite, it holds `PRAGMA foreign_keys`, which SQLite ignores inside a transaction, as
   Flyway decides it;

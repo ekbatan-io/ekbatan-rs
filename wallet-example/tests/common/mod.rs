@@ -562,3 +562,19 @@ pub fn read_from_files(
         })
         .collect()
 }
+
+/// Runs `work`, which takes a PostgreSQL `CREATE INDEX CONCURRENTLY` through the migrator under
+/// its default (transactional) lock, failing after 30 s instead of hanging. The index build waits
+/// for every other transaction that keeps a view of the data, the lock's included; the migrator
+/// keeps none there, as its queries go as plain text (`PgConn::rows`). Real Flyway's do not, and
+/// it never finishes (FLYWAY-LEDGER L10): if that came back, CI would sit until its job limit.
+pub async fn concurrently_finishes<T>(work: impl Future<Output = T>) -> T {
+    match tokio::time::timeout(std::time::Duration::from_secs(30), work).await {
+        Ok(done) => done,
+        Err(_) => panic!(
+            "the migration with CREATE INDEX CONCURRENTLY did not finish within 30 s: the \
+             migrator's lock transaction keeps a view of the data the index build waits for. \
+             Its queries must go as plain text (`simple_query` in `PgConn::rows`)"
+        ),
+    }
+}

@@ -57,7 +57,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
-use common::{Server, start};
+use common::{Server, concurrently_finishes, start};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -2739,7 +2739,7 @@ mod postgresql_migration_medium_test {
     pub(super) async fn all(server: &Server) {
         type_(server).await;
         vacuum(server).await;
-        index(server).await;
+        concurrently_finishes(index(server)).await;
         stored_procedure(server).await;
         function(server).await;
         trigger(server).await;

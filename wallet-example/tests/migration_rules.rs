@@ -27,7 +27,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
-use common::{Cluster, Server, Session, start};
+use common::{Cluster, Server, Session, concurrently_finishes, start};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -63,7 +63,7 @@ async fn run(dialect: Dialect) {
     commands(server).await;
     settings_read_when_needed(server).await;
     statements(server).await;
-    outside_a_transaction(server).await;
+    concurrently_finishes(outside_a_transaction(server)).await;
     lock(server).await;
     killed_halfway(server).await;
     several_at_once(&cluster).await;
