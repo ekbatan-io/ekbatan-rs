@@ -1194,6 +1194,7 @@ dependencies = [
  "diesel",
  "ekbatan",
  "heck",
+ "libsqlite3-sys",
  "regex",
  "testcontainers-modules",
  "tokio",

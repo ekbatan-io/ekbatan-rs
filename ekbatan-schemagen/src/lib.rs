@@ -20,10 +20,11 @@
 //! What it does:
 //!
 //! 1. starts a throwaway database in Docker (Testcontainers): PostgreSQL 17, MySQL 8.4 or
-//!    MariaDB 11.8, or the image tag given;
+//!    MariaDB 11.8, or the image tag given; for SQLite, a throwaway file (no Docker);
 //! 2. runs the migrations into it with ekbatan's `Migrator`, the same code an app runs;
-//! 3. reads every table of the default schema from `information_schema` (ekbatan's own,
-//!    `scheduled_tasks` and the migration history, are left out);
+//! 3. reads every table of the default schema from `information_schema` (SQLite's own catalog
+//!    on SQLite; ekbatan's tables, `scheduled_tasks`, the migration history, and on SQLite the
+//!    event log and `keyed_locks`, are left out);
 //! 4. maps each column to a Rust type (forced types first, as Java's `forcedTypes`);
 //! 5. writes, per table, Diesel's `table!` (jOOQ's table and fields), the row struct with
 //!    Diesel's derives (jOOQ's `Record`), and for a table with `id`, `version` and `state` its
@@ -51,6 +52,10 @@ const FRAMEWORK_TABLES: [&str; 4] = [
     "scheduled_tasks",
     "flyway_schema_history",
 ];
+
+/// Ekbatan's tables in a SQLite file, which has no schema to keep them apart: the event log
+/// (its own schema or database elsewhere) and the keyed locks' table.
+const SQLITE_FRAMEWORK_TABLES: [&str; 3] = ["events", "event_notifications", "keyed_locks"];
 
 /// A column's Rust type chosen by the project: Java's jOOQ `ForcedType`. Matches on
 /// `table.column` (`include_expression`) and on the database type as `information_schema`
@@ -211,6 +216,8 @@ impl Schemagen {
         let mut tables: Vec<GenTable> = Vec::new();
         for row in columns {
             if FRAMEWORK_TABLES.contains(&row.table.as_str())
+                || (self.dialect == Dialect::Sqlite
+                    && SQLITE_FRAMEWORK_TABLES.contains(&row.table.as_str()))
                 || self
                     .includes
                     .as_ref()
@@ -305,7 +312,54 @@ impl Schemagen {
                 }
                 _ => return Err(unsupported(row)),
             },
-            Dialect::Sqlite => unreachable!("TestDatabase::start refuses SQLite"),
+            // The declared type, as the migration wrote it: SQLite keeps it as text and stores
+            // by its affinity.
+            Dialect::Sqlite => match base {
+                "char" | "character"
+                    if db_type.starts_with("char") && is_id_column(&row.column) =>
+                {
+                    match db_type.replace(' ', "").as_str() {
+                        "char(36)" | "character(36)" => RustType::Uuid,
+                        _ => RustType::Text,
+                    }
+                }
+                "uuid" => RustType::Uuid,
+                "bigint" => RustType::Copy("i64"),
+                "integer" | "int" => RustType::Copy("i32"),
+                "smallint" => RustType::Copy("i16"),
+                "boolean" | "bool" => RustType::Copy("bool"),
+                "text" | "varchar" | "character varying" | "char" | "character" | "clob"
+                | "nvarchar" | "nchar" => RustType::Text,
+                "decimal_text" => {
+                    if row.collation.as_deref().map(str::to_lowercase).as_deref() != Some("decimal")
+                    {
+                        return Err(Error::Config(format!(
+                            "{}.{} keeps decimals as text without COLLATE decimal: SQLite would \
+                             compare them as text ('9.5' > '10'); declare it {} COLLATE decimal",
+                            row.table, row.column, row.db_type
+                        )));
+                    }
+                    RustType::Copy("::rust_decimal::Decimal")
+                }
+                "decimal" | "numeric" => {
+                    return Err(Error::Config(format!(
+                        "{}.{} is {}: SQLite keeps such a column as a float past 15 digits, so \
+                         money would lose cents; declare it DECIMAL_TEXT(p,s) COLLATE decimal, \
+                         which SQLite keeps as text and ekbatan reads as an exact Decimal",
+                        row.table, row.column, row.db_type
+                    )));
+                }
+                "timestamp" | "datetime" => RustType::Copy("::chrono::NaiveDateTime"),
+                "timestamp with time zone" | "timestamptz" => {
+                    RustType::Copy("::ekbatan::DbInstant")
+                }
+                "date" => RustType::Copy("::chrono::NaiveDate"),
+                "time" => RustType::Copy("::chrono::NaiveTime"),
+                "double" | "double precision" => RustType::Copy("f64"),
+                "real" | "float" => RustType::Copy("f32"),
+                "blob" | "bytea" | "binary" | "varbinary" => RustType::Bytes,
+                _ => return Err(unsupported(row)),
+            },
         };
         Ok(ty)
     }
@@ -350,9 +404,11 @@ struct ColumnRow {
     table: String,
     column: String,
     /// PostgreSQL's `data_type`; MySQL's and MariaDB's `column_type` (`char(36)`,
-    /// `bigint(20) unsigned`, ...).
+    /// `bigint(20) unsigned`, ...); SQLite's declared type (`DECIMAL_TEXT(19,4)`).
     db_type: String,
     nullable: bool,
+    /// SQLite's: the column's collation (`decimal`), when it names one.
+    collation: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -611,7 +667,8 @@ fn render_table(out: &mut String, table: &GenTable) {
     let _ = writeln!(out, "}}\n");
 }
 
-/// The throwaway database, in a container that stops when this is dropped.
+/// The throwaway database, in a container that stops when this is dropped (SQLite's: a file,
+/// deleted when this is dropped).
 struct TestDatabase {
     dialect: Dialect,
     url: String,
@@ -620,6 +677,19 @@ struct TestDatabase {
     _postgres: Option<ContainerAsync<Postgres>>,
     _mysql: Option<ContainerAsync<Mysql>>,
     _mariadb: Option<ContainerAsync<Mariadb>>,
+    sqlite_file: Option<PathBuf>,
+}
+
+impl Drop for TestDatabase {
+    fn drop(&mut self) {
+        if let Some(file) = &self.sqlite_file {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let mut path = file.clone().into_os_string();
+                path.push(suffix);
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 impl TestDatabase {
@@ -637,6 +707,7 @@ impl TestDatabase {
             _postgres: None,
             _mysql: None,
             _mariadb: None,
+            sqlite_file: None,
         };
         match dialect {
             Dialect::Postgres => {
@@ -681,13 +752,26 @@ impl TestDatabase {
                 database._mariadb = Some(container);
             }
             Dialect::Sqlite => {
-                return Err(Error::Config("schemagen doesn't read SQLite yet".to_owned()));
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or_default();
+                let file = std::env::temp_dir().join(format!(
+                    "ekbatan-schemagen-{}-{nanos}.db",
+                    std::process::id()
+                ));
+                database.url = format!("jdbc:sqlite:{}", file.display());
+                database.sqlite_file = Some(file);
             }
         }
         Ok(database)
     }
 
     fn config(&self) -> DataSourceConfig {
+        if self.dialect == Dialect::Sqlite {
+            // No login: a file.
+            return DataSourceConfig::new(self.dialect, self.url.clone(), 1);
+        }
         DataSourceConfig {
             username: Some(self.username.to_owned()),
             password: self.password.map(str::to_owned),
@@ -719,7 +803,15 @@ impl TestDatabase {
                  WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
                  ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION"
             }
-            Dialect::Sqlite => unreachable!("TestDatabase::start refuses SQLite"),
+            Dialect::Sqlite => {
+                let path = self
+                    .sqlite_file
+                    .clone()
+                    .expect("a SQLite database has its file");
+                return tokio::task::spawn_blocking(move || sqlite_columns(&path))
+                    .await
+                    .map_err(|e| Error::Config(format!("can't read SQLite's tables: {e}")))?;
+            }
         };
         let provider = ConnectionProvider::from_config(&self.config())?;
         let rows: Result<Vec<CatalogRow>, Error> = provider.db().load(diesel::sql_query(sql)).await;
@@ -731,8 +823,84 @@ impl TestDatabase {
                 column: row.column_name,
                 db_type: row.db_type,
                 nullable: row.is_nullable == "YES",
+                collation: None,
             })
             .collect())
+    }
+}
+
+/// SQLite's tables and columns, from its own catalog (`sqlite_schema`, `table_info`), and each
+/// column's collation, which only SQLite's C call `sqlite3_table_column_metadata` gives. A
+/// primary key column is taken as NOT NULL, as on the other databases (SQLite lets a NULL into
+/// one that isn't an INTEGER PRIMARY KEY, unless it says NOT NULL).
+fn sqlite_columns(path: &Path) -> Result<Vec<ColumnRow>, Error> {
+    use diesel::{Connection, RunQueryDsl};
+    let path = path.to_string_lossy().into_owned();
+    let mut connection = diesel::SqliteConnection::establish(&path)
+        .map_err(|e| Error::Config(format!("can't open {path}: {e}")))?;
+    let rows: Vec<CatalogRow> = diesel::sql_query(
+        "SELECT m.name AS table_name, p.name AS column_name, p.type AS db_type, \
+             CASE WHEN p.\"notnull\" = 0 AND p.pk = 0 THEN 'YES' ELSE 'NO' END AS is_nullable \
+             FROM sqlite_schema m JOIN pragma_table_info(m.name) p \
+             WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY m.name, p.cid",
+    )
+    .load(&mut connection)
+    .map_err(|e| Error::Config(format!("can't read SQLite's tables: {e}")))?;
+    let mut columns = Vec::with_capacity(rows.len());
+    for row in rows {
+        let collation = sqlite_collation(&mut connection, &row.table_name, &row.column_name)?;
+        columns.push(ColumnRow {
+            table: row.table_name,
+            column: row.column_name,
+            db_type: row.db_type,
+            nullable: row.is_nullable == "YES",
+            collation,
+        });
+    }
+    Ok(columns)
+}
+
+/// A SQLite column's collation, when it names one (SQLite reports `BINARY` for one that
+/// doesn't).
+fn sqlite_collation(
+    connection: &mut diesel::SqliteConnection,
+    table: &str,
+    column: &str,
+) -> Result<Option<String>, Error> {
+    use std::ffi::{CStr, CString};
+    let failed = |what: &str| Error::Config(format!("can't read {table}.{column}'s {what}"));
+    let table_c = CString::new(table).map_err(|_| failed("name"))?;
+    let column_c = CString::new(column).map_err(|_| failed("name"))?;
+    // SAFETY: the handle is the open connection's, used only for this call, on this thread;
+    // the names are NUL-terminated and live through it; SQLite's out-pointers are read before
+    // any other call on the connection, as its documentation asks.
+    let collation = unsafe {
+        connection.with_raw_connection(|db| {
+            let mut declared: *const std::os::raw::c_char = std::ptr::null();
+            let mut collation: *const std::os::raw::c_char = std::ptr::null();
+            let (mut not_null, mut primary_key, mut autoincrement) = (0, 0, 0);
+            let code = libsqlite3_sys::sqlite3_table_column_metadata(
+                db,
+                c"main".as_ptr(),
+                table_c.as_ptr(),
+                column_c.as_ptr(),
+                &mut declared,
+                &mut collation,
+                &mut not_null,
+                &mut primary_key,
+                &mut autoincrement,
+            );
+            if code != libsqlite3_sys::SQLITE_OK || collation.is_null() {
+                return None;
+            }
+            Some(CStr::from_ptr(collation).to_string_lossy().into_owned())
+        })
+    };
+    match collation {
+        None => Err(failed("collation")),
+        Some(name) if name.eq_ignore_ascii_case("binary") => Ok(None),
+        Some(name) => Ok(Some(name)),
     }
 }
 

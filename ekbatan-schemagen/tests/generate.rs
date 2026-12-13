@@ -16,21 +16,118 @@ fn body(code: &str) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_three_databases_give_the_same_module() {
+async fn the_four_databases_give_the_same_module() {
     let postgres = Schemagen::new(Dialect::Postgres).migrations(migrations("postgres"));
     let mysql = Schemagen::new(Dialect::MySql).migrations(migrations("mysql"));
     let mariadb = Schemagen::new(Dialect::MariaDb).migrations(migrations("mariadb"));
+    let sqlite = Schemagen::new(Dialect::Sqlite).migrations(migrations("sqlite"));
     // One after another: started together on one runtime, MySQL's container timed out (twice)
     // while alone it is ready in seconds.
     let postgres = postgres.generate_async().await.unwrap();
     let mysql = mysql.generate_async().await.unwrap();
     let mariadb = mariadb.generate_async().await.unwrap();
+    let sqlite = sqlite.generate_async().await.unwrap();
     println!("{postgres}");
     assert_eq!(body(&postgres), body(&mysql), "MySQL differs");
     assert_eq!(body(&postgres), body(&mariadb), "MariaDB differs");
+    assert_eq!(body(&postgres), body(&sqlite), "SQLite differs");
     assert!(postgres.contains("pub struct WalletsRecord"));
     assert!(postgres.contains("pub owner_id: ::ekbatan::DbUuid,"));
     assert!(!postgres.contains("scheduled_tasks"));
+    // SQLite keeps the event log in the app's own file: it is left out as on the others
+    assert!(!sqlite.contains("event_notifications"), "{sqlite}");
+}
+
+/// A migration folder of one file, written for the test; removed when dropped.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn folder_with(name: &str, sql: &str) -> Folder {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let folder =
+        std::env::temp_dir().join(format!("schemagen-{name}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(format!("V0001__{name}.sql")), sql).unwrap();
+    Folder(folder)
+}
+
+async fn generate_sqlite(folder: &Folder) -> Result<String, ekbatan::Error> {
+    Schemagen::new(Dialect::Sqlite)
+        .migrations(folder.0.to_str().unwrap())
+        .generate_async()
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_money_must_be_exact_text_that_compares_as_a_number() {
+    // DECIMAL on SQLite is a float past 15 digits: refused, saying what to write
+    let plain = folder_with(
+        "plain",
+        "CREATE TABLE prices (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL, \
+         state VARCHAR(24) NOT NULL, amount DECIMAL(19,4) NOT NULL);",
+    );
+    let error = generate_sqlite(&plain).await.unwrap_err().to_string();
+    assert!(error.contains("prices.amount is DECIMAL(19,4)"), "{error}");
+    assert!(
+        error.contains("DECIMAL_TEXT(p,s) COLLATE decimal"),
+        "{error}"
+    );
+    // as text without the collation, '9.5' > '10': refused
+    let text = folder_with(
+        "text",
+        "CREATE TABLE prices (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL, \
+         state VARCHAR(24) NOT NULL, amount DECIMAL_TEXT(19,4) NOT NULL);",
+    );
+    let error = generate_sqlite(&text).await.unwrap_err().to_string();
+    assert!(error.contains("without COLLATE decimal"), "{error}");
+    // written as the error says: an exact Decimal
+    let exact = folder_with(
+        "exact",
+        "CREATE TABLE prices (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL, \
+         state VARCHAR(24) NOT NULL, amount DECIMAL_TEXT(19,4) NOT NULL COLLATE decimal);",
+    );
+    let code = generate_sqlite(&exact).await.unwrap();
+    assert!(
+        code.contains("pub amount: ::rust_decimal::Decimal,"),
+        "{code}"
+    );
+    assert!(code.contains("amount -> Numeric,"), "{code}");
+    assert!(code.contains("pub id: ::ekbatan::DbUuid,"), "{code}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_leaves_ekbatan_s_tables_in_the_app_s_file_out() {
+    // SQLite has no schema to keep the event log and the lock table apart from the app's
+    let folder = folder_with(
+        "mixed",
+        "CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL);\n\
+         CREATE TABLE keyed_locks (lock_key INTEGER NOT NULL PRIMARY KEY, \
+         owner INTEGER NOT NULL, locked_until INTEGER NOT NULL);\n\
+         CREATE TABLE events (id CHAR(36) PRIMARY KEY);\n\
+         CREATE TABLE event_notifications (id CHAR(36) PRIMARY KEY);",
+    );
+    let code = generate_sqlite(&folder).await.unwrap();
+    assert!(code.contains("pub struct NotesRecord"), "{code}");
+    assert!(code.contains("    notes ("), "{code}");
+    for left_out in [
+        "keyed_locks",
+        "events",
+        "event_notifications",
+        "flyway_schema_history",
+    ] {
+        assert!(
+            !code.contains(&format!("{left_out} (")),
+            "{left_out}: {code}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
