@@ -9,7 +9,10 @@
 //!   host). When every host fails, the message gives each one's reason. The driver's choices
 //!   among them stay: `target_session_attrs=read-write` passes over a server that only reads,
 //!   `load_balance_hosts=random` tries them in a random order.
-//! - The password shows nowhere: in no error, `Debug`, log line or line of this test's output.
+//! - No login inside the URL: a `key=value` string's `user` and `password`, which tokio-postgres
+//!   read and logged in with, are refused before connecting, as a URL's are; an `@` after the
+//!   host part belongs to its value and ends no login. The password shows nowhere: in no error,
+//!   `Debug`, log line or line of this test's output.
 //!
 //! MySQL and MariaDB refuse several hosts, mysql_async reading one: the last test here (no
 //! database needed) and `ekbatan`'s unit tests. Each host's own name in the certificate check:
@@ -436,6 +439,100 @@ impl AsyncDistributedJob for Counting {
         self.runs.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
+}
+
+/// A `key=value` string carrying the login: tokio-postgres read its `user` and `password` and
+/// logged in with them. Now refused before connecting, by the app and the migrator, as a URL's
+/// login is, pointing to username and password; the password shows nowhere. The same login in
+/// `username` and `password` logs in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_inside_a_connection_string_is_refused() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    cluster
+        .run_sql(
+            GLOBAL,
+            &format!("CREATE ROLE wallet_app LOGIN PASSWORD '{PASSWORD}'"),
+        )
+        .await;
+    let port = port_of(&cluster.config(GLOBAL).url);
+    let given = DataSourceConfig {
+        username: Some("wallet_app".to_owned()),
+        password: Some(PASSWORD.to_owned()),
+        ..DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("host=127.0.0.1 port={port} dbname=postgres"),
+            2,
+        )
+    };
+    assert_eq!(
+        app_sees(&given, "current_user::text").await.unwrap(),
+        "wallet_app"
+    );
+    println!("the login in username and password, a key=value string as the URL: logged in");
+    for (inside, expected) in [
+        (
+            format!("user=wallet_app password={PASSWORD}"),
+            "The URL carries the login user (its 'user' setting) - set username instead; the \
+             login password (its 'password' setting) - set password instead",
+        ),
+        (
+            format!("password='{PASSWORD}'"),
+            "The URL carries the login password (its 'password' setting). Set password instead",
+        ),
+        (
+            "USER=wallet_app".to_owned(),
+            "The URL carries the login user (its 'USER' setting). Set username instead",
+        ),
+    ] {
+        let config = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("host=127.0.0.1,127.0.0.1 port=1,{port} dbname=postgres {inside}"),
+            2,
+        );
+        let app = app_sees(&config, "current_user::text").await.unwrap_err();
+        let migrator = Migrator::migrate(&config, [cluster.migrations()])
+            .await
+            .unwrap_err();
+        for shown in [
+            app.to_string(),
+            format!("{app:?}"),
+            migrator.to_string(),
+            format!("{migrator:?}"),
+            format!("{config:?}"),
+        ] {
+            assert!(!shown.contains(PASSWORD), "the password is shown");
+            assert!(
+                shown.contains("redacted") || shown.contains(expected),
+                "{shown}"
+            );
+        }
+        assert!(matches!(app, Error::Config(_)), "{app}");
+        println!("a key=value string carrying the login: the app and the migrator refused ({app})");
+    }
+    no_password_logged();
+}
+
+/// An `@` after the host part is part of a value, as libpq and Java's driver read it: given to
+/// tokio-postgres as written, it read the text before it as a login and went to a host named
+/// after it (`work`).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_at_after_the_host_ends_no_login() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let base = cluster.config(GLOBAL);
+    let config = DataSourceConfig {
+        url: format!("{}?application_name=me@work", base.url),
+        ..base
+    };
+    let name = "current_setting('application_name')";
+    let app = app_sees(&config, name).await.unwrap();
+    let migrator = migrator_saw(&config, name, "at-in-a-value").await.unwrap();
+    assert_eq!((app.as_str(), migrator.as_str()), ("me@work", "me@work"));
+    println!(
+        "?application_name=me@work: the app's session and the migrator's are named me@work, on \
+         the URL's host"
+    );
 }
 
 /// MySQL and MariaDB: a URL naming several hosts, in a YAML and a TOML file, is refused when the

@@ -578,49 +578,43 @@ enum Secret {
 const WHY: &str = ": a URL is logged and repeated where user names and secrets must never be. \
                    The URL is not repeated here.";
 
-/// Refuses a URL whose text carries a login or a secret - a user or a password before an `@`,
-/// or a setting in its query that holds one - as Java's `JdbcUrlCredentials` does; and, on MySQL
-/// and MariaDB, one naming several hosts, which their driver doesn't read. Only names are read,
-/// never values; each refused setting is named once.
+/// Refuses a URL whose text carries a login or a secret - a user or a password before an `@`, or
+/// a setting that holds one - read where Java's `JdbcUrlCredentials` reads a URL's text, and in
+/// a PostgreSQL `key=value` connection string given as the URL; and, on MySQL and MariaDB, one
+/// naming several hosts, which their driver doesn't read. Only names are read, never values;
+/// each refused setting is named once.
 fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
-    let Some(start) = url.find("://").map(|at| at + 3) else {
-        return Ok(());
-    };
-    let rest = &url[start..];
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (login, hosts) = match rest[..end].rsplit_once('@') {
-        Some((login, hosts)) => (Some(login), hosts),
-        None => (None, &rest[..end]),
-    };
     let mut refusals: Vec<(String, &str)> = Vec::new();
-    if let Some(login) = login {
-        let (user, password) = login.split_once(':').unwrap_or((login, ""));
-        match (!user.trim().is_empty(), !password.trim().is_empty()) {
-            (true, true) => refusals.push((
-                "a user name and a password before an '@'".to_owned(),
-                "set username and password instead",
-            )),
-            (true, false) => refusals.push((
-                "a user name before an '@'".to_owned(),
-                "set username instead",
-            )),
-            (false, true) => refusals.push((
-                "a password before an '@'".to_owned(),
-                "set password instead",
-            )),
-            (false, false) => {}
-        }
+    let mut found = Found::default();
+    if is_conninfo(dialect, url) {
+        found.settings = conninfo_names(url);
+    } else if dialect == Dialect::Sqlite && !url.contains("://") {
+        return Ok(());
+    } else {
+        read_url(url, &mut found);
     }
-    let query = rest[end..].split_once('?').map_or("", |(_, query)| query);
-    let query = query.split_once('#').map_or(query, |(query, _)| query);
+    match (found.user, found.password) {
+        (true, true) => refusals.push((
+            "a user name and a password before an '@'".to_owned(),
+            "set username and password instead",
+        )),
+        (true, false) => refusals.push((
+            "a user name before an '@'".to_owned(),
+            "set username instead",
+        )),
+        (false, true) => refusals.push((
+            "a password before an '@'".to_owned(),
+            "set password instead",
+        )),
+        (false, false) => {}
+    }
+    let settings = found.settings;
     let mut named: Vec<String> = Vec::new();
-    for piece in query.split('&') {
-        let (name, value) = piece.split_once('=').unwrap_or((piece, ""));
+    for (name, has_value) in &settings {
         // A setting with no value carries nothing.
-        if value.trim().is_empty() {
+        if !has_value {
             continue;
         }
-        let name = decoded(name);
         let name = name.trim();
         let key: String = name
             .chars()
@@ -661,7 +655,7 @@ fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
         )));
     }
     // PostgreSQL's driver tries several hosts in turn; MySQL's and MariaDB's reads one.
-    if hosts.contains(',') && matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
+    if found.hosts > 1 && matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
         return Err(Error::Config(
             "The URL names several hosts, and mysql_async, the driver for MySQL and MariaDB \
              here, reads one host from a URL: a list such as db1,db2 it takes as the name of a \
@@ -675,6 +669,276 @@ fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
 
 /// `%XX` escapes decoded, as the drivers and SQLAlchemy decode a URL's settings. A `+` stays a
 /// `+` (a time zone's sign), and text with a malformed escape stays as written.
+/// Whether a PostgreSQL URL is libpq's `key=value` connection string, PostgreSQL's other form of
+/// URL, told apart as tokio-postgres tells them: a URL starts `postgres://` or `postgresql://`
+/// (or, read from a file, `jdbc:`). A `://` inside a value doesn't make a string a URL.
+pub(crate) fn is_conninfo(dialect: Dialect, url: &str) -> bool {
+    dialect == Dialect::Postgres
+        && !url
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("jdbc:"))
+        && !url.starts_with("postgres://")
+        && !url.starts_with("postgresql://")
+}
+
+/// What a URL's text carries: its settings, each name as written with whether a value follows
+/// it; a user or a password before an `@`; and how many hosts its host part names.
+#[derive(Default)]
+struct Found {
+    settings: Vec<(String, bool)>,
+    user: bool,
+    password: bool,
+    hosts: usize,
+}
+
+/// Java's `JdbcUrlCredentials.read`: a URL's text read where the drivers Java accepts read
+/// settings, and nowhere else - a word such as `password` in a host name, a database name or
+/// inside another setting's value is not a setting. Each URL held inside it (an SSH tunnel's
+/// real URL) is read the same way, from its `jdbc:` to the next one's.
+fn read_url(url: &str, found: &mut Found) {
+    read_one(url, found, true);
+    let mut nested = index_of_jdbc(url, 1);
+    while let Some(start) = nested {
+        let next = index_of_jdbc(url, start + 1);
+        read_one(&url[start..next.unwrap_or(url.len())], found, false);
+        nested = next;
+    }
+}
+
+fn index_of_jdbc(text: &str, from: usize) -> Option<usize> {
+    text.char_indices().map(|(i, _)| i).find(|&i| {
+        i >= from
+            && text
+                .get(i..i + 5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("jdbc:"))
+    })
+}
+
+/// One URL, read in the form it is written in, as Java reads it: with a host part after `//`, a
+/// login before an `@` and MySQL's host settings in parentheses, then `;` settings right after
+/// the host part, or the query after `?` (settings separated by `&`) and `;` settings in the
+/// path; with settings from the start, `;` settings; otherwise the query.
+fn read_one(url: &str, found: &mut Found, outer: bool) {
+    let question = url.find('?');
+    let semicolon = url.find(';');
+    if let Some(slashes) = url.find("//")
+        && question.is_none_or(|q| slashes < q)
+        && semicolon.is_none_or(|s| slashes < s)
+        && !url[..slashes].contains('=')
+    {
+        let (end, hosts) = read_hosts(url, slashes + 2, found);
+        if outer {
+            found.hosts = hosts;
+        }
+        if url[end..].starts_with(';') {
+            read_semicolon_settings(&url[end + 1..], found);
+            return;
+        }
+        let query = url[end..].find('?').map(|q| q + end);
+        let path = &url[end..query.unwrap_or(url.len())];
+        if let Some(at) = path.find(';') {
+            read_semicolon_settings(&path[at + 1..], found);
+        }
+        if let Some(query) = query {
+            read_query(&url[query + 1..], found);
+        }
+        return;
+    }
+    let stop = match (question, semicolon) {
+        (Some(q), Some(s)) => Some(q.min(s)),
+        (q, s) => q.or(s),
+    };
+    if url[..stop.unwrap_or(url.len())].contains('=') {
+        read_semicolon_settings(url, found);
+    } else if let Some(question) = question {
+        read_query(&url[question + 1..], found);
+    }
+}
+
+fn read_query(query: &str, found: &mut Found) {
+    for piece in query.split('&') {
+        add_setting(piece, found);
+    }
+}
+
+fn read_semicolon_settings(settings: &str, found: &mut Found) {
+    for piece in settings.split(';') {
+        read_semicolon_piece(piece, true, found);
+    }
+}
+
+/// The host part, read as MySQL's driver reads it: it ends at the first `/`, `?` or `#`, or at a
+/// `;` or the end outside parentheses. Each host of a list (`h1,h2`) can carry its own user and
+/// password before an `@`. Inside parentheses are MySQL's host settings: separated by `,` in
+/// `(host=h1,user=a)`, one to each pair in `address=(host=h1)(user=a)`. Where it ends, and how
+/// many hosts it names.
+fn read_hosts(url: &str, start: usize, found: &mut Found) -> (usize, usize) {
+    let mut depth = 0;
+    let mut host_start = start;
+    let mut at: Option<usize> = None;
+    let mut parenthesis = start;
+    let mut hosts = 1;
+    for (i, c) in url[start..].char_indices().map(|(i, c)| (i + start, c)) {
+        if matches!(c, '/' | '?' | '#') || (depth == 0 && matches!(c, ';' | ',')) {
+            if depth > 0 {
+                // An unclosed parenthesis: what follows it is still read as settings.
+                read_host_settings(url, host_start, at, &url[parenthesis..i], found);
+                depth = 0;
+            }
+            if let Some(at) = at {
+                read_user_info(&url[host_start..at], found);
+            }
+            if c != ',' {
+                return (i, hosts);
+            }
+            hosts += 1;
+            host_start = i + 1;
+            at = None;
+        } else if c == '(' {
+            if depth == 0 {
+                parenthesis = i + 1;
+            }
+            depth += 1;
+        } else if c == ')' && depth > 0 {
+            depth -= 1;
+            if depth == 0 {
+                read_host_settings(url, host_start, at, &url[parenthesis..i], found);
+            }
+        } else if depth == 0 && c == '@' && at.is_none() {
+            at = Some(i);
+        }
+    }
+    if depth > 0 {
+        read_host_settings(url, host_start, at, &url[parenthesis..], found);
+    }
+    if let Some(at) = at {
+        read_user_info(&url[host_start..at], found);
+    }
+    (url.len(), hosts)
+}
+
+/// One pair of parentheses of a host: one setting in MySQL's `address=` form, a list in its
+/// other form.
+fn read_host_settings(
+    url: &str,
+    host_start: usize,
+    at: Option<usize>,
+    inside: &str,
+    found: &mut Found,
+) {
+    let mut form = at.map_or(host_start, |at| at + 1);
+    while url[form..].starts_with([' ', '[']) {
+        form += 1;
+    }
+    if url
+        .get(form..form + 8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("address="))
+    {
+        add_setting(inside, found);
+    } else {
+        for piece in inside.split(',') {
+            add_setting(piece, found);
+        }
+    }
+}
+
+/// What comes before an `@`: a user before the `:`, a password after it.
+fn read_user_info(user_info: &str, found: &mut Found) {
+    let info = user_info.trim();
+    let (user, password) = match info.split_once(':') {
+        Some((user, password)) => (user, Some(password)),
+        None => (info, None),
+    };
+    if !user.trim().is_empty() {
+        found.user = true;
+    }
+    if password.is_some_and(|password| !password.trim().is_empty()) {
+        found.password = true;
+    }
+}
+
+/// One piece of `;` settings: a name before its `=`, after any `:`. A value that opens with a
+/// quote or a parenthesis can hold a setting of its own (DataDirect's
+/// `AlternateServers=(db2:5432;Password=x)`), read too, one level deep.
+fn read_semicolon_piece(piece: &str, outer: bool, found: &mut Found) {
+    let Some(equals) = piece.find('=') else {
+        return;
+    };
+    let name = &piece[..equals];
+    let name = name.rfind(':').map_or(name, |colon| &name[colon + 1..]);
+    add_setting(&format!("{name}{}", &piece[equals..]), found);
+    let value = piece[equals + 1..].trim_start();
+    if outer && value.starts_with(['"', '\'', '(']) {
+        read_semicolon_piece(&value[1..], false, found);
+    }
+}
+
+/// A `name=value` piece, or a bare name: the name with its `%XX` escapes decoded and its spaces
+/// trimmed. A name holding `/` is part of a path, never a setting.
+fn add_setting(piece: &str, found: &mut Found) {
+    let (name, value) = match piece.split_once('=') {
+        Some((name, value)) => (name, Some(value)),
+        None => (piece, None),
+    };
+    let name = decoded(name);
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') {
+        return;
+    }
+    found.settings.push((
+        name.to_owned(),
+        value.is_some_and(|value| !value.trim().is_empty()),
+    ));
+}
+
+/// The settings a PostgreSQL `key=value` connection string carries, each with whether a value
+/// follows it, read as `conninfo_pieces` reads them (a quoted value is one value, `''` none) but
+/// on past what tokio-postgres would stop at or refuse - an empty name, a word with no `=`, an
+/// open quote - so that a login written there is found wherever it stands in the text.
+fn conninfo_names(text: &str) -> Vec<(String, bool)> {
+    let mut names = Vec::new();
+    let mut chars = text.chars().peekable();
+    loop {
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if chars.peek().is_none() {
+            return names;
+        }
+        let mut name = String::new();
+        while let Some(c) = chars.next_if(|c| !c.is_whitespace() && *c != '=') {
+            name.push(c);
+        }
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        if chars.next_if_eq(&'=').is_none() {
+            continue;
+        }
+        while chars.next_if(|c| c.is_whitespace()).is_some() {}
+        let mut has_value = false;
+        if chars.next_if_eq(&'\'').is_some() {
+            // Up to the closing quote, or the end; a backslash takes the character after it.
+            while let Some(c) = chars.next() {
+                match c {
+                    '\'' => break,
+                    '\\' => {
+                        chars.next();
+                        has_value = true;
+                    }
+                    _ => has_value = true,
+                }
+            }
+        } else {
+            while let Some(c) = chars.next_if(|c| !c.is_whitespace()) {
+                has_value = true;
+                if c == '\\' {
+                    chars.next();
+                }
+            }
+        }
+        if !name.is_empty() {
+            names.push((name, has_value));
+        }
+    }
+}
+
 pub(crate) fn decoded(text: &str) -> String {
     if !text.contains('%') {
         return text.to_owned();
@@ -868,7 +1132,7 @@ impl fmt::Debug for DataSourceConfig {
             .field("dialect", &self.dialect)
             .field(
                 "url",
-                &if self.dialect == Dialect::Postgres && !self.url.contains("://") {
+                &if is_conninfo(self.dialect, &self.url) {
                     redact_conninfo(&self.url)
                 } else {
                     redact_url(&self.url)
@@ -960,6 +1224,9 @@ pub(crate) fn conninfo_pieces(text: &str) -> Option<Vec<(&str, &str)>> {
 
 /// The URL as it may be printed: `scheme://user:<redacted>@host/db?name=<redacted>` - the
 /// password before an `@` and every value of the query hidden (a value there can be a secret).
+/// Settings written elsewhere, where Java's drivers read some (MySQL's host settings in
+/// parentheses, `;` settings after the host part or in the path), and a `#` part are hidden
+/// whole.
 fn redact_url(url: &str) -> String {
     let Some(start) = url.find("://").map(|at| at + 3) else {
         return url.to_owned();
@@ -967,21 +1234,36 @@ fn redact_url(url: &str) -> String {
     let rest = &url[start..];
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let mut shown = url[..start].to_owned();
+    let hosts = |hosts: &str| {
+        if hosts.contains(['(', '=', ';']) {
+            "<redacted>".to_owned()
+        } else {
+            hosts.to_owned()
+        }
+    };
     match rest[..end].rsplit_once('@') {
-        Some((login, hosts)) => {
+        Some((login, after_login)) => {
             let user = login.split_once(':').map_or(login, |(user, _)| user);
             let hidden = if login.contains(':') {
                 ":<redacted>"
             } else {
                 ""
             };
-            shown.push_str(&format!("{user}{hidden}@{hosts}"));
+            shown.push_str(&format!("{}{hidden}@{}", hosts(user), hosts(after_login)));
         }
-        None => shown.push_str(&rest[..end]),
+        None => shown.push_str(&hosts(&rest[..end])),
     }
     let after = &rest[end..];
+    let (after, fragment) = match after.split_once('#') {
+        Some((before, _)) if !before.contains('?') => (before, true),
+        _ => (after, false),
+    };
+    let path = |path: &str| match path.split_once(';') {
+        Some((before, _)) => format!("{before};<redacted>"),
+        None => path.to_owned(),
+    };
     match after.split_once('?') {
-        Some((path, query)) => {
+        Some((before, query)) => {
             let pieces: Vec<String> = query
                 .split('&')
                 .map(|piece| match piece.split_once('=') {
@@ -990,9 +1272,12 @@ fn redact_url(url: &str) -> String {
                     None => "<redacted>".to_owned(),
                 })
                 .collect();
-            shown.push_str(&format!("{path}?{}", pieces.join("&")));
+            shown.push_str(&format!("{}?{}", path(before), pieces.join("&")));
         }
-        None => shown.push_str(after),
+        None => shown.push_str(&path(after)),
+    }
+    if fragment {
+        shown.push_str("#<redacted>");
     }
     shown
 }
@@ -1323,6 +1608,167 @@ mod tests {
         let one = mysql_async::Opts::from_url("mysql://h1,h2/app").unwrap();
         assert_eq!(one.ip_or_hostname(), "h1,h2");
         assert!(mysql_async::Opts::from_url("mysql://h1:3306,h2:3307/app").is_err());
+    }
+
+    /// A libpq `key=value` connection string given as a PostgreSQL URL: tokio-postgres reads
+    /// its `user` and `password` and logged in with them. Its words are read as a URL's query
+    /// settings are, so a login or a secret there is refused alike, in any letter case, pointing
+    /// to username and password, never showing the value; a word with no value carries nothing.
+    #[test]
+    fn a_connection_string_never_carries_a_login_or_a_secret() {
+        let refused = |url: String| {
+            let config = DataSourceConfig::new(Dialect::Postgres, url, 5);
+            let error = config.validate().unwrap_err();
+            for shown in [
+                error.to_string(),
+                format!("{error:?}"),
+                format!("{config:?}"),
+            ] {
+                assert!(!shown.contains(PASSWORD), "{shown}");
+                assert!(
+                    !shown.contains("db.internal"),
+                    "the URL is repeated: {shown}"
+                );
+            }
+            error.to_string()
+        };
+        let m = refused(format!(
+            "host=db.internal dbname=x user=app password={PASSWORD}"
+        ));
+        assert!(
+            m.contains(
+                "The URL carries the login user (its 'user' setting) - set username instead; \
+                 the login password (its 'password' setting) - set password instead: a URL is \
+                 logged and repeated"
+            ),
+            "{m}"
+        );
+        let m = refused(format!(
+            "host=db.internal password = '{PASSWORD} and more' dbname=x"
+        ));
+        assert!(
+            m.contains(
+                "The URL carries the login password (its 'password' setting). Set password \
+                 instead"
+            ),
+            "{m}"
+        );
+        for (url, expected) in [
+            (
+                "host=db.internal USER=app".to_owned(),
+                "the login user (its 'USER' setting). Set username instead",
+            ),
+            (
+                format!("host=db.internal PassWord={PASSWORD}"),
+                "the login password (its 'PassWord' setting). Set password instead",
+            ),
+            (
+                format!("host=db.internal sslpassword={PASSWORD}"),
+                "a secret (its 'sslpassword' setting). Remove it",
+            ),
+            (
+                format!("host=db.internal password2={PASSWORD}"),
+                "a secret (its 'password2' setting). Remove it",
+            ),
+        ] {
+            let m = refused(url);
+            assert!(m.contains(expected), "{m}");
+        }
+        // Found wherever it stands: after a word tokio-postgres stops reading at (it read the
+        // login before one), or one it can't read, and in a string with `://` inside a value.
+        for url in [
+            format!("host=db.internal user=app password={PASSWORD} =x"),
+            format!("=x host=db.internal password={PASSWORD}"),
+            format!("host=db.internal oops password={PASSWORD}"),
+            format!("host=db.internal application_name=a://b password={PASSWORD}"),
+            // The value after `password=` and a space: tokio-postgres reads `{PASSWORD}` as the
+            // password, as libpq does.
+            format!("host=db.internal password= {PASSWORD}"),
+        ] {
+            let m = refused(url);
+            assert!(m.contains("(its 'password' setting)"), "{m}");
+        }
+        // Not a login: an empty value, a watched word as a value, one inside an open quote.
+        for url in [
+            "host=db.internal password=''",
+            "host=db.internal password=",
+            "host=db.internal dbname=password application_name=user",
+            "host=db.internal application_name='a password=b",
+        ] {
+            DataSourceConfig::new(Dialect::Postgres, url, 5)
+                .validate()
+                .unwrap();
+        }
+    }
+
+    /// Java reads a URL's settings in more places than the query - MySQL's host settings in
+    /// parentheses, `;` settings after the host part or in the path, a URL held inside another -
+    /// and refuses a login or a secret there. So does Rust: no driver here reads them as the login,
+    /// but `Debug` printed them. The value never shows, refused or only printed.
+    #[test]
+    fn a_login_is_refused_wherever_java_reads_settings() {
+        for (dialect, url, expected) in [
+            (
+                Dialect::MySql,
+                format!("mysql://address=(host=db.internal)(user=app)(password={PASSWORD})/x"),
+                "the login user (its 'user' setting) - set username instead; the login password",
+            ),
+            (
+                Dialect::MySql,
+                format!("mysql://(host=db.internal,port=3306,password={PASSWORD})/x"),
+                "the login password (its 'password' setting)",
+            ),
+            (
+                Dialect::Postgres,
+                format!("postgres://db.internal;password={PASSWORD}/x"),
+                "the login password (its 'password' setting)",
+            ),
+            (
+                Dialect::Postgres,
+                format!("postgres://db.internal/x;sslpassword={PASSWORD}"),
+                "a secret (its 'sslpassword' setting)",
+            ),
+            (
+                Dialect::MariaDb,
+                format!("mysql://db.internal/x;Password={PASSWORD}"),
+                "the login password (its 'Password' setting)",
+            ),
+            (
+                Dialect::Postgres,
+                format!("postgres://db.internal/x?tunnel=jdbc:mysql://app:{PASSWORD}@h/y"),
+                "a user name and a password before an '@'",
+            ),
+        ] {
+            let config = DataSourceConfig::new(dialect, &url, 5);
+            let error = config.validate().unwrap_err();
+            for shown in [
+                error.to_string(),
+                format!("{error:?}"),
+                format!("{config:?}"),
+            ] {
+                assert!(!shown.contains(PASSWORD), "{shown}");
+            }
+            assert!(error.to_string().contains(expected), "{error}");
+            let jdbc = url
+                .replacen("postgres://", "jdbc:postgresql://", 1)
+                .replacen("mysql://", "jdbc:mysql://", 1);
+            let error = DataSourceConfig::from_jdbc_url(&jdbc, 5).unwrap_err();
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        // MySQL's host settings name one host, however many commas they hold.
+        let one = DataSourceConfig::new(Dialect::MySql, "mysql://(host=a,port=1)/x", 5);
+        one.validate().unwrap();
+        // Printed, whatever is checked: a `#` part hidden too.
+        for url in [
+            format!("mysql://address=(host=db)(password={PASSWORD})/x"),
+            format!("postgres://db/x;password={PASSWORD}?a=b"),
+            format!("postgres://db/x#password={PASSWORD}"),
+            format!("postgres://app:{PASSWORD}@db;password={PASSWORD}/x"),
+        ] {
+            let shown = format!("{:?}", DataSourceConfig::new(Dialect::MySql, url, 5));
+            assert!(!shown.contains(PASSWORD), "{shown}");
+            assert!(shown.contains("<redacted>"), "{shown}");
+        }
     }
 
     #[test]

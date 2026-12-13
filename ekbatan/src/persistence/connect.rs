@@ -761,8 +761,11 @@ fn passed<'a>(config: &'a DataSourceConfig, own: &[&str]) -> Vec<(&'a str, &'a s
 /// one of each: so where a property gives `host` or `port`, the address is moved into the
 /// query first, less what the property replaces.
 ///
-/// One more thing tokio-postgres reads otherwise than libpq and Java's driver: a query's
-/// `host=db1,db2` it takes as one host, so each goes in a `host=` of its own.
+/// Two more things tokio-postgres reads otherwise than libpq and Java's driver: a query's
+/// `host=db1,db2` it takes as one host, so each goes in a `host=` of its own; and it ends a
+/// login at the first `@` anywhere in the URL, so `?application_name=me@work` would make it log
+/// in to a host `work` - an `@` after the host part goes to it as `%40`, which it reads back as
+/// `@`.
 fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
     let given = |name: &str| settings.iter().any(|(given, _)| *given == name);
     let (rest, fragment) = url
@@ -771,6 +774,7 @@ fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
     let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (scheme, after) = address.split_once("://").unwrap_or(("postgres", address));
     let (mut authority, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+    let at = |text: &str| text.replace('@', "%40");
     let mut kept = Vec::new();
     if given("host") || given("port") {
         // An empty login before an `@` (the only one `validate` lets through) carries nothing.
@@ -806,17 +810,17 @@ fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
                 kept.push(format!("host={}", crate::config::url_encoded(host)));
             }
         } else {
-            kept.push(piece.to_owned());
+            kept.push(at(piece));
         }
     }
-    let mut out = format!("{scheme}://{authority}{path}");
+    let mut out = format!("{scheme}://{authority}{}", at(path));
     if !kept.is_empty() {
         out.push('?');
         out.push_str(&kept.join("&"));
     }
     if let Some(fragment) = fragment {
         out.push('#');
-        out.push_str(fragment);
+        out.push_str(&at(fragment));
     }
     // A `host` setting is a list, `db1,db2`, as libpq reads it and tokio-postgres reads it in a
     // `key=value` string; a URL's `host=` it reads as one host, so each goes in one of its own.
@@ -1986,6 +1990,27 @@ mod tests {
         };
         assert!(random("postgres://h1,h2/app?load_balance_hosts=random"));
         assert!(!random("postgres://h1,h2/app"));
+    }
+
+    /// tokio-postgres ends a login at the first `@` anywhere in a URL: given
+    /// `?application_name=me@work` as it is, it read a user `db/app?application_name=me` and
+    /// went to a host `work`. libpq and Java's driver read the `@` as part of the value. It goes
+    /// to tokio-postgres as `%40`, which it reads back as `@`.
+    #[test]
+    fn an_at_after_the_host_is_no_login() {
+        use tokio_postgres::config::Host;
+        let pg = pg_target(
+            "postgres://db/my@app?application_name=me@work&options=-c%20a%3D1",
+            &[],
+        );
+        assert_eq!(pg.get_hosts(), [Host::Tcp("db".to_owned())]);
+        assert_eq!(pg.get_dbname(), Some("my@app"));
+        assert_eq!(pg.get_application_name(), Some("me@work"));
+        assert!(
+            pg.get_user().is_none_or(|user| !user.contains('/')),
+            "{:?}",
+            pg.get_user()
+        );
     }
 
     /// Lists tokio-postgres refuses (one port for every host or one for each, one address for
