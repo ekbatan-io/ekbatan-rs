@@ -27,8 +27,9 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
     (`event_persister.rs`); `blocking/` (`Action`, `ActionExecutor`), `aio/` (`AsyncAction`,
     `AsyncActionExecutor`: the engine).
   - `migration.rs` `Migrator`: Java's `FlywayMigrator`, with Flyway 13.10.3's rules, history
-    table (`flyway_schema_history`), checksums, lock and messages, on the app's own drivers
-    (docs/FLYWAY-LEDGER.md: every Flyway behaviour, and whether it is the same here).
+    table (`flyway_schema_history`), checksums, lock and messages (in Rust's words where
+    Flyway's would be untrue here), on the app's own drivers (docs/FLYWAY-LEDGER.md: every
+    Flyway behaviour, and whether it is the same here).
     `migration/resolver.rs` reads the files, `migration/info.rs` decides each one's state as
     Flyway does (no database in it: unit-tested), `migration/runner.rs` runs the commands,
     `migration/database/` holds what differs per database (Flyway's `Database` classes), and
@@ -91,10 +92,12 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   (`cargo test`; Docker for the three servers, SQLite runs on files in a temporary folder).
   SQLite's differences: `docs/reference/dialects/sqlite.md`; each SQLite behaviour and its
   test: `docs/SQLITE-LEDGER.md`.
-- The migrator is Flyway 13.10.3 as a user sees it (`docs/FLYWAY-LEDGER.md`). A change to it is
-  also run beside real Flyway on all four databases: `scripts/flyway-twins/run.sh` (needs a JDK
-  and Docker; SQLite runs on a file, Flyway on the SQLite JDBC driver; CI's `flyway-twins.yml`
-  runs it when the migrator changes). A difference the ledger doesn't allow fails the run.
+- The migrator is Flyway 13.10.3 as a user sees it (`docs/FLYWAY-LEDGER.md`), except where
+  Flyway's text would be untrue for Rust: its messages use the builder's setting names and Rust's
+  URL forms, not Flyway's names or JDBC URLs (the ledger's W rows). A change to it is also run
+  beside real Flyway on all four databases: `scripts/flyway-twins/run.sh` (needs a JDK and
+  Docker; SQLite runs on a file, Flyway on the SQLite JDBC driver; CI's `flyway-twins.yml` runs it
+  when the migrator changes). A difference the ledger doesn't allow fails the run.
 - 2-week rule: a crate release is adopted only once it is at least 14 days old, transitive ones
   included. Stable cargo has no date cutoff, so young transitive crates are pinned in `age-pins/`.
 - The toolchain is pinned in `rust-toolchain.toml`.
