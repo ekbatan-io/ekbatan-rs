@@ -35,7 +35,7 @@ start empty and keep the pool's defaults.
 | field | default | what it is |
 | --- | --- | --- |
 | `dialect` | - | `Dialect::Postgres`, `Dialect::MySql`, `Dialect::MariaDb` or `Dialect::Sqlite` |
-| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. One host; no login and no secret in it. For SQLite, `jdbc:sqlite:<path>` - see [A SQLite file](#a-sqlite-file) |
+| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. No login and no secret in it. PostgreSQL's may name [several hosts](#several-hosts), MySQL's and MariaDB's one. For SQLite, `jdbc:sqlite:<path>` - see [A SQLite file](#a-sqlite-file) |
 | `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username). SQLite has no login: refused there |
 | `password` | `None` | the login password. Leave it out for a login that has none, and on SQLite |
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
@@ -100,13 +100,49 @@ determine the database dialect"). A Java driver's other forms - `jdbc:mysql:auro
 `jdbc:mariadb:sequential://`, `jdbc:postgresql:database` with no host - are refused by name,
 with the form that is read.
 
-**One host in the URL.** A URL with several (`jdbc:postgresql://h1:5432,h2:5432/wallet`) is
-refused: Ekbatan builds no failover between hosts. The `host` driver setting is tokio-postgres's,
-and may list several (see [Driver settings](#driver-settings)).
-
 The URL's query settings become `data_source_properties`, in order, and are checked as such.
 `%XX` escapes are decoded (`application_name=wallet%20service` is `wallet service`); a `+` stays
 a `+`. The URL kept is the address alone, and an empty login (`//@host`) is dropped from it.
+
+### Several hosts
+
+On PostgreSQL the URL may name several hosts, as Java's driver and libpq read them. Each is tried
+in turn until one connects:
+
+- `jdbc:postgresql://db1:5432,db2:5433/wallet` in a config file or `from_jdbc_url`, and
+  `postgres://db1:5432,db2:5433/wallet` in code. A host written without a port is on 5432.
+- a libpq `key=value` string as the URL, in code: `host=db1,db2 port=5432,5433 dbname=wallet`,
+  with one port for every host or one for each.
+- the `host` and `port` driver settings, `db1,db2`, in place of the URL's (see
+  [Driver settings](#driver-settings)).
+
+The app's connections, the migrator's and the distributed jobs' all try them in turn, as libpq
+does: each host with its own port and address, its own name for the certificate check
+(`sslmode=verify-full`), and its own `.pgpass` line. The driver's own settings choose among them:
+`target_session_attrs=read-write` passes over a server that only reads, and
+`load_balance_hosts=random` tries the hosts in a random order. When every host fails, the error
+gives each one's reason, naming each host by its place in the list (a host's name can be a
+setting's value, and no value is printed):
+
+```
+no database connection: connecting failed on each of the 2 hosts, tried in turn:
+host 1 - error connecting to server: Connection refused (os error 111); host 2 - ...
+```
+
+**Set `connect_timeout` with several hosts.** It bounds each host's try, as libpq's does, so a
+host that takes the connection and never answers is given up on and the next one is tried.
+Without it nothing gives up on such a host: the hosts after it are never tried, and a caller's
+wait ends at `connection_timeout`.
+
+Tested on PostgreSQL 17 (`wallet-example/tests/connection_urls.rs`, `tls.rs`,
+`pg_environment.rs`): a first host that refuses the connection, one no DNS finds, and one that
+never answers (with `connect_timeout`), each followed by a live one, in each form, for the app
+and the migrator; the distributed jobs past a dead first host; every host dead; each host's own
+certificate name and `.pgpass` line; `target_session_attrs` and `load_balance_hosts` on two
+servers.
+
+MySQL and MariaDB take one host. mysql_async, their driver here, reads one host from a URL, so a
+URL naming several is refused, with that reason. (Java's MySQL and MariaDB drivers read several.)
 
 ### A SQLite file
 
@@ -139,6 +175,11 @@ around, so a URL with a login or a secret in it is refused - in a config file, b
 - a `user` or `password` setting in the query, in any letter case, and the secrets a driver could
   read there (`sslpassword`, `keyPassword`, `trustStorePassword`, `password1` ...). A setting
   with no value carries nothing and is let through.
+- the same words in a PostgreSQL `key=value` string given as the URL
+  (`host=db user=app password=...`): tokio-postgres reads them as the login, as it reads a URL's;
+- the same words where Java's drivers read settings outside the query: MySQL's host settings in
+  parentheses (`address=(host=db)(password=...)`), settings after a `;` behind the host or in the
+  path, and a URL held inside another (`?tunnel=jdbc:mysql://app:secret@...`).
 
 ```
 The URL carries the login password (its 'password' setting). Set password instead: a URL is
@@ -168,9 +209,10 @@ SQLite has no login, so there is no warning there either.
 a `ShardingConfig`, a member, a migration target - shows `<redacted>` for the password, for a
 password written into the URL by mistake, for **every** value in the URL's query
 (`?sslmode=<redacted>`), for **every** value of a PostgreSQL `key=value` connection string given
-as the URL (`host=<redacted> password=<redacted>`), and for **every** `data_source_properties`
-value. Only the names are shown. `tracing::info!("{layout:?}")` is safe to write. No error
-message repeats a value either.
+as the URL (`host=<redacted> password=<redacted>`), for settings written in the host part or
+after a `;`, and a `#` part, and for **every** `data_source_properties` value. Only the names
+are shown. `tracing::info!("{layout:?}")` is safe to write. No error message repeats a value
+either.
 
 ## Driver settings
 
@@ -201,8 +243,8 @@ How each one gets there:
 - **PostgreSQL**: added to the URL's settings, so tokio-postgres reads them as libpq reads a URL's.
   A property replaces the URL's setting of the same name. That holds for `host`, `hostaddr` and
   `port` too, where tokio-postgres alone would add a second host after the URL's: given one, the
-  URL's own is not used. `host` may list several hosts, `db1,db2`, as libpq's does: tokio-postgres
-  tries each in turn.
+  URL's own is not used. `host` may list several hosts, `db1,db2`, as libpq's does: each is
+  tried in turn (see [Several hosts](#several-hosts)).
 - **MySQL and MariaDB**: added to the URL as mysql_async's parameters
   (`mysql://host/db?compression=true`). A property wins over the URL's. They are read together,
   as mysql_async reads them.
@@ -228,7 +270,7 @@ Ekbatan reads these itself, as it always has.
 | `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
 | `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet`. A `TimeZone` here is overridden: each session is in UTC - see [Always UTC](/reference/multi-database/#always-utc) |
-| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit |
+| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together; with several hosts, each host's try. `0` or none: no limit |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):
 
@@ -317,7 +359,7 @@ reads them, for the app's connections and the migrator's alike: both are made by
 | --- | --- |
 | `PGUSER` | the user, when `username` is left out |
 | `PGPASSWORD` | the password, when `password` is left out |
-| `PGPASSFILE`, else `~/.pgpass` | then the password from that file: the first `host:port:database:user:password` line that matches, `*` matching anything. On Linux, a file that others can read is ignored |
+| `PGPASSFILE`, else `~/.pgpass` | then the password from that file: the first `host:port:database:user:password` line that matches, `*` matching anything; with several hosts, each host's own line. On Linux, a file that others can read is ignored |
 | `PGSSLMODE` | `sslmode`, when neither a property nor the URL sets it |
 | `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` | `sslrootcert`, `sslcert`, `sslkey`, when neither a property nor the URL sets them |
 | `PGAPPNAME` | `application_name`, when not set |
@@ -398,17 +440,16 @@ one of the three switches is refused, since each would replace the other.
 the host's name is refused, even with its CA trusted (measured on MySQL 8.4, whose own certificate
 names no host).
 
-**Migrations use the same settings.** They run on a connection of their own, made from the same
-`DataSourceConfig`, and each setting means the same there. There is one difference, on MySQL 8.4
-with TLS off; see below.
+**Migrations use the same settings.** They run on a connection of their own, made by the same
+code from the same `DataSourceConfig`, and each setting means the same there.
 
 Tested on the three databases (`wallet-example/tests/tls.rs`), for the app's connections and the
 migrations' alike: password logins over TLS 1.3 on MySQL 8.4 and MariaDB 11.8, and mysql_async's
 own switches. On PostgreSQL with TLS on, `require`, `prefer` and `allow` encrypt; `verify-full`
 refuses a self-signed certificate; `require` with an `sslrootcert` checks the chain; an `sslmode`
-in the URL counts, `verify-full` too; `sslnegotiation=direct` encrypts from the first byte; and
-`channel_binding=require` is refused. Without TLS, `require` is refused. No password appears in
-any error.
+in the URL counts, `verify-full` too; with several hosts, `verify-full` checks each host's own
+name; `sslnegotiation=direct` encrypts from the first byte; and `channel_binding=require` is
+refused. Without TLS, `require` is refused. No password appears in any error.
 
 ### MySQL 8.4 and logins without TLS
 
@@ -417,15 +458,12 @@ over TLS, or encrypted with the server's RSA key. So:
 
 - **With TLS on** (the default, `preferred`), a password login works, as MySQL 8.4 sets up TLS
   for itself.
-- **With `sslmode=disabled`**, a password login works too: the driver asks the server for its
-  key and sends the password encrypted with it. It always does this; no setting turns it off.
-  Java's MySQL drivers do it only with `allowPublicKeyRetrieval=true`, because on an unencrypted
-  connection a fake server can hand over its own key and read the password.
-
-- **Migrations, with `sslmode=disabled`**, do not take the key, as Java's drivers by default:
-  their login is refused ("RSA auth backend disabled") until the server has seen the password
-  once. Any TLS login with that user, or one through the app's connections, does that; a server
-  restart forgets it. So with TLS off, migrations can fail at the first start after a restart.
+- **With `sslmode=disabled`**, a password login works too, for the app's connections and the
+  migrations' alike, even before the server has seen the password (a new user, or after the
+  server restarts): the driver asks the server for its key and sends the password encrypted
+  with it. It always does this; no setting turns it off. Java's MySQL drivers do it only with
+  `allowPublicKeyRetrieval=true`, because on an unencrypted connection a fake server can hand
+  over its own key and read the password.
 
 Keep TLS on for MySQL, and check the certificate (`verify_identity`) where someone could sit
 between the service and the database. MariaDB's default login method does not use the key.

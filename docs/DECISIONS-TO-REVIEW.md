@@ -1548,6 +1548,8 @@ The ledger has 67 rows; 21 gaps were closed. The calls made on the way:
    several hosts but sqlx reads one, so such a URL connected the app and failed the migrations.
    Java's drivers' other forms (`jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://`,
    `jdbc:postgresql:db`) are refused by name, with the form that is read (C3).
+   **Lifted on PostgreSQL by the user's decision of 2026-12-13 ("Several hosts, and no login in
+   a connection string").**
 4. **Every URL is checked for a login and for secrets, however the config was made (C32-C35).**
    Before, only `from_jdbc_url` checked for `user@`, and a `?password=` in a URL built with
    `DataSourceConfig::new` was printed by `Debug` and used by tokio-postgres (probe P1). Now
@@ -1818,7 +1820,8 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     with `0`; the migrator sends no prepared statements, as Flyway sends its statements as text.
     A URL naming several hosts is still refused: the reason given was that sqlx read one host;
     now it is that moving to another host when one is down is not built. Allowing it would be a
-    new feature, so it is left for you to ask for.
+    new feature, so it is left for you to ask for. **Asked for the same day, on PostgreSQL
+    ("Several hosts, and no login in a connection string").**
 20. **The check against the release before runs locally, not in CI.** `scripts/old-release-check.sh`
     builds that release (commit e49cf37) and runs `wallet-example/tests/old_history.rs` with it
     writing the old history itself, and starting again after the move, as during a rolling
@@ -2115,6 +2118,8 @@ Judgement calls:
    older and was left for you to lift ("Allowing it would be a new feature"); the setting is the
    driver's, which tries each host when a connection is made (measured, app and migrator). The
    two now disagree: lift C4, or refuse several hosts in the setting too. Not decided here.
+   **Decided by the user the same day: C4 lifted on PostgreSQL ("Several hosts, and no login in
+   a connection string").**
 4. **MySQL, MariaDB TLS: `sslmode` or mysql_async's switches, never both.** Each replaces the
    other; refused with a message naming both. With a switch given, TLS is as mysql_async reads
    it - none unless `require_ssl=true`, so Ekbatan's `preferred` default no longer applies, and
@@ -2160,7 +2165,116 @@ Found while measuring, changed:
   a `password=` in it included (run: `host=db ... password=<a password>` shown as written). Its
   values are now hidden as a URL's query values are (`debug_hides_every_value_of_a_connection_string`).
   Not changed, for you: such a string's `user=` and `password=` still pass the config check,
-  where a URL's are refused (C32, C34) - refusing them would be one more refusal.
+  where a URL's are refused (C32, C34) - refusing them would be one more refusal. **Decided by
+  the user the same day: refused, as a URL's are (C82; the next section).**
+
+## Several hosts, and no login in a connection string (2026-12-13, the user's decision; DB-CONFIG-LEDGER.md C3, C4, C24, C34, C35, C82-C84)
+
+The two points "Only Java's refusals" left open, decided by the user: Java accepts several hosts
+(`jdbc:postgresql://h1:5432,h2:5433/app?targetServerType=primary` and `jdbc:mysql://h1:3306,h2:3307/app`
+pass its config check), and refuses a JDBC URL whose text carries a login
+(`JdbcUrlCredentials`). So:
+
+- **PostgreSQL: a URL naming several hosts is accepted** in every form read
+  (`jdbc:postgresql://h1:p1,h2:p2/db`, `postgres://`, a `key=value` string). The app, the
+  migrator and the distributed jobs try each in turn, as with the `host` setting, and what
+  Ekbatan derives from the host works per host: the certificate name (`verify-full`), the
+  `.pgpass` line, the migrator's connections and db-scheduler's. **MySQL and MariaDB keep
+  refusing several hosts**, and the message now gives the true reason: mysql_async reads one host
+  from a URL (`h1,h2` as the name of one host, `h1:3306,h2:3307` not at all: measured).
+- **A PostgreSQL `key=value` connection string's `user` and `password` are refused**, as a URL's,
+  pointing to `username` and `password`; its secrets (`sslpassword`, `password2` ...) too, by
+  Java's names and message.
+
+What each form did, before and after (measured, `validate` and tokio-postgres's own reading):
+
+| form | before | after |
+| --- | --- | --- |
+| `jdbc:postgresql://h1:5432,h2:5433/app`, `postgres://h1:5432,h2:5433/app`, `postgresql://h1,h2/app` | refused ("Ekbatan for Rust connects to one") | accepted, each host tried in turn |
+| `host=h1,h2 port=5432,5433 dbname=app` | accepted, tokio-postgres's own loop (`.pgpass` from the first host for all) | accepted, Ekbatan's loop, each host its own `.pgpass` line |
+| `jdbc:mysql://h1:3306,h2:3307/app`, `jdbc:mariadb://h1,h2/app`, `mysql://h1,h2/app` | refused ("Ekbatan for Rust connects to one") | refused, mysql_async's reason |
+| `app:secret@db` userinfo, `?user=`, `?password=`, `?PassWord=`, `?sslpassword=` (PostgreSQL, MySQL, MariaDB, `jdbc:` or not) | refused | refused, unchanged |
+| `host=db user=app password=secret`, `password = 'a b'`, `USER=app`, `sslpassword=`, `password2=` | accepted (tokio-postgres logged in with `user` and `password`; `USER=` it refused as unreadable) | refused, the word named, never the value |
+| `host=db password=''` | accepted | accepted: a word with no value carries nothing, as in Java |
+| `postgres://db/x?application_name=a:secret@b` | accepted; tokio-postgres read user `db/x?application_name=a`, a password, and the host `b` | accepted; the `@` is part of the value, the host `db` |
+| `host=db user=app password=secret =x` (a word tokio-postgres stops reading at), `host=db password= secret` | accepted; tokio-postgres read the login before the stop, and `secret` as the password | refused |
+| `host=db application_name=a://b password=secret` | accepted, and `Debug` printed `secret` (read as a URL) | refused |
+| `mysql://address=(host=db)(user=app)(password=secret)/x`, `postgres://db;password=secret/x`, `postgres://db/x;sslpassword=secret`, `mysql://db/x;Password=secret` | accepted; no driver read them as the login, but `Debug` printed `secret` | refused, as Java refuses them; `Debug` hides them |
+| `mysql://(host=db,password=secret)/x` | refused as several hosts; `Debug` printed `secret` | refused for the password (one host, its settings in parentheses); `Debug` hides it |
+| `postgres://db/x?tunnel=jdbc:mysql://app:secret@h/y` (a URL inside another) | accepted (`Debug` hid the value) | refused, as Java refuses it |
+| `postgres://db/x#password=secret` | accepted; `Debug` printed `secret` | accepted, as by Java (no setting there); `Debug` hides the `#` part |
+
+mysql_async reads a login only from the userinfo, which was already refused; it reads no query
+parameter as the login or a secret (its list checked). The new MySQL and MariaDB refusals are in
+the places only Java read (the `address=(...)`, `(host=...)` and `;` rows): the text carried a
+secret there, and `Debug` printed it.
+
+Judgement calls:
+
+1. **Ekbatan tries the hosts itself, giving tokio-postgres one host at a time.** tokio-postgres's
+   own loop takes one password for every host, so each host's own `.pgpass` line (as libpq looks
+   one up for each) needs a config of its own. The host's port and address are paired as
+   tokio-postgres pairs them, `load_balance_hosts=random` shuffles the order (with the standard
+   library's random seed: no crate added), and `target_session_attrs` is still checked by
+   tokio-postgres on each host. Not taken: tokio-postgres's loop with the first host's `.pgpass`
+   line for all (a password for the wrong server sent to the others; measured: refused). Since
+   EKB-0131 the lookup followed the `host` setting, but for its first host only.
+2. **`connect_timeout` bounds each host's try** (TCP, TLS, login and Ekbatan's set-up), as
+   libpq's applies to each host. Not taken: one limit for the whole connect, which ends at the
+   first host that never answers. Without `connect_timeout`, such a host is waited on, as with
+   libpq: the docs say to set it with several hosts (measured: the caller's wait ends at
+   `connection_timeout`, the second host never tried).
+3. **Every host failing, the error gives each host's reason, naming the host by its place**:
+   `host 1 - ...; host 2 - ...`. A host's name can be a `host` setting's value or a `key=value`
+   string's, which `Debug` hides and no message may print. One host keeps the driver's own
+   message, as before. Not taken: the hosts' names (clearer, but a value printed), or
+   tokio-postgres's way, the last host's error alone.
+4. **Lists tokio-postgres refuses go to it whole**, so it refuses them when connecting, with its
+   own message, as before (`host=a,b port=1,2,3`: "invalid number of ports"). Not taken:
+   refusing them at the config check with a message of Ekbatan's (an earlier refusal Java does
+   not make).
+5. **A URL's `host=db1,db2` lists hosts**, as libpq reads it; tokio-postgres alone read it as one
+   host named `db1,db2`, which no DNS finds. As judgement call 2 of "Only Java's refusals" did for
+   the `host` setting.
+6. **An `@` after the host part goes to tokio-postgres as `%40`.** tokio-postgres ends a login at
+   the first `@` anywhere in a URL, so `?application_name=me@work` sent it to a host `work` with a
+   user made of the URL's start - and the config check, reading the login before the host part
+   as Java does, let a `?x=a:secret@b` through. libpq and Java's driver read the `@` as part of
+   the value. Not taken: refusing such URLs, which Java accepts.
+7. **PGHOST, PGPORT and PGHOSTADDR stay one host each**, as before: a list in them is not split.
+   libpq splits them; nothing asked for it, and the config and URL win over them anyway.
+8. **A `key=value` string's words are matched as Java matches a URL's settings**: in any letter
+   case, each named once; a quoted value counts as a value, `''` as none. They are read on past
+   what tokio-postgres stops at (a word with no name: it ignores the rest) or refuses (a word with
+   no `=`, an open quote): it reads the login before such a word, and Java reads a URL's text, not
+   what its driver makes of it. Such a string still goes to tokio-postgres as before, whole.
+   Not taken: reading only what tokio-postgres reads (a login after the stop would pass).
+9. **The MySQL several-hosts message says what mysql_async does** (`db1,db2` taken as one host's
+   name, `db1:3306,db2:3307` unreadable), measured with mysql_async 0.37.1, instead of "failover
+   is not built". Java's drivers' other forms (C3) now name the form read for each database:
+   `jdbc:postgresql://` with several hosts separated by commas, `jdbc:mysql://` with one.
+10. **Java's reader is ported whole for the URL's text**: a login before an `@` for each host of a
+    list, MySQL's host settings in parentheses, `;` settings after the host part or in the path,
+    and a URL held inside another (`jdbc:` to the next `jdbc:`). No driver here reads those
+    places as the login - mysql_async took `address=(host=db)(password=...)` for a host's name -
+    but the text carried the secret and `Debug` printed it. Not taken: hiding them in `Debug`
+    only, and accepting the URL (a refusal less than Java's, the value kept in a logged URL).
+11. **A PostgreSQL URL and a `key=value` string are told apart as tokio-postgres tells them**: a
+    URL starts `postgres://` or `postgresql://`. `Debug` and the check used to treat any text with
+    `://` as a URL, so `host=db application_name=a://b password=...` was read as a URL - its
+    `password` passed and `Debug` showed it.
+
+Found while checking, changed (each in the table above; 10 and 11 are the judgement calls):
+
+- **A login after a word tokio-postgres stops at passed** (`host=db user=a password=b =x`: it
+  reads the login, then stops), and so did one in the places only Java read (10), or in a
+  `key=value` string holding `://` (11) - `Debug` printing the last two.
+- **"Migrations, with `sslmode=disabled`, do not take the key" (`connecting.md`) was out of
+  date.** It described sqlx, before A2. Run on MySQL 8.4 (`tls.rs`,
+  `mysql_password_login_over_tls`): a user the server had not seen yet logs in through the
+  migrator without TLS, the password encrypted with the server's key, as through the app. The
+  paragraph and the "one difference" sentence before it were removed; the `sslmode=disabled`
+  item now says it holds for both.
 
 ## SQLite: the switch to WAL waits `busy_timeout` (2026-12-13, SQLITE-LEDGER.md T7)
 

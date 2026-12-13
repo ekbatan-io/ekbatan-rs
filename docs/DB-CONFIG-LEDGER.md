@@ -34,8 +34,8 @@ not in the first read.
 | --- | --- | --- | --- | --- | --- | --- |
 | C1 | the URL is required and names the database | jOOQ reads the scheme | SQLAlchemy's scheme | jdbc: and plain schemes | same | |
 | C2 | "unsupported database" and "can't read the URL" are two messages; the scheme named only when it is a plain word | yes | yes | one message for both (P10) | built | Java's two messages (`a_url_that_is_not_read_says_why`) |
-| C3 | Java's driver forms (`jdbc:mysql:aurora:`, `jdbc:mariadb:sequential:` ...) | read as MySQL / MariaDB, with the driver's failover | - | "cannot determine" (P10) | built | refused by name, pointing to `jdbc:mysql://`: one host is all Rust's drivers reach (`a_url_that_is_not_read_says_why`) |
-| C4 | several hosts in one URL (failover) | pgjdbc, `targetServerType` | libpq, `target_session_attrs` | the app connects (tokio-postgres reads several hosts), migrations fail on the URL (P10) | built | refused with a clear message, by `validate` too; failover itself not built (until A2 the migrator's driver, sqlx, also read one host; since A2 the refusal's reason is that failover is not built) (`a_url_that_is_not_read_says_why`). Since 2026-12-13 the `host` driver setting may list several, tokio-postgres trying each in turn (C78): the two disagree, left for the user (DECISIONS-TO-REVIEW.md, "Only Java's refusals", item 3) |
+| C3 | Java's driver forms (`jdbc:mysql:aurora:`, `jdbc:mariadb:sequential:` ...) | read as MySQL / MariaDB, with the driver's failover | - | "cannot determine" (P10) | built | refused by name, pointing to the form that is read: `jdbc:postgresql://host:port/database`, several hosts separated by commas (C4), or `jdbc:mysql://` / `jdbc:mariadb://` with one host, all mysql_async reaches (`a_url_that_is_not_read_says_why`) |
+| C4 | several hosts in one URL (failover) | pgjdbc, `targetServerType` | libpq, `target_session_attrs` | the app connects (tokio-postgres reads several hosts), migrations fail on the URL (P10) | built | refused at first, by `validate` too. Since 2026-12-13 (the user's decision, "Several hosts" in DECISIONS-TO-REVIEW.md): PostgreSQL accepts several in every form read - `jdbc:postgresql://h1:p1,h2:p2/db`, `postgres://`, a `key=value` string, a URL's `host=h1,h2`, the `host` setting (C78) - and the app, the migrator and the distributed jobs try each in turn, as libpq: each host with its own port and address, its own name for the certificate check, its own `.pgpass` line, `connect_timeout` bounding each host's try; every host failing, the message gives each one's reason; `target_session_attrs` and `load_balance_hosts` as tokio-postgres reads them. MySQL and MariaDB still refuse, saying why: mysql_async reads one host (`h1,h2` as one name, `h1:3306,h2:3307` not at all) (`several_hosts_on_postgresql_one_on_mysql`, `several_hosts_each_get_a_config_of_their_own`; `connection_urls.rs`: past a first host that refuses, that no DNS finds, that never answers, in each form, app and migrator, and the jobs; `tls.rs`: each host's own certificate name; `pg_environment.rs`: each host's own `.pgpass` line) |
 | C5 | no error repeats the URL | yes | yes | yes | same | |
 | C6 | username optional; a blank one refused | yes | yes | yes | same | |
 | C7 | password optional; the empty string is a valid one | yes | yes | yes | same | |
@@ -66,7 +66,7 @@ not in the first read.
 | C21 | values as text | yes | typed (Python's drivers need it) | text | same | as Java |
 | C22 | values never printed | yes | yes | yes | same | |
 | C23 | any setting the driver reads | yes | yes | a fixed list, the rest refused | built | replaced 2026-12-13, once A2 left one driver: every name Ekbatan doesn't read goes to tokio-postgres, mysql_async or SQLite (as a PRAGMA), which reads it or refuses it; since the user's decision later that day only `user` and `password` are refused, as in Java (C68) (`driver_properties.rs`: on each database, settings refused before take effect in the app's and the migrator's sessions, from a YAML and a TOML file) |
-| C24 | a connect timeout | pgjdbc `connectTimeout` | `connect_timeout` (libpq, PyMySQL) | none: a migration could wait forever on a dead host | built | `connect_timeout`, whole seconds, all three databases, app and migrator: bounds TCP, TLS and login (`driver_settings.rs` step 2: a silent server given up on after 1.0s by both) |
+| C24 | a connect timeout | pgjdbc `connectTimeout` | `connect_timeout` (libpq, PyMySQL) | none: a migration could wait forever on a dead host | built | `connect_timeout`, whole seconds, all three databases, app and migrator: bounds TCP, TLS and login, each host's on its own when there are several (C4) (`driver_settings.rs` step 2: a silent server given up on after 1.0s by both) |
 | C25 | PostgreSQL startup options (`search_path`, `statement_timeout` ...) | `options` | `options` | none | built | `options`, as libpq writes it, after `PGOPTIONS` and the URL's (`driver_settings.rs` step 1, `config_file.rs`: the app's and the migrator's sessions both see it) |
 | C26 | a statement run on each new MySQL / MariaDB session | `sessionVariables` | `init_command` | none | built | `init_command`, run after the session settings, app and migrator (`driver_settings.rs` step 1, `config_file.rs`) |
 | C27 | `%XX` escapes in the URL's settings decoded | the drivers decode | SQLAlchemy decodes | kept as written (P4) | built | `%XX` decoded; `+` kept, as Connector/J keeps it (`timezone=+05:30`) (`a_jdbc_urls_settings_are_decoded`) |
@@ -95,10 +95,13 @@ not in the first read.
 | --- | --- | --- | --- | --- | --- | --- |
 | C32 | a user or password before an `@` refused, however the config was made | yes | yes | only through `from_jdbc_url`; `DataSourceConfig::new` took it (P2) | built | checked by `validate`, which every pool and the migrator run (`a_url_never_carries_a_login_or_a_secret`) |
 | C33 | an empty user before an `@` (`//@host`) is no login | accepted | accepted | refused (P3) | built | as Java; dropped from the URL kept (same test) |
-| C34 | login and secret settings in the URL's query refused, saying where each goes | yes | yes | a URL in `new` kept them and tokio-postgres read them (P1); from `from_jdbc_url` a generic message (P11) | built | Java's message and names, several in one message, each named once, never the value (same test) |
-| C35 | printing a config hides the URL's query values | - (refused before) | secret-looking ones | shown (P1: a password printed) | built | every query value hidden, as every property value (`debug_hides_every_value_of_the_urls_query`); 2026-12-13: a PostgreSQL `key=value` connection string given as the URL was printed whole by `Debug`, a `password=` in it included (found by a run); its values are now hidden as a URL's query values are (`debug_hides_every_value_of_a_connection_string`) |
+| C34 | login and secret settings in the URL's query refused, saying where each goes | yes | yes | a URL in `new` kept them and tokio-postgres read them (P1); from `from_jdbc_url` a generic message (P11) | built | Java's message and names, several in one message, each named once, never the value (same test); a PostgreSQL `key=value` string's words alike since 2026-12-13 (C82) |
+| C35 | printing a config hides the URL's query values | - (refused before) | secret-looking ones | shown (P1: a password printed) | built | every query value hidden, as every property value (`debug_hides_every_value_of_the_urls_query`); 2026-12-13: a PostgreSQL `key=value` connection string given as the URL was printed whole by `Debug`, a `password=` in it included (found by a run); its values are now hidden as a URL's query values are (`debug_hides_every_value_of_a_connection_string`); later that day: such a string with `://` inside a value was printed as a URL, its values shown, and settings in a URL's host part or after a `;` were shown - now told apart as tokio-postgres tells them, and hidden (`a_login_is_refused_wherever_java_reads_settings`) |
 | C36 | printing a config hides the password and every property value | yes | yes | yes | same | |
 | C37 | connect errors never show the password | yes | yes | yes (tls.rs, diesel_tls.rs) | same | |
+| C82 | a login or a secret in a PostgreSQL `key=value` connection string refused | - (JDBC has no such form; a login in the URL's text refused) | libpq's string, `user=` and `password=` read | passed: tokio-postgres read its `user` and `password` and logged in with them (run) | built | the words read as a URL's query settings, with Java's names and message: `user`, `password` in any letter case, the secrets (`sslpassword`, `password2` ...); a word with no value (`password=''`) carries nothing; never the value (`a_connection_string_never_carries_a_login_or_a_secret`; `connection_urls.rs`: refused before connecting by the app and the migrator, the password in no error, `Debug` or log line) |
+| C83 | an `@` after a PostgreSQL URL's host part belongs to its value (`?application_name=me@work`) | pgjdbc reads it as the value | libpq reads it as the value | tokio-postgres ended a login at the first `@` anywhere: the text before it read as user and password, the rest as the host (`work`) (run) | built | an `@` after the host part goes to tokio-postgres as `%40`, which it reads back as `@` (`an_at_after_the_host_is_no_login`; `connection_urls.rs`: the app's and the migrator's sessions named `me@work`, on the URL's host) |
+| C84 | a login or a secret where Java's drivers read settings outside the query: MySQL's host settings in parentheses, `;` settings after the host or in the path, a URL held inside another | refused (`JdbcUrlCredentials.read`) | - | passed, and `Debug` printed the value (run: `jdbc:mysql://address=(host=db)(password=...)/x`, `postgres://db/x;password=...`) | built | Java's reader ported: read in the same places, refused with the same message; no driver here reads them as the login (mysql_async took `address=(...)` as a host's name), so it is only the text; a key=value string's words are read on past a word tokio-postgres stops at (it reads the login before it) (`a_login_is_refused_wherever_java_reads_settings`, `a_connection_string_never_carries_a_login_or_a_secret`) |
 
 ## The layout
 
@@ -207,3 +210,22 @@ judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, "Only Java's refusals".
 | `wallet-example/tests/driver_properties.rs` (rewritten sections 3-5) | C68, C72, C73, C76, C78 |
 | `wallet-example/tests/tls.rs` (extended) | C76, C79 |
 
+
+## Result (2026-12-13, later still): several hosts, and no login in a connection string
+
+The user's decisions, on the two points "Only Java's refusals" left open: a PostgreSQL URL may
+name several hosts, as Java's accepts them, each tried in turn (C4 changed); MySQL and MariaDB
+keep refusing them, with mysql_async's reason. A login or a secret in a PostgreSQL `key=value`
+string is refused as a URL's is (C82). Found while building: an `@` after a URL's host part
+broke the URL for tokio-postgres (C83); and Java reads settings in more places than Rust did,
+where a login passed and `Debug` printed it (C84). C3, C24, C34 and C35 reworded. 84 rows now,
+37 the same before, 40 built, 5 kept, 2 not built. The judgement calls are in
+`docs/DECISIONS-TO-REVIEW.md`, "Several hosts, and no login in a connection string".
+
+| test | rows |
+| --- | --- |
+| `ekbatan/src/config/data_source.rs` unit tests (3 new, 1 changed) | C3, C4, C35, C82, C84 |
+| `ekbatan/src/persistence/connect.rs` unit tests (5 new, 3 changed) | C4, C83 |
+| `wallet-example/tests/connection_urls.rs` (new: 7 tests, PostgreSQL 17; one needs no database) | C4, C24, C82, C83 |
+| `wallet-example/tests/tls.rs` (1 new test) | C4 |
+| `wallet-example/tests/pg_environment.rs` (1 new step) | C4 |
