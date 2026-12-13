@@ -1701,3 +1701,20 @@ settings in TOML, so the two formats can be read side by side.
    pip, poetry or uv), never for a config format.
 2. **The settings are the TOML file's, unchanged.** Both files were parsed and compared: the same
    tree. YAML needs no quotes around the `${...}` placeholders here; none sits inside `{ }`.
+
+## A2: one driver, sqlx gone, the migrator as Flyway 13.10.3 (2026-12-13)
+
+The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
+
+1. **Structured per database like Flyway, so SQLite (Diesel's fourth database) can be added as
+   one piece.** Each database's SQL and behaviour sits in one file
+   (`ekbatan/src/migration/database/postgres.rs`, `.../mysql.rs`, MySQL and MariaDB together as
+   in Flyway's `flyway-mysql`): creating the history table, the lock and unlock, whether DDL runs
+   inside a transaction, how a failed migration is recorded, type names, the parser's rules and
+   reading the catalog for schemagen. Shared code reaches them through one small internal trait.
+   No layer for a database that isn't there, and nothing of it is public.
+2. **Flyway's tests come from Flyway 4.2.0.** Flyway's public repository has had no tests since
+   4.2.0 (2017): every tag from 5.0.0 to 13.10.3 was checked with `gh api`, and none has a
+   `src/test`. The cases ported are 4.2.0's where 13.10.3's code still behaves the same (read in
+   its sources); where 13.10.3 changed (a message, a pattern setting replacing four booleans)
+   the test follows 13.10.3 and says so. Each ported test names the test it came from.

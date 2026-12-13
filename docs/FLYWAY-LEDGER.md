@@ -1,0 +1,297 @@
+# The migrator as Flyway 13.10.3 (ledger)
+
+Asked by the user on 2026-12-13 ("A2"): one driver for the app and its migrations, sqlx gone,
+one history table shaped as Flyway's `flyway_schema_history`, a one-time conversion of the old
+history, and the migrator **as similar as possible to Flyway 13.10.3** (the version Java's
+Ekbatan pins, `flywayVersion` in its `gradle.properties`).
+
+Flyway's behaviour was read from its 13.10.3 sources (`flyway-core`, `flyway-database-postgresql`,
+`flyway-mysql`) and checked by running real Flyway 13.10.3 beside ekbatan-rs on PostgreSQL 17,
+MySQL 8.4 and MariaDB 11.8 (the twin runs, `ekbatan/tests/flyway_twins.rs`).
+
+Flyway's own tests: Flyway's public repository has had no tests since 4.2.0 (2017; checked at
+every tag from 5.0.0 to 13.10.3). The tests ported here come from 4.2.0, only where 13.10.3's code
+still behaves the same (checked against its source); each names the test it came from. The
+column says `-` where Flyway has no public test for the row.
+
+Every row is decided:
+
+- **built**: now as Flyway; the tests named prove it.
+- **same**: ekbatan-rs already did what Flyway does.
+- **n/a**: does not apply here (the reason is given).
+- **left out**: not built (the reason is given).
+
+Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and each decision with
+`grep -E '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md | awk -F'|' '{print $6}' | sort | uniq -c`.
+
+## Finding the files (R)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| R1 | reads a location's subfolders too, skipping hidden ones (`.name`) | top folder only | subfolders read, hidden ones skipped | built | | `MigrationTestCase.subDir` |
+| R2 | `script` is the path inside the location (`sub/V1__x.sql`) | file name | path inside the location, with `/` | built | | `SqlMigrationResolverSmallTest.resolveMigrations` |
+| R3 | `.sql` matched in any case (`V1__x.SQL`) | refused | read | built | | - |
+| R4 | prefixes `V` and `R` matched in their case (`v1__x.sql` is no migration) | refused | not a migration (see R12) | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionWithLeadingUnderscoreAndPrefix` |
+| R5 | name split at the first `__`; the rest, `_` read as a space, is the description | the same | the same | same | | `MigrationInfoHelperSmallTest.extractSchemaVersionWithDescriptionWithSpaces` |
+| R6 | version kept as written, `_` read as `.` (`V009_4` is `009.4`) | whole numbers only (`V0001` is `1`) | as Flyway | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionDefaults`, `.extractSchemaVersionWithLeadingZeroes` |
+| R7 | version parts are whole numbers of any size, split at `.` before a digit; `1.0` is `1`; `001` is `1`; refused: `1..1`, `.1`, `1.`, `abc`, `1-3` with "Version may only contain 0..9 and . (dot). Invalid version: X" | whole numbers (64-bit) | as Flyway | built | | `MigrationVersionSmallTest` (all 19 cases) |
+| R8 | a version written `latest`, `current` or `next` is accepted, then its history row can't be read back | refused | refused as an unrecognised version (Flyway's own result is a history it can't read) | left out | | - |
+| R9 | `R1__x.sql`: "Invalid repeatable migration / callback name format: ... (It cannot contain a version ...)" | refused | not a migration (see R12), Flyway's message | built | | `MigrationInfoHelperSmallTest.repeatableMigrationVersion` |
+| R10 | `V__x.sql`: "Invalid versioned migration name format: ... (It must contain a version ...)" | refused | not a migration (see R12), Flyway's message | built | | `MigrationInfoHelperSmallTest.versionedMigrationNoVersion` |
+| R11 | no `V`/`R`/callback prefix: "Unrecognised migration name format: X" | refused | not a migration (see R12), Flyway's message | built | | - |
+| R12 | a misnamed `.sql` file is skipped: INFO "N SQL migrations were detected but not run because they did not follow the filename convention." and a hint to set `validateMigrationNaming`; with it set, refused, every name listed | refused | as Flyway (skipped, logged); `validate_migration_naming(true)` refuses | built | | - |
+| R13 | SQL callbacks (`beforeMigrate.sql`, `afterMigrate__x.sql`, ...) run at their events | refused | still refused, naming the file: callbacks are not built | left out | | `SqlMigrationResolverSmallTest.isSqlCallback` |
+| R14 | `V1__x.sql.conf` beside a file: Java properties; `executeInTransaction`, `placeholderReplacement`, `encoding`, `shouldExecute`; an unknown key refused ("Unknown configuration property: ...") | `executeInTransaction=false` only, others ignored | as Flyway; `encoding` only UTF-8 (R20); `shouldExecute` refused as Flyway Teams' | built | | - |
+| R15 | a location that doesn't exist: ERROR "Skipping filesystem location: X (NOT_FOUND) ..." and carry on; `failOnMissingLocations` refuses | refused | as Flyway; `fail_on_missing_locations(true)` refuses | built | | `SqlMigrationResolverSmallTest.resolveMigrationsNonExisting` |
+| R16 | two files with one version: "Found more than one migration with version V\nOffenders:\n-> A (SQL)\n-> B (SQL)" | refused, own words | Flyway's words | built | | `CompositeMigrationResolverSmallTest.checkForIncompatibilitiesMessage` |
+| R17 | two repeatables with one description: "Found more than one repeatable migration with description D\nOffenders: ..." | refused, own words | Flyway's words | built | | - |
+| R18 | the same file (same path inside its location, same text) in two locations counts once | refused as a duplicate | counts once | built | | `CompositeMigrationResolverSmallTest.collectMigrations`, `.collectMigrationsExactDuplicatesInDifferentLocations` |
+| R19 | order: versions up, then repeatables by description in Java's string order (UTF-16) | the same | the same | same | | `CompositeMigrationResolverSmallTest.resolveMigrationsMultipleLocations` |
+| R20 | reads UTF-8 by default (`encoding`); a byte that isn't UTF-8 becomes U+FFFD | refused | refused, naming the file: only UTF-8 | left out | | - |
+| R21 | `V1__.sql`: description empty | refused | read, description "" | built | | - |
+| R22 | files built into the binary (`embed_migrations!`): Flyway's classpath | a folder's top level | the folder and its subfolders, as R1 | built | | - |
+
+## Checksums (C)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| C1 | CRC-32 of each line's UTF-8 bytes, line by line, kept as a signed 32-bit number | SHA-384 of the text | as Flyway | built | | - |
+| C2 | line endings (`\n`, `\r\n`, `\r`), a last line ending and empty lines change nothing | line endings and a BOM changed nothing; an empty line did | as Flyway | built | | `SqlMigrationResolverSmallTest.calculateChecksum` |
+| C3 | a byte-order mark at the start changes nothing | the same | the same | same | | - |
+| C4 | a repeatable's checksum is taken after placeholders are filled in; its checksum before filling in is accepted too | - | as Flyway | built | | - |
+| C5 | a versioned file's checksum is of the file as written (placeholders not filled in) | - | as Flyway | built | | - |
+| C6 | the `.sql.conf` file is not part of the checksum | not part of it | the same | same | | - |
+
+## Reading the SQL (P)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| P1 | a file is split into statements at `;` outside strings, comments, quoted names and blocks, and each runs alone | the whole file sent at once | Flyway's parser, ported | built | | `SqlScriptSmallTest`, `MigrationTestCase.semicolonWithinStringLiteral`, `.comment`, `.quote` |
+| P2 | PostgreSQL: `$$ ... $$` and `$tag$ ... $tag$` strings | sent whole | as Flyway | built | | `PostgreSQLSqlScriptSmallTest`, `PostgreSQLMigrationMediumTest.dollarQuote`, `.function`, `.trigger`, `.multiLine` |
+| P3 | PostgreSQL: `E'...'` (backslash escapes), `U&'...'`, `B'...'`, `X'...'` | sent whole | as Flyway | built | | `PostgreSQLSqlStatementBuilderSmallTest` |
+| P4 | PostgreSQL: `BEGIN ATOMIC ... END` bodies, with `CASE ... END` inside | sent whole | as Flyway | built | | - |
+| P5 | PostgreSQL: `COPY ... FROM STDIN` with the data in the file | sent whole (worked through sqlx) | refused, naming the line: needs the COPY protocol, which diesel-async doesn't offer | left out | | `PostgreSQLSqlStatementBuilderSmallTest.copy` (skipped), `PostgreSQLMigrationMediumTest.copy` (skipped) |
+| P6 | MySQL / MariaDB: `DELIMITER $$` changes the delimiter until the next `DELIMITER` | sent whole | as Flyway | built | | `MySQLMigrationTestCase.delimiter` |
+| P7 | MySQL / MariaDB: `#` comments; `'...'` and `"..."` strings with backslash escapes; `` `name` `` | sent whole | as Flyway | built | | `MySQLSqlStatementBuilderSmallTest`, `MySQLMigrationTestCase.hashComment`, `.doubleQuote`, `.escapeSingleQuote` |
+| P8 | MySQL / MariaDB: `/*!50001 ... */` runs as part of its statement | sent whole | as Flyway | built | | `MySQLSqlScriptSmallTest`, `MySQLSqlStatementBuilderSmallTest.isCommentDirective*` |
+| P9 | MySQL / MariaDB: `CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT` with `BEGIN ... END` | sent whole | as Flyway | built | | `MySQLMigrationTestCase.storedProcedure`, `.trigger`, `.event` |
+| P10 | MariaDB: `BEGIN NOT ATOMIC ... END` | sent whole | as Flyway | built | | - |
+| P11 | a statement of only comments or blanks is not run | sent whole | as Flyway | built | | `SqlScriptSmallTest` |
+| P12 | PostgreSQL statements that can't run in a transaction make the file run outside one: `CREATE/DROP DATABASE / TABLESPACE / SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE/DROP [UNIQUE] INDEX CONCURRENTLY`, `REINDEX ... SCHEMA/DATABASE/SYSTEM`, `VACUUM`, `DISCARD ALL` | needed `-- no-transaction` or the `.conf` | as Flyway | built | | `PostgreSQLMigrationMediumTest.index`, `.vacuum` |
+| P13 | both kinds in one file (with `mixed` off): "Detected both transactional and non-transactional statements within the same migration (even though mixed is false). Offending statement found at line N: SQL [non-transactional]" | - | as Flyway; `mixed(true)` allows it | built | | - |
+| P14 | a statement left open at the end: "Unable to parse statement in PATH at line L col C. See ... for more information. Incomplete statement at line L col C: SQL" | the database's error | as Flyway | built | | - |
+| P15 | placeholders `${name}` filled in (names in any case); one with no value refused: "No value provided for placeholder: ${x}.  Check your configuration!"; built in: `${flyway:defaultSchema}`, `:user`, `:database`, `:timestamp`, `:filename`, `:workingDirectory`, `:table`, `:environment` | none (`${x}` sent as written) | as Flyway, on by default | built | | `PlaceholderReplacerSmallTest` |
+| P16 | `placeholderReplacement=false`, for all files or in one file's `.conf` | - | as Flyway | built | | - |
+| P17 | each statement keeps its line number, for errors | - | as Flyway | built | | - |
+| P18 | sqlx's `-- no-transaction` first line | ran the file outside a transaction | still does (a setting that only existed for sqlx is kept; Flyway would run the file in one) | n/a | | - |
+
+## Running a file (X)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| X1 | PostgreSQL: two connections, one holding the lock and writing the history, one running the files | one sqlx connection | as Flyway, both from the app's own connection code | built | | - |
+| X2 | MySQL / MariaDB: one connection | one sqlx connection | one connection from the app's own connection code | built | | - |
+| X3 | each file in its own transaction (PostgreSQL `BEGIN`/`COMMIT`; MySQL / MariaDB autocommit off, then `COMMIT`) | sqlx's transaction | as Flyway | built | | - |
+| X4 | a file outside a transaction: each statement commits on its own | the same (sqlx) | the same | same | | - |
+| X5 | PostgreSQL, a file in a transaction fails: rolled back, no history row, "Migration of ... failed! Changes successfully rolled back." | rolled back, no row | as Flyway | built | | - |
+| X6 | MySQL / MariaDB (DDL commits on its own), or a file outside a transaction, fails: a failed row (`success` false), "Migration of ... failed! Please restore backups and roll back database and code!" | a failed sqlx row | as Flyway | built | | `MigrationTestCase.failedMigration` |
+| X7 | the error names the file, SQL state, error code, message, location and line: "Failed to execute script F\n..." | the database's error | as Flyway | built | | - |
+| X8 | what the database warns of is logged: "DB: message" | sqlx logged PostgreSQL notices | as Flyway where the driver hands them over | built | | - |
+| X9 | before each file and each history write: PostgreSQL `SET ROLE` back to the login; MySQL / MariaDB user variables cleared, `foreign_key_checks` and `sql_safe_updates` put back | nothing | as Flyway | built | | - |
+| X10 | statements run as plain text, not prepared | sqlx's simple query | the same | same | | - |
+| X11 | DEBUG "Executing SQL: ..." for each statement | - | as Flyway | built | | - |
+| X12 | `execution_time` in milliseconds | nanoseconds (sqlx) | as Flyway | built | | - |
+| X13 | the app's connection settings (TLS, `connect_timeout`, `init_command`, MySQL session settings) | sqlx's copy of them | the app's own connection code, so the two can't drift | built | | - |
+
+## The history table (H)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| H1 | one table, `flyway_schema_history` (`table`), in the connection's schema (PostgreSQL `current_schema`, MySQL / MariaDB the URL's database) | `_sqlx_migrations` and `_ekbatan_migrations` | as Flyway | built | | - |
+| H2 | PostgreSQL: Flyway's `CREATE TABLE` (column types, `flyway_schema_history_pk`, index `flyway_schema_history_s_idx`) | - | the same text | built | | - |
+| H3 | MySQL / MariaDB: Flyway's `CREATE TABLE` (`installed_on TIMESTAMP`, `success BOOL`) | - | the same text | built | | - |
+| H4 | created when first needed, tried up to 10 times a second apart; INFO "Creating Schema History table X ..." | - | as Flyway | built | | - |
+| H5 | `installed_rank` is the last one plus 1, from 1 | - | as Flyway | built | | - |
+| H6 | `version` as written (display text); empty for repeatables | a 64-bit number | as Flyway | built | | - |
+| H7 | `description` cut to 200 characters (197 and `...`), `script` to 1000 | not cut | as Flyway | built | | - |
+| H8 | `type` `SQL`, `BASELINE`, `DELETE`; `SCHEMA` is read | - | as Flyway (`SCHEMA` read, never written: schemas aren't created) | built | | - |
+| H9 | `checksum` signed 32-bit; empty for a baseline row | SHA-384 bytes | as Flyway | built | | - |
+| H10 | `installed_by`: PostgreSQL `current_user`, MySQL / MariaDB the user part of `USER()`; `installedBy` overrides | - | as Flyway; `installed_by(...)` overrides | built | | - |
+| H11 | `installed_on` by the database's default | the same | the same | same | | - |
+| H12 | a type in the table that Flyway doesn't know is refused | warned | as Flyway | built | | - |
+| H13 | read ordered by `installed_rank`; a table not there yet is INFO "Schema history table X does not exist yet" | - | as Flyway | built | | - |
+| H14 | MySQL / MariaDB: `SELECT * FROM <table> FOR UPDATE` before writing a row | - | as Flyway | built | | - |
+| H15 | a table Flyway wrote is carried on by ekbatan-rs, and the other way round | - | both ways | built | | - |
+
+## The lock (L)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| L1 | PostgreSQL: `pg_try_advisory_xact_lock(0x466C79776179 + Java hash of "schema"."table")`, inside a transaction | sqlx's `pg_advisory_lock` on its own key | as Flyway, the same key | built | | - |
+| L2 | PostgreSQL: tried every second, 50 more times (`lockRetryCount`), then "Number of retries exceeded while attempting to acquire PostgreSQL advisory lock. ..." | waited forever | as Flyway; `lock_retry_count(-1)` waits forever | built | | - |
+| L3 | PostgreSQL, `postgresql.transactional.lock=false`: `pg_try_advisory_lock` and `pg_advisory_unlock`, one connection | - | as Flyway; `postgresql_transactional_lock(false)` | built | | - |
+| L4 | MySQL / MariaDB: `GET_LOCK('Flyway-<Java hash of `db`.`table`>', 10)` until taken, 100 ms apart; `RELEASE_LOCK` after | `GET_LOCK` on sqlx's name | as Flyway, the same name | built | | - |
+| L5 | the lock is taken for each file, and the history read again each time | once for the whole run | as Flyway | built | | `ConcurrentMigrationTestCase` |
+| L6 | `validate` and `info` take no lock | - | as Flyway | built | | - |
+| L7 | `repair` and `baseline` take no lock | `repair` took it | they take it: a repair racing a migration could remove a row the migration is writing | left out | | - |
+| L8 | nothing logged while waiting | INFO "waiting for the migration lock" | the INFO line kept: a start that waits says why | left out | | - |
+
+## migrate (M)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| M1 | validates first (`validateOnMigrate`), ignoring pending files and `ignoreMigrationPatterns` (`*:future`) | own checks | as Flyway | built | | - |
+| M2 | a schema with objects but no history table is refused: "Found non-empty schema(s) S but no schema history table. Use baseline() or set baselineOnMigrate to true to initialize the schema history table." | migrated it | as Flyway (the old tables are converted first, K1) | built | | `MigrationTestCase.nonEmptySchema`, `.isSchemaEmpty` |
+| M3 | creates the history table when it isn't there | created sqlx's | as Flyway | built | | - |
+| M4 | INFO "Current version of schema S: V" (`<< Empty Schema >>` when none) | own words | as Flyway | built | | - |
+| M5 | one file at a time: versioned in order, then repeatables | the same | the same | same | | `MigrationTestCase.migrate` |
+| M6 | a file below the current version: not run, refused by validation as ignored; `outOfOrder` runs it, "[out of order]" | refused | as Flyway; `out_of_order(true)` runs it | built | | `MigrationTestCase.outOfOrderMultipleRankIncrease` |
+| M7 | with `outOfOrder`: INFO "outOfOrder mode is active. Migration of schema S may not be reproducible." | - | as Flyway | built | | - |
+| M8 | a version newer than every file: WARN "Schema S has a version (V) that is newer than the latest available migration (W) !" | warned, own words | as Flyway | built | | `MigrationInfoServiceImplSmallTest.twoAppliedOneFuture` |
+| M9 | a failed row: "Schema S contains a failed migration to version V !" (repeatable: "contains a failed repeatable migration (\"D\") !"); a failed future one only warned | refused | as Flyway | built | | `MigrationTestCase.futureFailedMigration`, `.futureFailedMigrationIgnoreAvailableMigrations` |
+| M10 | a repeatable whose checksum changed runs again; unchanged, not | the same | the same | same | | - |
+| M11 | a repeatable not run yet runs after the versioned files | the same | the same | same | | - |
+| M12 | INFO "Migrating schema S to version \"V - D\"" (" [out of order]", " [non-transactional]"); "Migrating schema S with repeatable migration \"D\"" | own words | as Flyway | built | | - |
+| M13 | INFO "Successfully applied N migration(s) to schema S, now at version vV (execution time MM:SS.mmms)"; "Schema S is up to date. No migration necessary." | own words | as Flyway | built | | `TimeFormatSmallTest.format` |
+| M14 | `target` (default latest): later files are not run (above target) | - | as Flyway; `target(...)` | built | | `MigrationTestCase.target` |
+| M15 | the result: initial and final version, files run, warnings | whole-number versions | versions as written | built | | - |
+| M16 | `baselineOnMigrate`: a non-empty schema without history gets a baseline row first | - | as Flyway | built | | `MigrationTestCase.nonEmptySchemaWithInitOnMigrate` |
+| M17 | files at or below the baseline are not run (below baseline) | - | as Flyway | built | | `MigrationInfoServiceImplSmallTest.belowBaseline`, `MigrationTestCase.nonEmptySchemaWithInitOnMigrateHighVersion` |
+| M18 | a file with no statements is recorded as run | refused by sqlx? | as Flyway | built | | - |
+| M19 | two processes at once: the second waits for the lock, then finds nothing to do | the same (sqlx's lock) | as Flyway | built | | `ConcurrentMigrationTestCase.migrateConcurrently` |
+| M20 | a process killed in the middle of a file: PostgreSQL rolls it back; MySQL / MariaDB keep what was done, no row | the same | the same, proved | same | | - |
+| M21 | `group` (all pending files in one transaction) | - | not built: rarely used, and MySQL / MariaDB commit DDL anyway | left out | | - |
+| M22 | `skipExecutingMigrations` (record without running) | - | not built: rarely used, and easy to misuse | left out | | - |
+
+## validate (V)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| V1 | `validate()` on its own | only inside migrate | `Migrator::builder()...validate()` | built | | `MigrationTestCase.validateFails`, `.validateMoreAppliedThanAvailable` |
+| V2 | "Detected failed migration to version V (D).\nPlease remove any half-completed changes then run repair to fix the schema history." | own words | Flyway's words | built | | `MigrationInfoImplSmallTest.validateFailed` |
+| V3 | "Detected failed repeatable migration: D.\nPlease remove ..." | own words | Flyway's words | built | | - |
+| V4 | "Detected applied migration not resolved locally: V.\nIf you removed this migration intentionally, run repair to mark the migration as deleted." | own words | Flyway's words | built | | `MigrationInfoImplSmallTest.validateFuture`, `MigrationInfoServiceImplSmallTest.missing` |
+| V5 | "Detected resolved migration not applied to database: V.\nTo ignore this migration, set -ignoreMigrationPatterns='*:ignored'. To allow executing this migration, set -outOfOrder=true." | own words | Flyway's words | built | | `MigrationInfoServiceImplSmallTest.oneAppliedOneSkipped` |
+| V6 | pending files refused by `validate()` (not by migrate): "Detected resolved migration not applied to database: V.\nTo fix this error, either run migrate, or set -ignoreMigrationPatterns='*:pending'." | - | as Flyway | built | | `MigrationInfoServiceImplSmallTest.onlyPending` |
+| V7 | "Detected outdated resolved repeatable migration that should be re-applied to database: D.\nRun migrate to execute this migration." (validate only) | - | as Flyway | built | | - |
+| V8 | "Migration type mismatch for migration X\n-> Applied to database : A\n-> Resolved locally    : B\nEither revert the changes to the migration, or run repair to update the schema history." | - | as Flyway | built | | - |
+| V9 | the same for a checksum | own words | Flyway's words | built | | `MigrationInfoImplSmallTest.validate` |
+| V10 | the same for a description | own words | Flyway's words | built | | - |
+| V11 | applied versions newer than every file are allowed (`*:future`); refused without that pattern | allowed, warned | as Flyway | built | | `MigrationInfoServiceImplSmallTest.twoAppliedOneFuture` |
+| V12 | `ignoreMigrationPatterns`: `type:state`, type `versioned`, `repeatable` or `*`, state `missing`, `pending`, `ignored`, `future` or `*`; anything else refused | - | as Flyway | built | | - |
+| V13 | the refusal: "Validate failed: Migrations have failed validation\n<each problem>\nNeed more flexibility with validation rules? Learn more: <link>" | a list | Flyway's words | built | | - |
+| V14 | INFO "Successfully validated N migrations (execution time ...)"; WARN "No migrations found. Are your locations set up correctly?" | warned, own words | as Flyway | built | | - |
+| V15 | nothing at or below the baseline is checked | - | as Flyway | built | | - |
+| V16 | a migration marked deleted is no longer checked | the same | as Flyway | built | | - |
+
+## repair (RP)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| RP1 | removes failed rows; when none, INFO "Repair of failed migration in Schema History table T not necessary. No failed migration detected." | removed them | as Flyway | built | | `MigrationTestCase.repair` |
+| RP2 | an applied file that is gone gets a `DELETE` row, INFO "Repairing Schema History table for version \"V\" (Marking as DELETED)  ..." | moved its row to `_ekbatan_migrations` | as Flyway | built | | - |
+| RP3 | versions newer than every file are not marked (`*:future`) | left alone | as Flyway | built | | - |
+| RP4 | an applied file's changed checksum, description or type is written over | checksum and description | as Flyway | built | | `MigrationTestCase.repairChecksum` |
+| RP5 | a repeatable is realigned only when it differs by placeholders alone | - | as Flyway | built | | - |
+| RP6 | INFO "Successfully repaired schema history table T (execution time ...)." and Flyway's notes | own words | as Flyway | built | | - |
+| RP7 | all in one transaction | the same | the same | same | | - |
+| RP8 | the result: rows removed, marked deleted, realigned | the same | the same, versions as written | same | | - |
+
+## baseline (B)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| B1 | `baseline()`: the table with one row: rank 1, `baselineVersion` (1), `<< Flyway Baseline >>`, type `BASELINE`, no checksum; INFO "Successfully baselined schema with version: V" | - | as Flyway | built | | `DbBaselineTest.newBaseline`, `MigrationTestCase.nonEmptySchemaWithInit`, `.checkValidationWithInitRow` |
+| B2 | the same baseline again: INFO "Schema history table T already initialized with (V,D). Skipping." | - | as Flyway | built | | `DbBaselineTest.sameBaselineMarkerPresentWithoutMigrations` |
+| B3 | another baseline: "Unable to baseline schema history table T with (V,D) as it has already been baselined with (V2,D2)\n..." | - | as Flyway | built | | `DbBaselineTest.differentBaselineMarkerVersionPresent`, `.differentBaselineMarkerDescriptionPresent` |
+| B4 | migrations already run: "Unable to baseline schema history table T with (V,D) as it already contains migrations\n..." | - | as Flyway | built | | `DbBaselineTest.newBaselineWithMigrations` |
+| B5 | an empty table: "... as it already exists, and is empty.\nDelete the schema history table, and run baseline again." | - | as Flyway | built | | - |
+| B6 | `baselineVersion`, `baselineDescription` | - | `baseline_version(...)`, `baseline_description(...)` | built | | - |
+| B7 | baseline at version 0 with a schema marker refused | - | no schema markers are written (schemas aren't created) | n/a | | `DbBaselineTest.schemaMarkerPresentAndBaselineVersionZero` |
+
+## info (I)
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| I1 | `info()`: every migration, applied or not, with its state (Pending, Success, Failed, Outdated, Superseded, Deleted, Missing, Future, Ignored, Below Baseline, Baseline, Above Target) | - | as Flyway | built | | `MigrationInfoServiceImplSmallTest` (all 10 cases) |
+| I2 | the current version: the highest applied one | - | as Flyway | built | | `MigrationInfoServiceImplSmallTest.allApplied` |
+| I3 | the order: applied ones by rank, then the rest | - | as Flyway | built | | `MigrationInfoImplSmallTest.compareToRepeatable` |
+| I4 | a table printout (`MigrationInfoDumper`) | - | not built: the list is returned; printing is the app's | left out | | - |
+
+## Settings (S)
+
+Flyway's settings that touch migrate, validate, repair, baseline or info. Java's Ekbatan runs
+every one at its default (`FlywayMigrator` sets only the data source and the locations); so does
+ekbatan-rs unless told otherwise on `Migrator::builder()`.
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1 | `locations` (default `db/migration` on the classpath) | folders and embedded files, default `migrations` | the same default: a Rust crate has no classpath | same | | - |
+| S2 | `table` | - | `table(...)` | built | | `MigrationTestCase.customTableName`, `.tableExists`, `.columnExists` |
+| S3 | `tablespace` | - | not built: rarely used | left out | | - |
+| S4 | `schemas`, `defaultSchema`, `createSchemas` | - | not built: the history lives where the connection points, as in every Ekbatan app | left out | | - |
+| S5 | `sqlMigrationPrefix` (`V`) | - | `sql_migration_prefix(...)` | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionWithVUnderscorePrefix` |
+| S6 | `repeatableSqlMigrationPrefix` (`R`) | - | `repeatable_sql_migration_prefix(...)` | built | | - |
+| S7 | `sqlMigrationSeparator` (`__`) | - | `sql_migration_separator(...)` | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionCustomSeparator` |
+| S8 | `sqlMigrationSuffixes` (`.sql`) | - | `sql_migration_suffixes(...)` | built | | - |
+| S9 | `validateMigrationNaming` (false) | - | `validate_migration_naming(...)` | built | | - |
+| S10 | `encoding` (UTF-8), `detectEncoding` | - | not built: UTF-8 only | left out | | - |
+| S11 | `placeholderReplacement` (true) | - | `placeholder_replacement(...)` | built | | - |
+| S12 | `placeholders` | - | `placeholder(name, value)` | built | | `PlaceholderReplacerSmallTest.antStylePlaceholders` |
+| S13 | `placeholderPrefix` (`${`), `placeholderSuffix` (`}`), `placeholderSeparator` (`:`) | - | `placeholder_prefix`, `placeholder_suffix`, `placeholder_separator` | built | | `PlaceholderReplacerSmallTest.exoticPlaceholders` |
+| S14 | `scriptPlaceholderPrefix`, `scriptPlaceholderSuffix` | - | for script migrations (Flyway Teams) | n/a | | - |
+| S15 | `target` (latest; `current`, `next`, a version) | - | `target(...)` | built | | `MigrationInfoServiceImplSmallTest.oneAppliedOneSkippedCurrent` |
+| S16 | `failOnMissingTarget` (false) | - | `fail_on_missing_target(...)` | built | | - |
+| S17 | `outOfOrder` (false) | refused | `out_of_order(...)` | built | | `MigrationInfoServiceImplSmallTest.twoAppliedOnePending` |
+| S18 | `ignoreMigrationPatterns` (`*:future`) | - | `ignore_migration_patterns(...)` | built | | - |
+| S19 | `validateOnMigrate` (true) | - | `validate_on_migrate(...)` | built | | - |
+| S20 | `baselineOnMigrate` (false) | - | `baseline_on_migrate(...)` | built | | - |
+| S21 | `baselineVersion` (1), `baselineDescription` (`<< Flyway Baseline >>`) | - | `baseline_version(...)`, `baseline_description(...)` | built | | - |
+| S22 | `executeInTransaction` (true) | - | `execute_in_transaction(...)` | built | | - |
+| S23 | `mixed` (false) | - | `mixed(...)` | built | | - |
+| S24 | `group` (false) | - | see M21 | left out | | - |
+| S25 | `installedBy` | - | `installed_by(...)` | built | | - |
+| S26 | `skipExecutingMigrations` (false) | - | see M22 | left out | | - |
+| S27 | `lockRetryCount` (50) | - | `lock_retry_count(...)` | built | | - |
+| S28 | `postgresql.transactional.lock` (true) | - | `postgresql_transactional_lock(...)` | built | | - |
+| S29 | `failOnMissingLocations` (false) | - | `fail_on_missing_locations(...)` | built | | - |
+| S30 | `clean`, `cleanDisabled` | - | not built: dropping every object is not an app's job at startup | left out | | - |
+| S31 | `callbacks`, `callbackLocations`, `skipDefaultCallbacks` | - | see R13 | left out | | - |
+| S32 | `resolvers`, `skipDefaultResolvers`, Java migrations | - | migrations in code are not built (as before) | left out | | - |
+| S33 | `batch`, `stream` | - | JDBC batching; each statement runs alone | n/a | | - |
+| S34 | `outputQueryResults`, `errorOverrides`, `dryRunOutput`, `cherryPick`, `undo` | - | Flyway Teams only | n/a | | - |
+| S35 | `connectRetries`, `connectRetriesInterval`, `initSql`, `jdbcProperties`, `url`, `user`, `password` | - | the app's `DataSourceConfig` (`connect_timeout`, `init_command`, `dataSourceProperties`) | n/a | | - |
+| S36 | `environment`, `provisionMode`, `reportEnabled`, `loggers`, `outputType`, `color`, `kerberosConfigFile`, `jarDirs`, `powershellExecutable`, `communityDBSupportEnabled`, `pluginConfigurations`, `propertyResolvers` | - | Flyway's command line and plugins | n/a | | - |
+
+## Java's Ekbatan around Flyway (J)
+
+| ID | Java's Ekbatan (`FlywayMigrator`) | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| J1 | every shard of `ShardingConfig` migrated, each named `name (group:member)` | the same | the same | same | | - |
+| J2 | INFO "Migrating {label}", then "{label} is at version V (N applied)" | other words | Java's words | built | | - |
+| J3 | on failure ERROR "Migrating {label} failed", then "Stopped at {label}; already migrated: [...]" | the same | the same | same | | - |
+| J4 | the shard and target in the log context (MDC `ekbatanShard`, `ekbatanTarget`) | - | the same names as `tracing` span fields | built | | - |
+
+## Converting the old history (K, ekbatan-rs only)
+
+Not Flyway rows: what a database migrated by the sqlx release gets on its first start under this
+one.
+
+| ID | What | before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| K1 | `_sqlx_migrations` and `_ekbatan_migrations` become `flyway_schema_history` rows, once, on the first `migrate`, `repair` or `baseline` | - | every row kept, in the order applied | built | | - |
+| K2 | a version is written as its file writes it (`V0001` gives `0001`, as Flyway would) | - | from the file; from the number when the file is gone | built | | - |
+| K3 | a checksum: the file's CRC-32 when the file is unchanged since it ran; empty when it changed or is gone (validation then asks for `repair`, as before) | - | as said | built | | - |
+| K4 | failed rows, repeatable runs, and `repair`'s deletions (a deleted version gets its applied row back, then the `DELETE` row) | - | as Flyway would have them | built | | - |
+| K5 | done under the new lock and sqlx's old one, so a process of either release waits | - | as said | built | | - |
+| K6 | the old tables are kept, with one added row (version -1, failed) that stops a release before this one from migrating again | - | as said | built | | - |
+| K7 | `validate` and `info` read the old tables without writing | - | as said | built | | - |
+
+## One driver (D, ekbatan-rs only)
+
+| ID | What | before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| D1 | migrations connect with the app's own connection code and `DataSourceConfig` | sqlx | the app's code | built | | - |
+| D2 | sqlx gone from the workspace (`cargo tree` shows none) | in 4 crates | gone | built | | - |
+| D3 | schemagen reads the catalog with the app's driver | sqlx | the app's driver | built | | - |
+| D4 | no password in any log, error or `Debug` output | - | proved with a real password | built | | - |
