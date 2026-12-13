@@ -1,7 +1,9 @@
 //! Java's `ShardingConfig`, `ShardGroupConfig` and `ShardMemberConfig`, and the `ekbatan:`
 //! section of an app's config, read the way Java reads it: Java's keys, but for a datasource's
-//! URL, which is `url` as in Python; kebab-case or camelCase (Java's `PropertyKeyNormalizer`);
-//! `${VAR}` / `${VAR:default}` from the environment (Spring's syntax; `$${` is a literal `${`).
+//! URL, which is `url` as in Python, in Rust's forms (`postgres://`, `mysql://`, `mariadb://`,
+//! `sqlite://`), and no `driverClassName`; kebab-case or camelCase (Java's
+//! `PropertyKeyNormalizer`); `${VAR}` / `${VAR:default}` from the environment (Spring's syntax;
+//! `$${` is a literal `${`).
 //!
 //! The section is read from a parsed tree (`serde_json::Value`): a YAML, TOML or JSON file with
 //! `EkbatanConfig::load` (`files.rs`), or any format parsed into that tree.
@@ -520,8 +522,9 @@ impl Reader<'_> {
         Ok(config)
     }
 
-    /// A datasource, by Java's keys but for the URL's: `url`, as in Python. `driverClassName` is
-    /// accepted and unused: the URL picks the driver.
+    /// A datasource, by Java's keys but for the URL's, `url`, as in Python, read in Rust's forms
+    /// (`DataSourceConfig::from_url`). Java's `driverClassName` means nothing here, as in Python:
+    /// the URL picks the driver.
     fn data_source(&self, value: &Value, path: &str) -> Result<DataSourceConfig, Error> {
         let map = object(value, path)?;
         self.refuse_unknown(
@@ -532,7 +535,6 @@ impl Reader<'_> {
                 "username",
                 "password",
                 "dataSourceProperties",
-                "driverClassName",
                 "maximumPoolSize",
                 "minimumIdle",
                 "idleTimeout",
@@ -549,7 +551,7 @@ impl Reader<'_> {
             None => 10,
         };
         let at = |e: Error| Error::Config(format!("{path}.url: {}", message(e)));
-        let mut config = DataSourceConfig::from_jdbc_url(&url, maximum_pool_size).map_err(at)?;
+        let mut config = DataSourceConfig::from_url(&url, maximum_pool_size).map_err(at)?;
         if let Some(username) = get(map, "username") {
             config.username = Some(self.text(username, &format!("{path}.username"))?);
         }

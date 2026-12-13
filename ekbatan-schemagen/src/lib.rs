@@ -760,7 +760,7 @@ impl TestDatabase {
                     "ekbatan-schemagen-{}-{nanos}.db",
                     std::process::id()
                 ));
-                database.url = format!("jdbc:sqlite:{}", file.display());
+                database.url = format!("sqlite://{}", file.display());
                 database.sqlite_file = Some(file);
             }
         }

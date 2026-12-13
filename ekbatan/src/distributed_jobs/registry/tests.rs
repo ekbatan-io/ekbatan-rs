@@ -11,12 +11,12 @@ use super::*;
 use crate::DataSourceConfig;
 use crate::distributed_jobs::{DisabledSchedule, FixedDelay, Schedules};
 
-const NOWHERE_POSTGRES: &str = "jdbc:postgresql://nowhere-9e3f:5432/db";
-const NOWHERE_MYSQL: &str = "jdbc:mysql://nowhere-9e3f:3306/db";
-const NOWHERE_MARIADB: &str = "jdbc:mariadb://nowhere-9e3f:3306/db";
+const NOWHERE_POSTGRES: &str = "postgres://nowhere-9e3f:5432/db";
+const NOWHERE_MYSQL: &str = "mysql://nowhere-9e3f:3306/db";
+const NOWHERE_MARIADB: &str = "mariadb://nowhere-9e3f:3306/db";
 
 fn nowhere_at(url: &str) -> ConnectionProvider {
-    ConnectionProvider::from_config(&DataSourceConfig::from_jdbc_url(url, 1).unwrap()).unwrap()
+    ConnectionProvider::from_config(&DataSourceConfig::from_url(url, 1).unwrap()).unwrap()
 }
 
 fn nowhere() -> ConnectionProvider {
@@ -230,7 +230,7 @@ async fn the_name_is_read_only_once_so_an_unstable_name_cannot_disagree_with_its
 /// it knows writes `LIMIT`, which db-scheduler's own tests check.)
 #[tokio::test]
 async fn without_the_pin_building_the_scheduler_needs_the_database() {
-    let mut config = DataSourceConfig::from_jdbc_url(NOWHERE_POSTGRES, 1).unwrap();
+    let mut config = DataSourceConfig::from_url(NOWHERE_POSTGRES, 1).unwrap();
     config.connection_timeout = Some(Duration::from_millis(500));
     let pool: Arc<dyn DataSource> = Arc::new(ConnectionProvider::from_config(&config).unwrap());
     let error = Scheduler::create(pool, Vec::new())
@@ -504,7 +504,7 @@ async fn the_registries_say_what_they_hold() {
 /// to know the pool's size.
 #[test]
 fn the_pool_tells_the_scheduler_its_size() {
-    let mut config = DataSourceConfig::from_jdbc_url(NOWHERE_POSTGRES, 7).unwrap();
+    let mut config = DataSourceConfig::from_url(NOWHERE_POSTGRES, 7).unwrap();
     config.minimum_idle = Some(0);
     let pool = ConnectionProvider::from_config(&config).unwrap();
     assert_eq!(pool.max_size(), 7);

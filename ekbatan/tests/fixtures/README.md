@@ -18,5 +18,7 @@ Config files (`tests/config.rs`):
   `${DB_PASSWORD}` for the password).
 - `java_sharded.toml`: the same settings written in TOML.
 
-Both keep Java's URL key, `jdbcUrl`, on purpose: Ekbatan's is `url`, so the test reads each file
-as it is and expects it refused, then reads it with that key renamed.
+Both keep Java's datasources as Java writes them, on purpose: the URL's key `jdbcUrl` (Ekbatan's is
+`url`), its JDBC URLs (`jdbc:postgresql://`; Ekbatan's is `postgres://`) and `driverClassName`
+(which means nothing here). The test reads each file as it is and expects it refused, then reads
+it with all three changed.

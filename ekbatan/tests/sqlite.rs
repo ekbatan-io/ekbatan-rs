@@ -31,8 +31,9 @@ impl TempDb {
         )))
     }
 
+    /// `sqlite://` and the file's full path: `sqlite:///var/...`.
     fn url(&self) -> String {
-        format!("jdbc:sqlite:{}", self.0.display())
+        format!("sqlite://{}", self.0.display())
     }
 
     fn config(&self, pool: u32, properties: &[(&str, &str)]) -> DataSourceConfig {
@@ -277,10 +278,101 @@ async fn statement_cache_capacity_0_turns_the_statement_cache_off() {
     off.close().await;
 }
 
+/// A folder of the test's own, deleted with all it holds when dropped.
+struct TempFolder(std::path::PathBuf);
+
+impl TempFolder {
+    fn new(name: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let folder = std::env::temp_dir().join(format!(
+            "ekbatan-sqlite-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        TempFolder(folder)
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+const PATHS_CHILD: &str = "EKBATAN_SQLITE_PATHS_CHILD";
+
+/// Run as a child process by the test below, in the folder it is given: writes a row, its URL,
+/// through each URL it is given, one per line.
+#[tokio::test(flavor = "multi_thread")]
+async fn paths_child() {
+    let Ok(urls) = std::env::var(PATHS_CHILD) else {
+        return;
+    };
+    for url in urls.lines() {
+        let config = DataSourceConfig::from_url(url, 1).unwrap();
+        let provider = ConnectionProvider::from_config(&config).unwrap();
+        run(&provider, "CREATE TABLE paths (url TEXT NOT NULL)").await;
+        run(
+            &provider,
+            &format!("INSERT INTO paths (url) VALUES ('{url}')"),
+        )
+        .await;
+        provider.close().await;
+    }
+}
+
+/// `sqlite://relative.db` is the file `relative.db` in the working directory, and
+/// `sqlite:///<folder>/absolute.db` the file at that full path, whatever the working directory:
+/// a child process run in a folder of its own writes through both, and each row is in the file
+/// meant.
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_relative_is_the_working_directory_s_file_and_three_slashes_a_full_path() {
+    let folder = TempFolder::new("paths");
+    let work = folder.0.join("work");
+    let elsewhere = folder.0.join("elsewhere");
+    std::fs::create_dir(&work).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    let absolute = elsewhere.join("absolute.db");
+    let full = format!("sqlite://{}", absolute.display());
+    assert!(full.starts_with("sqlite:///"), "{full}");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "paths_child", "--nocapture", "--test-threads=1"])
+        .env(PATHS_CHILD, format!("sqlite://relative.db\n{full}"))
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    for (file, url) in [
+        (work.join("relative.db"), "sqlite://relative.db"),
+        (absolute, full.as_str()),
+    ] {
+        assert!(file.exists(), "{}", file.display());
+        let config =
+            DataSourceConfig::new(Dialect::Sqlite, format!("sqlite://{}", file.display()), 1);
+        let provider = ConnectionProvider::from_config(&config).unwrap();
+        assert_eq!(word(&provider, "SELECT url AS value FROM paths").await, url);
+        provider.close().await;
+    }
+    let mut written: Vec<String> = std::fs::read_dir(&work)
+        .unwrap()
+        .chain(std::fs::read_dir(&elsewhere).unwrap())
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".db"))
+        .collect();
+    written.sort();
+    assert_eq!(written, ["absolute.db", "relative.db"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_that_isn_t_there_fails_the_connection_with_sqlite_s_reason() {
-    let config =
-        DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:/no/such/folder/ekbatan.db", 1);
+    let config = DataSourceConfig::new(Dialect::Sqlite, "sqlite:///no/such/folder/ekbatan.db", 1);
     let provider = ConnectionProvider::from_config(&config).unwrap();
     let error = provider
         .acquire()
@@ -937,7 +1029,7 @@ async fn killed_child() {
     let Ok(path) = std::env::var(CHILD) else {
         return;
     };
-    let config = DataSourceConfig::new(Dialect::Sqlite, format!("jdbc:sqlite:{path}"), 1);
+    let config = DataSourceConfig::new(Dialect::Sqlite, format!("sqlite://{path}"), 1);
     let provider = ConnectionProvider::from_config(&config).unwrap();
     run(&provider, "INSERT INTO counters (id, value) VALUES (2, 2)").await;
     let mut tx = manager(&provider).begin().await.unwrap();

@@ -251,7 +251,10 @@ impl Server {
             Dialect::Postgres => "postgres",
             Dialect::MySql | Dialect::MariaDb => "mysql",
             // SQLite has no login
-            Dialect::Sqlite => return DataSourceConfig::new(self.dialect, self.jdbc(database), 2),
+            Dialect::Sqlite => {
+                let url = format!("sqlite://{}", self.sqlite_file(database));
+                return DataSourceConfig::new(self.dialect, url, 2);
+            }
         };
         DataSourceConfig {
             username: Some(self.user.to_owned()),

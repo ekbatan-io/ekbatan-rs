@@ -92,6 +92,11 @@ async fn run(dialect: Dialect) {
         ),
     };
     let mut config = cluster.config(GLOBAL);
+    if dialect == Dialect::MariaDb {
+        // MariaDB's own form in code: mysql_async reads `mysql://` alone, and both connect.
+        config.url = config.url.replacen("mysql://", "mariadb://", 1);
+        assert!(config.url.starts_with("mariadb://"), "a MariaDB URL");
+    }
     config.data_source_properties = vec![
         (name.to_owned(), value.to_owned()),
         if dialect == Dialect::Sqlite {
@@ -104,7 +109,8 @@ async fn run(dialect: Dialect) {
     let migrator = migrator_saw(&config, probe, &format!("{dialect:?}")).await;
     assert_eq!((app.as_str(), migrator.as_str()), (expected, expected));
     say(&format!(
-        "1. {name}: the app's session and the migrator's both say {app}"
+        "1. {name}: the app's session and the migrator's both say {app} (URL {}...)",
+        &config.url[..config.url.find("://").unwrap() + 3]
     ));
 
     // 2. connect_timeout: a server that takes the connection and never answers is given up on

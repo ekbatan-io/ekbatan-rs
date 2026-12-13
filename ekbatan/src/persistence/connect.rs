@@ -1229,7 +1229,12 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     // mysql_async reads the driver's settings as URL parameters, added to the URL (the later of
     // two of one name wins).
     let passed = passed(config, crate::config::MYSQL_PROPERTIES);
-    let base = mysql_async::Opts::from_url(&crate::config::with_query(&config.url, &passed))
+    // mysql_async reads `mysql://` alone; a MariaDB config's `mariadb://` names the same driver.
+    let url = match config.url.strip_prefix("mariadb://") {
+        Some(rest) => format!("mysql://{rest}"),
+        None => config.url.clone(),
+    };
+    let base = mysql_async::Opts::from_url(&crate::config::with_query(&url, &passed))
         .map_err(|_| Error::Config("url is not a MySQL URL mysql_async can read".to_owned()))?;
     // What the config says to mysql_async itself, in a property or else in the URL's query.
     // Ekbatan's own choices below give way to it: the property wins, never a later builder call.
@@ -2077,6 +2082,26 @@ mod tests {
             panic!("a MySQL target");
         };
         options
+    }
+
+    /// A MariaDB config's `mariadb://` URL reaches mysql_async, which reads `mysql://` alone, as
+    /// the same address, with the same settings: as the driver's own `mysql://` does.
+    #[test]
+    fn a_mariadb_url_reaches_mysql_async_as_its_own() {
+        for url in [
+            "mariadb://db.internal:3307/app?stmt_cache_size=64",
+            "mysql://db.internal:3307/app?stmt_cache_size=64",
+        ] {
+            let config = DataSourceConfig::new(Dialect::MariaDb, url, 1);
+            config.validate().unwrap();
+            let Target::MySql { options, .. } = mysql(&config).unwrap() else {
+                panic!("a MySQL target");
+            };
+            assert_eq!(options.ip_or_hostname(), "db.internal", "{url}");
+            assert_eq!(options.tcp_port(), 3307, "{url}");
+            assert_eq!(options.db_name(), Some("app"), "{url}");
+            assert_eq!(options.stmt_cache_size(), 64, "{url}");
+        }
     }
 
     /// Where Ekbatan sets something itself, a setting the config gives mysql_async wins:

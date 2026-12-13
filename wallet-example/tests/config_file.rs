@@ -94,30 +94,42 @@ leak-detection-threshold = 30000
 @PROPERTIES@
 ";
 
-/// The same settings in each format: `[(format, file)]`. `password` says whether the login
-/// carries one (MySQL's and MariaDB's test login has none).
+/// The same settings in each format, for the cluster's two shards: `[(format, file)]`.
+/// `password` says whether the login carries one (MySQL's and MariaDB's test login has none).
 fn write_files(
     cluster: &Cluster,
     dialect: Dialect,
     password: bool,
     tag: &str,
 ) -> Vec<(&'static str, std::path::PathBuf)> {
-    let scheme = match dialect {
-        Dialect::Postgres => "jdbc:postgresql",
-        Dialect::MySql => "jdbc:mysql",
-        Dialect::MariaDb => "jdbc:mariadb",
-        Dialect::Sqlite => "jdbc:sqlite",
-    };
     let url = |group: usize| {
         let shard = &cluster.shards[group];
         if dialect == Dialect::Sqlite {
-            // A file's path: `jdbc:sqlite:/tmp/.../shard_0_0.db`.
-            return format!("{scheme}:{}", shard.server.url(&shard.database));
+            // A file's full path: `sqlite:///tmp/.../shard_0_0.db`.
+            return format!("sqlite://{}", shard.server.url(&shard.database));
         }
+        let scheme = match dialect {
+            Dialect::Postgres => "postgres",
+            Dialect::MySql => "mysql",
+            _ => "mariadb",
+        };
         let address = shard.server.host.split_once("://").unwrap().1;
         format!("{scheme}://{address}/{}", shard.database)
     };
+    let urls = [url(0), url(1)];
     let user = cluster.shards[0].server.username;
+    files(dialect, &urls, user, password, tag)
+}
+
+/// The settings `write_files` writes, with `urls` the two shards' URLs as written.
+fn files(
+    dialect: Dialect,
+    urls: &[String; 2],
+    user: &str,
+    password: bool,
+    tag: &str,
+) -> Vec<(&'static str, std::path::PathBuf)> {
+    let url = |group: usize| urls[group].clone();
     // SQLite has no login: no username line (a password, when given, is refused).
     let sqlite = dialect == Dialect::Sqlite;
     // Driver settings as each file writes them: a number stays a number where it can.
@@ -240,6 +252,69 @@ fn write_files(
         (format, path)
     })
     .collect()
+}
+
+/// Java's JDBC URLs, which these files held until the URL's forms became Rust's alone (the
+/// user's decision of 2026-12-13), are refused in each format as the Java port's form, naming the
+/// form read here, and showing nothing of the URL past its scheme. The file is refused as it is
+/// read: no database is needed.
+#[test]
+fn javas_jdbc_urls_are_refused_in_each_format() {
+    for (dialect, scheme, form) in [
+        (
+            Dialect::Postgres,
+            "jdbc:postgresql://",
+            "Here a PostgreSQL URL is written postgres://host:5432/db, with the login in \
+             username and password.",
+        ),
+        (
+            Dialect::MySql,
+            "jdbc:mysql://",
+            "Here a MySQL URL is written mysql://host:3306/db, with the login in username and \
+             password.",
+        ),
+        (
+            Dialect::MariaDb,
+            "jdbc:mariadb://",
+            "Here a MariaDB URL is written mariadb://host:3306/db, with the login in username \
+             and password.",
+        ),
+        (
+            Dialect::Sqlite,
+            "jdbc:sqlite:",
+            "Here a SQLite URL is written sqlite://<path to the file>: sqlite://wallet.db in the \
+             working directory, sqlite:///var/data/wallet.db in full.",
+        ),
+    ] {
+        let place = if dialect == Dialect::Sqlite {
+            "/var/db.internal"
+        } else {
+            "db.internal:4000"
+        };
+        let urls = [0, 1].map(|group| format!("{scheme}{place}/wallet_shard_{group}"));
+        let user = if dialect == Dialect::Sqlite {
+            ""
+        } else {
+            "wallet"
+        };
+        for (format, path) in files(dialect, &urls, user, false, "java") {
+            let refused = EkbatanConfig::load(&path).unwrap_err();
+            for shown in [refused.to_string(), format!("{refused:?}")] {
+                for hidden in ["db.internal", "wallet_shard"] {
+                    assert!(!shown.contains(hidden), "[{dialect:?}] {format}: {shown}");
+                }
+            }
+            let refused = refused.to_string();
+            assert!(
+                refused.contains(&format!(
+                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url: The URL \
+                     is a JDBC URL ({scheme}...), which is the Java port's form. {form}"
+                )),
+                "[{dialect:?}] {format}: {refused}"
+            );
+            println!("[{dialect:?}] {format} file with Java's {scheme} URL: refused ({refused})");
+        }
+    }
 }
 
 /// Everything a config holds, the secrets its Debug output hides included: to compare reads.

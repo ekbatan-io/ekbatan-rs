@@ -187,7 +187,7 @@ async fn start_server(dialect: Dialect, mysql_tag: &str) -> Server {
             std::fs::create_dir_all(&folder).expect("a folder for the files");
             Server {
                 dialect,
-                host: format!("jdbc:sqlite:{}", folder.display()),
+                host: format!("sqlite://{}", folder.display()),
                 username: "",
                 password: None,
                 first_database: "shard_0_0.db",
@@ -231,7 +231,7 @@ impl Server {
     pub fn url(&self, database: &str) -> String {
         if self.dialect == Dialect::Sqlite {
             // The file's path.
-            let folder = self.host.trim_start_matches("jdbc:sqlite:");
+            let folder = self.host.trim_start_matches("sqlite://");
             return format!("{folder}/{database}");
         }
         let login = match self.password {
@@ -503,17 +503,16 @@ impl Cluster {
 /// `base` (its URL and login) with `properties` under `data-source-properties`, written as a YAML
 /// file and as a TOML file - each value as both formats write it: `"text"`, `10`, `true` - and
 /// read back by `EkbatanConfig::load`: per format, the datasource it holds, or why the file was
-/// refused. The URL is written under `url` in Java's JDBC form, which a file reads too.
+/// refused. The URL is written under `url` in its database's form: MariaDB's is `mariadb://`,
+/// which names it (the driver's `mysql://` names MySQL).
 pub fn read_from_files(
     tag: &str,
     base: &DataSourceConfig,
     properties: &[(&str, &str)],
 ) -> Vec<(&'static str, Result<DataSourceConfig, ekbatan::Error>)> {
     let url = match base.dialect {
-        Dialect::Postgres => base.url.replacen("postgres://", "jdbc:postgresql://", 1),
-        Dialect::MySql => base.url.replacen("mysql://", "jdbc:mysql://", 1),
-        Dialect::MariaDb => base.url.replacen("mysql://", "jdbc:mariadb://", 1),
-        Dialect::Sqlite => base.url.clone(),
+        Dialect::MariaDb => base.url.replacen("mysql://", "mariadb://", 1),
+        _ => base.url.clone(),
     };
     let indent = " ".repeat(16);
     let (mut yaml_login, mut toml_login) = (String::new(), String::new());

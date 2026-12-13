@@ -1,8 +1,8 @@
 //! The forms of URL Ekbatan for Rust reads, on a real PostgreSQL 17 (the user's decisions of
 //! 2026-12-13: Ekbatan refuses only what Java refuses).
 //!
-//! - Several hosts in one URL, as Java's driver reads them: `jdbc:postgresql://h1:p1,h2:p2/db`
-//!   from a YAML and a TOML file, `postgres://h1:p1,h2:p2/db` and a `key=value` string in code.
+//! - Several hosts in one URL, as Java's driver reads them: `postgres://h1:p1,h2:p2/db` from a
+//!   YAML and a TOML file and in code, and a `key=value` string in code.
 //!   Each host is tried in turn until one connects - by the app's pool, by the migrator, by the
 //!   distributed jobs (db-scheduler) - past a first host that refuses the connection, one no DNS
 //!   finds, and one that takes the connection and never answers (`connect_timeout` bounds each
@@ -119,8 +119,8 @@ async fn silent_server() -> (u16, tokio::task::JoinHandle<()>) {
 }
 
 /// `base`'s login and `properties`, on a URL naming `hosts` (each `host:port`) and `database`,
-/// written in `form`: `jdbc:postgresql://` in a YAML or a TOML file, `postgres://` or a
-/// `key=value` string in code.
+/// written in `form`: `postgres://` in a YAML or a TOML file, `postgres://` or a `key=value`
+/// string in code.
 fn config_in(
     form: &str,
     base: &DataSourceConfig,
@@ -234,7 +234,7 @@ async fn each_host_is_tried_in_turn_until_one_connects() {
         }
         println!(
             "{case}: the app and the migrator connected to the second host, from a YAML and a \
-             TOML file (jdbc:postgresql://), a postgres:// URL and a key=value string"
+             TOML file (postgres://), a postgres:// URL and a key=value string"
         );
     }
     // Without connect_timeout nothing gives up on a host that never answers, as with libpq: the

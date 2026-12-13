@@ -54,8 +54,21 @@ const SQLITE_JOURNAL_MODES: &[&str] = &["delete", "truncate", "persist", "memory
 const SQLITE_SYNCHRONOUS: &[&str] = &["off", "normal", "full", "extra", "0", "1", "2", "3"];
 const SQLITE_SWITCHES: &[&str] = &["true", "false", "on", "off", "1", "0", "yes", "no"];
 
-/// The start of a SQLite URL: the SQLite JDBC driver's form, which Flyway reads too.
-pub(crate) const SQLITE_PREFIX: &str = "jdbc:sqlite:";
+/// The start of a SQLite URL, before the file's path: sqlx's and Diesel's form.
+/// `sqlite://wallet.db` is `wallet.db` in the working directory, `sqlite:///var/data/wallet.db`
+/// the full path `/var/data/wallet.db`.
+pub(crate) const SQLITE_PREFIX: &str = "sqlite://";
+
+/// The forms of URL read, by how a URL starts, and the database each names: nothing else is read
+/// (the user's decision of 2026-12-13). PostgreSQL's `key=value` connection string is read too,
+/// where the dialect is given (`DataSourceConfig::new`), as tokio-postgres reads it.
+const FORMS: &[(&str, Dialect)] = &[
+    ("postgres://", Dialect::Postgres),
+    ("postgresql://", Dialect::Postgres),
+    ("mysql://", Dialect::MySql),
+    ("mariadb://", Dialect::MariaDb),
+    (SQLITE_PREFIX, Dialect::Sqlite),
+];
 
 pub(crate) const POSTGRES_SSL_MODES: &[&str] = &[
     "disable",
@@ -80,10 +93,13 @@ const MYSQL_SSL_MODES: &[&str] = &[
 #[derive(Clone)]
 pub struct DataSourceConfig {
     pub dialect: Dialect,
-    /// `postgres://host:port/database`, `mysql://host:port/database`, or `jdbc:sqlite:path` (a
-    /// file, from the working directory when relative; created when missing). A PostgreSQL URL
-    /// may name several hosts, `postgres://db1:5432,db2:5433/database`, tried in turn, or be
-    /// libpq's `key=value` connection string (`host=db1,db2 dbname=database`).
+    /// `postgres://host:port/database` (or `postgresql://`), `mysql://host:port/database` (MySQL,
+    /// and MariaDB, which reads `mariadb://` too), or `sqlite://<path>` (a file, from the working
+    /// directory when relative, `sqlite:///var/data/wallet.db` in full; created when missing). A
+    /// PostgreSQL URL may name several hosts, `postgres://db1:5432,db2:5433/database`, tried in
+    /// turn, or be libpq's `key=value` connection string (`host=db1,db2 dbname=database`). No
+    /// other form is read: `validate` refuses it, a JDBC URL (Java's form) with a message of its
+    /// own.
     pub url: String,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -127,13 +143,17 @@ impl DataSourceConfig {
         }
     }
 
-    /// From Java's JDBC URL: `jdbc:postgresql://host:5432/db`, `jdbc:mysql://...`,
-    /// `jdbc:mariadb://...` (`postgres://` and `mysql://` too), `jdbc:sqlite:path`. The dialect
-    /// comes from the scheme; query parameters become `data_source_properties`, their `%XX`
-    /// escapes decoded. As in Java, the URL may not carry a login or a secret: a URL gets logged.
-    pub fn from_jdbc_url(jdbc_url: &str, maximum_pool_size: u32) -> Result<Self, Error> {
-        let (dialect, rest) = dialect_of(jdbc_url)?;
-        check_url(jdbc_url, dialect)?;
+    /// From a URL, the dialect read from how it starts: `postgres://host:5432/db` (or
+    /// `postgresql://`), `mysql://...`, `mariadb://...`, `sqlite://<path>`. Nothing else is read:
+    /// a JDBC URL (Java's form) is refused, naming the form read here for its database. Query
+    /// parameters become `data_source_properties`, their `%XX` escapes decoded. As in Java, the
+    /// URL may not carry a login or a secret: a URL gets logged.
+    pub fn from_url(url: &str, maximum_pool_size: u32) -> Result<Self, Error> {
+        let (dialect, rest) = match form(url) {
+            Form::Read(dialect, rest) => (dialect, rest),
+            other => return Err(unread(url, &other, None)),
+        };
+        check_url(url, dialect)?;
         if dialect == Dialect::Sqlite {
             let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
             let mut config =
@@ -173,11 +193,14 @@ impl DataSourceConfig {
     }
 
     /// Java's checks, made when a pool is built from the config, when the migrator connects,
-    /// and when a config file is read. No message repeats a value.
+    /// and when a config file is read, and the URL's form. No message repeats a value.
     pub fn validate(&self) -> Result<(), Error> {
         if self.url.trim().is_empty() {
             return Err(Error::Config("url is required".to_owned()));
         }
+        // The form first, as `from_url` reads it: a URL of a form not read is refused for that,
+        // whatever else it holds (no message shows more of it than its scheme).
+        self.check_form()?;
         check_url(&self.url, self.dialect)?;
         if self.dialect == Dialect::Sqlite {
             self.validate_sqlite()?;
@@ -292,6 +315,25 @@ impl DataSourceConfig {
         Ok(())
     }
 
+    /// The URL is one of the forms read, for the config's dialect: one of `FORMS` that names its
+    /// database (on MariaDB `mysql://` too, the driver's scheme, which `from_url` gives), or, on
+    /// PostgreSQL, a `key=value` connection string.
+    fn check_form(&self) -> Result<(), Error> {
+        let form = form(&self.url);
+        let read = match &form {
+            Form::Read(database, _) => {
+                *database == self.dialect
+                    || (self.dialect == Dialect::MariaDb && *database == Dialect::MySql)
+            }
+            Form::NoScheme => self.dialect == Dialect::Postgres && conninfo_shaped(&self.url),
+            Form::Jdbc | Form::Other(_) => false,
+        };
+        if read {
+            return Ok(());
+        }
+        Err(unread(&self.url, &form, Some(self.dialect)))
+    }
+
     /// The name Ekbatan reads a property by: on SQLite, a PRAGMA's name in lower case, since
     /// SQLite reads it in any letter case (`Cache_Size` is `cache_size`, `Journal_Mode` Ekbatan's
     /// own `journal_mode`); any other name as written, Ekbatan's `statement-cache-capacity`
@@ -332,25 +374,23 @@ impl DataSourceConfig {
         )))
     }
 
-    /// SQLite's own rules: a file named by `jdbc:sqlite:`, no login (SQLite has none, as
+    /// SQLite's own rules: a file named by `sqlite://<path>`, no login (SQLite has none, as
     /// ekbatan-py says), no in-memory database (each of the connections Ekbatan opens to one
     /// database, its pools' and the migrator's, would see an empty one of its own).
     fn validate_sqlite(&self) -> Result<(), Error> {
-        let Some(path) = self.url.strip_prefix(SQLITE_PREFIX) else {
-            return Err(Error::Config(
-                "A SQLite URL is written jdbc:sqlite:<path to the database file>".to_owned(),
-            ));
+        let Some(path) = self.sqlite_path() else {
+            return Err(unread(&self.url, &form(&self.url), Some(Dialect::Sqlite)));
         };
         if path.trim().is_empty() {
             return Err(Error::Config(
-                "A SQLite URL needs the path of its database file: jdbc:sqlite:<path>".to_owned(),
+                "A SQLite URL needs the path of its database file: sqlite://<path>".to_owned(),
             ));
         }
         if path.trim() == ":memory:" {
             return Err(Error::Config(
                 "The URL names an in-memory SQLite database (:memory:), which Ekbatan does not \
                  open: each connection Ekbatan opens to one database (its pools' and the \
-                 migrator's) would get a database of its own. Name a file: jdbc:sqlite:<path> \
+                 migrator's) would get a database of its own. Name a file: sqlite://<path> \
                  (a temporary folder for tests)"
                     .to_owned(),
             ));
@@ -358,14 +398,14 @@ impl DataSourceConfig {
         if path.starts_with("file:") {
             return Err(Error::Config(
                 "The URL names a SQLite URI (file:...), which Ekbatan does not read: name the \
-                 file's path, jdbc:sqlite:<path>, and put its settings in dataSourceProperties"
+                 file's path, sqlite://<path>, and put its settings in dataSourceProperties"
                     .to_owned(),
             ));
         }
         if path.contains('?') {
             return Err(Error::Config(
                 "A SQLite URL names its file only; its settings go in dataSourceProperties \
-                 (DataSourceConfig::from_jdbc_url reads them from the URL)"
+                 (DataSourceConfig::from_url reads them from the URL)"
                     .to_owned(),
             ));
         }
@@ -458,79 +498,156 @@ pub(crate) fn os_user() -> String {
     whoami::username().unwrap_or_default()
 }
 
-/// The dialect a URL names, and the URL after its `scheme://`. No refusal repeats the URL, which
-/// can carry a password; a scheme is named only when it is a plain word.
-fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
-    const FORMS: &[(&str, Dialect)] = &[
-        ("jdbc:postgresql://", Dialect::Postgres),
-        ("jdbc:mysql://", Dialect::MySql),
-        ("jdbc:mariadb://", Dialect::MariaDb),
-        ("postgres://", Dialect::Postgres),
-        ("postgresql://", Dialect::Postgres),
-        ("mysql://", Dialect::MySql),
-        ("mariadb://", Dialect::MariaDb),
-        (SQLITE_PREFIX, Dialect::Sqlite),
-    ];
+/// A URL, as how it starts reads.
+enum Form<'a> {
+    /// One of `FORMS`: the database it names, and the text after its prefix.
+    Read(Dialect, &'a str),
+    /// A JDBC URL, `jdbc:...`: Java's form.
+    Jdbc,
+    /// `scheme://...` with a scheme not read here, a plain word that may be shown.
+    Other(&'a str),
+    /// No `scheme://` at its start: `sqlite:wallet.db`, `db:5432/wallet`, a `key=value` string
+    /// (a `://` inside a value doesn't make it a URL).
+    NoScheme,
+}
+
+fn form(url: &str) -> Form<'_> {
     for (prefix, dialect) in FORMS {
         if let Some(rest) = url.strip_prefix(prefix) {
-            return Ok((*dialect, rest));
+            return Form::Read(*dialect, rest);
         }
     }
-    // A Java driver's other forms of the three: `jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://`
-    // (failover across hosts), pgjdbc's `jdbc:postgresql:database`.
-    for (prefix, database, written) in [
-        (
-            "jdbc:postgresql:",
-            "PostgreSQL",
-            "write it jdbc:postgresql://host:port/database (several hosts separated by commas, \
-             tried in turn)",
-        ),
-        (
-            "jdbc:mysql:",
-            "MySQL",
-            "mysql_async, the driver here, reaches one host, written \
-             jdbc:mysql://host:port/database",
-        ),
-        (
-            "jdbc:mariadb:",
-            "MariaDB",
-            "mysql_async, the driver here, reaches one host, written \
-             jdbc:mariadb://host:port/database",
-        ),
-    ] {
-        if let Some(rest) = url.strip_prefix(prefix) {
-            let named = match rest.split_once("://") {
-                Some((form, _)) if plain_word(form) => format!(" ({prefix}{form}://...)"),
-                _ => String::new(),
-            };
-            return Err(Error::Config(format!(
-                "The URL is a form of Java's {database} driver{named} that is not read here: \
-                 {written}"
-            )));
+    if url
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("jdbc:"))
+    {
+        return Form::Jdbc;
+    }
+    match url.split_once("://") {
+        Some((scheme, _)) if scheme_word(scheme) => Form::Other(scheme),
+        _ => Form::NoScheme,
+    }
+}
+
+/// Whether `text` is a scheme's name, as a URL's scheme is written (`oracle`, Python's
+/// `postgresql+psycopg`): a letter, then letters, digits, `+`, `-`, `.` or `_`.
+fn scheme_word(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.' | '_'))
+}
+
+/// The database's name, as a message gives it.
+fn database_name(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres => "PostgreSQL",
+        Dialect::MySql => "MySQL",
+        Dialect::MariaDb => "MariaDB",
+        Dialect::Sqlite => "SQLite",
+    }
+}
+
+const SQLITE_FORM: &str = "A SQLite URL is written sqlite://<path to the file>: sqlite://wallet.db \
+                           in the working directory, sqlite:///var/data/wallet.db in full";
+
+/// The forms read for a config of `dialect`, or for any database (`None`: `from_url` and a
+/// config file, which read the dialect from the URL), as a refusal lists them.
+fn forms_read(dialect: Option<Dialect>) -> &'static str {
+    match dialect {
+        None => {
+            "A URL is written postgres://host:5432/db (or postgresql://), mysql://host:3306/db, \
+             mariadb://host:3306/db or sqlite://<path to the file>, with the login in username \
+             and password"
         }
+        Some(Dialect::Postgres) => {
+            "A PostgreSQL URL is written postgres://host:5432/db (or postgresql://), or as a \
+             key=value string (host=db dbname=wallet), with the login in username and password"
+        }
+        Some(Dialect::MySql) => {
+            "A MySQL URL is written mysql://host:3306/db, with the login in username and password"
+        }
+        Some(Dialect::MariaDb) => {
+            "A MariaDB URL is written mariadb://host:3306/db (or mysql://), with the login in \
+             username and password"
+        }
+        Some(Dialect::Sqlite) => SQLITE_FORM,
     }
-    if url.starts_with("sqlite:") {
-        return Err(Error::Config(
-            "A SQLite URL is written jdbc:sqlite:<path to the database file>, as the SQLite JDBC \
-             driver and Flyway read it"
-                .to_owned(),
-        ));
-    }
-    let scheme = match url.strip_prefix("jdbc:") {
-        Some(rest) => rest.split(':').next(),
-        None => url.split_once("://").map(|(scheme, _)| scheme),
+}
+
+/// Why `url`, of `form`, is not read by a config of `dialect` (`None`: any database). No refusal
+/// repeats the URL, which can carry a password: only the scheme it starts with is shown, and
+/// only when it is a plain word.
+fn unread(url: &str, form: &Form, dialect: Option<Dialect>) -> Error {
+    Error::Config(match form {
+        Form::Jdbc => jdbc_refusal(url),
+        // Only `validate` refuses a form that is read: one of another database than the config's.
+        Form::Read(read, _) => format!(
+            "The URL starts '{}', {}'s form, and the config's dialect is {}. {}.",
+            &url[..url.find("://").map_or(0, |at| at + 3)],
+            database_name(*read),
+            dialect.map_or_else(String::new, |given| format!("Dialect::{given:?}")),
+            forms_read(dialect)
+        ),
+        Form::Other(scheme) => format!(
+            "The URL starts '{scheme}://', which is not read here. {}.",
+            forms_read(dialect)
+        ),
+        Form::NoScheme
+            if url.starts_with("sqlite:") && matches!(dialect, None | Some(Dialect::Sqlite)) =>
+        {
+            format!("The URL starts 'sqlite:' without '//'. {SQLITE_FORM}.")
+        }
+        Form::NoScheme => format!(
+            "The URL starts with no scheme (such as postgres://) to tell the database by. {}.",
+            forms_read(dialect)
+        ),
+    })
+}
+
+/// A JDBC URL's refusal, as Python's: Java's form, with the form read here for its database. Only
+/// its scheme is shown (`jdbc:mysql:aurora://...`, `jdbc:sqlite:...`), and only when made of
+/// plain words.
+fn jdbc_refusal(url: &str) -> String {
+    let (jdbc, after) = url.split_at(5);
+    let shown = match after.split_once("://") {
+        Some((scheme, _)) if scheme.split(':').all(plain_word) => {
+            format!(" ({jdbc}{scheme}://...)")
+        }
+        _ => match after.split_once(':') {
+            Some((driver, _)) if plain_word(driver) => format!(" ({jdbc}{driver}:...)"),
+            _ => String::new(),
+        },
     };
-    // "Can't tell" and "told, but not supported" are different mistakes with different fixes.
-    Err(Error::Config(match scheme.filter(|s| plain_word(s)) {
-        Some(scheme) => format!(
-            "The URL names '{scheme}', which Ekbatan does not support. Supported: PostgreSQL, \
-             MySQL, MariaDB, SQLite."
-        ),
-        None => "Cannot determine the database dialect from the URL. A JDBC URL looks like \
-                 jdbc:postgresql://host:5432/db or jdbc:sqlite:path; PostgreSQL, MySQL, \
-                 MariaDB and SQLite are supported."
-            .to_owned(),
-    }))
+    let driver = after
+        .split([':', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let database = match driver.as_str() {
+        "postgresql" => Some(Dialect::Postgres),
+        "mysql" => Some(Dialect::MySql),
+        "mariadb" => Some(Dialect::MariaDb),
+        "sqlite" => Some(Dialect::Sqlite),
+        _ => None,
+    };
+    let here = match database {
+        Some(Dialect::Postgres) => {
+            "A PostgreSQL URL is written postgres://host:5432/db, with the login in username and \
+             password"
+        }
+        Some(Dialect::MariaDb) => {
+            "A MariaDB URL is written mariadb://host:3306/db, with the login in username and \
+             password"
+        }
+        Some(dialect) => forms_read(Some(dialect)),
+        None => forms_read(None),
+    };
+    format!(
+        "The URL is a JDBC URL{shown}, which is the Java port's form. Here {}{}.",
+        here[..1].to_ascii_lowercase(),
+        &here[1..]
+    )
 }
 
 fn plain_word(text: &str) -> bool {
@@ -588,7 +705,8 @@ fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
     let mut found = Found::default();
     if is_conninfo(dialect, url) {
         found.settings = conninfo_names(url);
-    } else if dialect == Dialect::Sqlite && !url.contains("://") {
+    } else if dialect == Dialect::Sqlite && url.starts_with(SQLITE_PREFIX) {
+        // A file's path, which may hold any character: SQLite has no login.
         return Ok(());
     } else {
         read_url(url, &mut found);
@@ -667,18 +785,22 @@ fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
     Ok(())
 }
 
-/// `%XX` escapes decoded, as the drivers and SQLAlchemy decode a URL's settings. A `+` stays a
-/// `+` (a time zone's sign), and text with a malformed escape stays as written.
-/// Whether a PostgreSQL URL is libpq's `key=value` connection string, PostgreSQL's other form of
-/// URL, told apart as tokio-postgres tells them: a URL starts `postgres://` or `postgresql://`
-/// (or, read from a file, `jdbc:`). A `://` inside a value doesn't make a string a URL.
+/// Whether a PostgreSQL URL is to be read as libpq's `key=value` connection string, PostgreSQL's
+/// other form of URL: text that starts with no `scheme://`, as tokio-postgres reads all but a
+/// `postgres://` or `postgresql://` URL that way. A `://` inside a value doesn't make a string a
+/// URL. (`validate` takes it only when it starts as one, `conninfo_shaped`.)
 pub(crate) fn is_conninfo(dialect: Dialect, url: &str) -> bool {
-    dialect == Dialect::Postgres
-        && !url
-            .get(..5)
-            .is_some_and(|s| s.eq_ignore_ascii_case("jdbc:"))
-        && !url.starts_with("postgres://")
-        && !url.starts_with("postgresql://")
+    dialect == Dialect::Postgres && matches!(form(url), Form::NoScheme)
+}
+
+/// Whether `text` reads as a libpq `key=value` connection string: it holds a `keyword=value`
+/// word, the keyword made of letters, digits and `_`. One tokio-postgres can't read in full (a
+/// word it stops at, an open quote) still goes to it, which refuses it with its own reason when
+/// connecting.
+fn conninfo_shaped(text: &str) -> bool {
+    conninfo_names(text)
+        .iter()
+        .any(|(name, _)| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
 }
 
 /// What a URL's text carries: its settings, each name as written with whether a value follows
@@ -939,6 +1061,8 @@ fn conninfo_names(text: &str) -> Vec<(String, bool)> {
     }
 }
 
+/// `%XX` escapes decoded, as the drivers and SQLAlchemy decode a URL's settings. A `+` stays a
+/// `+` (a time zone's sign), and text with a malformed escape stays as written.
 pub(crate) fn decoded(text: &str) -> String {
     if !text.contains('%') {
         return text.to_owned();
@@ -1310,10 +1434,9 @@ mod tests {
     }
 
     #[test]
-    fn jdbc_urls_give_the_dialect_and_properties() {
+    fn urls_give_the_dialect_and_properties() {
         let config =
-            DataSourceConfig::from_jdbc_url("jdbc:mariadb://db:3306/app?charset=utf8mb4", 5)
-                .unwrap();
+            DataSourceConfig::from_url("mariadb://db:3306/app?charset=utf8mb4", 5).unwrap();
         assert_eq!(config.dialect, Dialect::MariaDb);
         assert_eq!(config.url, "mysql://db:3306/app");
         assert_eq!(
@@ -1321,17 +1444,16 @@ mod tests {
             [("charset".to_owned(), "utf8mb4".to_owned())]
         );
         assert_eq!(
-            DataSourceConfig::from_jdbc_url("jdbc:postgresql://h/db", 1)
+            DataSourceConfig::from_url("postgresql://h/db", 1)
                 .unwrap()
                 .dialect,
             Dialect::Postgres
         );
-        let login =
-            DataSourceConfig::from_jdbc_url(&format!("jdbc:postgresql://app:{PASSWORD}@h/db"), 1)
-                .unwrap_err()
-                .to_string();
+        let login = DataSourceConfig::from_url(&format!("postgres://app:{PASSWORD}@h/db"), 1)
+            .unwrap_err()
+            .to_string();
         assert!(!login.contains(PASSWORD), "{login}");
-        assert!(DataSourceConfig::from_jdbc_url("jdbc:oracle:thin:@h:1521:x", 1).is_err());
+        assert!(DataSourceConfig::from_url("oracle://h:1521/x", 1).is_err());
     }
 
     #[test]
@@ -1420,19 +1542,16 @@ mod tests {
                 "{url}"
             );
         }
-        // From a JDBC URL: the same, and an empty login is dropped from the URL kept.
-        let m = DataSourceConfig::from_jdbc_url(
-            &format!("jdbc:mysql://db.internal/x?password={PASSWORD}"),
-            1,
-        )
-        .unwrap_err()
-        .to_string();
+        // From `from_url`: the same, and an empty login is dropped from the URL kept.
+        let m =
+            DataSourceConfig::from_url(&format!("mysql://db.internal/x?password={PASSWORD}"), 1)
+                .unwrap_err()
+                .to_string();
         assert!(
             m.contains("the login password (its 'password' setting)"),
             "{m}"
         );
-        let kept =
-            DataSourceConfig::from_jdbc_url("jdbc:postgresql://@db.internal:5432/x", 1).unwrap();
+        let kept = DataSourceConfig::from_url("postgresql://@db.internal:5432/x", 1).unwrap();
         assert_eq!(kept.url, "postgres://db.internal:5432/x");
     }
 
@@ -1480,9 +1599,9 @@ mod tests {
     }
 
     #[test]
-    fn a_jdbc_urls_settings_are_decoded() {
-        let config = DataSourceConfig::from_jdbc_url(
-            "jdbc:mysql://db/x?time%3Aone=%2B05%3A30&timezone=+05:30&init_command=SET%20a%3D1&broken=%zz",
+    fn a_urls_settings_are_decoded() {
+        let config = DataSourceConfig::from_url(
+            "mysql://db/x?time%3Aone=%2B05%3A30&timezone=+05:30&init_command=SET%20a%3D1&broken=%zz",
             1,
         )
         .unwrap();
@@ -1497,50 +1616,333 @@ mod tests {
         );
     }
 
-    /// Java's two refusals: a URL nothing can be read from, and a database that is named but not
-    /// supported; Java's driver forms are named; several hosts are refused on MySQL and MariaDB.
-    /// No URL is repeated.
+    /// The forms read, and nothing else (the user's decision of 2026-12-13): each loads through
+    /// `from_url`, which reads the dialect from it, and through `DataSourceConfig::new` with its
+    /// dialect, the checks passing. MariaDB takes `mysql://` too in code, the driver's scheme
+    /// (`from_url` gives it), and PostgreSQL a `key=value` string.
     #[test]
-    fn a_url_that_is_not_read_says_why() {
-        let message = |url: &str| {
-            let message = DataSourceConfig::from_jdbc_url(url, 1)
-                .unwrap_err()
-                .to_string();
-            assert!(!message.contains(PASSWORD), "{message}");
-            message
-        };
-        let m = message(&format!("jdbc:oracle:thin:app/{PASSWORD}@h:1521:x"));
-        assert!(
-            m.contains("names 'oracle', which Ekbatan does not support"),
-            "{m}"
+    fn each_form_read_loads_in_code() {
+        for (url, dialect, kept) in [
+            (
+                "postgres://db:5432/app",
+                Dialect::Postgres,
+                "postgres://db:5432/app",
+            ),
+            (
+                "postgresql://db:5432/app",
+                Dialect::Postgres,
+                "postgres://db:5432/app",
+            ),
+            ("mysql://db:3306/app", Dialect::MySql, "mysql://db:3306/app"),
+            (
+                "mariadb://db:3306/app",
+                Dialect::MariaDb,
+                "mysql://db:3306/app",
+            ),
+            ("sqlite://wallet.db", Dialect::Sqlite, "sqlite://wallet.db"),
+            (
+                "sqlite:///var/data/wallet.db",
+                Dialect::Sqlite,
+                "sqlite:///var/data/wallet.db",
+            ),
+        ] {
+            let config =
+                DataSourceConfig::from_url(url, 5).unwrap_or_else(|e| panic!("{url}: {e}"));
+            assert_eq!(
+                (config.dialect, config.url.as_str()),
+                (dialect, kept),
+                "{url}"
+            );
+            config.validate().unwrap_or_else(|e| panic!("{url}: {e}"));
+            DataSourceConfig::new(dialect, url, 5)
+                .validate()
+                .unwrap_or_else(|e| panic!("{url}: {e}"));
+        }
+        for (dialect, url) in [
+            (Dialect::Postgres, "host=db port=5432 dbname=app"),
+            (Dialect::Postgres, " dbname = app host=db"),
+            (Dialect::MariaDb, "mysql://db:3306/app"),
+        ] {
+            DataSourceConfig::new(dialect, url, 5)
+                .validate()
+                .unwrap_or_else(|e| panic!("{url}: {e}"));
+        }
+        // The path, as SQLite is given it: relative to the working directory, or in full.
+        let relative = DataSourceConfig::new(Dialect::Sqlite, "sqlite://data/wallet.db", 5);
+        assert_eq!(relative.sqlite_path(), Some("data/wallet.db"));
+        let full = DataSourceConfig::new(Dialect::Sqlite, "sqlite:///var/data/wallet.db", 5);
+        assert_eq!(full.sqlite_path(), Some("/var/data/wallet.db"));
+    }
+
+    /// A refusal's message: what is checked, and that it shows no more of the URL than the scheme
+    /// it starts with - never the password, the host or the rest.
+    fn refusal(error: Error) -> String {
+        let message = error.to_string();
+        for hidden in [PASSWORD, "db.internal", "wallet_db", "app_user"] {
+            assert!(!message.contains(hidden), "'{hidden}' is shown: {message}");
+            assert!(!format!("{error:?}").contains(hidden), "{error:?}");
+        }
+        message
+    }
+
+    /// Java's JDBC URLs, every form of them, are refused as Python refuses them - "the Java
+    /// port's form" - each naming the form read here for its database, by `from_url` and by
+    /// `validate` alike. Only the scheme is shown.
+    #[test]
+    fn a_jdbc_url_is_refused_naming_rusts_form() {
+        let rest = format!("app_user:{PASSWORD}@db.internal:4000/wallet_db?password={PASSWORD}");
+        for (url, shown, form, dialect) in [
+            (
+                format!("jdbc:postgresql://{rest}"),
+                "(jdbc:postgresql://...)",
+                "Here a PostgreSQL URL is written postgres://host:5432/db, with the login in \
+                 username and password.",
+                Dialect::Postgres,
+            ),
+            (
+                format!("jdbc:mysql://{rest}"),
+                "(jdbc:mysql://...)",
+                "Here a MySQL URL is written mysql://host:3306/db, with the login in username and \
+                 password.",
+                Dialect::MySql,
+            ),
+            (
+                format!("jdbc:mariadb://{rest}"),
+                "(jdbc:mariadb://...)",
+                "Here a MariaDB URL is written mariadb://host:3306/db, with the login in username \
+                 and password.",
+                Dialect::MariaDb,
+            ),
+            (
+                format!("jdbc:mysql:aurora://{rest}"),
+                "(jdbc:mysql:aurora://...)",
+                "Here a MySQL URL is written mysql://host:3306/db",
+                Dialect::MySql,
+            ),
+            (
+                format!("jdbc:mariadb:sequential://{rest}"),
+                "(jdbc:mariadb:sequential://...)",
+                "Here a MariaDB URL is written mariadb://host:3306/db",
+                Dialect::MariaDb,
+            ),
+            (
+                "jdbc:postgresql:wallet_db".to_owned(),
+                "(jdbc:postgresql:...)",
+                "Here a PostgreSQL URL is written postgres://host:5432/db",
+                Dialect::Postgres,
+            ),
+            (
+                "jdbc:sqlite:/var/db.internal/wallet_db.db".to_owned(),
+                "(jdbc:sqlite:...)",
+                "Here a SQLite URL is written sqlite://<path to the file>: sqlite://wallet.db in \
+                 the working directory, sqlite:///var/data/wallet.db in full.",
+                Dialect::Sqlite,
+            ),
+            (
+                format!("JDBC:PostgreSQL://{rest}"),
+                "(JDBC:PostgreSQL://...)",
+                "Here a PostgreSQL URL is written postgres://host:5432/db",
+                Dialect::Postgres,
+            ),
+            // A database not read here: the forms that are.
+            (
+                format!("jdbc:oracle:thin:app_user/{PASSWORD}@db.internal:1521:wallet_db"),
+                "(jdbc:oracle:...)",
+                "Here a URL is written postgres://host:5432/db (or postgresql://), \
+                 mysql://host:3306/db, mariadb://host:3306/db or sqlite://<path to the file>, \
+                 with the login in username and password.",
+                Dialect::Postgres,
+            ),
+            (
+                format!("jdbc:sqlserver://db.internal;databaseName=wallet_db;password={PASSWORD}"),
+                "(jdbc:sqlserver://...)",
+                "Here a URL is written postgres://host:5432/db",
+                Dialect::MySql,
+            ),
+            // A scheme that is no plain word is not shown.
+            (
+                format!("jdbc:{PASSWORD}!://db.internal/wallet_db"),
+                "The URL is a JDBC URL, which",
+                "Here a URL is written postgres://",
+                Dialect::Postgres,
+            ),
+        ] {
+            let expected = format!("The URL is a JDBC URL {shown}, which is the Java port's form.");
+            let expected = if shown.starts_with('(') {
+                expected.as_str()
+            } else {
+                shown
+            };
+            for message in [
+                refusal(DataSourceConfig::from_url(&url, 5).unwrap_err()),
+                refusal(
+                    DataSourceConfig::new(dialect, &url, 5)
+                        .validate()
+                        .unwrap_err(),
+                ),
+            ] {
+                assert!(message.contains(expected), "{url}: {message}");
+                assert!(message.contains(form), "{url}: {message}");
+            }
+        }
+    }
+
+    /// Any other URL is refused, its message listing the forms read: a scheme not read here,
+    /// named when it is a plain word (a typo, another database, Python's `postgresql+psycopg`),
+    /// and a URL with no scheme. `validate` lists the forms of the config's dialect.
+    #[test]
+    fn any_other_url_is_refused_listing_the_forms_read() {
+        const ANY: &str = "A URL is written postgres://host:5432/db (or postgresql://), \
+                           mysql://host:3306/db, mariadb://host:3306/db or sqlite://<path to the \
+                           file>, with the login in username and password.";
+        let rest = format!("app_user:{PASSWORD}@db.internal:4000/wallet_db?password={PASSWORD}");
+        for (url, start) in [
+            (
+                format!("oracle://{rest}"),
+                "The URL starts 'oracle://', which is not read here.",
+            ),
+            (
+                format!("http://{rest}"),
+                "The URL starts 'http://', which is not read here.",
+            ),
+            (
+                format!("postgress://{rest}"),
+                "The URL starts 'postgress://', which is not read here.",
+            ),
+            (
+                format!("postgresql+psycopg://{rest}"),
+                "The URL starts 'postgresql+psycopg://', which is not read here.",
+            ),
+            (
+                format!("POSTGRES://{rest}"),
+                "The URL starts 'POSTGRES://', which is not read here.",
+            ),
+            (
+                format!("db.internal:4000/wallet_db?password={PASSWORD}"),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+            (
+                format!("{PASSWORD}@db.internal/wallet_db"),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+            (
+                format!("app_user:{PASSWORD}@db.internal://wallet_db"),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+            (
+                "host=db.internal dbname=wallet_db".to_owned(),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+        ] {
+            let message = refusal(DataSourceConfig::from_url(&url, 5).unwrap_err());
+            assert_eq!(
+                message,
+                format!("invalid configuration: {start} {ANY}"),
+                "{url}"
+            );
+        }
+        let message = refusal(
+            DataSourceConfig::from_url("sqlite:/var/db.internal/wallet_db.db", 5).unwrap_err(),
         );
-        assert!(
-            m.contains("Supported: PostgreSQL, MySQL, MariaDB, SQLite."),
-            "{m}"
+        assert_eq!(
+            message,
+            "invalid configuration: The URL starts 'sqlite:' without '//'. A SQLite URL is written sqlite://<path to the \
+             file>: sqlite://wallet.db in the working directory, sqlite:///var/data/wallet.db in \
+             full."
         );
-        let m = message("no-scheme-at-all");
-        assert!(
-            m.contains("jdbc:sqlite:path; PostgreSQL, MySQL, MariaDB and SQLite are supported"),
-            "{m}"
-        );
-        let m = message("jdbc:sqlserver://h;databaseName=x");
-        assert!(m.contains("names 'sqlserver'"), "{m}");
-        let m = message("jdbc:mysql:aurora://h/x");
-        assert!(
-            m.contains("Java's MySQL driver (jdbc:mysql:aurora://...)"),
-            "{m}"
-        );
-        assert!(m.contains("jdbc:mysql://host:port/database"), "{m}");
-        let m = message("jdbc:postgresql:wallets");
-        assert!(
-            m.contains("Java's PostgreSQL driver that is not read here"),
-            "{m}"
-        );
-        assert!(m.contains("several hosts separated by commas"), "{m}");
-        let m = message(PASSWORD);
-        assert!(m.contains("Cannot determine the database dialect"), "{m}");
-        let m = message("jdbc:mysql://h1:3306,h2:3306/x");
-        assert!(m.contains("several hosts"), "{m}");
+
+        // In code, the forms of the config's dialect.
+        for (dialect, url, expected) in [
+            (
+                Dialect::Postgres,
+                "oracle://db.internal/wallet_db".to_owned(),
+                "The URL starts 'oracle://', which is not read here. A PostgreSQL URL is written \
+                 postgres://host:5432/db (or postgresql://), or as a key=value string (host=db \
+                 dbname=wallet), with the login in username and password.",
+            ),
+            (
+                Dialect::Postgres,
+                "db.internal:5432/wallet_db".to_owned(),
+                "The URL starts with no scheme (such as postgres://) to tell the database by. A \
+                 PostgreSQL URL is written postgres://",
+            ),
+            (
+                Dialect::MySql,
+                "db.internal:3306/wallet_db".to_owned(),
+                "The URL starts with no scheme (such as postgres://) to tell the database by. A \
+                 MySQL URL is written mysql://host:3306/db, with the login in username and \
+                 password.",
+            ),
+            (
+                Dialect::MariaDb,
+                "maria://db.internal/wallet_db".to_owned(),
+                "The URL starts 'maria://', which is not read here. A MariaDB URL is written \
+                 mariadb://host:3306/db (or mysql://), with the login in username and password.",
+            ),
+            (
+                Dialect::Sqlite,
+                "/var/db.internal/wallet_db.db".to_owned(),
+                "The URL starts with no scheme (such as postgres://) to tell the database by. A \
+                 SQLite URL is written sqlite://<path to the file>",
+            ),
+            (
+                Dialect::Sqlite,
+                "sqlite:wallet_db.db".to_owned(),
+                "The URL starts 'sqlite:' without '//'. A SQLite URL is written sqlite://",
+            ),
+        ] {
+            let message = refusal(
+                DataSourceConfig::new(dialect, &url, 5)
+                    .validate()
+                    .unwrap_err(),
+            );
+            assert!(message.contains(expected), "{url}: {message}");
+        }
+    }
+
+    /// `DataSourceConfig::new`: a URL of a form read, but of another database than the config's
+    /// dialect, is refused before connecting (the driver would refuse it), saying both.
+    #[test]
+    fn a_url_of_another_database_than_the_dialect_is_refused() {
+        for (dialect, url, expected) in [
+            (
+                Dialect::Postgres,
+                "mysql://db.internal/wallet_db",
+                "The URL starts 'mysql://', MySQL's form, and the config's dialect is \
+                 Dialect::Postgres. A PostgreSQL URL is written postgres://",
+            ),
+            (
+                Dialect::MySql,
+                "mariadb://db.internal/wallet_db",
+                "The URL starts 'mariadb://', MariaDB's form, and the config's dialect is \
+                 Dialect::MySql. A MySQL URL is written mysql://host:3306/db",
+            ),
+            (
+                Dialect::MySql,
+                "postgresql://db.internal/wallet_db",
+                "The URL starts 'postgresql://', PostgreSQL's form, and the config's dialect is \
+                 Dialect::MySql.",
+            ),
+            (
+                Dialect::Sqlite,
+                "postgres://db.internal/wallet_db",
+                "The URL starts 'postgres://', PostgreSQL's form, and the config's dialect is \
+                 Dialect::Sqlite. A SQLite URL is written sqlite://",
+            ),
+            (
+                Dialect::MariaDb,
+                "sqlite://wallet_db.db",
+                "The URL starts 'sqlite://', SQLite's form, and the config's dialect is \
+                 Dialect::MariaDb.",
+            ),
+        ] {
+            let message = refusal(
+                DataSourceConfig::new(dialect, url, 5)
+                    .validate()
+                    .unwrap_err(),
+            );
+            assert!(message.contains(expected), "{url}: {message}");
+        }
     }
 
     /// Several hosts in one URL: PostgreSQL's driver tries each in turn, in every form of URL
@@ -1550,7 +1952,7 @@ mod tests {
     fn several_hosts_on_postgresql_one_on_mysql() {
         for (url, kept) in [
             (
-                "jdbc:postgresql://h1:5432,h2:5433/app",
+                "postgres://h1:5432,h2:5433/app",
                 "postgres://h1:5432,h2:5433/app",
             ),
             (
@@ -1562,7 +1964,7 @@ mod tests {
                 "postgres://h1,[::1]:5433/app",
             ),
         ] {
-            let config = DataSourceConfig::from_jdbc_url(url, 5).unwrap();
+            let config = DataSourceConfig::from_url(url, 5).unwrap();
             config.validate().unwrap();
             assert_eq!(config.url, kept);
         }
@@ -1586,15 +1988,11 @@ mod tests {
             assert!(!message.contains("db1.internal"), "{message}");
         };
         for url in [
-            "jdbc:mysql://db1.internal:3306,db2.internal:3307/app",
-            "jdbc:mariadb://db1.internal,db2.internal/app",
+            "mysql://db1.internal:3306,db2.internal:3307/app",
+            "mariadb://db1.internal,db2.internal/app",
             "mysql://db1.internal,db2.internal/app",
         ] {
-            refused(
-                DataSourceConfig::from_jdbc_url(url, 5)
-                    .unwrap_err()
-                    .to_string(),
-            );
+            refused(DataSourceConfig::from_url(url, 5).unwrap_err().to_string());
         }
         for dialect in [Dialect::MySql, Dialect::MariaDb] {
             refused(
@@ -1749,10 +2147,7 @@ mod tests {
                 assert!(!shown.contains(PASSWORD), "{shown}");
             }
             assert!(error.to_string().contains(expected), "{error}");
-            let jdbc = url
-                .replacen("postgres://", "jdbc:postgresql://", 1)
-                .replacen("mysql://", "jdbc:mysql://", 1);
-            let error = DataSourceConfig::from_jdbc_url(&jdbc, 5).unwrap_err();
+            let error = DataSourceConfig::from_url(&url, 5).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
         // MySQL's host settings name one host, however many commas they hold.
@@ -1813,13 +2208,13 @@ mod tests {
 
     #[test]
     fn a_sqlite_url_names_a_file_and_may_carry_its_settings() {
-        let config = DataSourceConfig::from_jdbc_url(
-            "jdbc:sqlite:/data/wallets.db?busy_timeout=1000&journal_mode=wal",
+        let config = DataSourceConfig::from_url(
+            "sqlite:///data/wallets.db?busy_timeout=1000&journal_mode=wal",
             5,
         )
         .unwrap();
         assert_eq!(config.dialect, Dialect::Sqlite);
-        assert_eq!(config.url, "jdbc:sqlite:/data/wallets.db");
+        assert_eq!(config.url, "sqlite:///data/wallets.db");
         assert_eq!(config.sqlite_path(), Some("/data/wallets.db"));
         assert_eq!(
             config.data_source_properties,
@@ -1830,10 +2225,13 @@ mod tests {
         );
         config.validate().unwrap();
         // A path relative to the working directory, as SQLite reads it.
-        DataSourceConfig::from_jdbc_url("jdbc:sqlite:wallets.db", 5)
-            .unwrap()
-            .validate()
-            .unwrap();
+        let relative = DataSourceConfig::from_url("sqlite://wallets.db", 5).unwrap();
+        relative.validate().unwrap();
+        assert_eq!(relative.sqlite_path(), Some("wallets.db"));
+        // A path may hold what a URL's host part would read as a login: SQLite has none.
+        let path = DataSourceConfig::from_url("sqlite://backups/me:2026@home.db", 5).unwrap();
+        path.validate().unwrap();
+        assert_eq!(path.sqlite_path(), Some("backups/me:2026@home.db"));
     }
 
     #[test]
@@ -1842,19 +2240,29 @@ mod tests {
             let config = DataSourceConfig::new(Dialect::Sqlite, url, 5);
             config.validate().unwrap_err().to_string()
         };
+        assert!(refused("sqlite://:memory:").contains("an in-memory SQLite database (:memory:)"));
+        assert!(refused("sqlite://file:w.db?mode=memory").contains("a SQLite URI (file:...)"));
+        assert!(refused("sqlite://").contains("needs the path of its database file"));
+        assert!(refused("sqlite://w.db?busy_timeout=1").contains("names its file only"));
+        // sqlx's other forms, without `//`, and the SQLite JDBC driver's.
+        for url in ["sqlite:w.db", "sqlite::memory:", "sqlite:/data/w.db"] {
+            assert!(
+                refused(url).contains(
+                    "The URL starts 'sqlite:' without '//'. A SQLite URL is \
+                                       written sqlite://<path to the file>"
+                ),
+                "{url}"
+            );
+        }
+        let jdbc = DataSourceConfig::from_url("jdbc:sqlite:/data/w.db", 5).unwrap_err();
         assert!(
-            refused("jdbc:sqlite::memory:").contains("an in-memory SQLite database (:memory:)")
+            jdbc.to_string().contains(
+                "The URL is a JDBC URL (jdbc:sqlite:...), which is the Java port's form. Here a \
+                 SQLite URL is written sqlite://<path to the file>"
+            ),
+            "{jdbc}"
         );
-        assert!(refused("jdbc:sqlite:file:w.db?mode=memory").contains("a SQLite URI (file:...)"));
-        assert!(refused("jdbc:sqlite:").contains("needs the path of its database file"));
-        assert!(refused("jdbc:sqlite:w.db?busy_timeout=1").contains("names its file only"));
-        let sqlx = DataSourceConfig::from_jdbc_url("sqlite:///data/w.db", 5).unwrap_err();
-        assert!(
-            sqlx.to_string()
-                .contains("written jdbc:sqlite:<path to the database file>"),
-            "{sqlx}"
-        );
-        let mut login = DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:w.db", 5);
+        let mut login = DataSourceConfig::new(Dialect::Sqlite, "sqlite://w.db", 5);
         login.password = Some(PASSWORD.to_owned());
         let error = login.validate().unwrap_err();
         for shown in [
@@ -1879,7 +2287,7 @@ mod tests {
     #[test]
     fn sqlite_settings_are_checked_by_name_and_read_with_defaults() {
         let with = |properties: &[(&str, &str)]| {
-            let mut config = DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:w.db", 5);
+            let mut config = DataSourceConfig::new(Dialect::Sqlite, "sqlite://w.db", 5);
             config.data_source_properties = properties
                 .iter()
                 .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
@@ -1951,7 +2359,7 @@ mod tests {
         let url = match dialect {
             Dialect::Postgres => "postgres://db/app",
             Dialect::MySql | Dialect::MariaDb => "mysql://db/app",
-            Dialect::Sqlite => "jdbc:sqlite:app.db",
+            Dialect::Sqlite => "sqlite://app.db",
         };
         let mut config = DataSourceConfig::new(dialect, url, 5);
         config.data_source_properties = vec![(name.to_owned(), value.to_owned())];
@@ -2145,7 +2553,7 @@ mod tests {
         ] {
             DataSourceConfig::new(dialect, url, 5).validate().unwrap();
         }
-        DataSourceConfig::from_jdbc_url("jdbc:mariadb://db/app?stmt_cache_size=64", 5)
+        DataSourceConfig::from_url("mariadb://db/app?stmt_cache_size=64", 5)
             .unwrap()
             .validate()
             .unwrap();
@@ -2264,7 +2672,7 @@ mod tests {
     /// printing the settings names them, never their values.
     #[test]
     fn sqlite_settings_carry_the_other_pragmas_in_order() {
-        let mut config = DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:w.db", 5);
+        let mut config = DataSourceConfig::new(Dialect::Sqlite, "sqlite://w.db", 5);
         config.data_source_properties = [
             ("page_size", "8192"),
             ("synchronous", "normal"),

@@ -1,7 +1,8 @@
-//! The `ekbatan:` section, read as Java reads it but for a datasource's URL, which is under `url`,
-//! as in Python (the user's decision of 2026-12-13: "only url, like python"): Java's sharded
-//! example config (as JSON), refused as it is and read once that key is renamed; the URL's key;
-//! key spellings, environment variables, and errors that never show a value.
+//! The `ekbatan:` section, read as Java reads it but for a datasource's URL, which is under `url`
+//! and in Rust's forms, as in Python (the user's decisions of 2026-12-13), and Java's
+//! `driverClassName`, which means nothing here: Java's sharded example config (as JSON), refused as
+//! it is and read once its datasources are written Rust's way; the URL's key and forms; key
+//! spellings, environment variables, and errors that never show a value.
 
 use std::collections::HashMap;
 
@@ -63,26 +64,31 @@ fn java_sharded_example() -> Value {
     })
 }
 
-/// `tree` with Java's URL key, `jdbcUrl`, renamed `url` wherever it is: the one change a Java
-/// file needs.
-fn with_url_key(tree: &Value) -> Value {
+/// `tree` with its datasources written Rust's way, the changes a Java file needs: Java's URL key,
+/// `jdbcUrl`, renamed `url`; each URL in Rust's form (`jdbc:postgresql://` is `postgres://`); and
+/// Java's `driverClassName` dropped.
+fn in_rusts_form(tree: &Value) -> Value {
     match tree {
         Value::Object(map) => Value::Object(
             map.iter()
-                .map(|(key, value)| {
-                    let key = if key == "jdbcUrl" { "url" } else { key };
-                    (key.to_owned(), with_url_key(value))
+                .filter(|(key, _)| *key != "driverClassName")
+                .map(|(key, value)| match (key.as_str(), value) {
+                    ("jdbcUrl", Value::String(url)) => (
+                        "url".to_owned(),
+                        json!(url.replace("jdbc:postgresql://", "postgres://")),
+                    ),
+                    _ => (key.clone(), in_rusts_form(value)),
                 })
                 .collect(),
         ),
-        Value::Array(items) => Value::Array(items.iter().map(with_url_key).collect()),
+        Value::Array(items) => Value::Array(items.iter().map(in_rusts_form).collect()),
         other => other.clone(),
     }
 }
 
-/// Java's sharded example, its URL key renamed `url`.
+/// Java's sharded example, its datasources written Rust's way.
 fn sharded_example() -> Value {
-    with_url_key(&java_sharded_example())
+    in_rusts_form(&java_sharded_example())
 }
 
 fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -99,13 +105,12 @@ fn read(tree: &Value) -> Result<EkbatanConfig, ekbatan::Error> {
 
 /// What a refused datasource key is told: the keys a datasource has, `url` first.
 const DATASOURCE_KEYS: &str = "known keys: url, username, password, dataSourceProperties, \
-     driverClassName, maximumPoolSize, minimumIdle, idleTimeout, connectionTimeout, \
-     leakDetectionThreshold";
+     maximumPoolSize, minimumIdle, idleTimeout, connectionTimeout, leakDetectionThreshold";
 
-/// Java's file as it is is refused for its URL key, `jdbcUrl`; with only that key renamed `url`,
-/// it reads as Java reads it.
+/// Java's file as it is is refused, for its URL key, `jdbcUrl`; with its datasources written
+/// Rust's way (`in_rusts_form`), it reads as Java reads it.
 #[tokio::test]
-async fn javas_sharded_example_reads_as_java_reads_it_once_its_url_key_is_renamed() {
+async fn javas_sharded_example_reads_as_java_reads_it_once_its_datasources_are_rusts() {
     let refused = read(&java_sharded_example()).unwrap_err().to_string();
     // The first datasource read is named: a member's configs come in the map's order.
     assert!(
@@ -156,7 +161,7 @@ fn kebab_snake_and_camel_keys_are_one_key() {
         "default-shard": { "group": 0, "member": 0 },
         "unknown_shard_policy": "FAIL",
         "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
-            "primary-config": { "url": "jdbc:mysql://db:3306/app", "maximum_pool_size": 3 }
+            "primary-config": { "url": "mysql://db:3306/app", "maximum_pool_size": 3 }
         }}]}]
     }}});
     let sharding = read(&tree).unwrap().sharding.unwrap();
@@ -190,7 +195,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
     let tree = json!({ "ekbatan": { "namespace": "${NS:fallback}", "sharding": {
         "defaultShard": { "group": 0, "member": 0 },
         "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
-            "url": "jdbc:postgresql://${HOST}:${PORT:5432}/db",
+            "url": "postgres://${HOST}:${PORT:5432}/db",
             "password": "$${not a variable}"
         }}}]}]
     }}});
@@ -236,8 +241,7 @@ fn mistakes_are_named_by_path_never_by_value() {
         "{m}"
     );
     let m = with(&|t| {
-        t.pointer_mut(primary).unwrap()["url"] =
-            json!(format!("jdbc:postgresql://wallet:{PASSWORD}@h/db"))
+        t.pointer_mut(primary).unwrap()["url"] = json!(format!("postgres://wallet:{PASSWORD}@h/db"))
     });
     assert!(m.contains("carries a user name and a password"), "{m}");
     let m = with(&|t| {
@@ -449,43 +453,112 @@ impl Drop for TempFile {
     }
 }
 
-/// Java's sharded example file, in YAML (Java's own file), TOML and JSON, is refused as it is, for
-/// its URL key (`jdbcUrl`). With only that key renamed `url`, each reads the same, by the
-/// extension, and the same as the tree it is built from in code.
+/// Java's sharded example file, in YAML (Java's own file), TOML and JSON, is refused as it is:
+/// three things in it mean nothing here, and each is refused on its own - its URL key (`jdbcUrl`),
+/// its `driverClassName`, and its URLs, in Java's JDBC form. With the three changed, the rest of
+/// Java's layout reads the same in each format, by the extension, and the same as the tree it is
+/// built from in code.
 #[test]
-fn javas_sharded_file_reads_the_same_in_yaml_toml_and_json_once_its_url_key_is_renamed() {
+fn javas_sharded_file_reads_the_same_in_yaml_toml_and_json_once_its_datasources_are_rusts() {
     let vars = env(&[("DB_PASSWORD", PASSWORD)]);
     let from_tree = everything(&read(&sharded_example()).unwrap());
-    let json = TempFile::new("java_sharded.json", &java_sharded_example().to_string());
+    // One key a line, so that a line can be dropped as from Java's YAML and TOML.
+    let json = TempFile::new(
+        "java_sharded.json",
+        &serde_json::to_string_pretty(&java_sharded_example()).unwrap(),
+    );
+    let first = "ekbatan.sharding.groups[0].members[0].configs.";
+    let without_driver = |text: &str| -> String {
+        text.lines()
+            .filter(|line| !line.contains("driverClassName"))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    };
     for java in [
         fixture("java_sharded.yml"),
         fixture("java_sharded.toml"),
         json.0.clone(),
     ] {
         let shown = java.display();
-        let refused = EkbatanConfig::load_with_env(&java, &vars)
+        let extension = java.extension().unwrap().to_str().unwrap();
+        let load = |name: &str, text: &str| {
+            let file = TempFile::new(&format!("{name}.{extension}"), text);
+            EkbatanConfig::load_with_env(&file.0, &vars)
+        };
+        let refused = |name: &str, text: &str| {
+            let message = load(name, text).unwrap_err().to_string();
+            assert!(
+                !message.contains(PASSWORD),
+                "{shown}: the password is shown"
+            );
+            message
+        };
+        let text = std::fs::read_to_string(&java).unwrap();
+        assert_eq!(text.matches("jdbcUrl").count(), 6, "{shown}");
+        assert_eq!(text.matches("jdbc:postgresql://").count(), 6, "{shown}");
+        assert!(text.contains("driverClassName"), "{shown}");
+
+        // As it is: refused by the first datasource read for a key of Java's.
+        let message = EkbatanConfig::load_with_env(&java, &vars)
             .unwrap_err()
             .to_string();
         assert!(
-            refused.contains(&format!(
-                "{shown}: ekbatan.sharding.groups[0].members[0].configs."
-            )) && refused.ends_with(&format!(".jdbcUrl means nothing here; {DATASOURCE_KEYS}")),
-            "{refused}"
+            message.contains(&format!("{shown}: {first}"))
+                && (message.ends_with(&format!(".jdbcUrl means nothing here; {DATASOURCE_KEYS}"))
+                    || message.ends_with(&format!(
+                        ".driverClassName means nothing here; {DATASOURCE_KEYS}"
+                    ))),
+            "{message}"
         );
         assert!(
-            !refused.contains(PASSWORD),
+            !message.contains(PASSWORD),
             "{shown}: the password is shown"
         );
 
-        // Only the URL key renamed: once in each of the six datasources.
-        let text = std::fs::read_to_string(&java).unwrap();
-        assert_eq!(text.matches("jdbcUrl").count(), 6, "{shown}");
-        let extension = java.extension().unwrap().to_str().unwrap();
-        let renamed = TempFile::new(
-            &format!("java-renamed.{extension}"),
-            &text.replace("jdbcUrl", "url"),
+        // Each of the three is refused on its own: Java's URL key as any unknown key...
+        let message = refused(
+            "java-key",
+            &without_driver(&text).replace("jdbc:postgresql://", "postgres://"),
         );
-        let config = EkbatanConfig::load_with_env(&renamed.0, &vars).unwrap();
+        assert!(
+            message.contains(first)
+                && message.ends_with(&format!(".jdbcUrl means nothing here; {DATASOURCE_KEYS}")),
+            "{shown}: {message}"
+        );
+        // ... `driverClassName` the same way...
+        let message = refused(
+            "java-urls",
+            &text
+                .replace("jdbcUrl", "url")
+                .replace("jdbc:postgresql://", "postgres://"),
+        );
+        assert!(
+            message.contains(first)
+                && message.ends_with(&format!(
+                    ".driverClassName means nothing here; {DATASOURCE_KEYS}"
+                )),
+            "{shown}: {message}"
+        );
+        // ... and a JDBC URL as the Java port's form.
+        let message = refused(
+            "java-jdbc",
+            &without_driver(&text).replace("jdbcUrl", "url"),
+        );
+        assert!(
+            message.contains(first)
+                && message.ends_with(
+                    ".url: The URL is a JDBC URL (jdbc:postgresql://...), which is the Java \
+                     port's form. Here a PostgreSQL URL is written postgres://host:5432/db, with \
+                     the login in username and password."
+                ),
+            "{shown}: {message}"
+        );
+
+        // All three: it reads, and as the tree does.
+        let rusts = without_driver(&text)
+            .replace("jdbcUrl", "url")
+            .replace("jdbc:postgresql://", "postgres://");
+        let config = load("java-rusts", &rusts).unwrap();
         assert_eq!(everything(&config), from_tree, "{shown}");
         let events = ekbatan::local_event_handler::LocalEventHandlerConfig::from_value(
             config.local_event_handler.as_ref().unwrap(),
@@ -524,10 +597,10 @@ ekbatan:
             configs:
               primary-config:
                 <<: *datasource
-                url: jdbc:postgresql://db:5432/wallet
+                url: postgres://db:5432/wallet
               lock-config:
                 <<: *datasource
-                url: jdbc:postgresql://db:5432/wallet
+                url: postgres://db:5432/wallet
                 maximum-pool-size: 30
   local-event-handler:
     handling:
@@ -636,7 +709,7 @@ fn a_file_whose_extension_names_no_format_is_refused() {
 /// that holds it, nor a check on a key beside it, nor a URL that carries it.
 #[test]
 fn no_error_shows_the_password_in_any_format() {
-    let cases: [(&str, String, &str); 12] = [
+    let cases: [(&str, String, &str); 14] = [
         (
             "broken-quote.yaml",
             format!("ekbatan:\n  password: \"{PASSWORD}\n  x: 1\n"),
@@ -682,21 +755,35 @@ fn no_error_shows_the_password_in_any_format() {
         (
             "pool.toml",
             format!(
-                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"jdbc:postgresql://db/x\"\npassword = \"{PASSWORD}\"\nmaximumPoolSize = 0\n"
+                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"postgres://db/x\"\npassword = \"{PASSWORD}\"\nmaximumPoolSize = 0\n"
             ),
             "maximumPoolSize must be at least 1",
         ),
         (
             "url.yaml",
             format!(
-                "ekbatan:\n  sharding:\n    default-shard: {{ group: 0, member: 0 }}\n    groups:\n      - group: 0\n        name: g\n        members:\n          - configs:\n              primary-config:\n                url: jdbc:postgresql://app:{PASSWORD}@db/x\n"
+                "ekbatan:\n  sharding:\n    default-shard: {{ group: 0, member: 0 }}\n    groups:\n      - group: 0\n        name: g\n        members:\n          - configs:\n              primary-config:\n                url: postgres://app:{PASSWORD}@db/x\n"
             ),
             "The URL carries a user name and a password before an '@'",
         ),
         (
+            "jdbc-url.yaml",
+            format!(
+                "ekbatan:\n  sharding:\n    default-shard: {{ group: 0, member: 0 }}\n    groups:\n      - group: 0\n        name: g\n        members:\n          - configs:\n              primary-config:\n                url: jdbc:postgresql://app:{PASSWORD}@db/x?password={PASSWORD}\n"
+            ),
+            "The URL is a JDBC URL (jdbc:postgresql://...), which is the Java port's form.",
+        ),
+        (
+            "other-url.toml",
+            format!(
+                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"oracle://app:{PASSWORD}@db/x\"\n"
+            ),
+            "The URL starts 'oracle://', which is not read here.",
+        ),
+        (
             "url-query.toml",
             format!(
-                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"jdbc:mysql://db/x?password={PASSWORD}\"\n"
+                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"mysql://db/x?password={PASSWORD}\"\n"
             ),
             "the login password (its 'password' setting)",
         ),
@@ -706,7 +793,7 @@ fn no_error_shows_the_password_in_any_format() {
                 "defaultShard": { "group": 0, "member": 0 },
                 "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
                     "primaryConfig": {
-                        "url": "jdbc:postgresql://db/x",
+                        "url": "postgres://db/x",
                         "dataSourceProperties": { "sslpassword": PASSWORD }
                     }
                 }}]}]
@@ -754,7 +841,7 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "jdbc:postgresql://db:5432/wallet"
+url = "postgres://db:5432/wallet"
 maximumPoolSize = "${POOL:20}"
 connectionTimeout = "${POOL_TIMEOUT:5000}"
 leakDetectionThreshold = "${LEAK:0}"
@@ -934,25 +1021,28 @@ fn load_one(
 }
 
 /// A datasource's URL is read from `url`, as in Python (the user's decision of 2026-12-13: "only
-/// url, like python"), in YAML, TOML and JSON. Every form of URL read before is read there, Rust's
-/// own and Java's.
+/// url, like python"), in YAML, TOML and JSON, in each of Rust's forms, and in no other (the
+/// user's decision of the same day).
 #[test]
 fn a_datasources_url_is_read_from_url_in_every_format() {
     // What each is read as: the dialect, and the URL kept.
     let postgres = (Dialect::Postgres, "postgres://db:5432/wallet");
     let mysql = (Dialect::MySql, "mysql://db:3306/wallet");
     let mariadb = (Dialect::MariaDb, "mysql://db:3306/wallet");
-    let sqlite = (Dialect::Sqlite, "jdbc:sqlite:wallet.db");
     for extension in ["yaml", "toml", "json"] {
         for (url, read) in [
             ("postgres://db:5432/wallet", postgres),
             ("postgresql://db:5432/wallet", postgres),
-            ("jdbc:postgresql://db:5432/wallet", postgres),
             ("mysql://db:3306/wallet", mysql),
-            ("jdbc:mysql://db:3306/wallet", mysql),
             ("mariadb://db:3306/wallet", mariadb),
-            ("jdbc:mariadb://db:3306/wallet", mariadb),
-            ("jdbc:sqlite:wallet.db", sqlite),
+            (
+                "sqlite://wallet.db",
+                (Dialect::Sqlite, "sqlite://wallet.db"),
+            ),
+            (
+                "sqlite:///var/data/wallet.db",
+                (Dialect::Sqlite, "sqlite:///var/data/wallet.db"),
+            ),
         ] {
             let config = load_one("url-key-read", extension, &[("url", url)])
                 .unwrap_or_else(|e| panic!("{extension}, {url}: {e}"));
@@ -960,6 +1050,160 @@ fn a_datasources_url_is_read_from_url_in_every_format() {
                 (config.dialect, config.url.as_str()),
                 read,
                 "{extension}, {url}"
+            );
+        }
+    }
+}
+
+/// What the refusals below must not show of a URL: anything after its scheme.
+fn url_rest() -> String {
+    format!("app_user:{PASSWORD}@db.internal:4000/wallet_db?password={PASSWORD}")
+}
+
+/// A refusal of a file of one datasource: by the URL's path, and showing nothing of the URL but
+/// its scheme.
+fn url_refused(name: &str, extension: &str, url: &str) -> String {
+    let message = load_one(name, extension, &[("url", url), ("password", PASSWORD)])
+        .unwrap_err()
+        .to_string();
+    for hidden in [PASSWORD, "db.internal", "wallet_db", "app_user"] {
+        assert!(
+            !message.contains(hidden),
+            "{extension}, '{hidden}' is shown: {message}"
+        );
+    }
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url: ";
+    let (_, said) = message
+        .split_once(at)
+        .unwrap_or_else(|| panic!("{extension}: not by the URL's path: {message}"));
+    said.to_owned()
+}
+
+/// A JDBC URL - Java's form, in any of its spellings - is refused in a file, as Python refuses it:
+/// "the Java port's form", naming the form read here for its database.
+#[test]
+fn a_jdbc_url_in_a_file_is_refused_naming_rusts_form() {
+    for extension in ["yaml", "toml", "json"] {
+        for (scheme, form) in [
+            (
+                "jdbc:postgresql://",
+                "PostgreSQL URL is written postgres://host:5432/db",
+            ),
+            ("jdbc:mysql://", "MySQL URL is written mysql://host:3306/db"),
+            (
+                "jdbc:mariadb://",
+                "MariaDB URL is written mariadb://host:3306/db",
+            ),
+            (
+                "jdbc:mysql:aurora://",
+                "MySQL URL is written mysql://host:3306/db",
+            ),
+            (
+                "jdbc:mariadb:sequential://",
+                "MariaDB URL is written mariadb://host:3306/db",
+            ),
+        ] {
+            let said = url_refused("url-jdbc", extension, &format!("{scheme}{}", url_rest()));
+            assert_eq!(
+                said,
+                format!(
+                    "The URL is a JDBC URL ({scheme}...), which is the Java port's form. Here a \
+                     {form}, with the login in username and password."
+                ),
+                "{extension}"
+            );
+        }
+        let said = url_refused(
+            "url-jdbc",
+            extension,
+            "jdbc:sqlite:/var/db.internal/wallet_db.db",
+        );
+        assert_eq!(
+            said,
+            "The URL is a JDBC URL (jdbc:sqlite:...), which is the Java port's form. Here a \
+             SQLite URL is written sqlite://<path to the file>: sqlite://wallet.db in the \
+             working directory, sqlite:///var/data/wallet.db in full.",
+            "{extension}"
+        );
+    }
+}
+
+/// Any other URL is refused in a file, listing the forms read: a scheme not read here (another
+/// database, a typo), sqlx's `sqlite:` without `//`, and a URL with no scheme - PostgreSQL's
+/// `key=value` string among them: a file's URL names its database by its scheme.
+#[test]
+fn any_other_url_in_a_file_is_refused_listing_the_forms_read() {
+    const FORMS: &str = "A URL is written postgres://host:5432/db (or postgresql://), \
+                         mysql://host:3306/db, mariadb://host:3306/db or sqlite://<path to the \
+                         file>, with the login in username and password.";
+    for extension in ["yaml", "toml", "json"] {
+        for (url, start) in [
+            (
+                format!("oracle://{}", url_rest()),
+                "The URL starts 'oracle://', which is not read here.",
+            ),
+            (
+                format!("http://{}", url_rest()),
+                "The URL starts 'http://', which is not read here.",
+            ),
+            (
+                format!("postgress://{}", url_rest()),
+                "The URL starts 'postgress://', which is not read here.",
+            ),
+            (
+                url_rest(),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+            (
+                format!("host=db.internal dbname=wallet_db password={PASSWORD}"),
+                "The URL starts with no scheme (such as postgres://) to tell the database by.",
+            ),
+        ] {
+            let said = url_refused("url-other", extension, &url);
+            assert_eq!(said, format!("{start} {FORMS}"), "{extension}");
+        }
+        let said = url_refused(
+            "url-other",
+            extension,
+            "sqlite:/var/db.internal/wallet_db.db",
+        );
+        assert_eq!(
+            said,
+            "The URL starts 'sqlite:' without '//'. A SQLite URL is written sqlite://<path to \
+             the file>: sqlite://wallet.db in the working directory, \
+             sqlite:///var/data/wallet.db in full.",
+            "{extension}"
+        );
+    }
+}
+
+/// Java's `driverClassName` means nothing here in any spelling, as in Python: the URL picks the
+/// driver. A file that sets it is refused by the message any unknown key gets.
+#[test]
+fn javas_driver_class_name_is_refused_as_any_unknown_key() {
+    for extension in ["yaml", "toml", "json"] {
+        for key in ["driverClassName", "driver-class-name", "driver_class_name"] {
+            let message = load_one(
+                "driver-class-name",
+                extension,
+                &[
+                    ("url", "postgres://db:5432/wallet"),
+                    (key, "org.postgresql.Driver"),
+                    ("password", PASSWORD),
+                ],
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                message.ends_with(&format!(
+                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} means \
+                     nothing here; {DATASOURCE_KEYS}"
+                )),
+                "{extension}, {key}: {message}"
+            );
+            assert!(
+                !message.contains(PASSWORD),
+                "{extension}, {key}: the password is shown"
             );
         }
     }
