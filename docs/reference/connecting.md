@@ -164,8 +164,10 @@ SQLite has no login, so there is no warning there either.
 **The password is never printed.** `Debug` on a `DataSourceConfig`, or on anything that holds one -
 a `ShardingConfig`, a member, a migration target - shows `<redacted>` for the password, for a
 password written into the URL by mistake, for **every** value in the URL's query
-(`?sslmode=<redacted>`), and for **every** `data_source_properties` value. Only the names are
-shown. `tracing::info!("{layout:?}")` is safe to write. No error message repeats a value either.
+(`?sslmode=<redacted>`), for **every** value of a PostgreSQL `key=value` connection string given
+as the URL (`host=<redacted> password=<redacted>`), and for **every** `data_source_properties`
+value. Only the names are shown. `tracing::info!("{layout:?}")` is safe to write. No error
+message repeats a value either.
 
 ## Driver settings
 

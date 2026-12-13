@@ -96,7 +96,7 @@ not in the first read.
 | C32 | a user or password before an `@` refused, however the config was made | yes | yes | only through `from_jdbc_url`; `DataSourceConfig::new` took it (P2) | built | checked by `validate`, which every pool and the migrator run (`a_url_never_carries_a_login_or_a_secret`) |
 | C33 | an empty user before an `@` (`//@host`) is no login | accepted | accepted | refused (P3) | built | as Java; dropped from the URL kept (same test) |
 | C34 | login and secret settings in the URL's query refused, saying where each goes | yes | yes | a URL in `new` kept them and tokio-postgres read them (P1); from `from_jdbc_url` a generic message (P11) | built | Java's message and names, several in one message, each named once, never the value (same test) |
-| C35 | printing a config hides the URL's query values | - (refused before) | secret-looking ones | shown (P1: a password printed) | built | every query value hidden, as every property value (`debug_hides_every_value_of_the_urls_query`) |
+| C35 | printing a config hides the URL's query values | - (refused before) | secret-looking ones | shown (P1: a password printed) | built | every query value hidden, as every property value (`debug_hides_every_value_of_the_urls_query`); 2026-12-13: a PostgreSQL `key=value` connection string given as the URL was printed whole by `Debug`, a `password=` in it included (found by a run); its values are now hidden as a URL's query values are (`debug_hides_every_value_of_a_connection_string`) |
 | C36 | printing a config hides the password and every property value | yes | yes | yes | same | |
 | C37 | connect errors never show the password | yes | yes | yes (tls.rs, diesel_tls.rs) | same | |
 
@@ -202,7 +202,7 @@ judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, "Only Java's refusals".
 
 | test | rows |
 | --- | --- |
-| `ekbatan/src/config/data_source.rs` unit tests (5 new, three of them in place of the two refusal tests; 4 changed) | C68, C72, C79, C81 |
+| `ekbatan/src/config/data_source.rs` unit tests (6 new, three of them in place of the two refusal tests; 4 changed) | C35 (a connection string's values hidden), C68, C72, C79, C81 |
 | `ekbatan/src/persistence/connect.rs` unit tests (3 new) | C78, C79, C80 |
 | `wallet-example/tests/driver_properties.rs` (rewritten sections 3-5) | C68, C72, C73, C76, C78 |
 | `wallet-example/tests/tls.rs` (extended) | C76, C79 |

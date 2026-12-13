@@ -767,7 +767,7 @@ fn host_and_port(address: &str) -> (&str, Option<&str>) {
 /// them.
 fn postgres_conninfo(conninfo: &str, settings: &[(&str, &str)]) -> String {
     let given = |name: &str| settings.iter().any(|(given, _)| *given == name);
-    let mut out: Vec<String> = match conninfo_pieces(conninfo) {
+    let mut out: Vec<String> = match crate::config::conninfo_pieces(conninfo) {
         Some(pieces) => pieces
             .into_iter()
             .filter(|(keyword, _)| !given(keyword))
@@ -781,57 +781,6 @@ fn postgres_conninfo(conninfo: &str, settings: &[(&str, &str)]) -> String {
         out.push(format!("{name}='{value}'"));
     }
     out.join(" ")
-}
-
-/// The `keyword = value` pieces of a libpq connection string, each with its text as written,
-/// read as tokio-postgres reads them; `None` for a string it can't read.
-fn conninfo_pieces(text: &str) -> Option<Vec<(&str, &str)>> {
-    let mut pieces = Vec::new();
-    let mut chars = text.char_indices().peekable();
-    let at = |chars: &mut std::iter::Peekable<std::str::CharIndices>| {
-        chars.peek().map_or(text.len(), |(i, _)| *i)
-    };
-    loop {
-        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
-        let Some(&(start, _)) = chars.peek() else {
-            return Some(pieces);
-        };
-        while chars
-            .next_if(|(_, c)| !c.is_whitespace() && *c != '=')
-            .is_some()
-        {}
-        let keyword = &text[start..at(&mut chars)];
-        if keyword.is_empty() {
-            return None;
-        }
-        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
-        chars.next_if(|(_, c)| *c == '=')?;
-        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
-        if chars.next_if(|(_, c)| *c == '\'').is_some() {
-            // Up to the closing quote; a backslash takes the character after it.
-            loop {
-                match chars.next()? {
-                    (_, '\\') => {
-                        chars.next()?;
-                    }
-                    (_, '\'') => break,
-                    _ => {}
-                }
-            }
-        } else {
-            let mut empty = true;
-            while let Some((_, c)) = chars.next_if(|(_, c)| !c.is_whitespace()) {
-                empty = false;
-                if c == '\\' {
-                    chars.next();
-                }
-            }
-            if empty {
-                return None;
-            }
-        }
-        pieces.push((keyword, &text[start..at(&mut chars)]));
-    }
 }
 
 /// `url` without the settings of its query named in `names`, and those settings, decoded, in the
@@ -1688,11 +1637,15 @@ mod tests {
         assert_eq!(pg.get_dbname(), Some("my app"));
         assert_eq!(pg.get_options(), Some("-c a='b c'"));
         assert_eq!(
-            conninfo_pieces("a=1  b = 'x y'\tc=d\\ e"),
+            crate::config::conninfo_pieces("a=1  b = 'x y'\tc=d\\ e"),
             Some(vec![("a", "a=1"), ("b", "b = 'x y'"), ("c", "c=d\\ e")])
         );
         for unreadable in ["a", "a=", "a='open", "=1"] {
-            assert_eq!(conninfo_pieces(unreadable), None, "{unreadable}");
+            assert_eq!(
+                crate::config::conninfo_pieces(unreadable),
+                None,
+                "{unreadable}"
+            );
         }
     }
 

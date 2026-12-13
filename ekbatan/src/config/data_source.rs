@@ -845,7 +845,14 @@ impl fmt::Debug for DataSourceConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DataSourceConfig")
             .field("dialect", &self.dialect)
-            .field("url", &redact_url(&self.url))
+            .field(
+                "url",
+                &if self.dialect == Dialect::Postgres && !self.url.contains("://") {
+                    redact_conninfo(&self.url)
+                } else {
+                    redact_url(&self.url)
+                },
+            )
             .field("username", &self.username)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("maximum_pool_size", &self.maximum_pool_size)
@@ -862,6 +869,71 @@ impl fmt::Debug for DataSourceConfig {
             )
             .field("leak_detection_threshold", &self.leak_detection_threshold)
             .finish()
+    }
+}
+
+/// A libpq `key=value` connection string (PostgreSQL's other form of URL) as it may be printed:
+/// `host=<redacted> password=<redacted>` - every value hidden, as a URL's query values are (a
+/// `password=` among them would otherwise show). One that can't be read is hidden whole.
+fn redact_conninfo(conninfo: &str) -> String {
+    match conninfo_pieces(conninfo) {
+        Some(pieces) => pieces
+            .iter()
+            .map(|(keyword, _)| format!("{keyword}=<redacted>"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        None => "<redacted>".to_owned(),
+    }
+}
+
+/// The `keyword = value` pieces of a libpq connection string, each with its text as written,
+/// read as tokio-postgres reads them; `None` for a string it can't read.
+pub(crate) fn conninfo_pieces(text: &str) -> Option<Vec<(&str, &str)>> {
+    let mut pieces = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    let at = |chars: &mut std::iter::Peekable<std::str::CharIndices>| {
+        chars.peek().map_or(text.len(), |(i, _)| *i)
+    };
+    loop {
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        let Some(&(start, _)) = chars.peek() else {
+            return Some(pieces);
+        };
+        while chars
+            .next_if(|(_, c)| !c.is_whitespace() && *c != '=')
+            .is_some()
+        {}
+        let keyword = &text[start..at(&mut chars)];
+        if keyword.is_empty() {
+            return None;
+        }
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        chars.next_if(|(_, c)| *c == '=')?;
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        if chars.next_if(|(_, c)| *c == '\'').is_some() {
+            // Up to the closing quote; a backslash takes the character after it.
+            loop {
+                match chars.next()? {
+                    (_, '\\') => {
+                        chars.next()?;
+                    }
+                    (_, '\'') => break,
+                    _ => {}
+                }
+            }
+        } else {
+            let mut empty = true;
+            while let Some((_, c)) = chars.next_if(|(_, c)| !c.is_whitespace()) {
+                empty = false;
+                if c == '\\' {
+                    chars.next();
+                }
+            }
+            if empty {
+                return None;
+            }
+        }
+        pieces.push((keyword, &text[start..at(&mut chars)]));
     }
 }
 
@@ -1056,6 +1128,33 @@ mod tests {
         let kept =
             DataSourceConfig::from_jdbc_url("jdbc:postgresql://@db.internal:5432/x", 1).unwrap();
         assert_eq!(kept.url, "postgres://db.internal:5432/x");
+    }
+
+    /// A libpq `key=value` string given as a PostgreSQL URL: printing the config hides every
+    /// value, a `password=` among them.
+    #[test]
+    fn debug_hides_every_value_of_a_connection_string() {
+        let config = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("host=db dbname = 'my app' password={PASSWORD} sslmode=require"),
+            5,
+        );
+        let shown = format!("{config:?}");
+        assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(
+            shown.contains(
+                "\"host=<redacted> dbname=<redacted> password=<redacted> sslmode=<redacted>\""
+            ),
+            "{shown}"
+        );
+        let unreadable = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("host=db password='{PASSWORD}"),
+            5,
+        );
+        let shown = format!("{unreadable:?}");
+        assert!(!shown.contains(PASSWORD), "{shown}");
+        assert!(shown.contains("url: \"<redacted>\""), "{shown}");
     }
 
     #[test]

@@ -2067,7 +2067,7 @@ Bugs found on the way, each with a test that failed without its fix:
 - **`sslnegotiation=direct`** needed the ALPN name (item 9), in EKB-0123 with the setting.
 
 
-## Only Java's refusals (2026-12-13, the user's decision; DB-CONFIG-LEDGER.md C68, C72, C73, C76, C78-C81)
+## Only Java's refusals (2026-12-13, the user's decision; DB-CONFIG-LEDGER.md C35, C68, C72, C73, C76, C78-C81)
 
 The user, on the 27 names Rust refused on its own judgment (items 3, 5, 6 and 8 above): "i
 really don't like you to overstep your powers". Decided: Rust refuses only what Java refuses -
@@ -2153,6 +2153,14 @@ Found while measuring, not changed:
   change, or a certificate check of Ekbatan's own. Documented in `connecting.md`, TLS.
 - **`integrity_check` reads a quoted value as a table's name**: every PRAGMA's value goes quoted,
   so `integrity_check: 1` is refused by SQLite as a table that doesn't exist. Documented.
+
+Found while measuring, changed:
+
+- **A PostgreSQL `key=value` connection string given as the URL was printed whole by `Debug`**,
+  a `password=` in it included (run: `host=db ... password=<a password>` shown as written). Its
+  values are now hidden as a URL's query values are (`debug_hides_every_value_of_a_connection_string`).
+  Not changed, for you: such a string's `user=` and `password=` still pass the config check,
+  where a URL's are refused (C32, C34) - refusing them would be one more refusal.
 
 ## SQLite: the switch to WAL waits `busy_timeout` (2026-12-13, SQLITE-LEDGER.md T7)
 
