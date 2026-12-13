@@ -113,7 +113,9 @@ connection switches the file to `wal`, and SQLite can't do that while another pr
 it in SQLite's default mode. SQLite refuses the switch at once there, without waiting, and so it
 does when several connections open a new file at the same moment. So the connection tries again
 until `busy_timeout` has passed, then fails with `database is locked`. Once switched, the file
-stays in `wal`.
+stays in `wal`. While it tries, the connection reads the file every 10 ms, so the other program
+needs a busy timeout of its own: without one, its commit fails with `database is locked` when it
+lands on one of those reads, as it would beside any other reader.
 
 **Money is text.** SQLite has no exact decimal: a `DECIMAL` column turns a value into a float
 past 15 digits, and money would lose cents. So declare money columns

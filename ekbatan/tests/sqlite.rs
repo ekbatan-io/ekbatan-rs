@@ -755,14 +755,18 @@ async fn a_writer_waits_busy_timeout_then_fails_with_database_is_locked() {
 /// a connection can't switch it to WAL then. SQLite refuses the switch at once, without the
 /// `busy_timeout` wait, so the connection tries again for that long: the other program still
 /// writing then, it fails with "database is locked"; done by then, the switch goes through, and
-/// WAL stays set in the file for every connection after.
+/// WAL stays set in the file for every connection after. The other program waits for its own
+/// commit (its busy_timeout), as one writing beside others must: the connection trying the switch
+/// reads the file every 10 ms, and a commit that waits for nothing fails when it lands on one of
+/// those reads (one run in 100 did, before it waited).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_another_program_is_writing_can_t_be_switched_to_wal_until_it_s_done() {
     let db = TempDb::new("not-wal-yet");
     let mut other = diesel::SqliteConnection::establish(&db.0.display().to_string()).unwrap();
     diesel::connection::SimpleConnection::batch_execute(
         &mut other,
-        "CREATE TABLE theirs (a INT); BEGIN IMMEDIATE; INSERT INTO theirs VALUES (1);",
+        "PRAGMA busy_timeout = 5000; CREATE TABLE theirs (a INT); BEGIN IMMEDIATE; \
+         INSERT INTO theirs VALUES (1);",
     )
     .unwrap();
     let ours = db.provider(1, &[("busy_timeout", "1000")]);
