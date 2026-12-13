@@ -121,7 +121,7 @@ when your database's certificate comes from a private authority:
 
 ```json
 "primaryConfig": {
-  "jdbcUrl": "${DATABASE_URL}",
+  "url": "${DATABASE_URL}",
   "username": "${DATABASE_USER}",
   "password": "${DATABASE_PASSWORD}",
   "dataSourceProperties": {

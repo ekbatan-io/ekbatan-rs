@@ -123,7 +123,7 @@ not in the first read.
 
 | ID | capability | Java | Python | Rust before | status | how / why |
 | --- | --- | --- | --- | --- | --- | --- |
-| C49 | file formats | YAML and properties (its DI frameworks) | YAML, TOML, JSON, INI | JSON | built | the user chose YAML and TOML: `serde-saphyr` and `toml`, each turned into the JSON tree, so every check is shared. Java's sharded `application.yml` reads as its JSON twin (`javas_sharded_file_reads_the_same_in_yaml_toml_and_json`); one app runs from a YAML, a TOML and a JSON file on all three databases (`wallet-example/tests/config_file.rs`). INI and properties not built: not asked |
+| C49 | file formats | YAML and properties (its DI frameworks) | YAML, TOML, JSON, INI | JSON | built | the user chose YAML and TOML: `serde-saphyr` and `toml`, each turned into the JSON tree, so every check is shared. Java's sharded `application.yml` reads as its JSON twin once its URL key is renamed `url` (C85) (`javas_sharded_file_reads_the_same_in_yaml_toml_and_json_once_its_url_key_is_renamed`); one app runs from a YAML, a TOML and a JSON file on all three databases (`wallet-example/tests/config_file.rs`). INI and properties not built: not asked |
 | C50 | the format picked by the file's extension, an unknown one refused | - | yes | - | built | `EkbatanConfig::load`: `.yaml`, `.yml`, `.toml`, `.json`, any letter case; another refused naming the file, before it is read (`a_file_whose_extension_names_no_format_is_refused`) |
 | C51 | a file that does not parse: line and column, never the text | yes | yes | yes | same | YAML and TOML the same: their readers' quoted lines are left out (`no_error_shows_the_password_in_any_format`) |
 | C52 | errors name the file | - | yes | no | built | `load` and `load_json` put the path first (`a_files_errors_name_the_file`) |
@@ -137,6 +137,7 @@ not in the first read.
 | C60 | a variable set but empty is used as given; a filled value is never read again | yes | yes | yes | same | |
 | C61 | placeholders in `jobs` and `local-event-handler` | yes | yes | not filled (P9) | built | filled when the file is read; a batch size or `handling.enabled` may then be text (`placeholders_fill_in_jobs_and_the_event_handler_too`) |
 | C62 | the environment can be swapped for a test | - | `environ=` | `from_tree_with_env` | same | |
+| C85 | a datasource's URL key | `jdbcUrl` | `url` | `jdbcUrl` in any spelling; `url` refused | built | the user's decision of 2026-12-13, "only url, like python": `url`, as in Python. `jdbcUrl`, `jdbc-url` and `jdbc_url` are refused as any unknown key is, the message listing `url` among the keys; no URL is `...url is required`. Every URL form is read as before, Java's `jdbc:` ones included. A Java file loads once its `jdbcUrl` is renamed `url` (`a_datasources_url_is_read_from_url_in_every_format`, `javas_jdbc_url_key_is_refused_in_every_spelling_and_format`, `a_datasource_without_a_url_is_refused_naming_url`, `javas_sharded_example_reads_as_java_reads_it_once_its_url_key_is_renamed`) |
 
 ## TLS
 
@@ -229,3 +230,15 @@ where a login passed and `Debug` printed it (C84). C3, C24, C34 and C35 reworded
 | `wallet-example/tests/connection_urls.rs` (new: 7 tests, PostgreSQL 17; one needs no database) | C4, C24, C82, C83 |
 | `wallet-example/tests/tls.rs` (1 new test) | C4 |
 | `wallet-example/tests/pg_environment.rs` (1 new step) | C4 |
+
+## Result (2026-12-13, last): the URL's key is `url`
+
+The user's decision: "only url, like python". C85 added, C49 reworded. 85 rows now, 37 the same
+before, 41 built, 5 kept, 2 not built. Code and tests in EKB-0138, the examples in EKB-0139, docs,
+website and this ledger in EKB-0140. The judgement calls are in `docs/DECISIONS-TO-REVIEW.md`,
+"The URL's key is `url`".
+
+| test | rows |
+| --- | --- |
+| `ekbatan/tests/config.rs` (3 new, 2 changed: Java's file refused as it is, read once renamed) | C49, C85 |
+| each example's test (16) | C85: the example's own file, its URL under `url` in Rust's form (`jdbc:sqlite:` on SQLite) |

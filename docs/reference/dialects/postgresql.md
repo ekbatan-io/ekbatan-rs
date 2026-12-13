@@ -8,7 +8,7 @@ Native UUID, JSONB, RETURNING, advisory locks, and TLS when the server offers it
 | --- | --- |
 | dialect | `Dialect::Postgres` |
 | driver | tokio-postgres, through diesel-async |
-| url | `postgres://host:5432/db`; in a config file `jdbc:postgresql://host:5432/db` |
+| url | `postgres://host:5432/db`, in code and in a config file alike; a config file reads Java's `jdbc:postgresql://host:5432/db` too |
 | login | `username` and `password`, never in the url |
 | uuid | `UUID`, native |
 | json | `JSONB` |

@@ -8,7 +8,7 @@ CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fully sup
 | --- | --- |
 | dialect | `Dialect::MySql` |
 | driver | mysql_async, through diesel-async |
-| url | `mysql://host:3306/db`; in a config file `jdbc:mysql://host:3306/db` |
+| url | `mysql://host:3306/db`, in code and in a config file alike; a config file reads Java's `jdbc:mysql://host:3306/db` too |
 | login | `username` and `password`, never in the url |
 | uuid | `CHAR(36) CHARACTER SET ascii` |
 | json | `JSON` |

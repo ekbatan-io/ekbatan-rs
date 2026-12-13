@@ -8,7 +8,7 @@ Close enough to MySQL to share a driver, and where it is not: MariaDB has a uuid
 | --- | --- |
 | dialect | `Dialect::MariaDb` |
 | driver | mysql_async, through diesel-async (the same as MySQL's) |
-| url | `mysql://host:3306/db` with `Dialect::MariaDb`; in a config file `jdbc:mariadb://host:3306/db` |
+| url | `mysql://host:3306/db` with `Dialect::MariaDb`; in a config file `mariadb://host:3306/db` (or Java's `jdbc:mariadb://host:3306/db`) |
 | login | `username` and `password`, never in the url |
 | uuid | `UUID`, native (10.7 and later); `CHAR(36) CHARACTER SET ascii` works too |
 | json | `JSON` |
@@ -20,9 +20,9 @@ Close enough to MySQL to share a driver, and where it is not: MariaDB has a uuid
 | tested against | `mariadb:11.8` |
 
 **The URL scheme is MySQL's.** MariaDB is read through the MySQL driver, so in code the URL is
-`mysql://...` and the dialect says MariaDB. A config file's `jdbc:mariadb://` (or `mariadb://`)
-URL sets both for you. Use `Dialect::MariaDb`, not `MySql`: the framework writes some statements
-differently for it.
+`mysql://...` and the dialect says MariaDB. A config file's `mariadb://` URL (or Java's
+`jdbc:mariadb://`) sets both for you. Use `Dialect::MariaDb`, not `MySql`: the framework writes
+some statements differently for it.
 
 ## Migration order
 

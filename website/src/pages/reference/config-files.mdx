@@ -25,10 +25,12 @@ The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.toml`
 laid out as Java's `application.yml`. `EkbatanConfig::load_json(path)` is the JSON reader,
 whatever the file's name.
 
-The section's layout and key names are Ekbatan for Java's `ekbatan:` section, so a Java
-service's `application.yml` is read as it is. Only the driver settings in `dataSourceProperties`
-are named as the Rust drivers name them (see [YAML](#yaml)). Anything outside `ekbatan` is left
-alone, so the file can hold your own settings too.
+The section's layout and key names are Ekbatan for Java's `ekbatan:` section, with two
+differences. A datasource's URL is under `url`, as in Ekbatan for Python: Java's `jdbcUrl` is
+refused, so rename it `url` in a Java service's `application.yml` (its `jdbc:` URLs load as they
+are). And the driver settings in `dataSourceProperties` are named as the Rust drivers name them
+(see [YAML](#yaml)). Anything outside `ekbatan` is left alone, so the file can hold your own
+settings too.
 
 A file gets the same checks as code. A URL with a login or a secret in it, a blank username, or a
 driver setting named `password` is refused exactly as it is when you build the config in code.
@@ -90,13 +92,13 @@ parse the file into a `serde_json::Value` yourself and hand it to
 
 ## The whole section
 
-In YAML, as a Java service's `application.yml` writes it, with what the three pools share written
+In YAML, laid out as a Java service's `application.yml`, with what the three pools share written
 once:
 
 ```yaml
 # Merged into each pool below with <<.
 x-database: &database
-  jdbc-url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}
+  url: ${DATABASE_URL:postgres://localhost:5432/wallet}
   username: ${DATABASE_USER:wallet}
   password: ${DATABASE_PASSWORD}
 
@@ -151,20 +153,20 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primary-config]
-jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD}"
 data-source-properties = { application_name = "wallet-service" }
 maximum-pool-size = 20
 
 [ekbatan.sharding.groups.members.configs.jobs-config]
-jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD}"
 maximum-pool-size = 5
 
 [ekbatan.sharding.groups.members.configs.lock-config]
-jdbc-url = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD}"
 maximum-pool-size = 30
@@ -195,20 +197,20 @@ And in JSON, in camelCase:
               "name": "global",
               "configs": {
                 "primaryConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
+                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "dataSourceProperties": { "application_name": "wallet-service" },
                   "maximumPoolSize": 20
                 },
                 "jobsConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
+                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "maximumPoolSize": 5
                 },
                 "lockConfig": {
-                  "jdbcUrl": "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}",
+                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "maximumPoolSize": 30
@@ -298,11 +300,11 @@ in a group, and the default shard must be one of the configured ones.
 ## A datasource
 
 Each entry of `configs` is one `DataSourceConfig` (see [Connecting](/reference/connecting/)),
-under Ekbatan for Java's key names:
+under Ekbatan for Java's key names, but `url` for the URL:
 
 | key | required | becomes |
 | --- | --- | --- |
-| `jdbcUrl` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, `jdbc:sqlite:<path>`, or plain `postgres://` and `mysql://`. Its query parameters become `dataSourceProperties`. No login in it |
+| `url` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `postgres://` (or `postgresql://`), `mysql://`, `mariadb://` or `jdbc:sqlite:<path>`, and Java's `jdbc:postgresql://`, `jdbc:mysql://` and `jdbc:mariadb://` too. Its query parameters become `dataSourceProperties`. No login in it |
 | `username` | no | `username`. Refused on SQLite, which has no login |
 | `password` | no | `password`. Refused on SQLite |
 | `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
@@ -311,14 +313,14 @@ under Ekbatan for Java's key names:
 | `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
 | `dataSourceProperties` | no | `data_source_properties`: a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
 | `leakDetectionThreshold` | no | `leak_detection_threshold`, **in milliseconds**: 0 (off) or at least 2000. See [Leak detection](/reference/connecting/#leak-detection) |
-| `driverClassName` | no | accepted and ignored: the dialect picks the driver. It is there so a Java service's file loads unchanged |
+| `driverClassName` | no | accepted and ignored: the dialect picks the driver. It is there so a Java service's file needs no change for it |
 
 A number may be written as a number or as text: `"maximumPoolSize": 20` and
 `"maximumPoolSize": "${POOL:20}"` both work. A map or a list inside `dataSourceProperties` is
 refused, since no driver setting holds one.
 
 A file's `dataSourceProperties` are read in the order of their names, whatever order they are
-written in (any in `jdbcUrl`'s query come first). Order matters only for a few SQLite PRAGMAs,
+written in (any in `url`'s query come first). Order matters only for a few SQLite PRAGMAs,
 and Ekbatan runs those in the order SQLite needs: `page_size`, `encoding`, `auto_vacuum` first.
 
 ## `jobs`
@@ -377,7 +379,7 @@ value may name environment variables, in the same form as Ekbatan for Java's fil
   default.
 - **A filled-in value is used as it is** and never read again, so a password holding `$` or `{`
   works.
-- **Several in one value** work: `jdbc:postgresql://${HOST}:${PORT:5432}/wallet`.
+- **Several in one value** work: `postgres://${HOST}:${PORT:5432}/wallet`.
 - **Only values.** A key cannot come from a variable.
 - **In TOML, and inside `{ }` in YAML, a placeholder is quoted**, as any text is there.
 - To fill variables from somewhere other than the process environment - a test, a secrets
@@ -390,7 +392,7 @@ names the file first:
 
 ```
 invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
-invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.jdbcUrl uses ${HOST}, which is not set and has no default
+invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.url uses ${HOST}, which is not set and has no default
 ```
 
 The path names each key in camelCase, however the file spells it.

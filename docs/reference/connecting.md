@@ -71,7 +71,8 @@ query, not at startup.
 
 ### From a JDBC URL
 
-A config file gives the URL in Ekbatan for Java's form, and `from_jdbc_url` reads it in code too:
+A config file's `url` is read by `from_jdbc_url`, which takes Java's JDBC URLs as well as Rust's
+own forms. It works in code too:
 
 ```rust
 let config = DataSourceConfig::from_jdbc_url(
@@ -106,8 +107,9 @@ a `+`. The URL kept is the address alone, and an empty login (`//@host`) is drop
 On PostgreSQL the URL may name several hosts, as Java's driver and libpq read them. Each is tried
 in turn until one connects:
 
-- `jdbc:postgresql://db1:5432,db2:5433/wallet` in a config file or `from_jdbc_url`, and
-  `postgres://db1:5432,db2:5433/wallet` in code. A host written without a port is on 5432.
+- `postgres://db1:5432,db2:5433/wallet`, in code or in a config file, and Java's
+  `jdbc:postgresql://db1:5432,db2:5433/wallet` in a config file or `from_jdbc_url`. A host
+  written without a port is on 5432.
 - a libpq `key=value` string as the URL, in code: `host=db1,db2 port=5432,5433 dbname=wallet`,
   with one port for every host or one for each.
 - the `host` and `port` driver settings, `db1,db2`, in place of the URL's (see
@@ -509,7 +511,7 @@ checks first, and warns the same way when no username is set. See
 ## See also
 
 - [Config files](/reference/config-files/) - the same settings, read from YAML, TOML or JSON
-  with Java's key names
+  with Java's key names, but `url` for the URL
 - [Sharding](/reference/sharding/) - where each `DataSourceConfig` sits in the layout
 - [MySQL](/reference/dialects/mysql/) · [MariaDB](/reference/dialects/mariadb/) ·
   [PostgreSQL](/reference/dialects/postgresql/) · [SQLite](/reference/dialects/sqlite/)

@@ -166,7 +166,7 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-jdbcUrl = "${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}"
+url = "${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"
 maximumPoolSize = 20
@@ -182,7 +182,7 @@ member = 0
 name = "mexico"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-jdbcUrl = "${MEXICO_DATABASE_URL:jdbc:postgresql://localhost:5433/wallet_mexico}"
+url = "${MEXICO_DATABASE_URL:postgres://localhost:5433/wallet_mexico}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"
 maximumPoolSize = 20

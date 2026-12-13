@@ -97,7 +97,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
 1. **Java's layout and keys** for the `ekbatan:` section (`namespace`, `sharding` with groups,
    members and named `configs`, `jdbcUrl`, `maximumPoolSize`, ...), kebab-case, snake_case or
    camelCase, with Spring's `${VAR}` / `${VAR:default}` / `$${`. Java's sharded example config
-   reads as is (`ekbatan/tests/config.rs`).
+   reads as is (`ekbatan/tests/config.rs`). *(Overturned for the URL's key on 2026-12-13: it is
+   `url`, and Java's file loads once its `jdbcUrl` is renamed; see "The URL's key is `url`".)*
 2. **Which file formats: settled 2026-12-12, YAML and TOML beside JSON** (the user's choice; see
    "Config files in YAML and TOML" below). Before that: No YAML or TOML reader is in the build, and
    picking one is a new dependency. Today: a JSON file (`EkbatanConfig::load_json`), or any
@@ -107,6 +108,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
 3. **`jdbcUrl` stays Java's** (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`; sqlx's
    `postgres://` / `mysql://` too); the dialect comes from it, its query parameters become
    `dataSourceProperties`, and a login in it is refused, as Java's `JdbcUrlCredentials`.
+   *(The key is `url` since 2026-12-13, the values read as before; see "The URL's key is
+   `url`".)*
 4. **`dataSourceProperties` are sqlx's names**, not the JDBC drivers': only names sqlx reads
    are accepted (`POSTGRES_PROPERTIES`, `MYSQL_PROPERTIES`), anything else refused by name.
    sqlx's PostgreSQL driver logs the value of a URL parameter it doesn't know, and Java treats
@@ -2292,3 +2295,43 @@ was to keep failing at once and change only the test, so that it switched the fi
 before starting the eight; it was not taken, because several app processes starting on a new
 file would then still fail now and then. Transactions are untouched: nothing retries a writer
 that waited `busy_timeout`.
+
+## The URL's key is `url` (2026-12-13, the user's decision; DB-CONFIG-LEDGER.md C49, C85)
+
+The user: "only url, like python". A config file gives a datasource's URL under `url`, as Ekbatan
+for Python does. Java's `jdbcUrl`, in any spelling (`jdbcUrl`, `jdbc-url`, `jdbc_url`), is no
+longer a key: it is refused as any unknown key is, the message listing `url` among the known
+keys, with no hint of its own. A datasource with no URL is refused with `...url is required`.
+The URLs are read as before: `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, Java's
+`jdbc:postgresql://`, `jdbc:mysql://` and `jdbc:mariadb://`, and `jdbc:sqlite:`. The code API is
+unchanged (`DataSourceConfig { url, .. }`, `DataSourceConfig::from_jdbc_url`), and so are the
+other keys and their spellings. The messages that named `jdbcUrl` (`validate`'s "is required",
+the driver's refusals of a URL or its settings) name `url` now.
+
+This overturns "Item 7: configs" points 1 and 3 for this one key: a Java `ekbatan:` section no
+longer loads as it is; its URL key must be renamed `url`. For the same reason, point 5's "so
+Java's config files load unchanged" and point 1 of "The examples read `ekbatan.toml`" ("a setting
+can be carried between the ports as it is") no longer hold for this key. `driverClassName` is
+left as it was, accepted and unused: the user will be asked about it. The tests are in
+DB-CONFIG-LEDGER.md C85.
+
+Judgement calls:
+
+1. **Docs, website pages and example files show Rust's own URL forms under `url`**
+   (`postgres://`, `mysql://`, `mariadb://`), not `jdbc:postgresql://` and the like: the user's
+   reason for the change was "we are in rust"; the code form already uses the plain forms
+   (`DataSourceConfig::new(Dialect::Postgres, "postgres://db:5432/wallet", 20)`); and a `jdbc:`
+   value pasted from Java still loads. SQLite stays `jdbc:sqlite:<path>`, the only form Rust
+   reads for it. The examples' tests fill their placeholders (`DATABASE_URL`,
+   `GLOBAL_DATABASE_URL`, `MEXICO_DATABASE_URL`) in the same forms, `sync-examples.py` writes
+   them, and the dialect pages say what a config file takes in the same way. Not taken: keeping
+   Java's `jdbc:` forms in what the docs and examples show.
+2. **The framework's own file tests keep writing Java's `jdbc:` URLs, now under `url`**
+   (`wallet-example/tests/common/mod.rs` `read_from_files`, `config_file.rs`): a JDBC value from
+   a file stays tested against the real databases, while the examples test Rust's forms. Not
+   taken: moving them to Rust's forms too, which would leave the JDBC values tested by unit tests
+   only.
+3. **The Java fixtures stay Java's files as they are** (`ekbatan/tests/fixtures/java_sharded.yml`
+   and `.toml`): the test reads each as it is and expects the refusal, then renames the key in
+   its text and reads that. Not taken: renaming the key in the fixtures, which would stop testing
+   Java's file as it is.
