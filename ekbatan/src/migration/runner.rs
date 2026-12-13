@@ -11,6 +11,7 @@ use tracing::{debug, error, info, warn};
 use super::convert::{self, Changed, EKBATAN_TABLE, Moved, SQLX_TABLE};
 use super::database::mysql::MySql;
 use super::database::postgres::Postgres;
+use super::database::sqlite::Sqlite;
 use super::database::{Conn, Database, HistoryRow, SqlError, StatementResult, Warning};
 use super::history::{
     AppliedMigration, NewRow, abbreviate_description, abbreviate_script, baseline_marker,
@@ -160,6 +161,10 @@ pub(crate) async fn run(
             let db = MySql::open(config).await.map_err(Failure::Connect)?;
             Runner::start(db, settings, command).await
         }
+        Dialect::Sqlite => {
+            let db = Sqlite::open(config).await.map_err(Failure::Connect)?;
+            Runner::start(db, settings, command).await
+        }
     }
 }
 
@@ -218,7 +223,11 @@ impl<'s, D: Database> Runner<'s, D> {
         }
         // Flyway's `ParsingContext.populate`.
         placeholders.insert_builtin("defaultSchema", &schema);
-        placeholders.insert_builtin("database", db.catalog());
+        // Flyway leaves `${flyway:database}` without a value when the driver gives no catalog
+        // (SQLite's).
+        if let Some(catalog) = db.catalog() {
+            placeholders.insert_builtin("database", catalog);
+        }
         placeholders.insert_builtin("user", db.current_user());
         placeholders.insert_builtin(
             "timestamp",
@@ -623,6 +632,9 @@ impl<'s, D: Database> Runner<'s, D> {
     /// Whether the releases before this one kept a history here that isn't moved yet:
     /// `_sqlx_migrations`, without the row the move leaves.
     async fn old_history_waiting(&mut self) -> Result<bool> {
+        if !self.db.kept_old_history() {
+            return Ok(false);
+        }
         let title = format!("Unable to check whether table {SQLX_TABLE} exists");
         let found = self
             .db
@@ -1327,6 +1339,16 @@ impl<'s, D: Database> Runner<'s, D> {
             .await
             .map_err(|e| Ran::Other(other(e.titled(&title))))?;
         info!("Migrating {text}");
+        // Flyway's `DbMigrate.doMigrateGroup`: with one connection, a migration that runs
+        // outside a transaction runs in auto-commit mode, the lock's transaction committed
+        // first, and auto-commit is put back after it (not after a failure).
+        let outside = !script.execute_in_transaction;
+        if outside {
+            self.db
+                .autocommit(true)
+                .await
+                .map_err(|e| Ran::Other(other(e.titled("Unable to commit transaction"))))?;
+        }
         for statement in &script.statements {
             debug!("Executing SQL: {}", statement.sql);
             let executed = match &statement.copy_data {
@@ -1360,6 +1382,12 @@ impl<'s, D: Database> Runner<'s, D> {
                     )));
                 }
             }
+        }
+        if outside {
+            self.db
+                .autocommit(false)
+                .await
+                .map_err(|e| Ran::Other(other(e.titled("Unable to commit transaction"))))?;
         }
         debug!("Successfully completed migration of {text}");
         let execution_time = elapsed(started);

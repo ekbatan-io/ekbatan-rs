@@ -10,10 +10,12 @@
 //              (`flyway.outOfOrder=true`, `flyway.placeholders.x=y`).
 //              Answers {"outcome": ..., "error": ..., "logs": [{"level", "message"}]}; a command
 //              that doesn't end in time answers the error kind "timeout" and is left running.
-//   op=read    url, user, password, dialect (postgres, mysql), table, query (repeatable).
+//   op=read    url, user, password, dialect (postgres, mysql, sqlite), table, query (repeatable).
 //              Answers {"history", "shape", "objects", "queries"}: the history rows, the history
 //              table's definition, the schema's tables and indexes, and each query's rows.
 //   op=exec    url, user, password, sql (repeatable): runs each statement. Answers {"ok": true}.
+//
+// SQLite has no login: its requests carry the url alone (user and password null).
 //
 // The password is never written out.
 
@@ -340,6 +342,7 @@ public final class FlywayTwin {
 
     static Object read(Map<String, List<String>> request) throws SQLException {
         boolean postgres = "postgres".equals(one(request, "dialect"));
+        boolean sqlite = "sqlite".equals(one(request, "dialect"));
         String table = one(request, "table");
         Map<String, Object> answer = new LinkedHashMap<>();
         try (Connection c = DriverManager.getConnection(one(request, "url"), one(request, "user"), one(request, "password"))) {
@@ -354,6 +357,10 @@ public final class FlywayTwin {
                         + "AND tablename = '" + table + "' ORDER BY indexname"));
                 shape.add(tryRows(c, "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
                         + "WHERE conrelid = to_regclass('" + table + "') ORDER BY conname"));
+            } else if (sqlite) {
+                // the table's and its indexes' CREATE statements, as SQLite keeps them
+                shape.add(tryRows(c, "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name = '" + table
+                        + "' ORDER BY type, name"));
             } else {
                 shape.add(tryRows(c, "SHOW CREATE TABLE " + table));
             }
@@ -364,6 +371,11 @@ public final class FlywayTwin {
                         + "WHERE table_schema = current_schema() ORDER BY 1"));
                 objects.add(tryRows(c, "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() "
                         + "ORDER BY 1"));
+            } else if (sqlite) {
+                objects.add(tryRows(c, "SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') "
+                        + "ORDER BY 1"));
+                objects.add(tryRows(c, "SELECT tbl_name, name, sql FROM sqlite_schema WHERE type = 'index' "
+                        + "ORDER BY 1, 2"));
             } else {
                 objects.add(tryRows(c, "SELECT table_name, table_type FROM information_schema.tables "
                         + "WHERE table_schema = DATABASE() ORDER BY 1"));

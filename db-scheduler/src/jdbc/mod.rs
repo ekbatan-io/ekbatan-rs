@@ -12,6 +12,7 @@ mod execution_update;
 mod query_builder;
 pub mod schema;
 mod sql;
+pub mod sqlite;
 #[cfg(test)]
 pub(crate) mod tests;
 

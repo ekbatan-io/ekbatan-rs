@@ -2,7 +2,8 @@
 //! extension - YAML, TOML and JSON: the `ekbatan:` section in Java's layout; migrations and the
 //! registry built from it; driver settings from `dataSourceProperties` seen by the database
 //! itself. The three files read the same, and a wrong password in any of them is refused by the
-//! database without being shown.
+//! database without being shown (on SQLite, which has no login, any password is refused before a
+//! file is opened, and not shown either).
 
 mod common;
 
@@ -27,6 +28,11 @@ async fn on_mysql() {
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mariadb() {
     run(Dialect::MariaDb).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
 }
 
 const WRONG_PASSWORD: &str = "Not-The-Password-58";
@@ -100,13 +106,20 @@ fn write_files(
         Dialect::Postgres => "jdbc:postgresql",
         Dialect::MySql => "jdbc:mysql",
         Dialect::MariaDb => "jdbc:mariadb",
+        Dialect::Sqlite => "jdbc:sqlite",
     };
     let url = |group: usize| {
         let shard = &cluster.shards[group];
+        if dialect == Dialect::Sqlite {
+            // A file's path: `jdbc:sqlite:/tmp/.../shard_0_0.db`.
+            return format!("{scheme}:{}", shard.server.url(&shard.database));
+        }
         let address = shard.server.host.split_once("://").unwrap().1;
         format!("{scheme}://{address}/{}", shard.database)
     };
     let user = cluster.shards[0].server.username;
+    // SQLite has no login: no username line (a password, when given, is refused).
+    let sqlite = dialect == Dialect::Sqlite;
     // Driver settings as each file writes them: a number stays a number where it can.
     let (yaml_properties, toml_properties, json_properties) = match dialect {
         Dialect::Postgres => (
@@ -131,9 +144,21 @@ fn write_files(
                 "connect_timeout": 10
             }),
         ),
+        Dialect::Sqlite => (
+            "    busy_timeout: 1234\n    synchronous: normal",
+            "busy_timeout = 1234\nsynchronous = \"normal\"",
+            json!({ "busy_timeout": 1234, "synchronous": "normal" }),
+        ),
     };
     let yaml = YAML
-        .replace("@USER@", user)
+        .replace(
+            "  username: @USER@\n",
+            &if sqlite {
+                String::new()
+            } else {
+                format!("  username: {user}\n")
+            },
+        )
         .replace(
             "@PASSWORD@",
             if password {
@@ -153,7 +178,14 @@ fn write_files(
             .replace("@GROUP@", &group.to_string())
             .replace("@NAME@", name)
             .replace("@URL@", &url(group))
-            .replace("@USER@", user)
+            .replace(
+                "username = \"@USER@\"\n",
+                &if sqlite {
+                    String::new()
+                } else {
+                    format!("username = \"{user}\"\n")
+                },
+            )
             .replace(
                 "@PASSWORD@",
                 if password {
@@ -175,6 +207,9 @@ fn write_files(
         });
         if password {
             primary["password"] = json!("${TEST_DB_PASSWORD}");
+        }
+        if sqlite {
+            primary.as_object_mut().unwrap().remove("username");
         }
         json!([{
             "member": 0,
@@ -264,6 +299,12 @@ async fn run(dialect: Dialect) {
                 "CONCAT(@@session.time_zone, ' ', @@session.wait_timeout)",
                 "+05:30 1234",
             ),
+            // NORMAL is 1.
+            Dialect::Sqlite => (
+                "(SELECT timeout FROM pragma_busy_timeout) || ' ' || \
+                 (SELECT synchronous FROM pragma_synchronous)",
+                "1234 1",
+            ),
         };
         let seen: String = db
             .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
@@ -282,7 +323,22 @@ async fn run(dialect: Dialect) {
     // A wrong password, in each format: the database refuses it, and no error shows it.
     let wrong = |name: &str| (name == "TEST_DB_PASSWORD").then(|| WRONG_PASSWORD.to_owned());
     for (format, path) in write_files(&cluster, dialect, true, "wrong") {
-        let config = EkbatanConfig::load_with_env(&path, &wrong).unwrap();
+        let loaded = EkbatanConfig::load_with_env(&path, &wrong);
+        if dialect == Dialect::Sqlite {
+            // No login to get wrong: the file is refused as it is read.
+            let refused = loaded.unwrap_err();
+            for error in [refused.to_string(), format!("{refused:?}")] {
+                assert!(!error.contains(WRONG_PASSWORD), "{format}: {error}");
+            }
+            let refused = refused.to_string();
+            assert!(
+                refused.contains("SQLite has no login"),
+                "{format}: {refused}"
+            );
+            println!("[{dialect:?}] {format} file with a password: refused, not shown ({refused})");
+            continue;
+        }
+        let config = loaded.unwrap();
         let sharding = config.sharding.as_ref().unwrap();
         let migration = Migrator::builder()
             .with_sharding_config(sharding)
@@ -306,7 +362,9 @@ async fn run(dialect: Dialect) {
         }
         let refused = query.to_string();
         assert!(
-            refused.contains("password authentication failed") || refused.contains("Access denied"),
+            refused.contains("password authentication failed")
+                || refused.contains("Access denied")
+                || refused.contains("SQLite has no login"),
             "{format}: {refused}"
         );
         println!("[{dialect:?}] {format} file, wrong password: refused, not shown ({refused})");

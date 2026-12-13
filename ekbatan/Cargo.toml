@@ -9,6 +9,7 @@ bb8.workspace = true
 chrono.workspace = true
 diesel.workspace = true
 diesel-async.workspace = true
+libsqlite3-sys.workspace = true
 mysql_async.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true

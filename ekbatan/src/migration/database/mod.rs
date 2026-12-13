@@ -1,7 +1,8 @@
 //! Each database's part of the migrator, one file per database as Flyway has one module per
 //! database: its history table, its lock, which statements run outside a transaction, the
 //! session each file starts in, and how its errors and warnings read. MySQL and MariaDB share one
-//! file, as in Flyway's `flyway-mysql`.
+//! file, as in Flyway's `flyway-mysql`; SQLite has its own, as Flyway has its SQLite classes in
+//! its core.
 //!
 //! The runner reaches them through [`Database`]. It is not Flyway's JDBC layer: each database
 //! does what a Flyway user can see, with its own driver and plain `BEGIN` / `COMMIT`.
@@ -17,10 +18,11 @@ use super::statements::Script;
 
 pub(crate) mod mysql;
 pub(crate) mod postgres;
+pub(crate) mod sqlite;
 
 /// Which of the two connections a step uses: the main one holds the lock and reads and writes
-/// the history; the migration one runs the files. On MySQL and MariaDB, and on PostgreSQL
-/// without the transactional lock, they are one connection, as in Flyway.
+/// the history; the migration one runs the files. On MySQL, MariaDB and SQLite, and on
+/// PostgreSQL without the transactional lock, they are one connection, as in Flyway.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Conn {
     Main,
@@ -126,15 +128,22 @@ pub(crate) trait Database: Send + Sized {
     fn supports_ddl_transactions(&self) -> bool;
 
     /// Whether the lock lives in a transaction on the main connection (PostgreSQL's
-    /// transactional lock), so the history's changes under it are made in that transaction.
+    /// transactional lock, SQLite's), so the history's changes under it are made in that
+    /// transaction.
     fn lock_holds_transaction(&self) -> bool;
 
+    /// Whether a release before this one could have kept a history here (`convert`): not on
+    /// SQLite, which none of them ran on.
+    fn kept_old_history(&self) -> bool {
+        true
+    }
+
     /// The schema the history lives in, unquoted: PostgreSQL's current schema, MySQL's and
-    /// MariaDB's current database.
+    /// MariaDB's current database, SQLite's `main`.
     fn schema(&self) -> &str;
 
-    /// The database's name (`${flyway:database}`).
-    fn catalog(&self) -> &str;
+    /// The database's name (`${flyway:database}`); none on SQLite, whose driver gives none.
+    fn catalog(&self) -> Option<&str>;
 
     /// The user the connection logged in as (`installed_by`, `${flyway:user}`).
     fn current_user(&self) -> &str;
@@ -247,6 +256,14 @@ pub(crate) trait Database: Send + Sized {
     fn change_current_schema(&mut self) -> impl Future<Output = Result<(), SqlError>> + Send;
 
     fn begin(&mut self, conn: Conn) -> impl Future<Output = Result<(), SqlError>> + Send;
+
+    /// JDBC's `setAutoCommit`, which Flyway calls around a migration that runs outside a
+    /// transaction on a database with one connection whose lock holds a transaction (SQLite):
+    /// on, the lock's transaction is committed first; off, a new one is begun.
+    fn autocommit(&mut self, on: bool) -> impl Future<Output = Result<(), SqlError>> + Send {
+        let _ = on;
+        async { Ok(()) }
+    }
 
     fn commit(&mut self, conn: Conn) -> impl Future<Output = Result<(), SqlError>> + Send;
 

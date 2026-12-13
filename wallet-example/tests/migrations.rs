@@ -24,6 +24,11 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 fn targets(cluster: &Cluster) -> Vec<ekbatan::migration::MigrationTarget> {
     cluster
         .shards
@@ -48,13 +53,19 @@ fn embedded(dialect: Dialect) -> MigrationLocation {
         Dialect::Postgres => embed_migrations!("migrations/postgres"),
         Dialect::MySql => embed_migrations!("migrations/mysql"),
         Dialect::MariaDb => embed_migrations!("migrations/mariadb"),
+        Dialect::Sqlite => embed_migrations!("migrations/sqlite"),
     }
 }
 
 async fn run(dialect: Dialect) {
     let cluster = start(dialect).await;
     let say = |what: &str| println!("[{dialect:?}] {what}");
-    let files = if dialect == Dialect::Postgres { 4 } else { 5 };
+    // MySQL and MariaDB also make the event log's database (V0000).
+    let files = if matches!(dialect, Dialect::Postgres | Dialect::Sqlite) {
+        4
+    } else {
+        5
+    };
 
     // First run: every file, on every shard, in order.
     let results = Migrator::builder()
@@ -131,7 +142,7 @@ async fn run(dialect: Dialect) {
             "CREATE INDEX CONCURRENTLY idx_wallets_currency ON wallets (currency);",
             "CREATE INDEX CONCURRENTLY idx_wallets_state ON wallets (state);",
         ),
-        Dialect::MySql | Dialect::MariaDb => (
+        Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => (
             "CREATE INDEX idx_wallets_currency ON wallets (currency);",
             "CREATE INDEX idx_wallets_state ON wallets (state);",
         ),
@@ -175,8 +186,8 @@ async fn run(dialect: Dialect) {
         ])
         .migrate()
         .await;
-    // PostgreSQL rolls the file back; MySQL and MariaDB keep a failed row.
-    let rolled_back = dialect == Dialect::Postgres;
+    // PostgreSQL and SQLite roll the file back; MySQL and MariaDB keep a failed row.
+    let rolled_back = matches!(dialect, Dialect::Postgres | Dialect::Sqlite);
     assert!(
         matches!(
             &failed,

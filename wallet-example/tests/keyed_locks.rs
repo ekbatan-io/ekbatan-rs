@@ -352,6 +352,7 @@ async fn kill_holder(cluster: &Cluster, key: &str) {
             .await;
             cluster.run_sql(GLOBAL, &format!("KILL {id}")).await;
         }
+        Dialect::Sqlite => unreachable!("no SQLite run here yet"),
     }
 }
 
@@ -367,6 +368,7 @@ async fn statements(cluster: &Cluster) -> Option<i64> {
             "SELECT CAST(VARIABLE_VALUE AS SIGNED) FROM information_schema.GLOBAL_STATUS \
              WHERE VARIABLE_NAME = 'QUESTIONS'"
         }
+        Dialect::Sqlite => return None,
     };
     Some(number(cluster, sql).await)
 }

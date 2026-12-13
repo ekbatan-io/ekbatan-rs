@@ -305,6 +305,7 @@ impl Schemagen {
                 }
                 _ => return Err(unsupported(row)),
             },
+            Dialect::Sqlite => unreachable!("TestDatabase::start refuses SQLite"),
         };
         Ok(ty)
     }
@@ -679,6 +680,9 @@ impl TestDatabase {
                 database.url = format!("mysql://127.0.0.1:{port}/test");
                 database._mariadb = Some(container);
             }
+            Dialect::Sqlite => {
+                return Err(Error::Config("schemagen doesn't read SQLite yet".to_owned()));
+            }
         }
         Ok(database)
     }
@@ -715,6 +719,7 @@ impl TestDatabase {
                  WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
                  ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION"
             }
+            Dialect::Sqlite => unreachable!("TestDatabase::start refuses SQLite"),
         };
         let provider = ConnectionProvider::from_config(&self.config())?;
         let rows: Result<Vec<CatalogRow>, Error> = provider.db().load(diesel::sql_query(sql)).await;
@@ -939,6 +944,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
             ::ekbatan::AnyConnection::Postgresql(connection) => Ok(insert.execute(connection).await?),
             ::ekbatan::AnyConnection::Mysql(connection) => Ok(insert.execute(connection).await?),
             ::ekbatan::AnyConnection::Mariadb(connection) => Ok(insert.execute(connection).await?),
+            ::ekbatan::AnyConnection::Sqlite(_) => Err(::ekbatan::Error::Unexpected(
+                "SQLite's INSERT is written as text".to_owned(),
+            )),
         })
         .await
     }
@@ -962,6 +970,10 @@ impl ::ekbatan::TableRecord for @RECORD@ {
                     .await?),
                 ::ekbatan::AnyConnection::Mysql(_) => Err(::ekbatan::Error::Unexpected(
                     "MySQL has no RETURNING; insert, then use the model as given".to_owned(),
+                )),
+                ::ekbatan::AnyConnection::Sqlite(_) => Err(::ekbatan::Error::Unexpected(
+                    "SQLite writes every value as bound; insert, then use the model as given"
+                        .to_owned(),
                 )),
             })
             .await?;

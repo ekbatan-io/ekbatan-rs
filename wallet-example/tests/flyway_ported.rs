@@ -1,6 +1,7 @@
 //! Flyway's own tests, ported: the runner-level tests of Flyway 4.2.0 (the last release whose
-//! tests are public) that apply to what ekbatan-rs offers, on PostgreSQL, MySQL and MariaDB. Each
-//! case names the test it came from. Where Flyway 13.10.3 (the version ekbatan-rs matches) does
+//! tests are public) that apply to what ekbatan-rs offers, on PostgreSQL, MySQL, MariaDB and
+//! SQLite (`SQLiteMigrationMediumTest` ran `MigrationTestCase` too). Each case names the test it
+//! came from. Where Flyway 13.10.3 (the version ekbatan-rs matches) does
 //! something other than what 4.2.0 asserted, the case follows 13.10.3 and says so.
 //!
 //! Flyway 4.2.0's SQL files (`migration/sql`, `migration/failed`, ...) are not in the checkout the
@@ -27,6 +28,12 @@
 //! - `FlywayMediumTest.infoPending`: reads the default classpath location `db/migration`; the
 //!   default here is the working directory's `migrations` folder (ledger S1).
 //! - `FlywayMediumTest.callback`: callbacks are left out (ledger S31).
+//! - `SQLiteMigrationMediumTest.noDriverCrashIssue746`: an in-memory database (`:memory:`) with
+//!   a login, both refused by design (a migrator's connection would get a database of its own;
+//!   SQLite has no login).
+//! - `SQLiteMigrationMediumTest.cleanWithSystemTables`' `clean`: left out with `clean`; what it
+//!   was about, a table SQLite makes itself (`sqlite_sequence`), is ported: such a table leaves
+//!   the schema empty, as Flyway's `SQLiteSchema.doEmpty` takes it.
 //!
 //! A test binary of its own: it installs the process's global `tracing` subscriber, to see what
 //! the migrator logs. The subscriber takes DEBUG too, so a failed statement's text is in its
@@ -67,6 +74,11 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 async fn run(dialect: Dialect) {
     capture_logs();
     let cluster = start(dialect).await;
@@ -78,6 +90,7 @@ async fn run(dialect: Dialect) {
     match dialect {
         Dialect::Postgres => postgresql_migration_medium_test::all(server).await,
         Dialect::MySql | Dialect::MariaDb => mysql_migration_test_case::all(server).await,
+        Dialect::Sqlite => sqlite_migration_medium_test::all(server).await,
     }
 }
 
@@ -277,15 +290,19 @@ fn tag(dialect: Dialect) -> &'static str {
         Dialect::Postgres => "pg",
         Dialect::MySql => "my",
         Dialect::MariaDb => "ma",
+        Dialect::Sqlite => "sq",
     }
 }
 
 impl<'s> Db<'s> {
     async fn fresh(server: &'s Server, scenario: &str) -> Db<'s> {
         let name = format!("{scenario}_{}", tag(server.dialect));
-        server
-            .run_sql(server.first_database, &format!("CREATE DATABASE {name}"))
-            .await;
+        // A SQLite database is a file, made when first opened.
+        if server.dialect != Dialect::Sqlite {
+            server
+                .run_sql(server.first_database, &format!("CREATE DATABASE {name}"))
+                .await;
+        }
         Db {
             server,
             name,
@@ -297,8 +314,9 @@ impl<'s> Db<'s> {
         self.server.dialect
     }
 
+    /// MySQL or MariaDB: DDL that commits on its own, and a failed row left behind.
     fn mysql(&self) -> bool {
-        self.dialect() != Dialect::Postgres
+        matches!(self.dialect(), Dialect::MySql | Dialect::MariaDb)
     }
 
     fn config(&self) -> DataSourceConfig {
@@ -309,28 +327,30 @@ impl<'s> Db<'s> {
         Migrator::named_target(ShardIdentifier::new(0, 0), &self.name, self.config())
     }
 
-    /// The schema as Flyway writes it: `"public"`, or `` `the_database` ``.
-    fn schema(&self) -> String {
+    /// The schema's name: PostgreSQL's `public`, the database's on MySQL and MariaDB, SQLite's
+    /// `main`.
+    fn schema_name(&self) -> &str {
         match self.dialect() {
-            Dialect::Postgres => "\"public\"".to_owned(),
-            Dialect::MySql | Dialect::MariaDb => format!("`{}`", self.name),
+            Dialect::Postgres => "public",
+            Dialect::MySql | Dialect::MariaDb => &self.name,
+            Dialect::Sqlite => "main",
         }
+    }
+
+    /// The schema as Flyway writes it: `"public"`, `` `the_database` ``, or `"main"`.
+    fn schema(&self) -> String {
+        self.quote(self.schema_name())
     }
 
     /// The history table as Flyway writes it.
     fn table(&self) -> String {
-        match self.dialect() {
-            Dialect::Postgres => "\"public\".\"flyway_schema_history\"".to_owned(),
-            Dialect::MySql | Dialect::MariaDb => {
-                format!("`{}`.`flyway_schema_history`", self.name)
-            }
-        }
+        format!("{}.{}", self.schema(), self.quote("flyway_schema_history"))
     }
 
     /// A name quoted as the database quotes it.
     fn quote(&self, name: &str) -> String {
         match self.dialect() {
-            Dialect::Postgres => format!("\"{name}\""),
+            Dialect::Postgres | Dialect::Sqlite => format!("\"{name}\""),
             Dialect::MySql | Dialect::MariaDb => format!("`{name}`"),
         }
     }
@@ -397,11 +417,20 @@ impl<'s> Db<'s> {
         match self.dialect() {
             Dialect::Postgres => "current_schema()",
             Dialect::MySql | Dialect::MariaDb => "DATABASE()",
+            Dialect::Sqlite => unreachable!("SQLite has no information_schema"),
         }
     }
 
     /// A table or a view of this name exists.
     async fn has(&self, table: &str) -> bool {
+        if self.dialect() == Dialect::Sqlite {
+            return self
+                .numbers(&format!(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE name = '{table}'"
+                ))
+                .await
+                == [1];
+        }
         self.numbers(&format!(
             "SELECT COUNT(*) FROM information_schema.tables \
              WHERE table_schema = {} AND table_name = '{table}'",
@@ -804,6 +833,46 @@ const REPEATABLE2: Files = &[
     ),
 ];
 
+/// SQLite's `migration/repeatable` and `migration/repeatable2`: no `CREATE OR REPLACE VIEW`
+/// there, so each view is dropped first.
+const SQLITE_REPEATABLE: Files = &[
+    (
+        "R__View_one.sql",
+        "DROP VIEW IF EXISTS view_one;\nCREATE VIEW view_one AS SELECT 1 AS x;\n",
+    ),
+    (
+        "R__View_two.sql",
+        "DROP VIEW IF EXISTS view_two;\nCREATE VIEW view_two AS SELECT 2 AS x;\n",
+    ),
+];
+
+const SQLITE_REPEATABLE2: Files = &[
+    (
+        "R__View_one.sql",
+        "DROP VIEW IF EXISTS view_one;\nCREATE VIEW view_one AS SELECT 11 AS x;\n",
+    ),
+    (
+        "R__View_two.sql",
+        "DROP VIEW IF EXISTS view_two;\nCREATE VIEW view_two AS SELECT 22 AS x;\n",
+    ),
+];
+
+fn repeatable_files(db: &Db<'_>) -> Files {
+    if db.dialect() == Dialect::Sqlite {
+        SQLITE_REPEATABLE
+    } else {
+        REPEATABLE
+    }
+}
+
+fn repeatable2_files(db: &Db<'_>) -> Files {
+    if db.dialect() == Dialect::Sqlite {
+        SQLITE_REPEATABLE2
+    } else {
+        REPEATABLE2
+    }
+}
+
 /// `migration/repeatable_failed`: a repeatable that fails halfway.
 const REPEATABLE_FAILED: Files = &[(
     "R__Fail.sql",
@@ -1199,6 +1268,15 @@ mod migration_test_case {
         let has_column = |column: &'static str| {
             let db = &db;
             async move {
+                if db.dialect() == Dialect::Sqlite {
+                    return db
+                        .numbers(&format!(
+                            "SELECT COUNT(*) FROM pragma_table_info('flyway_schema_history') \
+                             WHERE name = '{column}'"
+                        ))
+                        .await
+                        == [1];
+                }
                 db.numbers(&format!(
                     "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = {} \
                      AND table_name = 'flyway_schema_history' AND column_name = '{column}'",
@@ -1220,7 +1298,7 @@ mod migration_test_case {
         assert_eq!(
             db.texts(&format!(
                 "SELECT COUNT(name) FROM {}.{}",
-                db.quote(if db.mysql() { &db.name } else { "public" }),
+                db.quote(db.schema_name()),
                 db.quote("table")
             ))
             .await,
@@ -1863,7 +1941,7 @@ mod flyway_medium_test {
                 .map(|m| m.version.is_some())
                 .collect()
         };
-        let up_to = || db.at(&[SQL, REPEATABLE]).target("1.1");
+        let up_to = || db.at(&[SQL, repeatable_files(&db)]).target("1.1");
         assert_eq!(up_to().migrate().await.unwrap()[0].migrations_executed, 4);
         let info = db.info(up_to()).await;
         assert_eq!(pending(&info).len(), 0);
@@ -1872,7 +1950,7 @@ mod flyway_medium_test {
             [Success, Success, Success, Success, AboveTarget, AboveTarget]
         );
 
-        let changed = || db.at(&[SQL, REPEATABLE2]);
+        let changed = || db.at(&[SQL, repeatable2_files(&db)]);
         let info = db.info(changed()).await;
         assert_eq!(
             states(&info),
@@ -1901,7 +1979,7 @@ mod flyway_medium_test {
         assert_eq!(changed().migrate().await.unwrap()[0].migrations_executed, 0);
 
         // Back to the first repeatables, which run again.
-        let back = || db.at(&[SQL, REPEATABLE]);
+        let back = || db.at(&[SQL, repeatable_files(&db)]);
         let info = db.info(back()).await;
         assert_eq!(
             states(&info),
@@ -1944,7 +2022,7 @@ mod flyway_medium_test {
                 error.to_string().contains("failed repeatable migration"),
                 "{error}"
             );
-            let error = migration_error(db.migrate(&[REPEATABLE]).await);
+            let error = migration_error(db.migrate(&[repeatable_files(&db)]).await);
             assert!(
                 error.to_string().contains("failed repeatable migration"),
                 "{error}"
@@ -1959,7 +2037,10 @@ mod flyway_medium_test {
                     .to_owned()])
             );
             assert_eq!(
-                db.migrate(&[REPEATABLE]).await.unwrap().migrations_executed,
+                db.migrate(&[repeatable_files(&db)])
+                    .await
+                    .unwrap()
+                    .migrations_executed,
                 2
             );
         }
@@ -1970,7 +2051,10 @@ mod flyway_medium_test {
     async fn repeatable_only(server: &Server) {
         let db = Db::fresh(server, "fmt_repeatable_only").await;
         assert_eq!(
-            db.migrate(&[REPEATABLE]).await.unwrap().migrations_executed,
+            db.migrate(&[repeatable_files(&db)])
+                .await
+                .unwrap()
+                .migrations_executed,
             2
         );
         db.say("FlywayMediumTest.repeatableOnly");
@@ -2524,11 +2608,11 @@ mod db_baseline_test {
     /// history whose first row says the migrator created the schema refuses a baseline at 0,
     /// the version that row stands for. On PostgreSQL the marker is the migrator's own (its
     /// connection points at a schema not there yet, which `createSchemas` creates); on MySQL
-    /// and MariaDB, where the schema is the connection's database and always there, the row
-    /// is written as Flyway (in Java) writes it.
+    /// and MariaDB, where the schema is the connection's database and always there, and on
+    /// SQLite (a file's `main`), the row is written as Flyway (in Java) writes it.
     async fn schema_marker_present_and_baseline_version_zero(server: &Server) {
         let db = Db::fresh(server, "dbb_schema_marker").await;
-        let (target, table, history) = if db.mysql() {
+        let (target, table, history) = if db.dialect() != Dialect::Postgres {
             db.migrate(&[EMPTY]).await.unwrap();
             db.sql(&format!(
                 "INSERT INTO flyway_schema_history (installed_rank, version, description, type, \
@@ -2557,7 +2641,7 @@ mod db_baseline_test {
                 "new_schema.flyway_schema_history",
             )
         };
-        let schema = if db.mysql() {
+        let schema = if db.dialect() != Dialect::Postgres {
             db.schema()
         } else {
             "\"new_schema\"".to_owned()
@@ -3366,4 +3450,137 @@ UNLOCK TABLES;
 
 -- Dump completed on 2013-06-15 11:40:42
 ";
+}
+
+// -- SQLiteMigrationMediumTest -------------------------------------------------------------------
+
+/// Flyway 4.2.0's `SQLiteMigrationMediumTest`'s own tests (it also ran `MigrationTestCase`'s).
+/// Its statement tests ended with `clean` and a second `migrate`, left out with `clean`.
+mod sqlite_migration_medium_test {
+    use super::*;
+
+    pub(super) async fn all(server: &Server) {
+        trigger(server).await;
+        foreign_key(server).await;
+        system_tables(server).await;
+        single_connection(server).await;
+    }
+
+    /// From Flyway 4.2.0 `SQLiteMigrationMediumTest.trigger` (`migration/dbsupport/sqlite/sql/
+    /// trigger`): a table with a comment in it, then a trigger whose body ends at `END;`.
+    async fn trigger(server: &Server) {
+        let db = Db::fresh(server, "sqm_trigger").await;
+        db.migrate(&[&[(
+            "V1__Trigger.sql",
+            "CREATE TABLE usertable (\n  id INT NOT NULL,\n  \
+             name VARCHAR(25) NOT NULL,  -- this is a valid comment\n  PRIMARY KEY(name)\n);\n\n\
+             CREATE TRIGGER update_usertable UPDATE OF name ON usertable\n  BEGIN\n    \
+             UPDATE usertable SET id = 666 WHERE name = old.name;\n  END;\n",
+        )]])
+        .await
+        .unwrap();
+        assert_eq!(
+            db.numbers(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' \
+                 AND name = 'update_usertable'"
+            )
+            .await,
+            [1]
+        );
+        db.say("SQLiteMigrationMediumTest.trigger");
+    }
+
+    /// From Flyway 4.2.0 `SQLiteMigrationMediumTest.foreignKey` (`migration/dbsupport/sqlite/
+    /// sql/foreign_key`): two tables joined by a foreign key, and rows that keep it. Its data
+    /// source turned foreign keys on, as ekbatan does: a row that breaks it is refused.
+    async fn foreign_key(server: &Server) {
+        let db = Db::fresh(server, "sqm_foreign_key").await;
+        let tables = (
+            "V1__ForeignKey.sql",
+            "create table parent(\nid integer primary KEY\n);\n\n\
+             create table child(\nid integer primary KEY ,\n\
+             parent_id integer not null REFERENCES parent(id)\n);\n\n\
+             insert into parent values(1);\ninsert into child values(1,1);\n",
+        );
+        db.migrate(&[&[tables]]).await.unwrap();
+        assert_eq!(db.numbers("SELECT COUNT(*) FROM child").await, [1]);
+        let orphan = ("V2__Orphan.sql", "insert into child values(2,99);\n");
+        let error = migration_error(db.migrate(&[&[tables, orphan]]).await);
+        assert!(
+            matches!(&error, MigrationError::Failed { message, .. }
+                if message.contains("FOREIGN KEY constraint failed")),
+            "{error:?}"
+        );
+        db.say("SQLiteMigrationMediumTest.foreignKey");
+    }
+
+    /// From Flyway 4.2.0 `SQLiteMigrationMediumTest.cleanWithSystemTables`, without its
+    /// `clean`: an AUTOINCREMENT column makes SQLite add `sqlite_sequence`, a table of its own,
+    /// which stays when the table goes. As Flyway's `SQLiteSchema.doEmpty`, the migrator leaves
+    /// it (and Android's `android_metadata`) out when it asks whether the schema is empty: no
+    /// baseline is needed.
+    async fn system_tables(server: &Server) {
+        let db = Db::fresh(server, "sqm_system_tables").await;
+        db.sql(
+            "CREATE TABLE test_table (id INTEGER PRIMARY KEY AUTOINCREMENT);\n\
+             INSERT INTO test_table DEFAULT VALUES;\nDROP TABLE test_table;\n\
+             CREATE TABLE android_metadata (locale TEXT);",
+        )
+        .await;
+        assert!(db.has("sqlite_sequence").await);
+        db.lines();
+        let autoincrement: Files = &[(
+            "V1__Autoincrement.sql",
+            "CREATE TABLE test_table (\n  id INTEGER PRIMARY KEY AUTOINCREMENT\n);\n",
+        )];
+        assert_eq!(
+            db.migrate(&[autoincrement])
+                .await
+                .unwrap()
+                .migrations_executed,
+            1
+        );
+        assert_line(
+            &db.lines(),
+            Level::INFO,
+            "Current version of schema \"main\": << Empty Schema >>",
+        );
+        db.say("SQLiteMigrationMediumTest.cleanWithSystemTables");
+    }
+
+    /// From Flyway 4.2.0 `SQLiteMigrationMediumTest.singleConnectionExternalDataSource` and
+    /// `.singleConnectionInternalDataSource`: `migration/sql` on a file set up as the first
+    /// one's data source was (WAL, synchronous NORMAL), and as the second's (the defaults).
+    async fn single_connection(server: &Server) {
+        for (scenario, properties) in [
+            (
+                "sqm_single_external",
+                vec![
+                    ("journal_mode".to_owned(), "WAL".to_owned()),
+                    ("synchronous".to_owned(), "NORMAL".to_owned()),
+                ],
+            ),
+            ("sqm_single_internal", Vec::new()),
+        ] {
+            let db = Db::fresh(server, scenario).await;
+            let mut config = db.config();
+            config.data_source_properties = properties;
+            let result = Migrator::builder()
+                .with_target(Migrator::named_target(
+                    ShardIdentifier::new(0, 0),
+                    &db.name,
+                    config,
+                ))
+                .locations([db.folder(SQL)])
+                .migrate()
+                .await
+                .unwrap();
+            assert_eq!(result[0].migrations_executed, 4);
+            db.say(if scenario.ends_with("external") {
+                "SQLiteMigrationMediumTest.singleConnectionExternalDataSource"
+            } else {
+                "SQLiteMigrationMediumTest.singleConnectionInternalDataSource"
+            });
+        }
+    }
 }

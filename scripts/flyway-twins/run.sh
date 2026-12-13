@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The twin runs: real Flyway 13.10.3 beside ekbatan-rs's migrator on PostgreSQL, MySQL and
-# MariaDB (wallet-example/tests/flyway_twins.rs). Needs a JDK (17 or newer) and Docker.
+# The twin runs: real Flyway 13.10.3 beside ekbatan-rs's migrator on PostgreSQL, MySQL, MariaDB
+# and SQLite (wallet-example/tests/flyway_twins.rs). Needs a JDK (17 or newer) and Docker. SQLite
+# runs once its JDBC driver's download is approved (classpath.sh); until then it is pending.
 #
 #   scripts/flyway-twins/run.sh              jars from ~/.m2 or Gradle's cache only
 #   scripts/flyway-twins/run.sh --download   jars missing there fetched from Maven Central (CI)
 #
-# EKBATAN_FLYWAY_TWINS_DATABASES=postgres,mysql,mariadb and EKBATAN_FLYWAY_TWINS_SCENARIOS=a,b
+# EKBATAN_FLYWAY_TWINS_DATABASES=postgres,mysql,mariadb,sqlite and EKBATAN_FLYWAY_TWINS_SCENARIOS=a,b
 # narrow the run. The report and every output land in target/tmp/flyway-twins/.
 set -euo pipefail
 cd "$(dirname "$0")/../.."

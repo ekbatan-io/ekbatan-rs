@@ -344,6 +344,11 @@ impl JobRegistryBuilder {
             names_requiring_registration,
             tasks,
         } = self.prepare()?;
+        if connection_provider.dialect() == Dialect::Sqlite {
+            return Err(Error::Invalid(
+                "distributed jobs don't run on SQLite yet".to_owned(),
+            ));
+        }
         let customization = customization_for(connection_provider.dialect());
         let data_source: Arc<dyn DataSource> = Arc::new(connection_provider);
         let mut builder = Scheduler::create(data_source, Vec::new());
@@ -383,6 +388,11 @@ impl JobRegistryBuilder {
             names_requiring_registration,
             tasks,
         } = self.prepare()?;
+        if connection_provider.dialect() == Dialect::Sqlite {
+            return Err(Error::Invalid(
+                "distributed jobs don't run on SQLite yet".to_owned(),
+            ));
+        }
         let customization = customization_for(connection_provider.dialect());
         let data_source: Arc<dyn DataSource> = Arc::new(connection_provider);
         let mut builder = TestHelper::create_manual_scheduler(data_source, Vec::new()).clock(clock);
@@ -481,6 +491,7 @@ fn customization_for(dialect: Dialect) -> JdbcCustomization {
         // A URL cannot say the server's version; MySQL 8 or later is what ekbatan supports.
         Dialect::MySql => JdbcCustomization::MySql8,
         Dialect::MariaDb => JdbcCustomization::MariaDb,
+        Dialect::Sqlite => unreachable!("the registry refuses SQLite before"),
     }
 }
 

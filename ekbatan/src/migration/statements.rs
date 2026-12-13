@@ -6,10 +6,15 @@
 //! brackets, or on PostgreSQL inside a `$$`-quoted body. On MySQL and MariaDB a `DELIMITER` line
 //! changes the delimiter until the next one, as in the `mysql` client.
 //!
+//! On SQLite, as in Flyway's `SQLiteParser`, a name may also be quoted with backticks, and a
+//! statement doesn't end while a `BEGIN` or a `CASE` is open (a trigger's body, up to its `END`).
+//!
 //! Two kinds of file are cut differently from Flyway, at every semicolon, and the database then
 //! refuses them: a PostgreSQL function body written as `BEGIN ATOMIC ... END` (quote the body
 //! with `$$` instead), and a MySQL or MariaDB `BEGIN ... END` body with no `DELIMITER` line
-//! before it (add one, as the `mysql` client needs).
+//! before it (add one, as the `mysql` client needs). On SQLite, Flyway refuses an `END` with no
+//! `BEGIN` or `CASE` before it, and a file that ends inside a body; here such a statement goes
+//! to SQLite as it is.
 
 /// One statement, as it is sent: without its delimiter, and without the comments and blank
 /// lines before it.
@@ -33,10 +38,34 @@ pub(crate) struct Script {
     pub execute_in_transaction: bool,
 }
 
+/// Whose quoting and comments a file is read with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Syntax {
+    Postgres,
+    /// MySQL's and MariaDB's, with `DELIMITER` lines.
+    MySql,
+    Sqlite,
+}
+
 /// Cuts `text` into statements: `mysql` for MySQL's and MariaDB's quoting, comments and
 /// `DELIMITER` lines, PostgreSQL's otherwise. Each statement is `transactional` until the
 /// database's own rules say otherwise.
 pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
+    cut(
+        text,
+        if mysql {
+            Syntax::MySql
+        } else {
+            Syntax::Postgres
+        },
+    )
+}
+
+/// Cuts `text` into statements as `split` does, with `syntax`'s quoting and comments.
+pub(crate) fn cut(text: &str, syntax: Syntax) -> Vec<Statement> {
+    let mysql = syntax == Syntax::MySql;
+    let postgres = syntax == Syntax::Postgres;
+    let sqlite = syntax == Syntax::Sqlite;
     let chars: Vec<char> = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
@@ -49,6 +78,9 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
     let mut start: Option<(usize, usize)> = None;
     let mut line = 1;
     let mut brackets = 0usize;
+    // SQLite's open `BEGIN`s and `CASE`s, as Flyway's `SQLiteParser.adjustBlockDepth` counts
+    // them.
+    let mut blocks = 0usize;
     let mut line_is_blank = true;
     let mut i = 0;
     while i < chars.len() {
@@ -79,7 +111,7 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
         {
             Some(line_end(&chars, i))
         } else if at(&chars, i, "/*") && !(mysql && at(&chars, i, "/*!")) {
-            Some(block_comment_end(&chars, i, !mysql))
+            Some(block_comment_end(&chars, i, postgres))
         } else {
             None
         };
@@ -88,7 +120,7 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
             i = end;
             continue;
         }
-        if brackets == 0 && chars[i..].starts_with(&delimiter) {
+        if brackets == 0 && blocks == 0 && chars[i..].starts_with(&delimiter) {
             i += delimiter.len();
             if let Some((from, first_line)) = start.take() {
                 push(
@@ -96,7 +128,7 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
                     &chars[from..i - delimiter.len()],
                     first_line,
                 );
-                if !mysql
+                if postgres
                     && let Some(last) = statements.last_mut()
                     && is_copy_from_stdin(&last.sql)
                 {
@@ -120,12 +152,28 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
                 brackets = brackets.saturating_sub(1);
                 None
             }
-            '\'' => Some(quoted_end(&chars, i, mysql || escape_string(&chars, i))),
+            '\'' => Some(quoted_end(
+                &chars,
+                i,
+                mysql || (postgres && escape_string(&chars, i)),
+            )),
             '"' => Some(quoted_end(&chars, i, mysql)),
-            '`' if mysql => Some(quoted_end(&chars, i, false)),
+            '`' if mysql || sqlite => Some(quoted_end(&chars, i, false)),
             // MySQL's `/*! ... */` is code the server runs, part of its statement.
             '/' if mysql && at(&chars, i, "/*!") => Some(block_comment_end(&chars, i, false)),
-            '$' if !mysql => dollar_quoted_end(&chars, i),
+            '$' if postgres => dollar_quoted_end(&chars, i),
+            c if sqlite && (c.is_alphabetic() || c == '_') => {
+                let end = word_end(&chars, i);
+                if brackets == 0 && is_keyword(&chars, i, end) {
+                    let word: String = chars[i..end].iter().collect();
+                    match word.to_uppercase().as_str() {
+                        "BEGIN" | "CASE" => blocks += 1,
+                        "END" => blocks = blocks.saturating_sub(1),
+                        _ => {}
+                    }
+                }
+                Some(end)
+            }
             _ => None,
         };
         match skip_to {
@@ -357,6 +405,52 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '$'
 }
 
+/// Just past the word starting at `i`: letters, digits, `_` and `$`, as Flyway reads one.
+fn word_end(chars: &[char], i: usize) -> usize {
+    chars[i..]
+        .iter()
+        .position(|&c| !is_word_char(c))
+        .map_or(chars.len(), |n| i + n)
+}
+
+/// Whether the word `chars[from..to]` is what Flyway's parser takes as a keyword: letters and
+/// `_` only, and not part of a dotted name (`t.end`).
+fn is_keyword(chars: &[char], from: usize, to: usize) -> bool {
+    chars[from..to]
+        .iter()
+        .all(|&c| c.is_alphabetic() || c == '_')
+        && chars.get(to) != Some(&'.')
+        && (from == 0 || chars[from - 1] != '.')
+}
+
+/// Flyway's `SQLiteParser.detectCanExecuteInTransaction`: `PRAGMA foreign_keys`, in any case,
+/// and written as a bare word, runs outside a transaction (SQLite ignores it inside one).
+pub(crate) fn is_sqlite_foreign_keys_pragma(sql: &str) -> bool {
+    let chars: Vec<char> = sql.chars().collect();
+    let first = word_end(&chars, 0);
+    if !chars[..first]
+        .iter()
+        .collect::<String>()
+        .eq_ignore_ascii_case("PRAGMA")
+    {
+        return false;
+    }
+    let Some(start) = chars[first..]
+        .iter()
+        .position(|c| !c.is_whitespace())
+        .map(|n| first + n)
+    else {
+        return false;
+    };
+    let end = word_end(&chars, start);
+    end > start
+        && is_keyword(&chars, start, end)
+        && chars[start..end]
+            .iter()
+            .collect::<String>()
+            .eq_ignore_ascii_case("FOREIGN_KEYS")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -549,6 +643,123 @@ mod tests {
                 .unwrap()
                 .execute_in_transaction
         );
+    }
+
+    fn sqlite(text: &str) -> Vec<String> {
+        cut(text, Syntax::Sqlite)
+            .into_iter()
+            .map(|s| s.sql)
+            .collect()
+    }
+
+    // From Flyway 13.10.3's `SQLiteParser`: a trigger's body runs to its `END`, `CASE ... END`
+    // inside it included.
+    #[test]
+    fn a_sqlite_trigger_body_is_one_statement() {
+        let text = "CREATE TABLE t (a INT, b TEXT);\n\
+                    CREATE TRIGGER tr AFTER INSERT ON t\n\
+                    BEGIN\n\
+                    \x20 UPDATE t SET b = CASE WHEN new.a > 0 THEN 'up' ELSE 'down' END;\n\
+                    \x20 INSERT INTO log VALUES (new.a);\n\
+                    END;\n\
+                    INSERT INTO t VALUES (1, 'x');";
+        assert_eq!(
+            sqlite(text),
+            [
+                "CREATE TABLE t (a INT, b TEXT)",
+                "CREATE TRIGGER tr AFTER INSERT ON t\nBEGIN\n  UPDATE t SET b = CASE WHEN new.a > \
+                 0 THEN 'up' ELSE 'down' END;\n  INSERT INTO log VALUES (new.a);\nEND",
+                "INSERT INTO t VALUES (1, 'x')"
+            ]
+        );
+        let lines: Vec<usize> = cut(text, Syntax::Sqlite)
+            .into_iter()
+            .map(|s| s.line)
+            .collect();
+        assert_eq!(lines, [1, 2, 7]);
+    }
+
+    /// Flyway 4.2.0's `SQLiteSqlStatementBuilderSmallTest`: `beginEnd` (a column named
+    /// `db_zp_beginn` opens no body), `beginEndTrigger` (an INSTEAD OF trigger's body) and
+    /// `blobLiteral` (`x'01'`): each one statement, ended.
+    #[test]
+    fn flyway_s_sqlite_statement_builder_cases() {
+        let begin_end = "CREATE TABLE my_patch_level\n\
+                         \x20 (\n\
+                         \x20   db_id                     INTEGER PRIMARY KEY autoincrement,\n\
+                         \x20   db_level                  NUMBER (3) NOT NULL ,\n\
+                         \x20   db_svn                    VARCHAR2 (35) NOT NULL ,\n\
+                         \x20   db_zp_beginn              DATE NOT NULL ,\n\
+                         \x20   db_zp_ende                DATE\n\
+                         \x20  ) ;\nSELECT 1;";
+        assert_eq!(sqlite(begin_end).len(), 2);
+        let trigger = "CREATE TRIGGER cust_addr_chng\n\
+                       INSTEAD OF UPDATE OF cust_addr ON customer_address\n\
+                       BEGIN\n\
+                       \x20 UPDATE customer SET cust_addr=NEW.cust_addr\n\
+                       \x20  WHERE cust_id=NEW.cust_id;\n\
+                       END;\nSELECT 1;";
+        assert_eq!(
+            sqlite(trigger),
+            [
+                "CREATE TRIGGER cust_addr_chng\nINSTEAD OF UPDATE OF cust_addr ON \
+                 customer_address\nBEGIN\n  UPDATE customer SET cust_addr=NEW.cust_addr\n   \
+                 WHERE cust_id=NEW.cust_id;\nEND",
+                "SELECT 1"
+            ]
+        );
+        assert_eq!(
+            sqlite("INSERT INTO test_table (id, bin) VALUES(1, x'01');\nSELECT 1;"),
+            [
+                "INSERT INTO test_table (id, bin) VALUES(1, x'01')",
+                "SELECT 1"
+            ]
+        );
+    }
+
+    #[test]
+    fn sqlite_names_strings_and_comments() {
+        // Backticks quote a name; a backslash is an ordinary character; `$` opens nothing;
+        // block comments don't nest; `begin` inside a name or after a dot opens no body.
+        let text = "CREATE TABLE `a;b` (\"c;d\" TEXT, begin_at TEXT);\n\
+                    INSERT INTO `a;b` VALUES ('it''s \\', 'x');\n\
+                    /* a /* b */ SELECT $x, t.begin FROM t;\n\
+                    SELECT 1 -- end;\n;";
+        assert_eq!(
+            sqlite(text),
+            [
+                "CREATE TABLE `a;b` (\"c;d\" TEXT, begin_at TEXT)",
+                "INSERT INTO `a;b` VALUES ('it''s \\', 'x')",
+                "SELECT $x, t.begin FROM t",
+                // the comment is part of the statement, which ends at the next line's `;`
+                "SELECT 1 -- end;"
+            ]
+        );
+        // A column named `end` inside brackets closes nothing.
+        assert_eq!(
+            sqlite("CREATE TABLE r (start INT, end INT);\nSELECT 1;").len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_foreign_keys_pragma_runs_outside_a_transaction() {
+        for sql in [
+            "PRAGMA foreign_keys = OFF",
+            "pragma FOREIGN_KEYS=on",
+            "PRAGMA\n  foreign_keys",
+        ] {
+            assert!(is_sqlite_foreign_keys_pragma(sql), "{sql}");
+        }
+        for sql in [
+            "PRAGMA main.foreign_keys = OFF",
+            "PRAGMA \"foreign_keys\" = OFF",
+            "PRAGMA foreign_key_check",
+            "PRAGMA journal_mode = WAL",
+            "SELECT 1",
+        ] {
+            assert!(!is_sqlite_foreign_keys_pragma(sql), "{sql}");
+        }
     }
 
     #[test]

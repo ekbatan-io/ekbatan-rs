@@ -212,8 +212,8 @@ impl Database for MySql {
         &self.schema
     }
 
-    fn catalog(&self) -> &str {
-        &self.schema
+    fn catalog(&self) -> Option<&str> {
+        Some(&self.schema)
     }
 
     fn current_user(&self) -> &str {

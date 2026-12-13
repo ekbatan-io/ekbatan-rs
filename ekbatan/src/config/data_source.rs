@@ -30,6 +30,24 @@ pub const MYSQL_PROPERTIES: &[&str] = &[
     "connect_timeout",
 ];
 
+/// The `data_source_properties` read for SQLite, by the SQLite JDBC driver's names (its PRAGMAs),
+/// plus Ekbatan's `statement-cache-capacity`.
+pub const SQLITE_PROPERTIES: &[&str] = &[
+    "busy_timeout",
+    "journal_mode",
+    "synchronous",
+    "foreign_keys",
+    "cache_size",
+    "statement-cache-capacity",
+];
+
+const SQLITE_JOURNAL_MODES: &[&str] = &["delete", "truncate", "persist", "memory", "wal", "off"];
+const SQLITE_SYNCHRONOUS: &[&str] = &["off", "normal", "full", "extra", "0", "1", "2", "3"];
+const SQLITE_SWITCHES: &[&str] = &["true", "false", "on", "off", "1", "0", "yes", "no"];
+
+/// The start of a SQLite URL: the SQLite JDBC driver's form, which Flyway reads too.
+pub(crate) const SQLITE_PREFIX: &str = "jdbc:sqlite:";
+
 pub(crate) const POSTGRES_SSL_MODES: &[&str] = &[
     "disable",
     "allow",
@@ -53,7 +71,8 @@ const MYSQL_SSL_MODES: &[&str] = &[
 #[derive(Clone)]
 pub struct DataSourceConfig {
     pub dialect: Dialect,
-    /// `postgres://host:port/database` or `mysql://host:port/database`.
+    /// `postgres://host:port/database`, `mysql://host:port/database`, or `jdbc:sqlite:path` (a
+    /// file, from the working directory when relative; created when missing).
     pub url: String,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -95,12 +114,24 @@ impl DataSourceConfig {
     }
 
     /// From Java's JDBC URL: `jdbc:postgresql://host:5432/db`, `jdbc:mysql://...`,
-    /// `jdbc:mariadb://...` (`postgres://` and `mysql://` too). The dialect comes from the
-    /// scheme; query parameters become `data_source_properties`, their `%XX` escapes decoded. As
-    /// in Java, the URL may not carry a login or a secret: a URL gets logged.
+    /// `jdbc:mariadb://...` (`postgres://` and `mysql://` too), `jdbc:sqlite:path`. The dialect
+    /// comes from the scheme; query parameters become `data_source_properties`, their `%XX`
+    /// escapes decoded. As in Java, the URL may not carry a login or a secret: a URL gets logged.
     pub fn from_jdbc_url(jdbc_url: &str, maximum_pool_size: u32) -> Result<Self, Error> {
         let (dialect, rest) = dialect_of(jdbc_url)?;
         check_url(jdbc_url)?;
+        if dialect == Dialect::Sqlite {
+            let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+            let mut config =
+                DataSourceConfig::new(dialect, format!("{SQLITE_PREFIX}{path}"), maximum_pool_size);
+            for pair in query.split('&').filter(|p| !p.is_empty()) {
+                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+                config
+                    .data_source_properties
+                    .push((decoded(name), decoded(value)));
+            }
+            return Ok(config);
+        }
         let rest = rest.split_once('#').map_or(rest, |(before, _)| before);
         let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
         let (authority, path) = address.split_at(address.find('/').unwrap_or(address.len()));
@@ -111,6 +142,7 @@ impl DataSourceConfig {
         let scheme = match dialect {
             Dialect::Postgres => "postgres",
             Dialect::MySql | Dialect::MariaDb => "mysql",
+            Dialect::Sqlite => unreachable!("read above"),
         };
         let mut config = DataSourceConfig::new(
             dialect,
@@ -133,6 +165,9 @@ impl DataSourceConfig {
             return Err(Error::Config("jdbcUrl is required".to_owned()));
         }
         check_url(&self.url)?;
+        if self.dialect == Dialect::Sqlite {
+            self.validate_sqlite()?;
+        }
         if self
             .username
             .as_deref()
@@ -171,6 +206,7 @@ impl DataSourceConfig {
             Dialect::MySql | Dialect::MariaDb => {
                 (MYSQL_PROPERTIES, MYSQL_SSL_MODES, "MySQL and MariaDB")
             }
+            Dialect::Sqlite => (SQLITE_PROPERTIES, &[][..], "SQLite"),
         };
         for (name, value) in &self.data_source_properties {
             if name.trim().is_empty() {
@@ -203,13 +239,106 @@ impl DataSourceConfig {
                         modes.join(", ")
                     )));
                 }
-                "statement-cache-capacity" | "connect_timeout" => {
+                "statement-cache-capacity" | "connect_timeout" | "busy_timeout" => {
                     parse::<u64>(name, value)?;
+                }
+                "cache_size" => {
+                    parse::<i64>(name, value)?;
+                }
+                "journal_mode" | "synchronous" | "foreign_keys" => {
+                    let allowed = match name.as_str() {
+                        "journal_mode" => SQLITE_JOURNAL_MODES,
+                        "synchronous" => SQLITE_SYNCHRONOUS,
+                        _ => SQLITE_SWITCHES,
+                    };
+                    if !allowed.contains(&value.trim().to_ascii_lowercase().as_str()) {
+                        return Err(Error::Config(format!(
+                            "dataSourceProperties '{name}' must be one of: {}",
+                            allowed.join(", ")
+                        )));
+                    }
                 }
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    /// SQLite's own rules: a file named by `jdbc:sqlite:`, no login (SQLite has none, as
+    /// ekbatan-py says), no in-memory database (each of the connections Ekbatan opens to one
+    /// database, its pools' and the migrator's, would see an empty one of its own).
+    fn validate_sqlite(&self) -> Result<(), Error> {
+        let Some(path) = self.url.strip_prefix(SQLITE_PREFIX) else {
+            return Err(Error::Config(
+                "A SQLite URL is written jdbc:sqlite:<path to the database file>".to_owned(),
+            ));
+        };
+        if path.trim().is_empty() {
+            return Err(Error::Config(
+                "A SQLite URL needs the path of its database file: jdbc:sqlite:<path>".to_owned(),
+            ));
+        }
+        if path.trim() == ":memory:" {
+            return Err(Error::Config(
+                "The URL names an in-memory SQLite database (:memory:), which Ekbatan does not \
+                 open: each connection Ekbatan opens to one database (its pools' and the \
+                 migrator's) would get a database of its own. Name a file: jdbc:sqlite:<path> \
+                 (a temporary folder for tests)"
+                    .to_owned(),
+            ));
+        }
+        if path.starts_with("file:") {
+            return Err(Error::Config(
+                "The URL names a SQLite URI (file:...), which Ekbatan does not read: name the \
+                 file's path, jdbc:sqlite:<path>, and put its settings in dataSourceProperties"
+                    .to_owned(),
+            ));
+        }
+        if path.contains('?') {
+            return Err(Error::Config(
+                "A SQLite URL names its file only; its settings go in dataSourceProperties \
+                 (DataSourceConfig::from_jdbc_url reads them from the URL)"
+                    .to_owned(),
+            ));
+        }
+        if self.username.is_some() || self.password.is_some() {
+            return Err(Error::Config(
+                "SQLite has no login: leave username and password out of a SQLite data source"
+                    .to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// The SQLite file's path, for a SQLite config.
+    pub(crate) fn sqlite_path(&self) -> Option<&str> {
+        self.url.strip_prefix(SQLITE_PREFIX)
+    }
+
+    /// How a SQLite connection is set up: the properties given, Ekbatan's defaults for the rest.
+    pub(crate) fn sqlite_settings(
+        &self,
+    ) -> Result<crate::persistence::sqlite::SqliteSettings, Error> {
+        let mut settings = crate::persistence::sqlite::SqliteSettings::default();
+        if let Some(value) = self.property("busy_timeout") {
+            settings.busy_timeout = Duration::from_millis(parse::<u64>("busy_timeout", value)?);
+        }
+        if let Some(value) = self.property("journal_mode") {
+            settings.journal_mode = value.trim().to_ascii_uppercase();
+        }
+        if let Some(value) = self.property("synchronous") {
+            settings.synchronous = Some(value.trim().to_ascii_uppercase());
+        }
+        if let Some(value) = self.property("foreign_keys") {
+            settings.foreign_keys = matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "on" | "1" | "yes"
+            );
+        }
+        if let Some(value) = self.property("cache_size") {
+            settings.cache_size = Some(parse::<i64>("cache_size", value)?);
+        }
+        Ok(settings)
     }
 
     /// The last value given for a property, if any.
@@ -244,6 +373,8 @@ impl DataSourceConfig {
                 Dialect::MySql | Dialect::MariaDb => tracing::warn!(
                     "No username is configured: the driver logs in as the operating-system user"
                 ),
+                // SQLite has no login.
+                Dialect::Sqlite => {}
             }
         }
     }
@@ -266,6 +397,7 @@ fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
         ("postgresql://", Dialect::Postgres),
         ("mysql://", Dialect::MySql),
         ("mariadb://", Dialect::MariaDb),
+        (SQLITE_PREFIX, Dialect::Sqlite),
     ];
     for (prefix, dialect) in FORMS {
         if let Some(rest) = url.strip_prefix(prefix) {
@@ -290,6 +422,13 @@ fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
             )));
         }
     }
+    if url.starts_with("sqlite:") {
+        return Err(Error::Config(
+            "A SQLite URL is written jdbc:sqlite:<path to the database file>, as the SQLite JDBC \
+             driver and Flyway read it"
+                .to_owned(),
+        ));
+    }
     let scheme = match url.strip_prefix("jdbc:") {
         Some(rest) => rest.split(':').next(),
         None => url.split_once("://").map(|(scheme, _)| scheme),
@@ -298,10 +437,11 @@ fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
     Err(Error::Config(match scheme.filter(|s| plain_word(s)) {
         Some(scheme) => format!(
             "The URL names '{scheme}', which Ekbatan does not support. Supported: PostgreSQL, \
-             MySQL, MariaDB."
+             MySQL, MariaDB, SQLite."
         ),
         None => "Cannot determine the database dialect from the URL. A JDBC URL looks like \
-                 jdbc:postgresql://host:5432/db; PostgreSQL, MySQL and MariaDB are supported."
+                 jdbc:postgresql://host:5432/db or jdbc:sqlite:path; PostgreSQL, MySQL, \
+                 MariaDB and SQLite are supported."
             .to_owned(),
     }))
 }
@@ -742,6 +882,15 @@ mod tests {
             m.contains("names 'oracle', which Ekbatan does not support"),
             "{m}"
         );
+        assert!(
+            m.contains("Supported: PostgreSQL, MySQL, MariaDB, SQLite."),
+            "{m}"
+        );
+        let m = message("no-scheme-at-all");
+        assert!(
+            m.contains("jdbc:sqlite:path; PostgreSQL, MySQL, MariaDB and SQLite are supported"),
+            "{m}"
+        );
         let m = message("jdbc:sqlserver://h;databaseName=x");
         assert!(m.contains("names 'sqlserver'"), "{m}");
         let m = message("jdbc:mysql:aurora://h/x");
@@ -799,6 +948,122 @@ mod tests {
         );
         let m = with(Dialect::Postgres, "init_command", "SET x = 1").unwrap_err();
         assert!(m.contains("not a setting read for PostgreSQL"), "{m}");
+    }
+
+    #[test]
+    fn a_sqlite_url_names_a_file_and_may_carry_its_settings() {
+        let config = DataSourceConfig::from_jdbc_url(
+            "jdbc:sqlite:/data/wallets.db?busy_timeout=1000&journal_mode=wal",
+            5,
+        )
+        .unwrap();
+        assert_eq!(config.dialect, Dialect::Sqlite);
+        assert_eq!(config.url, "jdbc:sqlite:/data/wallets.db");
+        assert_eq!(config.sqlite_path(), Some("/data/wallets.db"));
+        assert_eq!(
+            config.data_source_properties,
+            [
+                ("busy_timeout".to_owned(), "1000".to_owned()),
+                ("journal_mode".to_owned(), "wal".to_owned())
+            ]
+        );
+        config.validate().unwrap();
+        // A path relative to the working directory, as SQLite reads it.
+        DataSourceConfig::from_jdbc_url("jdbc:sqlite:wallets.db", 5)
+            .unwrap()
+            .validate()
+            .unwrap();
+    }
+
+    #[test]
+    fn sqlite_refuses_what_it_can_t_open_as_one_file_and_any_login() {
+        let refused = |url: &str| {
+            let config = DataSourceConfig::new(Dialect::Sqlite, url, 5);
+            config.validate().unwrap_err().to_string()
+        };
+        assert!(
+            refused("jdbc:sqlite::memory:").contains("an in-memory SQLite database (:memory:)")
+        );
+        assert!(refused("jdbc:sqlite:file:w.db?mode=memory").contains("a SQLite URI (file:...)"));
+        assert!(refused("jdbc:sqlite:").contains("needs the path of its database file"));
+        assert!(refused("jdbc:sqlite:w.db?busy_timeout=1").contains("names its file only"));
+        let sqlx = DataSourceConfig::from_jdbc_url("sqlite:///data/w.db", 5).unwrap_err();
+        assert!(
+            sqlx.to_string()
+                .contains("written jdbc:sqlite:<path to the database file>"),
+            "{sqlx}"
+        );
+        let mut login = DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:w.db", 5);
+        login.password = Some(PASSWORD.to_owned());
+        let error = login.validate().unwrap_err();
+        for shown in [
+            error.to_string(),
+            format!("{error:?}"),
+            format!("{login:?}"),
+        ] {
+            assert!(!shown.contains(PASSWORD), "{shown}");
+        }
+        assert!(error.to_string().contains("SQLite has no login"));
+        login.password = None;
+        login.username = Some("app".to_owned());
+        assert!(
+            login
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("SQLite has no login")
+        );
+    }
+
+    #[test]
+    fn sqlite_settings_are_checked_by_name_and_read_with_defaults() {
+        let with = |properties: &[(&str, &str)]| {
+            let mut config = DataSourceConfig::new(Dialect::Sqlite, "jdbc:sqlite:w.db", 5);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            config
+                .validate()
+                .map(|()| config.sqlite_settings().unwrap())
+        };
+        let defaults = with(&[]).unwrap();
+        assert_eq!(defaults.busy_timeout, Duration::from_secs(5));
+        assert_eq!(defaults.journal_mode, "WAL");
+        assert!(defaults.foreign_keys);
+        assert_eq!((defaults.synchronous, defaults.cache_size), (None, None));
+        let set = with(&[
+            ("busy_timeout", "250"),
+            ("journal_mode", "delete"),
+            ("synchronous", "normal"),
+            ("foreign_keys", "off"),
+            ("cache_size", "-4000"),
+        ])
+        .unwrap();
+        assert_eq!(set.busy_timeout, Duration::from_millis(250));
+        assert_eq!(set.journal_mode, "DELETE");
+        assert_eq!(set.synchronous.as_deref(), Some("NORMAL"));
+        assert!(!set.foreign_keys);
+        assert_eq!(set.cache_size, Some(-4000));
+        let refused = |name: &str, value: &str| with(&[(name, value)]).unwrap_err().to_string();
+        assert!(
+            refused("busy_timeout", "5s").contains("'busy_timeout' has a value that can't be read")
+        );
+        assert!(refused("journal_mode", "fast").contains("must be one of: delete, truncate"));
+        assert!(refused("synchronous", "always").contains("must be one of: off, normal"));
+        assert!(refused("foreign_keys", "maybe").contains("must be one of: true, false"));
+        let m = refused("options", "-c x=1");
+        assert!(
+            m.contains("not a setting read for SQLite; the ones read: busy_timeout"),
+            "{m}"
+        );
+        // The PostgreSQL and MySQL lists are untouched: SQLite's settings are refused there.
+        let mut postgres = DataSourceConfig::new(Dialect::Postgres, "postgres://db/app", 5);
+        postgres.data_source_properties = vec![("busy_timeout".to_owned(), "1".to_owned())];
+        assert!(postgres.validate().is_err());
+        let mut mysql = DataSourceConfig::new(Dialect::MySql, "mysql://db/app", 5);
+        mysql.data_source_properties = vec![("journal_mode".to_owned(), "wal".to_owned())];
+        assert!(mysql.validate().is_err());
     }
 
     #[test]

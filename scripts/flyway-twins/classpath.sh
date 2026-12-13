@@ -23,6 +23,11 @@ JARS=(
   "org.mariadb.jdbc:mariadb-java-client:4.0.0 bb1211dac59ef4c54b7a8ad4755a913d36d2e81b34ca1d4cb9ffa9d5633df01f"
 )
 
+# The SQLite JDBC driver, for the SQLite twins. Its download is not approved yet: until its
+# SHA-256 is written here in place of "pending", it is left out, and the SQLite twins say they
+# are pending the driver download.
+SQLITE_DRIVER="org.xerial:sqlite-jdbc:3.55.0.0 pending"
+
 download=false
 if [[ "${1:-}" == "--download" ]]; then
   download=true
@@ -40,7 +45,13 @@ sha256() {
 }
 
 classpath=""
-for entry in "${JARS[@]}"; do
+entries=("${JARS[@]}")
+if [[ "${SQLITE_DRIVER#* }" == pending ]]; then
+  echo "classpath.sh: ${SQLITE_DRIVER% *} is not approved yet; the SQLite twins are pending the driver download" >&2
+else
+  entries+=("$SQLITE_DRIVER")
+fi
+for entry in "${entries[@]}"; do
   coordinates="${entry% *}"
   want="${entry#* }"
   IFS=: read -r group artifact version <<<"$coordinates"

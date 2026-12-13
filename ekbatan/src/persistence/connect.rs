@@ -195,6 +195,7 @@ pub(crate) fn is_broken(connection: &mut AnyConnection) -> bool {
             AnyConnection::Postgresql(c) => PoolableConnection::is_broken(c),
             AnyConnection::Mysql(c) => PoolableConnection::is_broken(c),
             AnyConnection::Mariadb(c) => PoolableConnection::is_broken(c),
+            AnyConnection::Sqlite(c) => PoolableConnection::is_broken(c),
         }
 }
 
@@ -305,6 +306,9 @@ pub(crate) enum DriverConnection {
         notices: tokio::sync::mpsc::UnboundedReceiver<tokio_postgres::error::DbError>,
     },
     MySql(mysql_async::Conn),
+    /// Diesel's SQLite connection, as the app's are opened (the migrator runs its statements
+    /// through SQLite's own calls, on blocking threads).
+    Sqlite(crate::persistence::sqlite::SqliteConnection),
 }
 
 /// What diesel-async runs on each new PostgreSQL connection (`set_config_options`): the app's
@@ -437,6 +441,11 @@ enum Target {
         /// `init_command`, run last.
         init: Option<String>,
     },
+    Sqlite {
+        /// The file.
+        path: String,
+        settings: crate::persistence::sqlite::SqliteSettings,
+    },
 }
 
 impl Setup {
@@ -454,6 +463,13 @@ impl Setup {
         let target = match config.dialect {
             Dialect::Postgres => postgres(config)?,
             Dialect::MySql | Dialect::MariaDb => mysql(config)?,
+            Dialect::Sqlite => Target::Sqlite {
+                path: config
+                    .sqlite_path()
+                    .expect("validate checked the URL")
+                    .to_owned(),
+                settings: config.sqlite_settings()?,
+            },
         };
         Ok(Setup {
             target,
@@ -544,6 +560,16 @@ impl Setup {
                 }
                 Ok(DriverConnection::MySql(conn))
             }
+            Target::Sqlite { path, settings } => {
+                let (path, settings) = (path.clone(), settings.clone());
+                let connection = tokio::task::spawn_blocking(move || {
+                    crate::persistence::sqlite::open(&path, &settings)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| chain(&e))?;
+                Ok(DriverConnection::Sqlite(connection))
+            }
         }
     }
 
@@ -617,6 +643,20 @@ impl Setup {
                         .map_err(ConnectionError::CouldntSetupConfiguration)?;
                 }
                 connection
+            }
+            Target::Sqlite { path, settings } => {
+                let (path, settings) = (path.clone(), settings.clone());
+                let connection = tokio::task::spawn_blocking(move || {
+                    crate::persistence::sqlite::open(&path, &settings)
+                })
+                .await
+                .map_err(|e| ConnectionError::BadConnection(e.to_string()))??;
+                AnyConnection::Sqlite(
+                    diesel_async::sync_connection_wrapper::SyncConnectionWrapper::with_runtime(
+                        connection,
+                        crate::persistence::sqlite::BlockingThreads,
+                    ),
+                )
             }
         };
         if let Some(cache) = self.cache {

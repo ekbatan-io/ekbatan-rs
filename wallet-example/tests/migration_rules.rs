@@ -2,7 +2,9 @@
 //! runs and in what order, what is refused and with which words, failures halfway and `repair`,
 //! repeatable migrations, `baseline`, `validate` and `info`, statements PostgreSQL can't run in a
 //! transaction, the lock, a process killed halfway, several processes at once, and a real
-//! password that never shows - each on a fresh database, on PostgreSQL, MySQL and MariaDB.
+//! password that never shows - each on a fresh database, on PostgreSQL, MySQL, MariaDB and
+//! SQLite (a fresh file; its expectations are Flyway's SQLite code's, since the twin runs wait
+//! for the driver).
 //!
 //! A test binary of its own: it installs the process's global `tracing` subscriber, to see what
 //! the migrator logs, word for word. The subscriber takes DEBUG too, so a failed statement's
@@ -40,6 +42,11 @@ async fn on_mysql() {
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mariadb() {
     run(Dialect::MariaDb).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
 }
 
 async fn run(dialect: Dialect) {
@@ -297,15 +304,38 @@ fn tag(dialect: Dialect) -> &'static str {
         Dialect::Postgres => "pg",
         Dialect::MySql => "my",
         Dialect::MariaDb => "ma",
+        Dialect::Sqlite => "sq",
     }
+}
+
+/// A file that replaces a view, as each database writes it: SQLite has no `CREATE OR REPLACE
+/// VIEW`, so the view is dropped first.
+fn replace_view(dialect: Dialect, text: &str) -> String {
+    if dialect != Dialect::Sqlite {
+        return text.to_owned();
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("CREATE OR REPLACE VIEW ") {
+        let after = &rest[at + "CREATE OR REPLACE VIEW ".len()..];
+        let name = after.split_whitespace().next().unwrap();
+        out.push_str(&rest[..at]);
+        out.push_str(&format!("DROP VIEW IF EXISTS {name};\nCREATE VIEW "));
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 impl<'s> Db<'s> {
     async fn fresh(server: &'s Server, scenario: &str) -> Db<'s> {
         let name = format!("{scenario}_{}", tag(server.dialect));
-        server
-            .run_sql(server.first_database, &format!("CREATE DATABASE {name}"))
-            .await;
+        // A SQLite database is a file, made when first opened.
+        if server.dialect != Dialect::Sqlite {
+            server
+                .run_sql(server.first_database, &format!("CREATE DATABASE {name}"))
+                .await;
+        }
         Db {
             server,
             name,
@@ -318,7 +348,7 @@ impl<'s> Db<'s> {
     }
 
     fn mysql(&self) -> bool {
-        self.dialect() != Dialect::Postgres
+        matches!(self.dialect(), Dialect::MySql | Dialect::MariaDb)
     }
 
     fn target(&self) -> MigrationTarget {
@@ -333,11 +363,12 @@ impl<'s> Db<'s> {
         format!("{} (0:0)", self.name)
     }
 
-    /// The schema as Flyway writes it: `"public"`, or `` `the_database` ``.
+    /// The schema as Flyway writes it: `"public"`, `` `the_database` ``, or SQLite's `"main"`.
     fn schema(&self) -> String {
         match self.dialect() {
             Dialect::Postgres => "\"public\"".to_owned(),
             Dialect::MySql | Dialect::MariaDb => format!("`{}`", self.name),
+            Dialect::Sqlite => "\"main\"".to_owned(),
         }
     }
 
@@ -348,6 +379,7 @@ impl<'s> Db<'s> {
             Dialect::MySql | Dialect::MariaDb => {
                 format!("`{}`.`flyway_schema_history`", self.name)
             }
+            Dialect::Sqlite => "\"main\".\"flyway_schema_history\"".to_owned(),
         }
     }
 
@@ -414,6 +446,7 @@ impl<'s> Db<'s> {
             ),
             Dialect::MySql => ("SELECT VERSION()", "MySQL", "mysql"),
             Dialect::MariaDb => ("SELECT VERSION()", "MariaDB", "mariadb"),
+            Dialect::Sqlite => ("SELECT sqlite_version()", "SQLite", "sqlite"),
         };
         let version = self.server.texts(&self.name, sql).await.remove(0);
         // "17.12 (Debian ...)", "8.4.7", "11.8.5-MariaDB-ubu2404": the first two numbers.
@@ -433,6 +466,14 @@ impl<'s> Db<'s> {
         let schema = match self.dialect() {
             Dialect::Postgres => "current_schema()",
             Dialect::MySql | Dialect::MariaDb => "DATABASE()",
+            Dialect::Sqlite => {
+                return self
+                    .numbers(&format!(
+                        "SELECT COUNT(*) FROM sqlite_master WHERE name = '{table}'"
+                    ))
+                    .await
+                    == [1];
+            }
         };
         self.numbers(&format!(
             "SELECT COUNT(*) FROM information_schema.tables \
@@ -523,6 +564,14 @@ fn validate_failed(problems: &[String]) -> String {
 /// line for line, nothing on a second run, and line endings that change nothing.
 async fn basics(server: &Server) {
     let db = Db::fresh(server, "basics").await;
+    let b_view = replace_view(
+        server.dialect,
+        "CREATE OR REPLACE VIEW b_view AS\nSELECT x FROM first_table;\n",
+    );
+    let a_view = replace_view(
+        server.dialect,
+        "CREATE OR REPLACE VIEW a_view AS\nSELECT x FROM second_table;\n",
+    );
     let files = [
         (
             "V1__first.sql",
@@ -536,14 +585,8 @@ async fn basics(server: &Server) {
             "sub/V2__in_a_folder.sql",
             "CREATE TABLE third_table (x BIGINT);\n",
         ),
-        (
-            "R__b_view.sql",
-            "CREATE OR REPLACE VIEW b_view AS\nSELECT x FROM first_table;\n",
-        ),
-        (
-            "R__A_view.sql",
-            "CREATE OR REPLACE VIEW a_view AS\nSELECT x FROM second_table;\n",
-        ),
+        ("R__b_view.sql", b_view.as_str()),
+        ("R__A_view.sql", a_view.as_str()),
     ];
     let first = db.migrate(&files).await.unwrap();
     let scripts: Vec<&str> = first.migrations.iter().map(|m| m.script.as_str()).collect();
@@ -926,8 +969,8 @@ async fn file_names(server: &Server) {
     );
 }
 
-/// A file failing halfway: PostgreSQL rolls it back; MySQL and MariaDB keep what ran and a
-/// failed row, which repair removes.
+/// A file failing halfway: PostgreSQL and SQLite roll it back; MySQL and MariaDB keep what ran
+/// and a failed row, which repair removes.
 async fn failure_and_repair(server: &Server) {
     let db = Db::fresh(server, "failure").await;
     let v1 = ("V1__first.sql", "CREATE TABLE first_table (x BIGINT);");
@@ -959,6 +1002,12 @@ async fn failure_and_repair(server: &Server) {
             "42S02",
             1146,
             format!("Table '{}.nope' doesn't exist", db.name),
+        ),
+        // xerial's driver: no SQL state, SQLite's primary code, its own words first.
+        Dialect::Sqlite => (
+            "null",
+            1,
+            "[SQLITE_ERROR] SQL error or missing database (no such table: nope)".to_owned(),
         ),
     };
     assert_eq!(
@@ -1220,19 +1269,21 @@ async fn repair_records_what_was_meant(server: &Server) {
 async fn repeatables(server: &Server) {
     let db = Db::fresh(server, "repeatables").await;
     let v1 = ("V1__first.sql", "CREATE TABLE first_table (x BIGINT);");
-    let view = (
-        "R__view.sql",
+    let view_text = replace_view(
+        server.dialect,
         "CREATE OR REPLACE VIEW a_view AS SELECT x FROM first_table;",
     );
+    let view = ("R__view.sql", view_text.as_str());
     db.migrate(&[v1, view]).await.unwrap();
     assert_eq!(
         db.migrate(&[v1, view]).await.unwrap().migrations_executed,
         0
     );
-    let changed = (
-        "R__view.sql",
+    let changed_text = replace_view(
+        server.dialect,
         "CREATE OR REPLACE VIEW a_view AS SELECT x, x AS y FROM first_table;",
     );
+    let changed = ("R__view.sql", changed_text.as_str());
     assert_eq!(
         db.migrate(&[v1, changed])
             .await
@@ -1241,10 +1292,11 @@ async fn repeatables(server: &Server) {
         1
     );
     // A placeholder's value is part of the checksum.
-    let placed = (
-        "R__placed.sql",
+    let placed_text = replace_view(
+        server.dialect,
         "CREATE OR REPLACE VIEW p_view AS SELECT ${n} AS n;",
     );
+    let placed = ("R__placed.sql", placed_text.as_str());
     let files = [v1, changed, placed];
     let with = |n: &str| db.builder(&files).placeholder("n", n);
     assert_eq!(with("1").migrate().await.unwrap()[0].migrations_executed, 1);
@@ -1259,9 +1311,10 @@ async fn repeatables(server: &Server) {
     assert_eq!(placed_rows.len(), 2);
     assert_eq!(
         placed_rows[1].checksum,
-        Some(flyway_checksum(
+        Some(flyway_checksum(&replace_view(
+            server.dialect,
             "CREATE OR REPLACE VIEW p_view AS SELECT 2 AS n;"
-        ))
+        )))
     );
     let info = with("2").info().await.unwrap();
     let states: Vec<MigrationState> = info[0].migrations.iter().map(|m| m.state).collect();
@@ -1597,6 +1650,16 @@ async fn statements(server: &Server) {
              CREATE TABLE IF NOT EXISTS t (x TEXT);\n\
              SELECT x FROM t ORDER BY x;\n",
         ),
+        // A trigger's body holds statements, and CASE ... END, up to its END: one statement.
+        Dialect::Sqlite => (
+            "V1__trigger.sql",
+            "-- a comment; with a semicolon\nCREATE TABLE t (x TEXT);\n\
+             INSERT INTO t VALUES ('a;b'), ('c;d');\n\
+             CREATE TRIGGER t_kept AFTER UPDATE ON t BEGIN\n  \
+             UPDATE t SET x = CASE WHEN x = 'END;' THEN 'still; inside' ELSE x END WHERE 0;\n  \
+             SELECT 1;\nEND;\n\
+             SELECT x FROM t ORDER BY x;\n",
+        ),
     };
     db.migrate(&[file]).await.unwrap();
     assert_eq!(db.numbers("SELECT COUNT(*) FROM t").await, [2]);
@@ -1613,6 +1676,18 @@ async fn statements(server: &Server) {
             Level::WARN,
             "DB: Table 't' already exists (SQL State:  - Error Code: 1050)",
         ),
+        // SQLite has no warnings to pass on.
+        Dialect::Sqlite => {
+            assert!(
+                !lines.iter().any(|(_, m)| m.starts_with("DB: ")),
+                "{lines:#?}"
+            );
+            assert_eq!(
+                db.numbers("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'")
+                    .await,
+                [1]
+            );
+        }
     }
     // PostgreSQL's COPY ... FROM STDIN, with its data in the file, as Flyway runs it.
     if server.dialect == Dialect::Postgres {
@@ -1642,8 +1717,9 @@ async fn statements(server: &Server) {
     );
 }
 
-/// PostgreSQL's statements that can't run in a transaction run outside one, marked so; a file
-/// mixing both kinds is refused; `.sql.conf` decides too.
+/// PostgreSQL's statements that can't run in a transaction run outside one, marked so, as does
+/// SQLite's `PRAGMA foreign_keys` (which SQLite ignores in a transaction); a file mixing both
+/// kinds is refused; `.sql.conf` decides too.
 async fn outside_a_transaction(server: &Server) {
     let v1 = ("V1__table.sql", "CREATE TABLE t (x BIGINT);");
     if server.dialect == Dialect::Postgres {
@@ -1742,6 +1818,46 @@ async fn outside_a_transaction(server: &Server) {
         assert_eq!(db.history().await.len(), 3);
         db.lines();
     }
+    if server.dialect == Dialect::Sqlite {
+        let db = Db::fresh(server, "outside_pragma").await;
+        let v2 = ("V2__pragma.sql", "PRAGMA foreign_keys = OFF;");
+        let v3 = (
+            "V3__seen.sql",
+            "CREATE TABLE seen AS SELECT foreign_keys AS fk FROM pragma_foreign_keys;",
+        );
+        db.migrate(&[v1, v2, v3]).await.unwrap();
+        assert_line(
+            &db.lines(),
+            Level::INFO,
+            "Migrating schema \"main\" to version \"2 - pragma\" [non-transactional]",
+        );
+        // It took: the files after it run on the same connection, foreign keys off.
+        assert_eq!(db.numbers("SELECT fk FROM seen").await, [0]);
+        let mixed = (
+            "V4__mixed.sql",
+            "CREATE TABLE u (x BIGINT);\nPRAGMA foreign_keys = ON;",
+        );
+        let error = migration_error(db.migrate(&[v1, v2, v3, mixed]).await);
+        assert_eq!(
+            error,
+            MigrationError::Other(
+                "Detected both transactional and non-transactional statements within the same \
+                 migration (even though mixed is false). Offending statement found at line 2: \
+                 PRAGMA foreign_keys = ON [non-transactional]"
+                    .to_owned()
+            )
+        );
+        assert!(!db.has("u").await);
+        let result = db
+            .builder(&[v1, v2, v3, mixed])
+            .mixed(true)
+            .migrate()
+            .await
+            .unwrap();
+        assert_eq!(result[0].migrations_executed, 1);
+        assert!(db.has("u").await);
+        db.lines();
+    }
     // `.sql.conf` takes a file out of its transaction.
     let conf = Db::fresh(server, "outside_conf").await;
     conf.migrate(&[
@@ -1783,7 +1899,8 @@ async fn outside_a_transaction(server: &Server) {
 }
 
 /// The lock: Flyway's PostgreSQL advisory lock number and MySQL lock name; held elsewhere, it
-/// is waited for, and on PostgreSQL given up after `lock_retry_count`.
+/// is waited for, and on PostgreSQL given up after `lock_retry_count`. Flyway takes no lock on
+/// SQLite; ekbatan's is the file's write lock (`BEGIN IMMEDIATE`), waited for as MySQL's is.
 async fn lock(server: &Server) {
     let db = Db::fresh(server, "locked").await;
     let v1 = ("V1__first.sql", "CREATE TABLE first_table (x BIGINT);");
@@ -1886,6 +2003,37 @@ async fn lock(server: &Server) {
             baselining.await.unwrap().unwrap();
             baseline_db.lines();
         }
+        Dialect::Sqlite => {
+            let holder = hold_sqlite_lock(server, &db).await;
+            reads_without_the_lock(&db, &[v1]).await;
+            db.lines();
+            // Held past the 5 seconds a statement waits (busy_timeout): the lock waits on.
+            let waiting = tokio::spawn(db.builder(&[v1]).migrate());
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            assert!(!waiting.is_finished(), "ran while the lock was held");
+            holder.run("ROLLBACK").await;
+            assert_eq!(waiting.await.unwrap().unwrap()[0].migrations_executed, 1);
+            // repair and baseline take it too, each on a database of its own.
+            let repair_db = Db::fresh(server, "locked_repair").await;
+            let repair_holder = hold_sqlite_lock(server, &repair_db).await;
+            let repairing = tokio::spawn(repair_db.builder(&[v1]).repair());
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(!repairing.is_finished(), "repaired while the lock was held");
+            repair_holder.run("ROLLBACK").await;
+            repairing.await.unwrap().unwrap();
+            repair_db.lines();
+            let baseline_db = Db::fresh(server, "locked_baseline").await;
+            let baseline_holder = hold_sqlite_lock(server, &baseline_db).await;
+            let baselining = tokio::spawn(baseline_db.builder(&[v1]).baseline());
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(
+                !baselining.is_finished(),
+                "baselined while the lock was held"
+            );
+            baseline_holder.run("ROLLBACK").await;
+            baselining.await.unwrap().unwrap();
+            baseline_db.lines();
+        }
     }
     // Nothing at INFO or above says the run waited (ledger L8): its lines are a run's lines.
     let (label, schema, table) = (db.label(), db.schema(), db.table());
@@ -1925,7 +2073,14 @@ async fn lock(server: &Server) {
             (Level::INFO, format!("{label} is at version 1 (1 applied)")),
         ]
     );
-    say(server.dialect, "the lock: Flyway's own, waited for");
+    say(
+        server.dialect,
+        if server.dialect == Dialect::Sqlite {
+            "the lock: the file's write lock (Flyway has none on SQLite), waited for"
+        } else {
+            "the lock: Flyway's own, waited for"
+        },
+    );
 }
 
 /// Takes the migrator's MySQL / MariaDB lock for `db` on a session of the test's own.
@@ -1940,6 +2095,16 @@ async fn hold_mysql_lock(server: &Server, db: &Db<'_>) -> (Session, String) {
         ["1"]
     );
     (holder, name)
+}
+
+/// Takes SQLite's write lock on `db`'s file on a connection of the test's own (the file in WAL
+/// mode first, as ekbatan opens it, so others still read).
+async fn hold_sqlite_lock(server: &Server, db: &Db<'_>) -> Session {
+    let holder = server.session(&db.name).await;
+    holder
+        .run("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;")
+        .await;
+    holder
 }
 
 /// `validate` and `info` take no lock (ledger L6): they end while another session holds it.
@@ -1991,18 +2156,39 @@ async fn killed_halfway(server: &Server) {
             ),
             "SELECT COUNT(*) FROM information_schema.processlist WHERE info = 'SELECT SLEEP(5)'",
         ),
+        // No sleep in SQLite: counting to 15 million takes a few seconds. No list of what
+        // runs either: V1's row, committed, says V2 comes next.
+        Dialect::Sqlite => (
+            (
+                "V2__slow.sql",
+                "CREATE TABLE slow (x BIGINT);\nWITH RECURSIVE n(x) AS (SELECT 1 UNION ALL \
+                 SELECT x + 1 FROM n WHERE x < 15000000) SELECT COUNT(*) FROM n;\n",
+            ),
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'flyway_schema_history' AND \
+             (SELECT COUNT(*) FROM pragma_table_info('flyway_schema_history')) > 0",
+        ),
     };
     let running = tokio::spawn(db.builder(&[v1, slow]).migrate());
     let deadline = Instant::now() + Duration::from_secs(30);
-    while db.numbers(sleeping).await != [1] {
+    while db.numbers(sleeping).await != [1]
+        || (server.dialect == Dialect::Sqlite
+            && db
+                .numbers("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '1'")
+                .await
+                != [1])
+    {
         assert!(Instant::now() < deadline, "the file never started");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    if server.dialect == Dialect::Sqlite {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
-    // What the file did so far: PostgreSQL's open transaction never commits; MySQL's and
-    // MariaDB's DDL committed on its own. No row either way.
-    assert_eq!(db.has("slow").await, server.dialect != Dialect::Postgres);
+    // What the file did so far: PostgreSQL's and SQLite's open transaction never commits (the
+    // SQLite connection closes once the statement running is over, which rolls it back);
+    // MySQL's and MariaDB's DDL committed on its own. No row either way.
+    assert_eq!(db.has("slow").await, db.mysql());
     let fixed = (
         "V2__slow.sql",
         "CREATE TABLE IF NOT EXISTS slow (x BIGINT);\n",
@@ -2030,13 +2216,15 @@ async fn several_at_once(cluster: &Cluster) {
     let mut targets = Vec::new();
     for shard in &cluster.shards {
         let name = format!("at_once_{}_{}", tag(dialect), shard.shard.group);
-        shard
-            .server
-            .run_sql(
-                shard.server.first_database,
-                &format!("CREATE DATABASE {name}"),
-            )
-            .await;
+        if dialect != Dialect::Sqlite {
+            shard
+                .server
+                .run_sql(
+                    shard.server.first_database,
+                    &format!("CREATE DATABASE {name}"),
+                )
+                .await;
+        }
         targets.push((
             Migrator::named_target(shard.shard, &name, shard.server.config(&name)),
             shard,
@@ -2104,12 +2292,14 @@ async fn several_at_once(cluster: &Cluster) {
     );
 }
 
-/// A real password, in no line logged and in no error, on a failure of each kind.
+/// A real password, in no line logged and in no error, on a failure of each kind. SQLite has no
+/// login: a password given is refused before anything opens, and not shown either.
 async fn password_never_shown(server: &Server) {
     let db = Db::fresh(server, "password").await;
     let password = "Sup3r-S3cret-Pa55word-x7Q";
     let user = format!("migrator_{}", tag(server.dialect));
     match server.dialect {
+        Dialect::Sqlite => {}
         Dialect::Postgres => {
             db.sql(&format!("CREATE USER {user} WITH PASSWORD '{password}'"))
                 .await;
@@ -2127,10 +2317,13 @@ async fn password_never_shown(server: &Server) {
                 .await;
         }
     }
+    let sqlite = server.dialect == Dialect::Sqlite;
     let target = |password: &str| {
         let mut config = server.config(&db.name);
-        config.username = Some(user.clone());
-        config.password = Some(password.to_owned());
+        if !sqlite || password != PASSWORD_NOT_GIVEN {
+            config.username = Some(user.clone());
+            config.password = Some(password.to_owned());
+        }
         Migrator::named_target(ShardIdentifier::new(0, 0), &db.name, config)
     };
     let dir = db.folder(&[
@@ -2138,11 +2331,16 @@ async fn password_never_shown(server: &Server) {
         ("V2__bad.sql", "INSERT INTO nope VALUES (1);"),
     ]);
     let failed = Migrator::builder()
-        .with_target(target(password))
+        .with_target(target(if sqlite { PASSWORD_NOT_GIVEN } else { password }))
         .locations([dir.clone()])
         .migrate()
         .await;
-    let wrong = "Wr0ng-Pa55word-Not-This-One-z9";
+    // On SQLite, any password is the wrong one.
+    let wrong = if sqlite {
+        password
+    } else {
+        "Wr0ng-Pa55word-Not-This-One-z9"
+    };
     let refused = Migrator::builder()
         .with_target(target(wrong))
         .locations([dir.clone()])
@@ -2175,6 +2373,9 @@ async fn password_never_shown(server: &Server) {
     );
 }
 
+/// No login at all: SQLite's target in `password_never_shown`.
+const PASSWORD_NOT_GIVEN: &str = "";
+
 // -- what a run's result doesn't show: seen from inside the database ------------------------------
 
 /// The first column of the first row a query gives, and the rest, as text.
@@ -2194,6 +2395,13 @@ async fn runs(server: &Server, database: &str, sql: &str) -> bool {
             use mysql_async::prelude::Queryable;
             conn.lock().await.query_drop(sql).await.is_ok()
         }
+        Session::Sqlite(conn) => {
+            use diesel::connection::SimpleConnection;
+            let sql = sql.to_owned();
+            tokio::task::spawn_blocking(move || conn.lock().unwrap().batch_execute(&sql).is_ok())
+                .await
+                .unwrap()
+        }
     }
 }
 
@@ -2204,8 +2412,31 @@ async fn runs(server: &Server, database: &str, sql: &str) -> bool {
 /// written. Each statement goes as plain text, not prepared; on MySQL and MariaDB the history
 /// table is locked (`SELECT ... FOR UPDATE`) before each row is written. A row's
 /// `execution_time` is in milliseconds, its `installed_on` the database's own time, in UTC.
+/// SQLite runs the files on the one connection, as Flyway does, which puts nothing back there.
 async fn connections_and_session(server: &Server) {
     match server.dialect {
+        Dialect::Sqlite => {
+            // One connection: a temporary table, a connection's own, is seen by the next file;
+            // and a setting a file changes stays for the next one.
+            let db = Db::fresh(server, "one_connection").await;
+            db.migrate(&[
+                (
+                    "V1__mark.sql",
+                    "CREATE TEMP TABLE marker AS SELECT 1 AS x;\nPRAGMA recursive_triggers = ON;",
+                ),
+                (
+                    "V2__read.sql",
+                    "CREATE TABLE seen AS SELECT (SELECT COUNT(*) FROM temp.marker) AS marked, \
+                     (SELECT recursive_triggers FROM pragma_recursive_triggers) AS rt;",
+                ),
+            ])
+            .await
+            .unwrap();
+            assert_eq!(
+                first_row(&db, "SELECT marked, rt FROM seen").await,
+                texts(&["1", "1"])
+            );
+        }
         Dialect::Postgres => {
             let held = "CREATE TABLE held AS SELECT \
                         (SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' \
@@ -2398,6 +2629,11 @@ async fn connections_and_session(server: &Server) {
     let sleep = match server.dialect {
         Dialect::Postgres => "SELECT pg_sleep(0.3);",
         Dialect::MySql | Dialect::MariaDb => "DO SLEEP(0.3);",
+        // No sleep in SQLite: counting to 5 million takes longer than 0.3 seconds.
+        Dialect::Sqlite => {
+            "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 5000000) \
+             SELECT COUNT(*) FROM n;"
+        }
     };
     let timed = Db::fresh(server, "timed").await;
     timed.migrate(&[("V1__sleep.sql", sleep)]).await.unwrap();
@@ -2412,6 +2648,10 @@ async fn connections_and_session(server: &Server) {
         }
         Dialect::MySql | Dialect::MariaDb => {
             "SELECT ABS(UNIX_TIMESTAMP(installed_on) - UNIX_TIMESTAMP()) FROM flyway_schema_history"
+        }
+        Dialect::Sqlite => {
+            "SELECT ABS(CAST(strftime('%s', installed_on) AS INTEGER) - \
+             CAST(strftime('%s', 'now') AS INTEGER)) FROM flyway_schema_history"
         }
     };
     assert!(timed.numbers(off_by).await[0] < 300);
@@ -2532,6 +2772,12 @@ async fn history_rules(server: &Server) {
             Dialect::MySql | Dialect::MariaDb => {
                 "ALTER TABLE flyway_schema_history MODIFY description VARCHAR(5) NOT NULL"
             }
+            // SQLite keeps no length: a trigger refuses a long description.
+            Dialect::Sqlite => {
+                "CREATE TRIGGER description_too_long BEFORE UPDATE OF description ON \
+                 flyway_schema_history WHEN length(NEW.description) > 5 BEGIN \
+                 SELECT RAISE(ABORT, 'description too long'); END"
+            }
         })
         .await;
     // The file renamed: repair would write the new description, too long now.
@@ -2541,6 +2787,7 @@ async fn history_rules(server: &Server) {
     let too_long = match server.dialect {
         Dialect::Postgres => "value too long for type character varying(5)",
         Dialect::MySql | Dialect::MariaDb => "Data too long for column 'description'",
+        Dialect::Sqlite => "description too long",
     };
     assert!(
         matches!(&error, MigrationError::Other(m) if m.contains(too_long)),
@@ -2555,10 +2802,17 @@ async fn history_rules(server: &Server) {
     // placeholders were filled in: the same file, read the old way. A file really changed is
     // left to run again.
     let realign = Db::fresh(server, "realign").await;
-    let raw = "CREATE OR REPLACE VIEW realign_v AS SELECT '${flyway:filename}' AS f;";
+    let raw = replace_view(
+        server.dialect,
+        "CREATE OR REPLACE VIEW realign_v AS SELECT '${flyway:filename}' AS f;",
+    );
+    let raw = raw.as_str();
     let view = ("R__view.sql", raw);
     realign.migrate(&[view]).await.unwrap();
-    let filled = flyway_checksum("CREATE OR REPLACE VIEW realign_v AS SELECT 'R__view.sql' AS f;");
+    let filled = flyway_checksum(&replace_view(
+        server.dialect,
+        "CREATE OR REPLACE VIEW realign_v AS SELECT 'R__view.sql' AS f;",
+    ));
     assert_eq!(realign.history().await[0].checksum, Some(filled));
     realign
         .sql(&format!(
@@ -2570,10 +2824,11 @@ async fn history_rules(server: &Server) {
     let repaired = realign.builder(&[view]).repair().await.unwrap();
     assert_eq!(repaired[0].migrations_aligned.len(), 1);
     assert_eq!(realign.history().await[0].checksum, Some(filled));
-    let changed = (
-        "R__view.sql",
+    let changed_text = replace_view(
+        server.dialect,
         "CREATE OR REPLACE VIEW realign_v AS SELECT 'changed' AS f;",
     );
+    let changed = ("R__view.sql", changed_text.as_str());
     let repaired = realign.builder(&[changed]).repair().await.unwrap();
     assert!(repaired[0].migrations_aligned.is_empty());
     let again = realign.builder(&[changed]).migrate().await.unwrap();
@@ -2775,7 +3030,8 @@ async fn one_target_fails(server: &Server) {
 
 /// Where the simple statement splitter differs from Flyway's parser, by design: a statement
 /// left open at the end of a file goes to the database, which refuses it (Flyway refuses the
-/// file before running any of it); MariaDB's `BEGIN NOT ATOMIC` block needs `DELIMITER`.
+/// file before running any of it), a SQLite trigger's body never ended too; MariaDB's
+/// `BEGIN NOT ATOMIC` block needs `DELIMITER`.
 async fn statements_by_design(server: &Server) {
     let open = Db::fresh(server, "left_open").await;
     let error = migration_error(
@@ -2789,13 +3045,29 @@ async fn statements_by_design(server: &Server) {
         panic!("expected the database's refusal, got {error:?}");
     };
     assert!(!message.contains("Unable to parse statement"), "{message}");
-    // The statement before it ran: rolled back with the file on PostgreSQL, kept on MySQL and
-    // MariaDB, whose DDL commits on its own.
-    assert_eq!(
-        open.has("before_it").await,
-        server.dialect != Dialect::Postgres
-    );
+    // The statement before it ran: rolled back with the file on PostgreSQL and SQLite, kept on
+    // MySQL and MariaDB, whose DDL commits on its own.
+    assert_eq!(open.has("before_it").await, open.mysql());
     open.lines();
+    if server.dialect == Dialect::Sqlite {
+        // A trigger's body the file never ends: Flyway refuses the file before running any of
+        // it ("Incomplete statement"); here it goes to SQLite, which refuses it.
+        let body = Db::fresh(server, "open_body").await;
+        let error = migration_error(
+            body.migrate(&[(
+                "V1__open_body.sql",
+                "CREATE TABLE t (x INT);\nCREATE TRIGGER t_never AFTER INSERT ON t BEGIN\n  \
+                 SELECT 1;\n",
+            )])
+            .await,
+        );
+        let MigrationError::Failed { message, .. } = &error else {
+            panic!("expected SQLite's refusal, got {error:?}");
+        };
+        assert!(message.contains("incomplete input"), "{message}");
+        assert!(!body.has("t").await, "rolled back with the file");
+        body.lines();
+    }
     if server.dialect == Dialect::MariaDb {
         let block = Db::fresh(server, "not_atomic").await;
         let table = ("V1__table.sql", "CREATE TABLE p10 (x INT);");
@@ -2825,6 +3097,10 @@ async fn statements_by_design(server: &Server) {
 /// own error (`SchemaHistoryFactory`, `PostgreSQLConnection.doGetCurrentSchema`); the advice
 /// names where ekbatan-rs takes the schema from.
 async fn no_schema(server: &Server) {
+    if server.dialect == Dialect::Sqlite {
+        // SQLite's schema is always there: a file's `main`.
+        return;
+    }
     let db = Db::fresh(server, "no_schema_here").await;
     let name = format!("no_schema_{}", tag(server.dialect));
     let (config, message) = match server.dialect {
@@ -2844,6 +3120,7 @@ async fn no_schema(server: &Server) {
             "Unable to determine schema for the schema history table. Set a default schema for \
              the connection (the database in the URL).",
         ),
+        Dialect::Sqlite => unreachable!(),
     };
     let error = Migrator::builder()
         .with_target(Migrator::named_target(

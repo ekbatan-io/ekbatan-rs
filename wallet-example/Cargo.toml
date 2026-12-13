@@ -18,6 +18,8 @@ uuid.workspace = true
 ekbatan = { path = "../ekbatan", features = ["redis"] }
 ekbatan-test-support = { path = "../ekbatan-test-support" }
 futures-util.workspace = true
+# The SQLite tests read rows through SQLite's own calls, outside Ekbatan.
+libsqlite3-sys.workspace = true
 mysql_async.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true

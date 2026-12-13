@@ -1,5 +1,5 @@
 //! Twin runs: the same scenarios run by real Flyway 13.10.3 and by ekbatan-rs's migrator, each
-//! on a fresh database (PostgreSQL 17, MySQL 8.4, MariaDB 11.8), compared step by step: the
+//! on a fresh database (PostgreSQL 17, MySQL 8.4, MariaDB 11.8, SQLite), compared step by step: the
 //! command's result or error, the log lines at INFO and up word for word, every column of
 //! `flyway_schema_history` but `installed_on` and `execution_time`, the history table's
 //! definition, the schema's tables and indexes, and each scenario's own queries.
@@ -14,8 +14,12 @@
 //!
 //! Opt in: it runs when `EKBATAN_FLYWAY_TWINS_CLASSPATH` holds Flyway's classpath, as
 //! `scripts/flyway-twins/run.sh` sets it. It needs a JDK (17 or newer; `JAVA_HOME` or the
-//! `PATH`) and Docker. `EKBATAN_FLYWAY_TWINS_DATABASES=postgres,mysql,mariadb` and
+//! `PATH`) and Docker. `EKBATAN_FLYWAY_TWINS_DATABASES=postgres,mysql,mariadb,sqlite` and
 //! `EKBATAN_FLYWAY_TWINS_SCENARIOS=name,...` narrow the run.
+//!
+//! SQLite runs on a file in a temporary folder (no Docker), with Flyway on the SQLite JDBC driver
+//! (xerial's `sqlite-jdbc`). That driver's download is not approved yet, so `classpath.sh` leaves
+//! it out and the SQLite twins say they are pending it and run nothing.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -59,10 +63,26 @@ async fn flyway_twins() {
             .map(|list| list.split(',').any(|w| w.trim() == name))
             .unwrap_or(true)
     }
-    let dialects: Vec<Dialect> = [Dialect::Postgres, Dialect::MySql, Dialect::MariaDb]
-        .into_iter()
-        .filter(|d| wanted(dialect_name(*d), "EKBATAN_FLYWAY_TWINS_DATABASES"))
-        .collect();
+    let sqlite_driver = classpath.contains("sqlite-jdbc");
+    let dialects: Vec<Dialect> = [
+        Dialect::Postgres,
+        Dialect::MySql,
+        Dialect::MariaDb,
+        Dialect::Sqlite,
+    ]
+    .into_iter()
+    .filter(|d| wanted(dialect_name(*d), "EKBATAN_FLYWAY_TWINS_DATABASES"))
+    .filter(|d| {
+        let pending = *d == Dialect::Sqlite && !sqlite_driver;
+        if pending {
+            println!(
+                "[sqlite] twin pending the driver download: org.xerial:sqlite-jdbc is not on \
+                 the classpath (scripts/flyway-twins/classpath.sh)"
+            );
+        }
+        !pending
+    })
+    .collect();
     // A task per database: each blocks on its own JVM's answers.
     let runs: Vec<_> = dialects
         .iter()
@@ -100,6 +120,7 @@ fn dialect_name(dialect: Dialect) -> &'static str {
         Dialect::Postgres => "postgres",
         Dialect::MySql => "mysql",
         Dialect::MariaDb => "mariadb",
+        Dialect::Sqlite => "sqlite",
     }
 }
 
@@ -111,7 +132,18 @@ struct Server {
     user: &'static str,
     password: &'static str,
     admin_database: &'static str,
+    /// SQLite's: the folder its database files are made in.
+    sqlite_folder: Option<PathBuf>,
     _container: Box<dyn std::any::Any + Send + Sync>,
+}
+
+/// SQLite's folder, removed when the run ends.
+struct SqliteFolder(PathBuf);
+
+impl Drop for SqliteFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 async fn start(dialect: Dialect) -> Server {
@@ -128,6 +160,7 @@ async fn start(dialect: Dialect) -> Server {
                 user: "postgres",
                 password: "postgres",
                 admin_database: "postgres",
+                sqlite_folder: None,
                 _container: Box::new(container),
             }
         }
@@ -143,6 +176,7 @@ async fn start(dialect: Dialect) -> Server {
                 user: "root",
                 password: "",
                 admin_database: "test",
+                sqlite_folder: None,
                 _container: Box::new(container),
             }
         }
@@ -158,7 +192,22 @@ async fn start(dialect: Dialect) -> Server {
                 user: "root",
                 password: "",
                 admin_database: "test",
+                sqlite_folder: None,
                 _container: Box::new(container),
+            }
+        }
+        Dialect::Sqlite => {
+            let folder =
+                std::env::temp_dir().join(format!("flyway-twins-sqlite-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            Server {
+                dialect,
+                port: 0,
+                user: "",
+                password: "",
+                admin_database: "",
+                sqlite_folder: Some(folder.clone()),
+                _container: Box::new(SqliteFolder(folder)),
             }
         }
     }
@@ -171,6 +220,7 @@ impl Server {
             Dialect::Postgres => "postgresql",
             Dialect::MySql => "mysql",
             Dialect::MariaDb => "mariadb",
+            Dialect::Sqlite => return format!("jdbc:sqlite:{}", self.sqlite_file(database)),
         };
         // MariaDB Connector/J refuses `mysql_native_password` over TLS with the container's
         // self-signed certificate; the test servers are local.
@@ -185,11 +235,30 @@ impl Server {
         )
     }
 
+    /// SQLite's database file: the database's name in the run's folder.
+    fn sqlite_file(&self, database: &str) -> String {
+        let folder = self
+            .sqlite_folder
+            .as_ref()
+            .expect("a SQLite server has its folder");
+        folder.join(database).display().to_string()
+    }
+
+    /// A fresh SQLite database: its file, and the journal files beside it, removed.
+    fn remove_sqlite_database(&self, database: &str) {
+        let file = self.sqlite_file(database);
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{file}{suffix}"));
+        }
+    }
+
     /// The settings an ekbatan-rs app would read from its config.
     fn config(&self, database: &str) -> DataSourceConfig {
         let scheme = match self.dialect {
             Dialect::Postgres => "postgres",
             Dialect::MySql | Dialect::MariaDb => "mysql",
+            // SQLite has no login
+            Dialect::Sqlite => return DataSourceConfig::new(self.dialect, self.jdbc(database), 2),
         };
         DataSourceConfig {
             username: Some(self.user.to_owned()),
@@ -203,6 +272,9 @@ impl Server {
     }
 
     fn login(&self, database: &str) -> Vec<(&'static str, String)> {
+        if self.dialect == Dialect::Sqlite {
+            return vec![("url", self.jdbc(database))];
+        }
         vec![
             ("url", self.jdbc(database)),
             ("user", self.user.to_owned()),
@@ -425,6 +497,19 @@ fn scenario(name: &'static str, steps: Vec<Step>, queries: &[&str]) -> Scenario 
 
 fn scenarios(dialect: Dialect) -> Vec<Scenario> {
     let pg = dialect == Dialect::Postgres;
+    let sqlite = dialect == Dialect::Sqlite;
+    // SQLite has no CREATE OR REPLACE VIEW: the view is dropped and made again.
+    let view = |text: &'static str| -> &'static str {
+        match text.strip_prefix("CREATE OR REPLACE VIEW ") {
+            Some(rest) if sqlite => {
+                let name = rest.split_whitespace().next().unwrap();
+                Box::leak(
+                    format!("DROP VIEW IF EXISTS {name};\nCREATE VIEW {rest}").into_boxed_str(),
+                )
+            }
+            _ => text,
+        }
+    };
     let mut all = Vec::new();
 
     // V and R files; a repeatable changed runs again, after the versioned files.
@@ -441,15 +526,15 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
     );
     let r_view_1 = (
         "R__people_view.sql",
-        "CREATE OR REPLACE VIEW people_view AS SELECT id, name FROM people;\n",
+        view("CREATE OR REPLACE VIEW people_view AS SELECT id, name FROM people;\n"),
     );
     let r_view_2 = (
         "R__people_view.sql",
-        "CREATE OR REPLACE VIEW people_view AS SELECT id, name, city FROM people;\n",
+        view("CREATE OR REPLACE VIEW people_view AS SELECT id, name, city FROM people;\n"),
     );
     let r_count = (
         "R__a_count_view.sql",
-        "CREATE OR REPLACE VIEW a_count_view AS SELECT COUNT(*) AS n FROM people;\n",
+        view("CREATE OR REPLACE VIEW a_count_view AS SELECT COUNT(*) AS n FROM people;\n"),
     );
     let v3 = (
         "V3__more_people.sql",
@@ -608,7 +693,7 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
     let e2_renamed = ("V2__renamed.sql", "CREATE TABLE e2 (id INT);\n");
     let er = (
         "R__e_view.sql",
-        "CREATE OR REPLACE VIEW e_view AS SELECT id FROM e1;\n",
+        view("CREATE OR REPLACE VIEW e_view AS SELECT id FROM e1;\n"),
     );
     all.push(scenario(
         "edited_applied_file",
@@ -819,7 +904,7 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
     let p1 = ("V1__notes.sql", notes);
     let pr = (
         "R__notes_view.sql",
-        "CREATE OR REPLACE VIEW notes_view AS SELECT k, v, '${owner}' AS owner FROM notes;\n",
+        view("CREATE OR REPLACE VIEW notes_view AS SELECT k, v, '${owner}' AS owner FROM notes;\n"),
     );
     let p2 = (
         "V2__missing.sql",
@@ -922,18 +1007,21 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
     // Connected with no schema (PostgreSQL's search_path empty, no database in a MySQL URL):
     // every command is refused once connected, after its first two lines; nothing written.
     let n1 = ("V1__n_one.sql", "CREATE TABLE n1 (id INT);\n");
-    all.push(scenario(
-        "no_schema_at_all",
-        vec![
-            step(Cmd::Migrate, &[n1]).no_schema(),
-            step(Cmd::Info, &[n1]).no_schema(),
-            step(Cmd::Validate, &[n1]).no_schema(),
-            step(Cmd::Baseline, &[n1]).no_schema(),
-            step(Cmd::Repair, &[n1]).no_schema(),
-            step(Cmd::Migrate, &[n1]),
-        ],
-        &[],
-    ));
+    // (SQLite is never without its schema, "main")
+    if !sqlite {
+        all.push(scenario(
+            "no_schema_at_all",
+            vec![
+                step(Cmd::Migrate, &[n1]).no_schema(),
+                step(Cmd::Info, &[n1]).no_schema(),
+                step(Cmd::Validate, &[n1]).no_schema(),
+                step(Cmd::Baseline, &[n1]).no_schema(),
+                step(Cmd::Repair, &[n1]).no_schema(),
+                step(Cmd::Migrate, &[n1]),
+            ],
+            &[],
+        ));
+    }
 
     // ignoreMigrationPatterns and validateOnMigrate.
     let i1 = ("V1__i_one.sql", "CREATE TABLE i1 (id INT);\n");
@@ -1197,6 +1285,72 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
             )],
             &["SELECT v FROM f ORDER BY v"],
         ));
+    } else if sqlite {
+        // A trigger's body, with semicolons in it, and CASE ... END inside BEGIN ... END.
+        all.push(scenario(
+            "sqlite_bodies",
+            vec![step(
+                Cmd::Migrate,
+                &[(
+                    "V1__trigger.sql",
+                    "CREATE TABLE f (v TEXT);\n\
+                     CREATE TABLE seen (v TEXT);\n\
+                     CREATE TRIGGER f_seen AFTER INSERT ON f\n\
+                     BEGIN\n\
+                     \x20 INSERT INTO seen VALUES (CASE WHEN new.v LIKE '%;%' THEN 'semicolon' ELSE 'plain' END); -- a semicolon\n\
+                     \x20 INSERT INTO seen VALUES ('second; statement');\n\
+                     END;\n\
+                     INSERT INTO f VALUES ('it''s; quoted');\n\
+                     /* a comment; with a semicolon */\n\
+                     INSERT INTO f VALUES ('after the comment');\n",
+                )],
+            )],
+            &["SELECT v FROM f ORDER BY v", "SELECT v FROM seen ORDER BY v"],
+        ));
+
+        // PRAGMA foreign_keys can't change inside a transaction: Flyway runs a file of it alone
+        // outside one, and refuses it beside other statements unless mixed is on.
+        let k1 = (
+            "V1__keys.sql",
+            "CREATE TABLE parent (id INT PRIMARY KEY);\n\
+             CREATE TABLE child (id INT, parent_id INT REFERENCES parent (id));\n",
+        );
+        let k2 = ("V2__keys_off.sql", "PRAGMA foreign_keys = OFF;\n");
+        let k3 = ("V3__orphan.sql", "INSERT INTO child VALUES (1, 99);\n");
+        let k4 = (
+            "V4__mixed.sql",
+            "INSERT INTO parent VALUES (1);\nPRAGMA foreign_keys = ON;\n",
+        );
+        all.push(scenario(
+            "sqlite_foreign_keys_pragma",
+            vec![
+                step(Cmd::Migrate, &[k1, k2, k3]),
+                step(Cmd::Info, &[k1, k2, k3]),
+                step(Cmd::Migrate, &[k1, k2, k3, k4]),
+                step(Cmd::Migrate, &[k1, k2, k3, k4]).with("mixed", "true"),
+                step(Cmd::Validate, &[k1, k2, k3, k4]),
+            ],
+            &[
+                "SELECT id, parent_id FROM child ORDER BY id",
+                "SELECT id FROM parent",
+            ],
+        ));
+
+        // SQLite's own tables don't make a schema non-empty: sqlite_sequence (left when a table
+        // with AUTOINCREMENT is dropped) and Android's android_metadata.
+        let y1 = ("V1__y_one.sql", "CREATE TABLE y1 (id INT);\n");
+        all.push(scenario(
+            "sqlite_system_tables",
+            vec![
+                step(Cmd::Migrate, &[y1])
+                    .before("CREATE TABLE gone (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+                    .before("INSERT INTO gone DEFAULT VALUES")
+                    .before("DROP TABLE gone")
+                    .before("CREATE TABLE android_metadata (locale TEXT)"),
+                step(Cmd::Info, &[y1]),
+            ],
+            &["SELECT name FROM sqlite_sequence"],
+        ));
     } else {
         // DELIMITER and a stored procedure.
         all.push(scenario(
@@ -1331,8 +1485,15 @@ async fn run(ctx: &mut Context<'_>, scenario: &Scenario, tools: &[Tool]) -> Vec<
             format!("DROP DATABASE IF EXISTS {DATABASE}"),
             format!("CREATE DATABASE {DATABASE}"),
         ],
+        // a file, made by the first connection to it
+        Dialect::Sqlite => {
+            server.remove_sqlite_database(DATABASE);
+            Vec::new()
+        }
     };
-    ctx.flyway.exec(server, server.admin_database, &reset);
+    if !reset.is_empty() {
+        ctx.flyway.exec(server, server.admin_database, &reset);
+    }
     let label: String = tools.iter().map(|t| t.letter()).collect();
     let mut done = Vec::new();
     for (j, (step, tool)) in scenario.steps.iter().zip(tools).enumerate() {
@@ -1359,6 +1520,7 @@ async fn run(ctx: &mut Context<'_>, scenario: &Scenario, tools: &[Tool]) -> Vec<
                             format!("{}?options=-c%20search_path%3D", server.jdbc(DATABASE))
                         }
                         Dialect::MySql | Dialect::MariaDb => server.jdbc(""),
+                        Dialect::Sqlite => unreachable!("no scenario without a schema on SQLite"),
                     };
                 }
                 pairs.push(("command", step.command.name().to_owned()));
@@ -1414,6 +1576,7 @@ fn dialect_kind(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::Postgres => "postgres",
         Dialect::MySql | Dialect::MariaDb => "mysql",
+        Dialect::Sqlite => "sqlite",
     }
 }
 
@@ -1436,6 +1599,7 @@ async fn ours(ctx: &Context<'_>, step: &Step, folder: &Path) -> Value {
             config
         }
         (true, Dialect::MySql | Dialect::MariaDb) => ctx.server.config(""),
+        (true, Dialect::Sqlite) => unreachable!("no scenario without a schema on SQLite"),
     };
     let target = Migrator::named_target(ShardIdentifier::new(0, 0), &ctx.target, config);
     let mut builder = Migrator::builder().with_target(target).locations([folder]);
@@ -1638,6 +1802,11 @@ fn normalize(dialect: Dialect, tool: Tool, raw: &Value, folder: &Path) -> Value 
             Tool::Ekbatan => ours_line(message, &mut rules),
         };
         if let Some(message) = kept {
+            let message = if dialect == Dialect::Sqlite {
+                sqlite_version(&message, &mut rules)
+            } else {
+                message
+            };
             lines.push(Value::String(format!(
                 "{level} {}",
                 dir(&without_times(&message))
@@ -1830,6 +1999,21 @@ fn ours_line(message: &str, rules: &mut Rules) -> Option<String> {
         return None;
     }
     Some(message.to_owned())
+}
+
+/// Q7: each tool reports its own SQLite library's version (xerial's bundled one, ekbatan-rs's
+/// `libsqlite3-sys`'s): "(SQLite 3.55)" read as "(SQLite <version>)".
+fn sqlite_version(line: &str, rules: &mut Rules) -> String {
+    let Some(rest) = line.strip_prefix("Database: jdbc:sqlite:") else {
+        return line.to_owned();
+    };
+    let Some(at) = rest.rfind(" (SQLite ") else {
+        return line.to_owned();
+    };
+    rules
+        .seen
+        .insert("Q7 each tool's own SQLite library version");
+    format!("Database: jdbc:sqlite:{} (SQLite <version>)", &rest[..at])
 }
 
 /// "(execution time 00:00.012s)" read as "(execution time <time>)".

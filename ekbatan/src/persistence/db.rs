@@ -4,4 +4,5 @@ pub enum Dialect {
     Postgres,
     MySql,
     MariaDb,
+    Sqlite,
 }

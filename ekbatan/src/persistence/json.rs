@@ -1,5 +1,5 @@
 //! JSON columns on Diesel: `DbJsonSql`, a column type of `jsonb` on PostgreSQL and text (`JSON`)
-//! on MySQL and MariaDB, and `DbJson`, the JSON text it reads and writes (as ekbatan did before it
+//! on MySQL, MariaDB and SQLite, and `DbJson`, the JSON text it reads and writes (as ekbatan did before it
 //! moved to Diesel: read as text, written with a `jsonb` cast).
 
 use std::io::Write;
@@ -9,7 +9,8 @@ use diesel::mariadb::{Mariadb, MariadbValue};
 use diesel::mysql::{Mysql, MysqlValue};
 use diesel::pg::{Pg, PgValue};
 use diesel::serialize::{self, IsNull, Output, ToSql};
-use diesel::sql_types::HasSqlType;
+use diesel::sql_types::{HasSqlType, Text};
+use diesel::sqlite::{Sqlite, SqliteValue};
 
 use crate::persistence::any_connection::MultiBackend;
 
@@ -21,6 +22,7 @@ use crate::persistence::any_connection::MultiBackend;
 #[diesel(postgres_type(oid = 3802, array_oid = 3807))]
 #[diesel(mysql_type(name = "String"))]
 #[diesel(mariadb_type(name = "String"))]
+#[diesel(sqlite_type(name = "Text"))]
 pub struct DbJsonSql;
 
 /// `jsonb`'s binary form: a version byte (1), then the text.
@@ -81,6 +83,20 @@ impl ToSql<DbJsonSql, Mariadb> for DbJson {
 impl FromSql<DbJsonSql, Mariadb> for DbJson {
     fn from_sql(value: MariadbValue<'_>) -> deserialize::Result<Self> {
         Ok(DbJson(String::from_utf8(value.as_bytes().to_vec())?))
+    }
+}
+
+/// SQLite keeps JSON as text.
+impl ToSql<DbJsonSql, Sqlite> for DbJson {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.0.as_str());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<DbJsonSql, Sqlite> for DbJson {
+    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
+        Ok(DbJson(<String as FromSql<Text, Sqlite>>::from_sql(value)?))
     }
 }
 

@@ -1,6 +1,7 @@
 //! The warnings a pool logs, on each database:
 //! - with no username, that the driver will log in as the operating-system user (Java's
-//!   `DataSources` warns too), from the app's pool and from the migrator;
+//!   `DataSources` warns too), from the app's pool and from the migrator; SQLite has no login, so
+//!   nothing to warn about;
 //! - `leakDetectionThreshold`, as Hikari's: a connection held past it is reported with where it
 //!   was taken, and an INFO line when it comes back; one given back in time never is.
 //!
@@ -45,7 +46,12 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
             .finish(),
     )
     .unwrap();
-    for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::MariaDb] {
+    for dialect in [
+        Dialect::Postgres,
+        Dialect::MySql,
+        Dialect::MariaDb,
+        Dialect::Sqlite,
+    ] {
         let cluster = start(dialect).await;
         logged();
 
@@ -68,9 +74,14 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
             Dialect::MySql | Dialect::MariaDb => {
                 "No username is configured: the driver logs in as the operating-system user"
             }
+            Dialect::Sqlite => "No username is configured",
         };
-        assert_eq!(warned.matches(expected).count(), 2, "{warned}");
-        assert!(warned.contains(" WARN "), "{warned}");
+        if dialect == Dialect::Sqlite {
+            assert!(!warned.contains(expected), "{warned}");
+        } else {
+            assert_eq!(warned.matches(expected).count(), 2, "{warned}");
+            assert!(warned.contains(" WARN "), "{warned}");
+        }
 
         let config = DataSourceConfig {
             leak_detection_threshold: Some(Duration::from_secs(2)),
@@ -119,9 +130,13 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
         assert!(!quiet.contains("leak"), "{quiet}");
         provider.close().await;
         println!(
-            "[{dialect:?}] no username: a WARN from the pool and from the migrator; a connection \
-             held 2.6s past a 2s threshold: one WARN with where it was taken, an INFO when given \
-             back; two held 0.5s: nothing"
+            "[{dialect:?}] no username: {}; a connection held 2.6s past a 2s threshold: one WARN \
+             with where it was taken, an INFO when given back; two held 0.5s: nothing",
+            if dialect == Dialect::Sqlite {
+                "no WARN (no login)"
+            } else {
+                "a WARN from the pool and from the migrator"
+            }
         );
     }
 }

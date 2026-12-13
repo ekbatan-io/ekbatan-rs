@@ -47,10 +47,16 @@ syn = "2.0.119"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 rust_decimal = { version = "1.43.0", features = ["serde-float", "serde-arbitrary-precision"] }
 bb8 = "0.9"
+# SQLite: Diesel's `sqlite` (its `SqliteConnection`) with `RETURNING` (SQLite 3.35+). Diesel's
+# own extension point is turned on by name: Ekbatan's SQLite connection implements `Connection`
+# (diesel-async turns the same feature on for itself).
 diesel = { version = "=2.4.1", default-features = false, features = [
     "postgres_backend",
     "mysql_backend",
     "mariadb_backend",
+    "sqlite",
+    "returning_clauses_for_sqlite_3_35",
+    "i-implement-a-third-party-backend-and-opt-into-breaking-changes",
     "chrono",
     "32-column-tables",
 ] }
@@ -58,8 +64,12 @@ diesel-async = { version = "=0.10.1", default-features = false, features = [
     "postgres",
     "mysql",
     "mariadb",
+    "sqlite",
     "bb8",
 ] }
+# SQLite itself, compiled in (`bundled`): one known SQLite (3.54.1) on every machine. Diesel's
+# `sqlite` feature accepts libsqlite3-sys up to 0.40. docs/DECISIONS-TO-REVIEW.md, "SQLite".
+libsqlite3-sys = { version = "=0.40.0", features = ["bundled"] }
 mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-pki-types = { version = "1", features = ["std"] }

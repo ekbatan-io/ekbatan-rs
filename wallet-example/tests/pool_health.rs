@@ -6,6 +6,11 @@
 //! lent again.
 //!
 //! Each scenario uses a pool of one connection, so "lent again" can't hide behind a second one.
+//!
+//! SQLite has no server to end a session, and its errors carry no SQLSTATE (as with Java's xerial
+//! driver, whose connections HikariCP never throws away for an error): a failed query keeps its
+//! connection, and a query cut off halfway leaves it usable, the next query waiting for the cut
+//! one to finish.
 
 mod common;
 
@@ -30,6 +35,11 @@ async fn on_mariadb() {
     scenarios(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    scenarios(Dialect::Sqlite).await;
+}
+
 /// A pool of exactly one connection to the cluster's default shard.
 fn one_connection(cluster: &Cluster) -> ConnectionProvider {
     ConnectionProvider::from_config(&DataSourceConfig {
@@ -44,6 +54,8 @@ fn session_id(dialect: Dialect) -> diesel::dsl::select<diesel::expression::SqlLi
     diesel::select(diesel::dsl::sql::<BigInt>(match dialect {
         Dialect::Postgres => "CAST(pg_backend_pid() AS BIGINT)",
         Dialect::MySql | Dialect::MariaDb => "CAST(CONNECTION_ID() AS SIGNED)",
+        // No server, so no id: a connection's own temporary table holds one (see `sqlite_id`).
+        Dialect::Sqlite => "(SELECT id FROM temp.connection_id)",
     }))
 }
 
@@ -51,13 +63,68 @@ async fn kill(cluster: &Cluster, id: i64) {
     let sql = match cluster.dialect {
         Dialect::Postgres => format!("SELECT pg_terminate_backend({id})"),
         Dialect::MySql | Dialect::MariaDb => format!("KILL {id}"),
+        Dialect::Sqlite => unreachable!("no server to end a SQLite connection"),
     };
     cluster.run_sql(GLOBAL, &sql).await;
+}
+
+/// The id of the connection a pool of one lends next: a temporary table is the connection's
+/// own, so a new connection makes a new id.
+async fn sqlite_id(pool: &ConnectionProvider) -> i64 {
+    pool.db()
+        .execute(diesel::sql_query(
+            "CREATE TEMP TABLE IF NOT EXISTS connection_id AS SELECT abs(random()) AS id",
+        ))
+        .await
+        .unwrap();
+    pool.db()
+        .get_result(session_id(Dialect::Sqlite))
+        .await
+        .unwrap()
+}
+
+async fn sqlite_scenarios(cluster: &Cluster) {
+    let say = |what: &str| println!("[Sqlite] {what}");
+
+    // A failed query: the connection stays.
+    let pool = one_connection(cluster);
+    let before = sqlite_id(&pool).await;
+    let failed = pool
+        .db()
+        .execute(diesel::sql_query("SELECT * FROM no_such_table"))
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    assert_eq!(sqlite_id(&pool).await, before);
+    say("a query that failed kept its connection: SQLite's errors never mean it is gone");
+
+    // A query cut off halfway: the connection is kept; the next query waits for the cut one to
+    // finish, then gets its own answer.
+    let long = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n \
+                WHERE x < 3000000) SELECT count(*) FROM n";
+    let cut_off = tokio::time::timeout(
+        Duration::from_millis(50),
+        pool.db().execute(diesel::sql_query(long)),
+    )
+    .await;
+    assert!(cut_off.is_err(), "the query was meant to be cut off");
+    let answer: i64 = pool
+        .db()
+        .get_result(diesel::select(diesel::dsl::sql::<BigInt>("42")))
+        .await
+        .unwrap();
+    assert_eq!(answer, 42);
+    assert_eq!(sqlite_id(&pool).await, before);
+    say("after a query cut off halfway, the next one answered 42, on the same connection");
+    pool.close().await;
 }
 
 async fn scenarios(dialect: Dialect) {
     let cluster = start(dialect).await;
     let say = |what: &str| println!("[{dialect:?}] {what}");
+    if dialect == Dialect::Sqlite {
+        sqlite_scenarios(&cluster).await;
+        return;
+    }
 
     // 1. Closed by the server while it sat unused, past the half second: asked `SELECT 1`,
     //    found dead, replaced. The caller never sees it.
@@ -90,6 +157,7 @@ async fn scenarios(dialect: Dialect) {
     // 2b. The error alone decides it: a query failing with "connection gone" (raised on purpose,
     //     on a connection that is in fact fine) has its connection thrown away all the same.
     let (gone, code) = match dialect {
+        Dialect::Sqlite => unreachable!(),
         Dialect::Postgres => (
             "DO $$ BEGIN RAISE EXCEPTION 'gone' USING ERRCODE = 'admin_shutdown'; END $$",
             "57P01",
@@ -134,7 +202,7 @@ async fn scenarios(dialect: Dialect) {
     let before: i64 = pool.db().get_result(session_id(dialect)).await.unwrap();
     let sleep = match dialect {
         Dialect::Postgres => "SELECT pg_sleep(1)",
-        Dialect::MySql | Dialect::MariaDb => "SELECT SLEEP(1)",
+        _ => "SELECT SLEEP(1)",
     };
     let cut_off = tokio::time::timeout(
         Duration::from_millis(100),
@@ -146,7 +214,7 @@ async fn scenarios(dialect: Dialect) {
         .db()
         .get_result(diesel::select(diesel::dsl::sql::<BigInt>(match dialect {
             Dialect::Postgres => "CAST(42 AS BIGINT)",
-            Dialect::MySql | Dialect::MariaDb => "CAST(42 AS SIGNED)",
+            _ => "CAST(42 AS SIGNED)",
         })))
         .await
         .unwrap();
@@ -154,7 +222,7 @@ async fn scenarios(dialect: Dialect) {
     let after: i64 = pool.db().get_result(session_id(dialect)).await.unwrap();
     match dialect {
         Dialect::Postgres => assert_eq!(before, after),
-        Dialect::MySql | Dialect::MariaDb => assert_ne!(before, after),
+        _ => assert_ne!(before, after),
     }
     say(&format!(
         "3. after a query cut off halfway, the next one answered 42, on {} connection",

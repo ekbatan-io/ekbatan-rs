@@ -158,6 +158,9 @@ impl WalletRepository {
                             .execute(connection)
                             .await?
                     }
+                    AnyConnection::Sqlite(_) => {
+                        return Err(Error::Invalid("not on SQLite yet".to_owned()));
+                    }
                 })
             })
             .await?;

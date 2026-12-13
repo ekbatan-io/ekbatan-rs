@@ -35,8 +35,8 @@ pub mod telemetry;
 
 pub use clock::{Clock, Instant, SystemClock, truncate_to_micros};
 pub use config::{
-    DataSourceConfig, EkbatanConfig, MYSQL_PROPERTIES, POSTGRES_PROPERTIES, ShardGroupConfig,
-    ShardMemberConfig, ShardingConfig, canonical_key,
+    DataSourceConfig, EkbatanConfig, MYSQL_PROPERTIES, POSTGRES_PROPERTIES, SQLITE_PROPERTIES,
+    ShardGroupConfig, ShardMemberConfig, ShardingConfig, canonical_key,
 };
 /// The port of db-scheduler the distributed jobs run on, for what `distributed_jobs` does not
 /// re-export (its client, listeners, other task kinds).
@@ -47,9 +47,9 @@ pub use domain::{
 };
 pub use error::Error;
 pub use persistence::{
-    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbInstant,
-    DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend, TransactionManager,
-    UnknownShardPolicy,
+    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbDecimalSql,
+    DbInstant, DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend,
+    TransactionManager, UnknownShardPolicy,
 };
 /// The Redis client crate the Redis keyed lock provider runs on (the `redis` feature), so an app
 /// builds its `redis::Client` with the same version: `ekbatan::redis::Client::open(url)`.

@@ -845,6 +845,7 @@ async fn start_fails_when_a_job_got_no_row(env: &Env) {
             "CREATE USER 'jobs_reader'@'%' IDENTIFIED BY 'reader-password'".to_owned(),
             format!("GRANT SELECT ON `{database}`.scheduled_tasks TO 'jobs_reader'@'%'"),
         ],
+        Dialect::Sqlite => unreachable!("no SQLite run here yet"),
     };
     for grant in &grants {
         env.cluster.run_sql(GLOBAL, grant).await;

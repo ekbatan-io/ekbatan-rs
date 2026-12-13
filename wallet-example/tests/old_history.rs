@@ -4,7 +4,8 @@
 //! deleted marks), with a failed migration and edited files among them; `validate` and `info`
 //! before the move, which write nothing; a release before this one starting after the move, as
 //! during a rolling deploy; its lock waited for; several instances at once; a history found in
-//! both places; and the empty table a crash on MySQL can leave.
+//! both places; and the empty table a crash on MySQL can leave. No release before this one ran
+//! on SQLite, so there is nothing to move there: a table of the old name is the app's own.
 //!
 //! With `EKBATAN_OLD_RELEASE` naming the runner of the release before (EKB-0102), which
 //! `scripts/old-release-check.sh` builds, that release writes the old history itself, and is
@@ -37,6 +38,65 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+/// No release before this one ran on SQLite: nothing is moved. A `_sqlx_migrations` table in a
+/// SQLite file is a table like any other, so the schema isn't empty (Flyway's refusal), and a
+/// baseline leaves it alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    let cluster = start(Dialect::Sqlite).await;
+    let server = &*cluster.shards[0].server;
+    let file = "no_old_history_sq";
+    server
+        .run_sql(
+            file,
+            "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT); \
+             INSERT INTO _sqlx_migrations VALUES (1, 'wallets');",
+        )
+        .await;
+    let target = || Migrator::named_target(ShardIdentifier::new(0, 0), file, server.config(file));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("old-history-sqlite");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("V1__wallets.sql"), V1).unwrap();
+    let refused = Migrator::builder()
+        .with_target(target())
+        .locations([dir.clone()])
+        .migrate()
+        .await;
+    assert_eq!(
+        migration_error(refused),
+        MigrationError::Other(
+            "Found non-empty schema(s) \"main\" but no schema history table. Use baseline() or \
+             set baselineOnMigrate to true to initialize the schema history table."
+                .to_owned()
+        )
+    );
+    let migrated = Migrator::builder()
+        .with_target(target())
+        .locations([dir])
+        .baseline_on_migrate(true)
+        .baseline_version("0")
+        .migrate()
+        .await
+        .unwrap();
+    assert_eq!(migrated[0].migrations_executed, 1);
+    assert_eq!(
+        server
+            .numbers(file, "SELECT COUNT(*) FROM _sqlx_migrations")
+            .await,
+        [1]
+    );
+    assert_eq!(
+        server
+            .texts(
+                file,
+                "SELECT type FROM flyway_schema_history ORDER BY installed_rank"
+            )
+            .await,
+        ["BASELINE", "SQL"]
+    );
+}
+
 async fn run(dialect: Dialect) {
     let cluster = start(dialect).await;
     let server = &*cluster.shards[0].server;
@@ -54,6 +114,9 @@ async fn run(dialect: Dialect) {
     two_histories_are_refused(server).await;
     an_empty_table_left_by_a_crash(server).await;
 }
+
+/// Why the scenarios that move the old history never run on SQLite.
+const NO_SQLITE: &str = "no release before this one ran on SQLite";
 
 // -- the files -----------------------------------------------------------------------------------
 
@@ -91,6 +154,7 @@ fn old_run(runner: &Path, db: &Db<'_>, command: &str, folder: &Path) -> OldRun {
         Dialect::Postgres => "postgres",
         Dialect::MySql => "mysql",
         Dialect::MariaDb => "mariadb",
+        Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
     };
     let output = std::process::Command::new(runner)
         .args([
@@ -254,6 +318,7 @@ async fn write_old(db: &Db<'_>, rows: &[Numbered], extras: &[Extra]) {
             |hex| format!("X'{hex}'"),
             |at| format!("'{at}'"),
         ),
+        Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
     };
     db.sql(sqlx).await;
     for row in rows {
@@ -297,6 +362,7 @@ async fn old_rows(db: &Db<'_>) -> (Vec<String>, Vec<String>) {
     let hex = match db.dialect() {
         Dialect::Postgres => "encode(checksum, 'hex')",
         Dialect::MySql | Dialect::MariaDb => "LOWER(HEX(checksum))",
+        Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
     };
     let numbered = db
         .rows(&format!(
@@ -367,6 +433,7 @@ impl<'s> Db<'s> {
             Dialect::Postgres => "pg",
             Dialect::MySql => "my",
             Dialect::MariaDb => "ma",
+            Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
         };
         let name = format!("{scenario}_{tag}");
         server
@@ -392,6 +459,7 @@ impl<'s> Db<'s> {
         match self.dialect() {
             Dialect::Postgres => "\"public\".\"flyway_schema_history\"".to_owned(),
             Dialect::MySql | Dialect::MariaDb => format!("`{}`.`flyway_schema_history`", self.name),
+            Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
         }
     }
 
@@ -438,6 +506,7 @@ impl<'s> Db<'s> {
         let schema = match self.dialect() {
             Dialect::Postgres => "current_schema()",
             Dialect::MySql | Dialect::MariaDb => "DATABASE()",
+            Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
         };
         self.count(&format!(
             "SELECT COUNT(*) FROM information_schema.tables \
@@ -470,6 +539,7 @@ impl<'s> Db<'s> {
         let at = match self.dialect() {
             Dialect::Postgres => "to_char(installed_on, 'YYYY-MM-DD HH24:MI:SS')",
             Dialect::MySql | Dialect::MariaDb => "DATE_FORMAT(installed_on, '%Y-%m-%d %H:%i:%s')",
+            Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
         };
         self.rows(&format!(
             "SELECT {at}, installed_by, execution_time FROM flyway_schema_history \
@@ -491,6 +561,7 @@ impl<'s> Db<'s> {
         let hex = match self.dialect() {
             Dialect::Postgres => "encode(checksum, 'hex')",
             Dialect::MySql | Dialect::MariaDb => "HEX(checksum)",
+            Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
         };
         self.rows(&format!(
             "SELECT version, description, CASE WHEN success THEN 1 ELSE 0 END, {hex}, \
@@ -1156,6 +1227,7 @@ async fn the_old_lock_is_waited_for(server: &Server) {
             );
             format!("SELECT RELEASE_LOCK('{name}')")
         }
+        Dialect::Sqlite => unreachable!("{NO_SQLITE}"),
     };
     let files = [("V0001__wallets.sql", V1)];
     let migrate = tokio::spawn(db.builder(&files).migrate());

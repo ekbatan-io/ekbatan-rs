@@ -55,6 +55,11 @@ async fn on_mariadb() {
     round_trip(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    round_trip(Dialect::Sqlite).await;
+}
+
 async fn round_trip(dialect: Dialect) {
     let cluster = start(dialect).await;
     cluster.migrate().await;

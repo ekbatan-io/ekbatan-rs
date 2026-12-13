@@ -186,6 +186,8 @@ impl db_scheduler::jdbc::LentConnection for Connection {
             AnyConnection::Postgresql(connection) => DbConnection::Postgresql(connection),
             AnyConnection::Mysql(connection) => DbConnection::Mysql(connection),
             AnyConnection::Mariadb(connection) => DbConnection::Mariadb(connection),
+            // The job registry refuses SQLite until the scheduler runs on it.
+            AnyConnection::Sqlite(_) => unreachable!("the job registry refuses SQLite"),
         }
     }
 }

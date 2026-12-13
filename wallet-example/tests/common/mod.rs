@@ -2,12 +2,17 @@
 //! files (`migrations/<database>`), as an app does at startup.
 //!
 //! PostgreSQL: one server, a database per shard. MySQL and MariaDB: a server per shard, since
-//! their `eventlog` is a database of its own, one per server.
+//! their `eventlog` is a database of its own, one per server. SQLite: a folder of the test's
+//! own, a file per shard, deleted when the test ends.
 
 #![allow(dead_code)]
 
 use std::any::Any;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use diesel::Connection as _;
+use diesel::connection::SimpleConnection as _;
 
 use ekbatan::aio::{AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::migration::Migrator;
@@ -31,6 +36,26 @@ pub struct Server {
     pub password: Option<&'static str>,
     pub first_database: &'static str,
     _container: Box<dyn Any + Send + Sync>,
+}
+
+/// The event log's table as raw SQL names it: `eventlog.<table>`, or `<table>` on SQLite,
+/// where the event log is in the app's own file (the framework's own queries name it
+/// `eventlog.<table>` everywhere; Ekbatan's SQLite connection drops the `eventlog.`).
+pub fn eventlog_table(dialect: Dialect, table: &str) -> String {
+    if dialect == Dialect::Sqlite {
+        table.to_owned()
+    } else {
+        format!("eventlog.{table}")
+    }
+}
+
+/// SQLite's "server": a folder of the test's own, deleted with its files when dropped.
+struct Folder(std::path::PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// One shard: a database on a server.
@@ -78,6 +103,21 @@ async fn start_tagged(dialect: Dialect, mysql_tag: &str) -> Cluster {
                     shard: MEXICO,
                     server,
                     database: "shard_1_0".to_owned(),
+                },
+            ]
+        }
+        Dialect::Sqlite => {
+            let server = Arc::new(start_server(dialect, mysql_tag).await);
+            vec![
+                ShardDatabase {
+                    shard: GLOBAL,
+                    server: server.clone(),
+                    database: server.first_database.to_owned(),
+                },
+                ShardDatabase {
+                    shard: MEXICO,
+                    server,
+                    database: "shard_1_0.db".to_owned(),
                 },
             ]
         }
@@ -133,6 +173,27 @@ async fn start_server(dialect: Dialect, mysql_tag: &str) -> Server {
                 _container: Box::new(container),
             }
         }
+        Dialect::Sqlite => {
+            static FOLDERS: AtomicU64 = AtomicU64::new(0);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("a clock after 1970")
+                .as_nanos();
+            let folder = std::env::temp_dir().join(format!(
+                "wallet-example-{}-{nanos}-{}",
+                std::process::id(),
+                FOLDERS.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&folder).expect("a folder for the files");
+            Server {
+                dialect,
+                host: format!("jdbc:sqlite:{}", folder.display()),
+                username: "",
+                password: None,
+                first_database: "shard_0_0.db",
+                _container: Box::new(Folder(folder)),
+            }
+        }
         Dialect::MariaDb => {
             let container = Mariadb::default()
                 .with_tag("11.8")
@@ -155,6 +216,10 @@ async fn start_server(dialect: Dialect, mysql_tag: &str) -> Server {
 impl Server {
     /// The settings an app would read from its config, for one database on this server.
     pub fn config(&self, database: &str) -> DataSourceConfig {
+        if self.dialect == Dialect::Sqlite {
+            // A file: no login.
+            return DataSourceConfig::new(self.dialect, format!("{}/{database}", self.host), 5);
+        }
         DataSourceConfig {
             username: Some(self.username.to_owned()),
             password: self.password.map(str::to_owned),
@@ -164,6 +229,11 @@ impl Server {
 
     /// A URL with the login in it, for the drivers on their own.
     pub fn url(&self, database: &str) -> String {
+        if self.dialect == Dialect::Sqlite {
+            // The file's path.
+            let folder = self.host.trim_start_matches("jdbc:sqlite:");
+            return format!("{folder}/{database}");
+        }
         let login = match self.password {
             Some(password) => format!("{}:{password}@", self.username),
             None => format!("{}@", self.username),
@@ -186,6 +256,20 @@ impl Server {
             Dialect::MySql | Dialect::MariaDb => Session::MySql(tokio::sync::Mutex::new(
                 mysql_async::Conn::from_url(url).await.expect("connects"),
             )),
+            Dialect::Sqlite => {
+                let conn = tokio::task::spawn_blocking(move || {
+                    let mut conn = diesel::SqliteConnection::establish(&url).expect("opens");
+                    // Waits for a writer, as Ekbatan's connections do.
+                    conn.batch_execute("PRAGMA busy_timeout = 5000")
+                        .expect("sets the busy timeout");
+                    ekbatan::persistence::sqlite::register_decimal_collation(&mut conn)
+                        .expect("adds the decimal collation");
+                    conn
+                })
+                .await
+                .expect("opens");
+                Session::Sqlite(Arc::new(std::sync::Mutex::new(conn)))
+            }
         }
     }
 
@@ -220,6 +304,8 @@ impl Server {
 pub enum Session {
     Postgres(tokio_postgres::Client),
     MySql(tokio::sync::Mutex<mysql_async::Conn>),
+    /// Diesel's own SQLite connection, run on blocking threads.
+    Sqlite(Arc<std::sync::Mutex<diesel::SqliteConnection>>),
 }
 
 impl Session {
@@ -228,6 +314,17 @@ impl Session {
         match self {
             Session::Postgres(client) => client.batch_execute(sql).await.expect("SQL runs"),
             Session::MySql(conn) => conn.lock().await.query_drop(sql).await.expect("SQL runs"),
+            Session::Sqlite(conn) => {
+                let (conn, sql) = (conn.clone(), sql.to_owned());
+                tokio::task::spawn_blocking(move || {
+                    conn.lock()
+                        .expect("the session")
+                        .batch_execute(&sql)
+                        .unwrap_or_else(|e| panic!("SQL runs: {e}"))
+                })
+                .await
+                .expect("SQL runs")
+            }
         }
     }
 
@@ -275,7 +372,67 @@ impl Session {
                     })
                     .collect()
             }
+            Session::Sqlite(conn) => {
+                let (conn, sql) = (conn.clone(), sql.to_owned());
+                tokio::task::spawn_blocking(move || {
+                    let mut conn = conn.lock().expect("the session");
+                    // SAFETY: the pointer is used only inside the call, while the connection is
+                    // locked.
+                    unsafe { conn.with_raw_connection(|db| sqlite_rows(db, &sql)) }
+                })
+                .await
+                .expect("the query runs")
+            }
         }
+    }
+}
+
+/// Every row `sql` gives, each column as SQLite's text for it (`None` for NULL).
+///
+/// # Safety
+/// `db` must be an open connection that nothing else uses meanwhile.
+unsafe fn sqlite_rows(db: *mut libsqlite3_sys::sqlite3, sql: &str) -> Vec<Vec<Option<String>>> {
+    use libsqlite3_sys as ffi;
+    let text = std::ffi::CString::new(sql).expect("no NUL in the SQL");
+    let mut statement = std::ptr::null_mut();
+    // SAFETY: as the function asks; `text` outlives the statement.
+    unsafe {
+        let code =
+            ffi::sqlite3_prepare_v2(db, text.as_ptr(), -1, &mut statement, std::ptr::null_mut());
+        if code != ffi::SQLITE_OK {
+            let message = std::ffi::CStr::from_ptr(ffi::sqlite3_errmsg(db)).to_string_lossy();
+            panic!("the query runs: {message}");
+        }
+        let columns = ffi::sqlite3_column_count(statement);
+        let mut rows = Vec::new();
+        loop {
+            match ffi::sqlite3_step(statement) {
+                ffi::SQLITE_ROW => rows.push(
+                    (0..columns)
+                        .map(|i| {
+                            if ffi::sqlite3_column_type(statement, i) == ffi::SQLITE_NULL {
+                                return None;
+                            }
+                            let text = ffi::sqlite3_column_text(statement, i);
+                            let length = ffi::sqlite3_column_bytes(statement, i) as usize;
+                            Some(
+                                String::from_utf8_lossy(std::slice::from_raw_parts(text, length))
+                                    .into_owned(),
+                            )
+                        })
+                        .collect(),
+                ),
+                ffi::SQLITE_DONE => break,
+                _ => {
+                    let message =
+                        std::ffi::CStr::from_ptr(ffi::sqlite3_errmsg(db)).to_string_lossy();
+                    ffi::sqlite3_finalize(statement);
+                    panic!("the query runs: {message}");
+                }
+            }
+        }
+        ffi::sqlite3_finalize(statement);
+        rows
     }
 }
 
@@ -303,6 +460,7 @@ impl Cluster {
             Dialect::Postgres => "postgres",
             Dialect::MySql => "mysql",
             Dialect::MariaDb => "mariadb",
+            Dialect::Sqlite => "sqlite",
         };
         format!("{}/migrations/{folder}", env!("CARGO_MANIFEST_DIR"))
     }

@@ -83,6 +83,11 @@ async fn insert_notifications(
             AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
             AnyConnection::Mysql(connection) => insert.execute(connection).await?,
             AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+            AnyConnection::Sqlite(_) => {
+                return Err(Error::Invalid(
+                    "the event log doesn't run on SQLite yet".to_owned(),
+                ));
+            }
         };
         Ok(())
     })

@@ -276,8 +276,8 @@ impl Database for Postgres {
         &self.schema
     }
 
-    fn catalog(&self) -> &str {
-        &self.catalog
+    fn catalog(&self) -> Option<&str> {
+        Some(&self.catalog)
     }
 
     fn current_user(&self) -> &str {

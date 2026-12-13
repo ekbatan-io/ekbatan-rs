@@ -322,6 +322,7 @@ fn run(dialect: Dialect) {
                         .execute(connection)
                         .await?
                 }
+                ekbatan::AnyConnection::Sqlite(_) => unreachable!("no SQLite run here yet"),
             })
         })
         .unwrap();

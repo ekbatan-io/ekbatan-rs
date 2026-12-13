@@ -158,6 +158,9 @@ pub fn rows_per_statement(values_per_row: usize) -> usize {
 ///   AS v (id, version, c, ...) WHERE t.id = v.id AND t.version = v.version [RETURNING t.*]`
 /// - MySQL and MariaDB: `UPDATE t JOIN (SELECT ? AS id, ? AS version, ... UNION ALL SELECT ...)
 ///   AS v ON t.id = v.id AND t.version = v.version SET t.version = v.version + 1, t.c = v.c, ...`
+/// - SQLite: `WITH v (id, version, c, ...) AS (VALUES (...), ...) UPDATE t SET version =
+///   v.version + 1, c = v.c, ... FROM v WHERE t.id = v.id AND t.version = v.version
+///   [RETURNING *]`
 #[doc(hidden)]
 pub fn update_all_sql(
     dialect: crate::Dialect,
@@ -172,7 +175,7 @@ pub fn update_all_sql(
         "the bulk UPDATE's columns start with id and version"
     );
     let quote = |name: &str| match dialect {
-        Dialect::Postgres => format!("\"{name}\""),
+        Dialect::Postgres | Dialect::Sqlite => format!("\"{name}\""),
         Dialect::MySql | Dialect::MariaDb => format!("`{name}`"),
     };
     let t = quote(table);
@@ -183,7 +186,7 @@ pub fn update_all_sql(
         next += 1;
         match dialect {
             Dialect::Postgres => format!("${next}"),
-            Dialect::MySql | Dialect::MariaDb => "?".to_owned(),
+            Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => "?".to_owned(),
         }
     };
     match dialect {
@@ -206,6 +209,30 @@ pub fn update_all_sql(
             );
             if returning {
                 sql.push_str(&format!(" RETURNING {t}.*"));
+            }
+            sql
+        }
+        Dialect::Sqlite => {
+            let tuples: Vec<String> = (0..rows)
+                .map(|_| {
+                    let values: Vec<String> = columns.iter().map(|_| placeholder()).collect();
+                    format!("({})", values.join(", "))
+                })
+                .collect();
+            let names: Vec<String> = columns.iter().map(|c| quote(c)).collect();
+            let sets: Vec<String> = others.iter().map(|c| format!("{c} = \"v\".{c}")).collect();
+            let mut sql = format!(
+                "WITH \"v\" ({names}) AS (VALUES {tuples}) UPDATE {t} SET {version} = \"v\".{version} \
+                 + 1{comma}{sets} FROM \"v\" WHERE {t}.{id} = \"v\".{id} AND {t}.{version} = \
+                 \"v\".{version}",
+                comma = if sets.is_empty() { "" } else { ", " },
+                sets = sets.join(", "),
+                tuples = tuples.join(", "),
+                names = names.join(", "),
+            );
+            // SQLite's RETURNING takes no `table.*`; its `*` is the updated table's alone.
+            if returning {
+                sql.push_str(" RETURNING *");
             }
             sql
         }

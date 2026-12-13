@@ -68,6 +68,11 @@ async fn on_mariadb() {
     exercise(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    exercise(Dialect::Sqlite).await;
+}
+
 async fn exercise(dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
     let cluster = start(dialect).await;

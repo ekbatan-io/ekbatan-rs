@@ -84,6 +84,7 @@ impl SqlHold {
                 "SELECT CAST(RELEASE_LOCK('{}') AS SIGNED) AS value",
                 mysql_name(self.hashed)
             ),
+            Dialect::Sqlite => unreachable!("attempt refuses SQLite"),
         };
         match self.connection.get().scalar_generated(sql).await {
             Ok(Some(1)) if !self.dirty => self.connection.back_to_pool(),
@@ -186,6 +187,9 @@ impl SqlKeyedLockProvider {
                     )),
                 }
             }
+            Dialect::Sqlite => Err(Error::Invalid(
+                "keyed locks don't run on SQLite yet".to_owned(),
+            )),
         }
     }
 

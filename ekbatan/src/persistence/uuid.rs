@@ -5,7 +5,8 @@ use diesel::mariadb::{Mariadb, MariadbValue};
 use diesel::mysql::{Mysql, MysqlValue};
 use diesel::pg::{Pg, PgValue};
 use diesel::serialize::{self, IsNull, Output, ToSql};
-use diesel::sql_types::HasSqlType;
+use diesel::sql_types::{HasSqlType, Text};
+use diesel::sqlite::{Sqlite, SqliteValue};
 use uuid::Uuid;
 
 use crate::persistence::any_connection::MultiBackend;
@@ -29,13 +30,14 @@ use crate::persistence::any_connection::MultiBackend;
 pub struct DbUuid(pub Uuid);
 
 /// The Diesel column type of a UUID: PostgreSQL's `uuid` (OID 2950, sent as 16 bytes), text on
-/// MySQL (`CHAR(36)`) and MariaDB (`UUID`).
+/// MySQL (`CHAR(36)`), MariaDB (`UUID`) and SQLite (36 characters, as on MySQL).
 #[derive(
     Clone, Copy, Debug, Default, diesel::sql_types::SqlType, diesel::query_builder::QueryId,
 )]
 #[diesel(postgres_type(oid = 2950, array_oid = 2951))]
 #[diesel(mysql_type(name = "String"))]
 #[diesel(mariadb_type(name = "String"))]
+#[diesel(sqlite_type(name = "Text"))]
 pub struct DbUuidSql;
 
 impl ToSql<DbUuidSql, Pg> for DbUuid {
@@ -74,6 +76,20 @@ impl ToSql<DbUuidSql, Mariadb> for DbUuid {
 impl FromSql<DbUuidSql, Mariadb> for DbUuid {
     fn from_sql(value: MariadbValue<'_>) -> deserialize::Result<Self> {
         Ok(DbUuid(Uuid::try_parse_ascii(value.as_bytes())?))
+    }
+}
+
+impl ToSql<DbUuidSql, Sqlite> for DbUuid {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.0.hyphenated().to_string());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<DbUuidSql, Sqlite> for DbUuid {
+    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
+        let text = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        Ok(DbUuid(Uuid::try_parse(text.trim())?))
     }
 }
 
