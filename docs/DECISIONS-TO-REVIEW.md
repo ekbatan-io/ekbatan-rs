@@ -1804,3 +1804,8 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     runs the repeatable again and `repair` removes the failed row, as before.
 17. **A deleted version's applied row carries the time of the repair that marked it**: the
     history before kept no other; it shows in `info`'s order, which is by rank.
+18. **`locations` given none reads the default location, as Java's `FlywayMigrator` does** (its
+    `normalizeLocations`), and a blank one is refused with Java's message ("locations cannot
+    contain blank values"). Flyway itself would read no location; the release before refused an
+    empty list. Found by the ported `FlywayMediumTest.noLocations`. `Migrator` is Java's
+    `FlywayMigrator`, so its builder follows Java's.

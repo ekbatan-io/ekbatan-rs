@@ -326,12 +326,16 @@ impl MigratorBuilder {
     }
 
     /// Replaces the locations (default: the `migrations` folder): Flyway's `locations`. Files
-    /// from all of them are applied together, in version order.
+    /// from all of them are applied together, in version order. None given is the default one,
+    /// as in Java's `FlywayMigrator`; a blank one is refused when the command runs.
     pub fn locations(
         mut self,
         locations: impl IntoIterator<Item = impl Into<MigrationLocation>>,
     ) -> Self {
         self.settings.locations = locations.into_iter().map(Into::into).collect();
+        if self.settings.locations.is_empty() {
+            self.settings.locations = vec![MigrationLocation::from(DEFAULT_LOCATION)];
+        }
         self
     }
 
@@ -642,9 +646,13 @@ impl MigratorBuilder {
                 "at least one migration target is required".to_owned(),
             ));
         }
-        if self.settings.locations.is_empty() {
+        let blank = |location: &MigrationLocation| {
+            matches!(location, MigrationLocation::Dir(dir)
+                if dir.to_string_lossy().trim().is_empty())
+        };
+        if self.settings.locations.iter().any(blank) {
             return Err(Error::Config(
-                "at least one migration location is required".to_owned(),
+                "locations cannot contain blank values".to_owned(),
             ));
         }
         self.settings.check().map_err(Error::Config)?;
@@ -760,6 +768,49 @@ impl Default for Settings {
             fail_on_missing_locations: false,
             create_schemas: true,
             output_query_results: true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Dialect;
+
+    #[test]
+    fn no_location_is_the_default_one_as_in_javas_flyway_migrator() {
+        // Java's `FlywayMigrator.Builder.locations()` with none: `normalizeLocations` gives
+        // `DEFAULT_LOCATION`.
+        let builder = Migrator::builder().locations(Vec::<PathBuf>::new());
+        assert!(
+            matches!(
+                &builder.settings.locations[..],
+                [MigrationLocation::Dir(dir)] if dir == Path::new(DEFAULT_LOCATION)
+            ),
+            "{:?}",
+            builder.settings.locations
+        );
+    }
+
+    #[tokio::test]
+    async fn a_blank_location_is_refused_as_in_javas_flyway_migrator() {
+        // Refused before anything connects: the target's port has no server.
+        let config = DataSourceConfig::new(
+            Dialect::Postgres,
+            "postgres://127.0.0.1:9/none".to_owned(),
+            1,
+        );
+        for blank in ["", "  "] {
+            let refused = Migrator::builder()
+                .with_target(Migrator::target(ShardIdentifier::new(0, 0), config.clone()))
+                .locations(["migrations", blank])
+                .migrate()
+                .await
+                .unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "invalid configuration: locations cannot contain blank values"
+            );
         }
     }
 }
