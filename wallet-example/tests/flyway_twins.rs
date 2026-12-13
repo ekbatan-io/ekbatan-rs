@@ -1866,6 +1866,20 @@ fn normalize_outcome(outcome: &Value, folder: &str) -> Value {
 
 /// A Flyway line as compared, or `None` when the ledger leaves it out.
 fn flyway_line(dialect: Dialect, level: &str, message: &str, rules: &mut Rules) -> Option<String> {
+    // M27: Redgate's advert for a file only its paid editions read ("Detected a MySQL option
+    // file. Upgrade to use this for database authentication. Try Redgate Edition for free:
+    // <link>"), logged when the machine has such a file and the login has no password, as the
+    // MySQL test server's root has none. GitHub's Ubuntu runners have /etc/mysql/my.cnf.
+    if level == "INFO"
+        && message.starts_with("Detected ")
+        && message.contains(". Upgrade to ")
+        && message.contains(". Try Redgate Edition for free: ")
+    {
+        rules
+            .seen
+            .insert("M27 Redgate's advert for a file only its paid editions read");
+        return None;
+    }
     let mut message = flyway_text(dialect, message, rules);
     if dialect != Dialect::Postgres && level == "WARN" && message.starts_with("DB: ") {
         // X14: MySQL Connector/J gives a warning an SQL state from its own table; MariaDB's

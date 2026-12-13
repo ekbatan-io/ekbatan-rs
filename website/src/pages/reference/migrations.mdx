@@ -608,7 +608,8 @@ then `Database:` with the URL hidden after its scheme, as Flyway hides it (`jdbc
 nothing to do says `Schema "public" is up to date. No migration necessary.` Locations with no
 migration files in them give a `WARN`: `No migrations found. Are your locations set up
 correctly?`. Flyway's lines about the database versions Redgate supports or has tested Flyway
-with are left out: they say nothing about this migrator.
+with are left out, and so is its advert when it finds a MySQL option file or a `.pgpass` file
+(only Redgate's paid editions read them): they say nothing about this migrator.
 
 ## Writing the first migration
 
