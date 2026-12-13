@@ -236,11 +236,14 @@ SELECT currency, SUM(balance) AS total FROM wallets GROUP BY currency;
 
 The file is cut into statements at each `;` outside strings, quoted names, comments, brackets
 and PostgreSQL's `$$` bodies, and each statement is sent on its own, as written. On MySQL and
-MariaDB, `DELIMITER` lines change the delimiter, as in the `mysql` client.
+MariaDB, `DELIMITER` lines change the delimiter, as in the `mysql` client. On SQLite, a trigger's
+`BEGIN ... END` body is one statement, as Flyway reads it.
 
 Each file runs **in a transaction of its own**: PostgreSQL's `BEGIN` ... `COMMIT`; on MySQL and
-MariaDB autocommit off, then `COMMIT`. MySQL and MariaDB commit each schema change on its own
-anyway, transaction or not - see [When a migration fails](#when-a-migration-fails).
+MariaDB autocommit off, then `COMMIT`; on SQLite, the transaction that holds the file's write
+lock (see [Several processes at once](#several-processes-at-once)). MySQL and MariaDB commit each
+schema change on its own anyway, transaction or not - see
+[When a migration fails](#when-a-migration-fails).
 
 A file runs **outside a transaction**, each statement committing on its own, when:
 
@@ -253,6 +256,8 @@ A file runs **outside a transaction**, each statement committing on its own, whe
   under its default lock (the index waits for the transaction that lock keeps open), while this
   migrator runs it. If Flyway may run the same files, use the session lock,
   `.postgresql_transactional_lock(false)`, under which both run it;
+- on SQLite, it holds `PRAGMA foreign_keys`, which SQLite ignores inside a transaction, as
+  Flyway decides it;
 - its `.sql.conf` says `executeInTransaction=false`, or the builder says
   `.execute_in_transaction(false)` for every file;
 - its very first line is `-- no-transaction`, the mark the releases before this one used. It
@@ -263,15 +268,17 @@ What a statement returns is logged at `INFO` as Flyway's table (`.output_query_r
 turns that off), and what the database warns of is logged as `DB: <message>`: PostgreSQL's
 notices at `INFO`, MySQL's and MariaDB's warnings at `WARN`.
 
-The session each file runs in is the app's: in UTC, in UTF-8, and on MySQL and MariaDB with the
-app's `sql_mode` additions (`PIPES_AS_CONCAT`, `NO_ENGINE_SUBSTITUTION`) - see
-[Connecting](/reference/connecting/). So a migration and the app read and write alike.
+The session each file runs in is the app's: in UTC, in UTF-8, on MySQL and MariaDB with the
+app's `sql_mode` additions (`PIPES_AS_CONCAT`, `NO_ENGINE_SUBSTITUTION`), and on SQLite with the
+app's settings (`busy_timeout`, `foreign_keys` ...) - see [Connecting](/reference/connecting/).
+So a migration and the app read and write alike.
 
 ## What each database has applied
 
 Each database keeps its history in Flyway's table, **`flyway_schema_history`**, created by
 Flyway's own `CREATE TABLE` the first time it is needed, in the connection's schema (PostgreSQL's
-`current_schema`; on MySQL and MariaDB the URL's database). `.table("...")` names it otherwise.
+`current_schema`; on MySQL and MariaDB the URL's database; on SQLite `main`, the file itself).
+`.table("...")` names it otherwise.
 One row per migration run:
 
 | column | |
@@ -282,8 +289,8 @@ One row per migration run:
 | `type` | `SQL`; `SQL_BASELINE` for a baseline migration; `BASELINE` for [`baseline()`](#starting-from-an-existing-database)'s row; `DELETE` for [`repair()`](#repairing-the-history)'s; `SCHEMA` when the history's schema was created |
 | `script` | the file's path inside its location (`sub/V3__wallets.sql`) |
 | `checksum` | the [checksum](#the-checksum) |
-| `installed_by` | the database user, or `.installed_by("...")` |
-| `installed_on` | when, by the database's clock, in UTC (the app's sessions are in UTC) |
+| `installed_by` | the database user, or `.installed_by("...")`. Empty on SQLite, which has no user, as in Flyway |
+| `installed_on` | when, by the database's clock, in UTC (the app's sessions are in UTC). On SQLite, UTC text to the millisecond, as Flyway's table has it |
 | `execution_time` | milliseconds |
 | `success` | `false` for a failed run - see [When a migration fails](#when-a-migration-fails) |
 
@@ -328,7 +335,9 @@ Moved 6 rows to Schema History table "public"."flyway_schema_history". _sqlx_mig
 - A database with a history in **both** places is refused, naming both: only one can be right.
 
 The move takes the release before's own lock too, so an instance of it migrating at that moment
-is waited for. It is tested by running that release itself, on the three databases.
+is waited for. It is tested by running that release itself, on the three databases. SQLite has
+nothing to move: no release before this one ran on it, so a `_sqlx_migrations` table there is
+never read as old history.
 
 ### Checked before anything runs
 
@@ -409,6 +418,10 @@ code!`). The next run refuses to go on until someone has looked:
 So keep **one schema change per file** on those two databases. A file that only changes data is
 rolled back as a whole there too.
 
+**On SQLite** a schema change runs inside the transaction too, so a failing file is rolled back
+as a whole, schema changes included, and nothing is recorded, as on PostgreSQL. Fix the file and
+start again.
+
 Either way, the run stops at the failing file; what it applied before stays applied. The error
 names the file, the database's error code and message, and the line:
 
@@ -428,8 +441,8 @@ With `DEBUG` on for `ekbatan::migration`, the failed statement is shown in its p
 statement is logged as it runs.
 
 A process killed in the middle of a file leaves what a failure would: nothing of a PostgreSQL
-file run in a transaction; on MySQL and MariaDB whatever had committed, with no row. The next run
-applies the file again.
+or SQLite file run in a transaction; on MySQL and MariaDB whatever had committed, with no row.
+The next run applies the file again.
 
 ## Repairing the history
 
@@ -530,9 +543,9 @@ blank location is refused before anything connects, as `Error::Config`, as in Ja
 
 The connection settings - URL, login, TLS, timeouts - are the app's `DataSourceConfig`, not
 Flyway's `url`, `user` and `password`. The history lives in the schema the connection points at:
-PostgreSQL's current schema (the first one on the `search_path` that exists), or the database in
-a MySQL or MariaDB URL. With none - an empty `search_path`, a URL naming no database - every
-command fails once connected, with Flyway's error.
+PostgreSQL's current schema (the first one on the `search_path` that exists), the database in
+a MySQL or MariaDB URL, or SQLite's `main`, the file. With none - an empty `search_path`, a URL
+naming no database - every command fails once connected, with Flyway's error.
 
 ## Several processes at once
 
@@ -545,17 +558,24 @@ Flyway's lock, so one process migrates and the others wait, then find nothing le
   `.postgresql_transactional_lock(false)` it is a session lock instead.
 - **MySQL and MariaDB**: `GET_LOCK('Flyway-<number>', 10)`, the name made from the history table's
   name as Flyway makes it, asked again until it is taken.
+- **SQLite**: Flyway takes no lock there, and logs so at `DEBUG` (`Unable to lock
+  "main"."flyway_schema_history" as SQLite does not support locking. No concurrent migration
+  supported.`). This migrator logs the same line, but takes the file's write lock
+  (`BEGIN IMMEDIATE`) for each migration, and waits for it as long as it takes: each try waits
+  `busy_timeout`, then 100 ms more. So a second process waits, then finds nothing left to do. A
+  file that runs outside a transaction gives the lock up while it runs, and takes it again to
+  write its history row.
 
 The lock is Flyway's own, so a Flyway process (Ekbatan for Java's, say) migrating the same
-database waits too, and the other way round. A process that dies holding it does not leave it
-behind: the database drops it when the connection ends. `repair()` and `baseline()` take it too;
-`validate()` and `info()` don't.
+database waits too, and the other way round. Not on SQLite: Flyway takes none there. A process
+that dies holding it does not leave it behind: the database drops it when the connection ends.
+`repair()` and `baseline()` take it too; `validate()` and `info()` don't.
 
 Each target is migrated over the app's own connection code, from its `DataSourceConfig`: the same
 URL, login, driver settings and TLS as the app's connections, each meaning the same (see
 [Connecting](/reference/connecting/#tls)). On PostgreSQL, with the default lock, there are two
 connections, as in Flyway: one holds the lock and writes the history, the other runs the files.
-MySQL and MariaDB use one. They are closed when the target is done. Migrate over a direct
+MySQL, MariaDB and SQLite use one. They are closed when the target is done. Migrate over a direct
 connection to each shard's primary: a lock does not survive a pooler that changes connections
 between statements, such as PgBouncer in transaction mode.
 
@@ -580,19 +600,19 @@ default (0:0) is at version 1.1 (3 applied)
 ```
 
 Every command starts, once connected, with Flyway's two opening lines: `Environment: default`,
-then `Database:` with the URL hidden after its scheme, as Flyway hides it (`jdbc:mysql:` and
-`jdbc:mariadb:` on those databases), and the database's version. A run with nothing to do says
-`Schema "public" is up to date. No migration necessary.` Locations with no migration files in
-them give a `WARN`: `No migrations found. Are your locations set up correctly?`. Flyway's lines
-about the database versions Redgate supports or has tested Flyway with are left out: they say
-nothing about this migrator.
+then `Database:` with the URL hidden after its scheme, as Flyway hides it (`jdbc:mysql:`,
+`jdbc:mariadb:` and `jdbc:sqlite:` on those databases), and the database's version. A run with
+nothing to do says `Schema "public" is up to date. No migration necessary.` Locations with no
+migration files in them give a `WARN`: `No migrations found. Are your locations set up
+correctly?`. Flyway's lines about the database versions Redgate supports or has tested Flyway
+with are left out: they say nothing about this migrator.
 
 ## Writing the first migration
 
 The framework's tables have to exist, and you write their DDL yourself, in your first migration
 files. Copy them from the examples' migrations, one folder per database:
-`wallet-example/migrations/postgres`, `.../mysql`, `.../mariadb`. Each table's page has the DDL:
-[Framework tables](/reference/tables/).
+`wallet-example/migrations/postgres`, `.../mysql`, `.../mariadb`, `.../sqlite`. Each table's page
+has the DDL: [Framework tables](/reference/tables/).
 
 ```
 migrations/
@@ -602,8 +622,13 @@ migrations/
   V0003__wallets.sql                    # your own tables
 ```
 
+On SQLite the event tables are plain `events` and `event_notifications` in your own file, and
+the SQL keyed lock provider needs one more file: its `keyed_locks` table,
+`ekbatan::keyed_lock::SQLITE_KEYED_LOCKS_TABLE`.
+
 Write column types from the [cheatsheet](/reference/multi-database/#column-type-cheatsheet):
-timestamps are `TIMESTAMP` on PostgreSQL and `DATETIME(6)` on MySQL and MariaDB, holding UTC.
+timestamps are `TIMESTAMP` on PostgreSQL and SQLite, `DATETIME(6)` on MySQL and MariaDB, holding
+UTC; money on SQLite is `DECIMAL_TEXT(p, s) COLLATE decimal`.
 
 ## Order at startup
 

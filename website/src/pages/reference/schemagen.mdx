@@ -2,11 +2,12 @@
 layout: ../../layouts/DocLayout.astro
 title: schemagen
 activeSection: reference
-lead: "Table definitions generated in build.rs from a migrated throwaway database. ekbatan-schemagen starts a database in Docker, runs your migrations into it, reads the tables back, and writes one Rust module: a column enum and a row struct per table. It comes from the real database, so it cannot drift from your migrations."
+lead: "Table definitions generated in build.rs from a migrated throwaway database. ekbatan-schemagen starts a database in Docker (on SQLite, makes a throwaway file), runs your migrations into it, reads the tables back, and writes one Rust module: a column enum and a row struct per table. It comes from the real database, so it cannot drift from your migrations."
 ---
 
-**Docker has to be running** to build a crate that uses it. There is no way around that: the
-module always comes from a real database with your migrations applied.
+**Docker has to be running** to build a crate that generates from PostgreSQL, MySQL or MariaDB.
+There is no way around that: the module always comes from a real database with your migrations
+applied. **SQLite needs no Docker**: its throwaway database is a file in a temporary folder.
 
 ## Wiring it in
 
@@ -42,10 +43,12 @@ full paths, so the crate needs those as ordinary dependencies, as the examples h
 What `write_for_build()` does, in order:
 
 1. starts a throwaway database in Docker (Testcontainers): PostgreSQL `17-alpine`, MySQL `8.4` or
-   MariaDB `11.8`, or the tag you give with `.image_tag("...")`;
+   MariaDB `11.8`, or the tag you give with `.image_tag("...")`. On SQLite, it makes a file in a
+   temporary folder instead;
 2. runs your migrations into it with the framework's own `Migrator` - the same code your service
    runs at startup;
-3. reads every table of the default schema from `information_schema`;
+3. reads every table of the default schema from `information_schema` (on SQLite, from SQLite's
+   own description of each table);
 4. maps each column to a Rust type;
 5. writes `$OUT_DIR/schema.rs`, which `include_schema!()` pulls in;
 6. tells cargo to run it again when a migration folder changes, and stops the container.
@@ -162,17 +165,47 @@ and so on. See [Repository](/reference/repository/).
 | `blob`, `tinyblob`, `mediumblob`, `longblob`, `binary`, `varbinary` | `Vec<u8>` |
 
 **`TINYINT` (other than `TINYINT(1)`) and unsigned integers stop the build**, asking for a
-forced type: only MySQL and MariaDB have them, and Diesel queries are written once for all three
+forced type: only MySQL and MariaDB have them, and Diesel queries are written once for all four
 databases.
 
 **A `CHAR(36)` is a uuid only on `id` and `*_id` columns**, the same rule as Ekbatan for Java's
 build. Anywhere else it is text. To read another `CHAR(36)` column as a uuid, map the `String`
 yourself in `from_record`.
 
-`DbUuid` reads a uuid the way each database keeps it: PostgreSQL's `uuid`, MySQL's `CHAR(36)`
-text, and MariaDB's `UUID`. So the example's migrations give **the same module, byte for byte,**
-from PostgreSQL, MySQL and MariaDB (`ekbatan-schemagen/tests/generate.rs`), and one schema serves
-every database. The example generates from PostgreSQL.
+`DbUuid` reads a uuid the way each database keeps it: PostgreSQL's `uuid`, MySQL's and SQLite's
+`CHAR(36)` text, and MariaDB's `UUID`. So the example's migrations give **the same module, byte
+for byte,** from PostgreSQL, MySQL, MariaDB and SQLite (`ekbatan-schemagen/tests/generate.rs`),
+and one schema serves every database. The example generates from PostgreSQL.
+
+### SQLite
+
+SQLite keeps each column's type as the migration declares it, and that is what is read, in any
+letter case:
+
+| declared type | Rust type |
+| --- | --- |
+| `CHAR(36)` on a column named `id` or ending `_id`, or `UUID` | `ekbatan::DbUuid` |
+| `BIGINT`, `INTEGER` or `INT`, `SMALLINT` | `i64`, `i32`, `i16` |
+| `BOOLEAN`, `BOOL` | `bool` |
+| `TEXT`, `VARCHAR`, `CHAR`, `CLOB`, `NVARCHAR`, `NCHAR` | `String` |
+| `DECIMAL_TEXT(p, s)`, with `COLLATE decimal` | `rust_decimal::Decimal` |
+| `TIMESTAMP`, `DATETIME` | `chrono::NaiveDateTime` |
+| `TIMESTAMP WITH TIME ZONE`, `TIMESTAMPTZ` | `ekbatan::DbInstant` |
+| `DATE`, `TIME` | `chrono::NaiveDate`, `chrono::NaiveTime` |
+| `DOUBLE`, `DOUBLE PRECISION`; `REAL`, `FLOAT` | `f64`; `f32` |
+| `BLOB`, `BYTEA`, `BINARY`, `VARBINARY` | `Vec<u8>` |
+
+**A `DECIMAL` or `NUMERIC` column stops the build on SQLite.** SQLite keeps it as a float past 15
+digits, so money would lose cents. A column `amount DECIMAL(19,4)` of a table `prices` gives:
+
+```
+prices.amount is DECIMAL(19,4): SQLite keeps such a column as a float past 15 digits, so money would lose cents; declare it DECIMAL_TEXT(p,s) COLLATE decimal, which SQLite keeps as text and ekbatan reads as an exact Decimal
+```
+
+A `DECIMAL_TEXT` column without `COLLATE decimal` stops it too: it would compare as text
+(`'9.5' > '10'`). See [SQLite](/reference/dialects/sqlite/).
+
+### Every database
 
 **Times are `NaiveDateTime`**: the database's zone-less column, holding UTC digits. The repository
 turns them into the model's UTC `Instant` (`record.created_date.and_utc()`) and back
@@ -190,9 +223,9 @@ JSON columns are among them: there is no Rust type for them by default.
 
 | | |
 | --- | --- |
-| `Schemagen::new(dialect)` | which database to generate from: `Dialect::Postgres`, `MySql` or `MariaDb` |
+| `Schemagen::new(dialect)` | which database to generate from: `Dialect::Postgres`, `MySql`, `MariaDb` or `Sqlite` |
 | `.migrations(location)` | a migration folder, relative to the crate, or `embed_migrations!(...)`. Call it more than once for several; they are applied together. At least one |
-| `.image_tag("16-alpine")` | another image tag for the throwaway database |
+| `.image_tag("16-alpine")` | another image tag for the throwaway database (not used on SQLite) |
 | `.includes("wallets\|notifications")` | only tables whose name matches. A regular expression, matched against the whole name, any letter case |
 | `.excludes("tmp_.*")` | leave out tables whose name matches |
 | `.forced_type(ForcedType::new(...))` | a column's Rust type, chosen by you - below |
@@ -209,7 +242,7 @@ any letter case:
 - `include_expression`: `table.column`;
 - `include_types`: the database type as `information_schema` gives it - PostgreSQL's `data_type`
   (`numeric`, `jsonb`), MySQL's and MariaDB's `column_type` (`char(36)`,
-  `bigint(20) unsigned`).
+  `bigint(20) unsigned`) - or, on SQLite, as the migration declares it (`CHAR(3)`).
 
 Either left out matches everything. The first forced type that matches wins.
 
@@ -230,8 +263,8 @@ Schemagen::new(ekbatan::Dialect::Postgres)
 
 The type is written into the module as given, so name it by a path that resolves from where the
 module is included. `.sql_type(...)` names the column's Diesel SQL type (`BigInt`, `Text`, or a
-path to one of your own). The type must convert to and from that SQL type on each of the three
-databases and on `ekbatan::MultiBackend` (the connection for all three), as `ekbatan::DbUuid`
+path to one of your own). The type must convert to and from that SQL type on each of the four
+databases and on `ekbatan::MultiBackend` (the connection for all four), as `ekbatan::DbUuid`
 does. The REST examples have a small one: every `CHAR(3)` column becomes the app's
 `Currency` (`src/currency.rs`: a text wrapper, its conversions written once for every database),
 by a rule in their `build.rs`. Without `.sql_type(...)`, its table gets only the struct: no Diesel table and no
@@ -243,8 +276,9 @@ Left out of the module: `scheduled_tasks`, the migration history (`flyway_schema
 the earlier releases' `_sqlx_migrations` and `_ekbatan_migrations` if they are there), and
 everything outside the
 default schema - which
-leaves out `eventlog.events` and `eventlog.event_notifications`. The framework reads and writes
-those itself; your code does not need their definitions.
+leaves out `eventlog.events` and `eventlog.event_notifications`. On SQLite, which has no other
+schema, `events`, `event_notifications` and `keyed_locks` are left out by name. The framework
+reads and writes those itself; your code does not need their definitions.
 
 ## See also
 

@@ -10,8 +10,9 @@ lead: "The outbox: event rows written in the same transaction as each action. Do
 action's transaction.
 **Created by:** your migration (`V0001__eventlog.sql` in the examples).
 **Where:** `eventlog.events`. On PostgreSQL `eventlog` is a schema in each database; on MySQL and
-MariaDB it is a database of its own, one per server. The place is fixed: the framework names the
-table itself - see [Framework tables](/reference/tables/).
+MariaDB it is a database of its own, one per server. On SQLite, which has no schemas, it is
+`events`, in your own file. The place is fixed: the framework names the table itself - see
+[Framework tables](/reference/tables/).
 
 It is not a model or an entity: it has no version and no `state`. Nothing changes a committed
 row except its `delivered` flag.
@@ -94,6 +95,37 @@ CREATE TABLE eventlog.events (
 
 `CHAR(36) CHARACTER SET ascii`, as on MySQL, works there too.
 
+### SQLite
+
+```sql
+-- V0001__eventlog.sql: plain tables in your own file
+CREATE TABLE events (
+    id              CHAR(36)     NOT NULL PRIMARY KEY,
+    namespace       VARCHAR(255) NOT NULL,
+    action_id       CHAR(36)     NOT NULL,
+    action_name     VARCHAR(255) NOT NULL,
+    action_params   TEXT         NOT NULL,
+    started_date    TIMESTAMP    NOT NULL,
+    completion_date TIMESTAMP    NOT NULL,
+    model_id        VARCHAR(255),
+    model_type      VARCHAR(255),
+    event_type      VARCHAR(255),
+    payload         TEXT,
+    event_date      TIMESTAMP    NOT NULL,
+    delivered       BOOLEAN      NOT NULL
+);
+
+CREATE INDEX idx_events_action_id ON events(action_id);
+
+CREATE INDEX events_undelivered
+    ON events (event_type, event_date)
+    WHERE delivered = FALSE;
+```
+
+A uuid is its 36 characters, a time UTC text (`2026-12-13 10:15:30.123456`), the JSON text kept
+exactly as written, and `delivered` 0 or 1. Ekbatan's SQLite connection sends the framework's
+`eventlog.events` as `events`.
+
 `DATETIME(6)`, not a bare `DATETIME`: the bare form silently cuts times to whole seconds, and
 `event_date` is the table's only ordering key.
 
@@ -157,7 +189,8 @@ The examples create two: one on `action_id`, to find every row of one action, an
 rows not yet delivered, which the fan-out job reads (`delivered = FALSE AND event_type IN (...)`,
 oldest `event_date` first).
 
-On PostgreSQL that second index is **partial** - it holds only the rows still waiting:
+On PostgreSQL and SQLite that second index is **partial** - it holds only the rows still
+waiting:
 
 ```sql
 CREATE INDEX events_undelivered ON eventlog.events (event_type, event_date)

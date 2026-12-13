@@ -199,7 +199,7 @@ that means nothing is refused. See [Config files](/reference/config-files/#local
 This path needs [`event_notifications`](/reference/tables/event-notifications/) and
 [`scheduled_tasks`](/reference/tables/scheduled-tasks/) beside
 [`events`](/reference/tables/events/), and an index on `events` for the fan-out read - partial on
-PostgreSQL, composite on MySQL and MariaDB. The examples' migrations have all of it.
+PostgreSQL and SQLite, composite on MySQL and MariaDB. The examples' migrations have all of it.
 
 ## Fan-out
 
@@ -351,7 +351,7 @@ GROUP BY state;
 
 ## Tested
 
-On PostgreSQL, MySQL and MariaDB (`wallet-example/tests/local_event_handler.rs`): one
+On PostgreSQL, MySQL, MariaDB and SQLite (`wallet-example/tests/local_event_handler.rs`): one
 notification per event and handler, typed delivery, a failing handler retried after its backoff,
 a hopeless one expired, an old event expired without calling its handler, unique names, both
 jobs running end to end in a `JobRegistry`, ended by `stop()`, and both jobs waiting on a

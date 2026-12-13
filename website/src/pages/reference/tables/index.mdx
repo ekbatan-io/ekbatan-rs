@@ -22,6 +22,9 @@ for each database, column by column.
 The local event handler is built on distributed jobs - fan-out and handling *are* jobs - so using
 it means all three tables.
 
+On SQLite, the SQL keyed lock provider needs one more: `keyed_locks`, a row per held key. See
+[Keyed locks](/reference/keyed-locks/#the-sql-provider-on-sqlite).
+
 ## Do I need each table?
 
 | what you are doing | `events` | `event_notifications` | `scheduled_tasks` |
@@ -46,6 +49,7 @@ framework: the executor, the fan-out job and the handling job name them themselv
 | --- | --- |
 | PostgreSQL | `eventlog.events`, `eventlog.event_notifications` - a schema of their own, in each database |
 | MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, **one per server** |
+| SQLite | `events`, `event_notifications` - plain tables in your own file, beside yours: SQLite has no schemas |
 
 `scheduled_tasks` sits in your own schema or database, beside your tables, under that name.
 
@@ -54,11 +58,14 @@ yours. Your first migration creates it, and the login needs the right to create 
 it. Every database on one server shares that `eventlog`, so give each shard a server of its own.
 See [Multi-database](/reference/multi-database/#schema-and-database).
 
+On SQLite, Ekbatan's connection sends the framework's `eventlog.events` as `events`, in your
+file, so the event rows commit with your rows. Each file - each shard - has its own.
+
 ## Getting them into your database
 
 They come from **your own migration files**. The framework has no DDL helper: copy the files from
-the examples - `wallet-example/migrations/postgres`, `.../mysql` and `.../mariadb`, or any example
-in `ekbatan-rs-examples` - and keep them with your own:
+the examples - `wallet-example/migrations/postgres`, `.../mysql`, `.../mariadb` and `.../sqlite`,
+or any example in `ekbatan-rs-examples` - and keep them with your own:
 
 ```
 migrations/
@@ -75,9 +82,9 @@ These are the same table layouts as Ekbatan for Java's, so its migration files f
 copy over too.
 
 The [migrator](/reference/migrations/) applies the same files to every shard, so each shard has
-its own copy of all three tables (on MySQL and MariaDB, each server). The
-[schema generator](/reference/schemagen/) leaves all three out of the module it writes: the
-framework reads and writes them itself.
+its own copy of all three tables (on MySQL and MariaDB, each server; on SQLite, each file). The
+[schema generator](/reference/schemagen/) leaves all three out of the module it writes, and
+SQLite's `keyed_locks` too: the framework reads and writes them itself.
 
 ## See also
 

@@ -84,5 +84,6 @@ Everything else on the [MySQL page](/reference/dialects/mysql/#things-to-know) a
 ## See also
 
 - [MySQL](/reference/dialects/mysql/) - the shared ground
+- [SQLite](/reference/dialects/sqlite/) - the database that is a file
 - [Framework tables](/reference/tables/) · [Multi-database](/reference/multi-database/)
 - [`axum-wallet-rest-async-mariadb`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-mariadb)

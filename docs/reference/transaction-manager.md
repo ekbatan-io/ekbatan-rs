@@ -160,7 +160,8 @@ transaction, write the query with `tx_db(tx, key)` or `tx.db()`.
 ## What a transaction does, step by step
 
 1. Borrow a connection from the shard's **primary** pool.
-2. `BEGIN` (`START TRANSACTION` on MySQL and MariaDB).
+2. `BEGIN` (`START TRANSACTION` on MySQL and MariaDB; on SQLite `BEGIN IMMEDIATE`, which first
+   waits for the file's write lock, up to `busy_timeout`: one writer at a time).
 3. Run your statements on that one connection.
 4. `COMMIT`, and give the connection back.
 

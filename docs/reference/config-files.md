@@ -298,9 +298,9 @@ under Ekbatan for Java's key names:
 
 | key | required | becomes |
 | --- | --- | --- |
-| `jdbcUrl` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, or plain `postgres://` and `mysql://`. Its query parameters become `dataSourceProperties`. No login in it |
-| `username` | no | `username` |
-| `password` | no | `password` |
+| `jdbcUrl` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, `jdbc:sqlite:<path>`, or plain `postgres://` and `mysql://`. Its query parameters become `dataSourceProperties`. No login in it |
+| `username` | no | `username`. Refused on SQLite, which has no login |
+| `password` | no | `password`. Refused on SQLite |
 | `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
 | `minimumIdle` | no | `minimum_idle` |
 | `idleTimeout` | no | `idle_timeout`, **in milliseconds** |

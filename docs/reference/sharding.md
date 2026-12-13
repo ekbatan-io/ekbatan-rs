@@ -205,7 +205,8 @@ says, free to disagree with it. Reading the shard out of the id cannot drift.
 The framework's own tables need no change. Each shard has its own `eventlog.events`, and an
 action's event rows are written to the same database as the rows they describe. So the outbox is
 sharded with no setting. (On MySQL and MariaDB, `eventlog` is one per server: give each shard a
-server of its own. See [Multi-database](/reference/multi-database/#schema-and-database).)
+server of its own. On SQLite each shard is a file, with its event tables in it. See
+[Multi-database](/reference/multi-database/#schema-and-database).)
 
 ## Ids that carry their shard: `ShardedId`
 

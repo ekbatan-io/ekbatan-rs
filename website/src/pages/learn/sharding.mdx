@@ -247,7 +247,7 @@ keeps its own event log**, and an event is written to the database of the row it
 
 On MySQL and MariaDB, give each shard a **server** of its own. The event tables live in a
 database called `eventlog`, and there is one per server, so two shards on one server would both
-try to own it.
+try to own it. On SQLite each shard is a file, with its own event tables.
 
 ## 6. Run it
 

@@ -9,7 +9,8 @@ lead: "Optional: needed only with the local event handler. One delivery row per 
 **Written by:** `EventFanoutJob` creates rows; `EventHandlingJob` updates them.
 **Created by:** your migration (`V0001__eventlog.sql` in the examples, beside `events`).
 **Where:** `eventlog.event_notifications`. On PostgreSQL `eventlog` is a schema in each database;
-on MySQL and MariaDB it is a database of its own, one per server. The place is fixed - see
+on MySQL and MariaDB it is a database of its own, one per server. On SQLite, which has no
+schemas, it is `event_notifications`, in your own file. The place is fixed - see
 [Framework tables](/reference/tables/).
 
 Like `events`, it is a plain row shape, not a model or an entity. The handling job updates its
@@ -83,6 +84,39 @@ CREATE INDEX event_notifications_due ON eventlog.event_notifications (next_retry
 
 As MySQL, with MariaDB's `UUID` type for `id` (`UUID PRIMARY KEY`), `event_id` and `action_id`.
 
+### SQLite
+
+```sql
+CREATE TABLE event_notifications (
+    id              CHAR(36)     NOT NULL PRIMARY KEY,
+    event_id        CHAR(36)     NOT NULL,
+    handler_name    VARCHAR(255) NOT NULL,
+    namespace       VARCHAR(255) NOT NULL,
+    action_id       CHAR(36)     NOT NULL,
+    action_name     VARCHAR(255) NOT NULL,
+    action_params   TEXT         NOT NULL,
+    started_date    TIMESTAMP    NOT NULL,
+    completion_date TIMESTAMP    NOT NULL,
+    model_id        VARCHAR(255),
+    model_type      VARCHAR(255),
+    event_type      VARCHAR(255) NOT NULL,
+    payload         TEXT,
+    event_date      TIMESTAMP    NOT NULL,
+    state           VARCHAR(24)  NOT NULL,
+    attempts        INT          NOT NULL DEFAULT 0,
+    next_retry_at   TIMESTAMP    NOT NULL,
+    created_date    TIMESTAMP    NOT NULL,
+    updated_date    TIMESTAMP    NOT NULL,
+    UNIQUE (event_id, handler_name)
+);
+
+CREATE INDEX event_notifications_due
+    ON event_notifications (next_retry_at)
+    WHERE state IN ('PENDING', 'FAILED');
+```
+
+Times are UTC text, which sorts as time, so `next_retry_at` compares as it should.
+
 `DATETIME(6)` rather than `DATETIME` matters here: `next_retry_at` is compared with times that
 are not whole seconds.
 
@@ -133,9 +167,9 @@ none.
 ## The due index
 
 The handling job reads due rows - `state IN ('PENDING', 'FAILED') AND next_retry_at <= now`,
-oldest `next_retry_at` first - on each shard's primary. On PostgreSQL the index is partial, so
-`SUCCEEDED` and `EXPIRED` rows stay out of it. MySQL and MariaDB have no partial indexes; the
-examples index `next_retry_at` alone there.
+oldest `next_retry_at` first - on each shard's primary. On PostgreSQL and SQLite the index is
+partial, so `SUCCEEDED` and `EXPIRED` rows stay out of it. MySQL and MariaDB have no partial
+indexes; the examples index `next_retry_at` alone there.
 
 ## States
 

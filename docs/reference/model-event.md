@@ -146,8 +146,8 @@ a Java service reads these rows, and a Rust one reads Java's. Known gaps, all av
 - **A `Decimal`** can't hold more than 28 digits, or a negative scale (`1E+3`).
 
 On MySQL the `payload` and `action_params` columns are of the `JSON` type, which keeps a number
-with a fraction as a double: `10.00` reads back as `10.0`. PostgreSQL's `jsonb` and MariaDB keep
-the digits.
+with a fraction as a double: `10.00` reads back as `10.0`. PostgreSQL's `jsonb`, MariaDB and
+SQLite (whose column is `TEXT`) keep the digits.
 
 ## Reading it back
 

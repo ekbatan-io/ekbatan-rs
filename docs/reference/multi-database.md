@@ -1,10 +1,12 @@
 # Multi-database
 
-The three databases, the column-type cheatsheet, and the UTC rule. PostgreSQL, MySQL and MariaDB are supported; this page is what differs between them, and what to write so the same code runs on each.
+The four databases, the column-type cheatsheet, and the UTC rule. PostgreSQL, MySQL, MariaDB and SQLite are supported; this page is what differs between them, and what to write so the same code runs on each.
 
-Three databases are supported: **PostgreSQL, MySQL and MariaDB**. There is no SQLite, and no
-other database. A `DataSourceConfig`'s `Dialect` - `Postgres`, `MySql` or `MariaDb` - says which
-one a pool talks to; MySQL and MariaDB share one driver (mysql_async).
+Four databases are supported: **PostgreSQL, MySQL, MariaDB and SQLite**, and no other. A
+`DataSourceConfig`'s `Dialect` - `Postgres`, `MySql`, `MariaDb` or `Sqlite` - says which one a
+pool talks to; MySQL and MariaDB share one driver (mysql_async), and SQLite is built into the
+binary. SQLite is a file, not a server: no Docker, no login, one writer at a time - see
+[SQLite](/reference/dialects/sqlite/).
 
 Most of the framework works the same on every database. The differences sit in two places: **the
 column types in your migrations**, and a few statements the framework writes differently per
@@ -12,17 +14,17 @@ database for you. Get the column types right and the rest follows.
 
 ## Column-type cheatsheet
 
-| what | PostgreSQL | MySQL | MariaDB | Rust type in the row |
-| --- | --- | --- | --- | --- |
-| an id (uuid) | `UUID` | `CHAR(36) CHARACTER SET ascii` | `UUID`, or `CHAR(36) CHARACTER SET ascii` | `ekbatan::DbUuid` |
-| a moment | `TIMESTAMP` | `DATETIME(6)` | `DATETIME(6)` | `chrono::NaiveDateTime`, holding UTC |
-| money, exact numbers | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `rust_decimal::Decimal` |
-| the version | `BIGINT` | `BIGINT` | `BIGINT` | `i64` |
-| a state, short text | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `String` |
-| true or false | `BOOLEAN` | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (`TINYINT(1)`) | `bool` |
-| JSON (the framework's own columns) | `JSONB` | `JSON` | `JSON` | read by the framework as text |
+| what | PostgreSQL | MySQL | MariaDB | SQLite | Rust type in the row |
+| --- | --- | --- | --- | --- | --- |
+| an id (uuid) | `UUID` | `CHAR(36) CHARACTER SET ascii` | `UUID`, or `CHAR(36) CHARACTER SET ascii` | `CHAR(36)` | `ekbatan::DbUuid` |
+| a moment | `TIMESTAMP` | `DATETIME(6)` | `DATETIME(6)` | `TIMESTAMP` (UTC as text) | `chrono::NaiveDateTime`, holding UTC |
+| money, exact numbers | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `DECIMAL_TEXT(p, s) COLLATE decimal` | `rust_decimal::Decimal` |
+| the version | `BIGINT` | `BIGINT` | `BIGINT` | `BIGINT` | `i64` |
+| a state, short text | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `String` |
+| true or false | `BOOLEAN` | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (0 or 1) | `bool` |
+| JSON (the framework's own columns) | `JSONB` | `JSON` | `JSON` | `TEXT` | read by the framework as text |
 
-The example's `wallets` table, three ways:
+The example's `wallets` table, four ways:
 
 ```sql
 -- PostgreSQL
@@ -61,12 +63,30 @@ CREATE TABLE wallets (
     created_date DATETIME(6)    NOT NULL,
     updated_date DATETIME(6)    NOT NULL
 );
+
+-- SQLite
+CREATE TABLE wallets (
+    id           CHAR(36)            NOT NULL PRIMARY KEY,
+    version      BIGINT              NOT NULL,
+    state        VARCHAR(24)         NOT NULL,
+    owner_id     CHAR(36)            NOT NULL,
+    currency     CHAR(3)             NOT NULL,
+    balance      DECIMAL_TEXT(19, 4) NOT NULL COLLATE decimal,
+    created_date TIMESTAMP           NOT NULL,
+    updated_date TIMESTAMP           NOT NULL
+);
 ```
 
-From these three, [schemagen](/reference/schemagen/) writes **the same Rust module**, byte for
+From these four, [schemagen](/reference/schemagen/) writes **the same Rust module**, byte for
 byte. So one schema module, one model and one repository serve every database.
 
-### Uuids on MySQL and MariaDB
+**Money on SQLite is text.** SQLite has no exact decimal: a `DECIMAL` column turns a value into a
+float past 15 digits. A `DECIMAL_TEXT` column is kept as text, every digit as written, and
+`COLLATE decimal` makes it compare by value (`'9.5' < '10'`). schemagen refuses a plain
+`DECIMAL` there. Add money up in Rust, not with SQLite's `SUM`, which counts in floats. See
+[SQLite](/reference/dialects/sqlite/).
+
+### Uuids on MySQL, MariaDB and SQLite
 
 MySQL has no uuid type, so an id is `CHAR(36)`: the hyphenated text, 36 characters. Add
 `CHARACTER SET ascii` in the migration. Under MySQL's default character set, `utf8mb4`, a
@@ -78,13 +98,16 @@ own `UUID` type, and 16 raw bytes. MariaDB's `UUID` (10.7 and later) is stored i
 reads back the same; the MariaDB examples use it. `BINARY(16)` is not supported for writing: the
 framework would write text into it.
 
-**schemagen reads a MySQL or MariaDB `CHAR(36)` as a uuid only on columns named `id` or ending
-`_id`.** Name your id columns that way.
+SQLite has no uuid type either: an id is a `CHAR(36)`, the same text. It needs no character set.
+
+**schemagen reads a MySQL, MariaDB or SQLite `CHAR(36)` as a uuid only on columns named `id` or
+ending `_id`.** Name your id columns that way.
 
 ### JSON
 
 The framework's own JSON columns - `action_params` and `payload` in the event tables - are
-`JSONB` on PostgreSQL and `JSON` on MySQL and MariaDB. The framework reads and writes them itself.
+`JSONB` on PostgreSQL, `JSON` on MySQL and MariaDB, and `TEXT` on SQLite, which keeps them
+exactly as written. The framework reads and writes them itself.
 
 For JSON columns in your own tables, there is no built-in Rust type: schemagen stops at one and
 asks for a [forced type](/reference/schemagen/#forced-types).
@@ -109,8 +132,9 @@ notifications or the job table. Every time the framework writes comes from a `Cl
 `SystemClock` by default, `VirtualClock` in tests - never from the wall clock read on the spot.
 
 **Times are cut to whole microseconds.** `SystemClock::instant()` gives UTC cut to microseconds,
-and a model's dates are cut the same way when it is built. The three databases keep no finer
-detail, so a value reads back equal to what was written.
+and a model's dates are cut the same way when it is built. PostgreSQL, MySQL and MariaDB keep no
+finer detail, and SQLite's text keeps what was written, so a value reads back equal to what was
+written.
 
 ### The rule
 
@@ -120,7 +144,8 @@ time bugs come from. It has three parts:
 1. **In your code, UTC.** Take the time from the framework's clock (`self.clock.instant()` in an
    action), not from the local time. Turn it into a person's local time only where you show it.
 2. **In the columns, no zone.** `TIMESTAMP` (without time zone) on PostgreSQL, `DATETIME(6)` on
-   MySQL and MariaDB, holding UTC.
+   MySQL and MariaDB, `TIMESTAMP` on SQLite (UTC as text, such as
+   `2026-12-13 10:15:30.123456`), holding UTC.
    - **Not `TIMESTAMPTZ`** for your own columns: it makes the session's zone part of every write
      and read.
    - **Not a bare `DATETIME`** on MySQL and MariaDB: it silently cuts to whole seconds, and the
@@ -131,7 +156,8 @@ time bugs come from. It has three parts:
    server in UTC (`TZ=UTC` on the container; `timezone = 'UTC'` on PostgreSQL). On MySQL and
    MariaDB, each session's `time_zone` is already set to `+00:00`; leave the `timezone` driver
    setting alone. On PostgreSQL each session's `TimeZone` is set to UTC too, whatever the
-   database's default: a `-c TimeZone=...` in the `options` driver setting is overridden.
+   database's default: a `-c TimeZone=...` in the `options` driver setting is overridden. SQLite
+   has no session zone, and its own clock (`CURRENT_TIMESTAMP`, `datetime('now')`) is UTC.
 
 The one framework table that steps off this rule is `scheduled_tasks`, whose layout is
 db-scheduler's: its PostgreSQL times are `timestamp with time zone`. See
@@ -168,12 +194,18 @@ so every shard - has its own.
    events by type alone. So give each shard a server of its own. The framework's own tests run one
    server per shard on MySQL and MariaDB for this reason.
 
+**On SQLite** there are no schemas: a file is the whole database. So the two tables are plain
+`events` and `event_notifications`, in your own file, beside your tables; Ekbatan's SQLite
+connection sends the framework's `eventlog.events` as `events`. Nothing has to be created first,
+and they commit with your rows, as elsewhere. Each file - each shard - has its own. (A second
+file attached to the connection would commit on its own; that is why they are not in one.)
+
 You never tell the framework where these tables are: the executor, the fan-out job and the
 handling job name them themselves. See [Framework tables](/reference/tables/).
 
-## Partial indexes (PostgreSQL only)
+## Partial indexes (PostgreSQL and SQLite)
 
-PostgreSQL can index only the rows a `WHERE` picks:
+PostgreSQL and SQLite can index only the rows a `WHERE` picks:
 
 ```sql
 CREATE INDEX events_undelivered ON eventlog.events (event_type, event_date)
@@ -188,25 +220,27 @@ CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, ev
 ```
 
 The partial one holds only the rows still waiting, so it stays small however large the table
-grows. The examples use it on PostgreSQL.
+grows. The examples use it on PostgreSQL and SQLite (where the table is plain `events`).
 
 ## What the framework does differently per database
 
-| | PostgreSQL | MySQL | MariaDB |
-| --- | --- | --- | --- |
-| `INSERT ... RETURNING` | yes: `add` gives back the row as stored | **no**: `add` gives back the model as given | yes |
-| `UPDATE ... RETURNING` | yes | no: `update` gives back the model's next version | no: the same |
-| many ids in one read | `id = ANY($1)`, one array parameter | `id IN (...)` | `id IN (...)` |
-| insert, ignoring a duplicate | `ON CONFLICT DO NOTHING` | `INSERT IGNORE` | `INSERT IGNORE` |
-| keyed lock | `pg_advisory_lock` | `GET_LOCK`; waits rounded to whole seconds | `GET_LOCK` |
-| migration lock | advisory lock | `GET_LOCK` | `GET_LOCK` |
-| schema changes in a migration | rolled back with it | commit on their own | commit on their own |
-| TLS by default | when the server offers it | when the server offers it | when the server offers it |
-| a password login without TLS | works | works, with the server's key, unchecked - see [MySQL](/reference/dialects/mysql/) | works |
+| | PostgreSQL | MySQL | MariaDB | SQLite |
+| --- | --- | --- | --- | --- |
+| `INSERT ... RETURNING` | yes: `add` gives back the row as stored | **no**: `add` gives back the model as given | yes | not used: `add` gives back the model as given |
+| `UPDATE ... RETURNING` | yes | no: `update` gives back the model's next version | no: the same | not used: the same |
+| many ids in one read | `id = ANY($1)`, one array parameter | `id IN (...)` | `id IN (...)` | `id IN (...)` |
+| values in one statement, at most | 65535 | 65535 | 65535 | 32766 |
+| an insert that skips a duplicate, when you write one | `ON CONFLICT DO NOTHING` | `INSERT IGNORE` | `INSERT IGNORE` | `ON CONFLICT DO NOTHING` |
+| a transaction starts with | `BEGIN` | `START TRANSACTION` | `START TRANSACTION` | `BEGIN IMMEDIATE`: the file's write lock first; one writer at a time |
+| keyed lock | `pg_advisory_lock` | `GET_LOCK`; waits rounded to whole seconds | `GET_LOCK` | a row of your `keyed_locks` table |
+| migration lock | advisory lock | `GET_LOCK` | `GET_LOCK` | the file's write lock |
+| schema changes in a migration | rolled back with it | commit on their own | commit on their own | rolled back with it |
+| TLS by default | when the server offers it | when the server offers it | when the server offers it | none: a file has no network |
+| a password login without TLS | works | works, with the server's key, unchecked - see [MySQL](/reference/dialects/mysql/) | works | no login |
 
 ## Adding another database
 
-Only these three are supported. Another one takes a change to the framework itself: a Diesel
+Only these four are supported. Another one takes a change to the framework itself: a Diesel
 backend that diesel-async can drive, the migrator's part for that database (its history table,
 its lock and how it runs a file, as Flyway's), the per-database statements above, the lock
 provider, and schemagen's type mapping.
@@ -214,7 +248,8 @@ provider, and schemagen's type mapping.
 ## See also
 
 - [PostgreSQL](/reference/dialects/postgresql/) · [MySQL](/reference/dialects/mysql/) ·
-  [MariaDB](/reference/dialects/mariadb/) - one page each, for what only that database does
+  [MariaDB](/reference/dialects/mariadb/) · [SQLite](/reference/dialects/sqlite/) - one page
+  each, for what only that database does
 - [schemagen](/reference/schemagen/) - how it reads your database back
 - [Framework tables](/reference/tables/) - the shape of `events` and its neighbours, per database
 - [Migrations](/reference/migrations/) - one schema change per file on MySQL and MariaDB

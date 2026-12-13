@@ -134,9 +134,10 @@ enabled = true
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
   the variable is missing. In TOML a placeholder is always quoted, a number's too:
   `maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20.
-- `jdbcUrl` keeps Java's form: `jdbc:postgresql://`, `jdbc:mysql://` or `jdbc:mariadb://`. The
-  database type comes from it. The login goes in `username` and `password`, never in the URL:
-  a URL with a login or a secret in it is refused, because URLs get logged.
+- `jdbcUrl` keeps Java's form: `jdbc:postgresql://`, `jdbc:mysql://` or `jdbc:mariadb://`, and
+  `jdbc:sqlite:<path>` for a SQLite file, which has no login. The database type comes from it.
+  The login goes in `username` and `password`, never in the URL: a URL with a login or a secret
+  in it is refused, because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
 - The file may be YAML or JSON instead: `EkbatanConfig::load` picks the format by the
@@ -311,7 +312,7 @@ let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lockConfig")?));
 | --- | --- | --- | --- |
 | **`primaryConfig`** | requests: the executor and the repositories | requests waiting on the database at once | the ordinary one |
 | **`jobsConfig`** | the job scheduler: finding due jobs, claiming them, stamping heartbeats | a handful; the examples use 5 | if requests take every connection, the heartbeat cannot be written. **A job whose heartbeat stops for 60 seconds is taken for dead and run again on another instance** |
-| **`lockConfig`** | keyed locks | the most locks held at the same time; the examples use 30 | a held lock keeps its connection for as long as it is held: the lock belongs to that connection's session (`pg_advisory_lock`, or `GET_LOCK` on MySQL and MariaDB) |
+| **`lockConfig`** | keyed locks | the most locks held at the same time; the examples use 30 | a held lock keeps its connection for as long as it is held: the lock belongs to that connection's session (`pg_advisory_lock`, or `GET_LOCK` on MySQL and MariaDB; on SQLite the lock is a row, and its connection is kept all the same) |
 
 Two things are easy to miss:
 

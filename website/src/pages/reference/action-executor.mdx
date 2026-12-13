@@ -209,9 +209,10 @@ One transaction, on one shard, holding:
 They commit together or not at all. If an UPDATE finds a row at another version, or the event
 rows can't be written, the transaction rolls back with everything in it.
 
-One statement carries at most 65535 values on all three databases. A type with more rows than
-fit (8191 rows of an 8-column table; 5041 event rows) is written in several statements, in
-order, inside the same transaction. (Java's jOOQ sends such a batch as one statement with the
+One statement carries at most 65535 values on PostgreSQL, MySQL and MariaDB, and 32766 on
+SQLite. A type with more rows than fit (8191 rows of an 8-column table, 4095 on SQLite; 5041
+event rows, 2520 on SQLite) is written in several statements, in order, inside the same
+transaction. (Java's jOOQ sends such a batch as one statement with the
 values written into the SQL.)
 
 A call that staged nothing writes its one event row on the default shard.

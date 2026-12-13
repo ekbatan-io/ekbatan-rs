@@ -88,7 +88,7 @@ before anything runs.
 
 The ready-made methods need the table to have an `id`, a `version` and a `state` column.
 
-UUID columns come as `DbUuid`, a wrapper that reads the same from all three databases
+UUID columns come as `DbUuid`, a wrapper that reads the same from all four databases
 (`record.id.0` is the `Uuid`). Timestamp columns come as `chrono::NaiveDateTime`: a model's
 `Instant` goes in with `.naive_utc()` and comes out with `.and_utc()`, the digits unchanged. See
 [Multi-database](/reference/multi-database/).
@@ -198,8 +198,9 @@ repo.update_all_no_result(tx, &models).await?;
 `Some(tx)` the write joins that [transaction](/reference/transaction-manager/). With `None` it
 runs on its own on the shard's primary and commits at once.
 
-A batch with more values than one statement can carry (65535 on all three databases: 8191 rows
-of an 8-column table) goes in several statements, in order. No transaction is opened for them.
+A batch with more values than one statement can carry (65535 on PostgreSQL, MySQL and MariaDB:
+8191 rows of an 8-column table; 32766 on SQLite: 4095 rows) goes in several statements, in
+order. No transaction is opened for them.
 With `Some(tx)` they join it, so they are all or nothing with the rest of that transaction (an
 action's writes always are). With `None` each statement commits as it runs: if one fails, the
 ones before it stay saved. Pass a transaction when a large batch has to be all or nothing.
@@ -215,10 +216,10 @@ ones before it stay saved. Pass a transaction when a large batch has to be all o
 
 What the others return depends on the database:
 
-| | PostgreSQL | MariaDB | MySQL |
-|---|---|---|---|
-| `add`, `add_all` | the rows read back (`RETURNING`) | the rows read back (`RETURNING`) | the values as given |
-| `update`, `update_all` | the rows read back (`RETURNING`) | the values at version + 1 | the values at version + 1 |
+| | PostgreSQL | MariaDB | MySQL | SQLite |
+|---|---|---|---|---|
+| `add`, `add_all` | the rows read back (`RETURNING`) | the rows read back (`RETURNING`) | the values as given | the values as given |
+| `update`, `update_all` | the rows read back (`RETURNING`) | the values at version + 1 | the values at version + 1 | the values at version + 1 |
 
 A row read back has no events. A value given back as passed keeps the events it carried.
 
@@ -285,7 +286,7 @@ Every one of them:
 - **runs on its own**, outside any transaction.
 
 `find_all_by_ids` groups the ids by shard and asks each shard once (`id = ANY(...)` on
-PostgreSQL, `id IN (...)` on MySQL and MariaDB). A repeated id is asked for once.
+PostgreSQL, `id IN (...)` on MySQL, MariaDB and SQLite). A repeated id is asked for once.
 `find_one_where` returns the row of the first shard that has one; more than one matching row on a
 shard is `Error::TooManyRows`.
 
@@ -352,7 +353,7 @@ db.get_optional::<Record, _>(query)?          // -> Option<Record>: the first ro
 db.get_result::<i64, _>(query)?               // -> one row, such as a count
 db.execute(statement)?                        // -> rows changed (usize)
 db.with_connection(async |connection| ...)?   // a statement that differs by database
-db.dialect()                                  // Postgres, MySql or MariaDb
+db.dialect()                                  // Postgres, MySql, MariaDb or Sqlite
 
 // ekbatan::blocking::Dbs: every shard at the same time
 dbs.load::<Record, _>(query)?                 // -> every shard's rows
@@ -377,22 +378,24 @@ dbs.get_results::<i64, _>(query).await?
 dbs.into_vec()
 ```
 
-A query is a Diesel query, written once for all three databases; it becomes the shard's SQL
+A query is a Diesel query, written once for all four databases; it becomes the shard's SQL
 when it runs. It owns its values (a `String`, not a borrowed `&str`). It gives back a generated
 record (`.select(WalletsRecord::as_select())`), a column, a tuple of columns, or a struct of your
 own that derives Diesel's `Queryable`. `get_result` with no row is `Error::Database(NotFound)`.
 Bring the query methods in with `use diesel::prelude::*;`.
 
-A few statements differ by database: an INSERT that skips duplicates, `RETURNING` (PostgreSQL
-and MariaDB only). `with_connection` hands you the connection; match on it and write each
+A few statements differ by database: an INSERT that skips duplicates, `RETURNING` (PostgreSQL,
+MariaDB and SQLite only). `with_connection` hands you the connection; match on it and write each
 database's statement. Run them with `diesel_async::RunQueryDsl` (imported by name, it replaces
 the blocking one the prelude brings):
 
 ```rust
+use diesel::sql_types::{BigInt, Text, Timestamp};
 use diesel_async::RunQueryDsl;
-use ekbatan::AnyConnection;
+use ekbatan::{AnyConnection, DbDecimal, DbDecimalSql, DbUuidSql};
 
-let values = Self::to_record(wallet).insert_values();
+let record = Self::to_record(wallet);
+let values = record.insert_values();
 let added = self
     .tx_db_else_db(tx, wallet.id())?
     .with_connection(async move |connection| {
@@ -417,10 +420,33 @@ let added = self
                     .execute(connection)
                     .await?
             }
+            // SQLite's is PostgreSQL's statement, written out so the balance is bound as
+            // SQLite's decimal text: Diesel's own `Numeric` is a float there.
+            AnyConnection::Sqlite(connection) => {
+                diesel::sql_query(
+                    "INSERT INTO wallets (id, version, state, owner_id, currency, balance, \
+                     created_date, updated_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+                     ON CONFLICT (id) DO NOTHING",
+                )
+                .bind::<DbUuidSql, _>(record.id)
+                .bind::<BigInt, _>(record.version)
+                .bind::<Text, _>(record.state)
+                .bind::<DbUuidSql, _>(record.owner_id)
+                .bind::<Text, _>(record.currency)
+                .bind::<DbDecimalSql, _>(DbDecimal(record.balance))
+                .bind::<Timestamp, _>(record.created_date)
+                .bind::<Timestamp, _>(record.updated_date)
+                .execute(connection)
+                .await?
+            }
         })
     })
     .await?;
 ```
+
+The SQLite arm is the wallet example's (`wallet-example/src/repository/wallet_repository.rs`,
+`add_if_absent`). On SQLite, bind money as `DbDecimalSql` in a statement of your own; queries
+through `db` bind it right on their own. See [SQLite](/reference/dialects/sqlite/).
 
 In blocking code it is the same, without the last `.await`: `work` stays async, as Diesel's
 connections are.

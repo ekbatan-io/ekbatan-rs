@@ -240,7 +240,7 @@ event's fields in the order you declared them. Field names are camelCase (`new_b
 `Instant` is ISO-8601 text in UTC. This is the JSON Ekbatan for Java writes, byte for byte.
 
 On MySQL, the JSON column itself keeps numbers as doubles, so `10.00` is read back as `10.0`
-(for Java's rows too). PostgreSQL and MariaDB keep the digits.
+(for Java's rows too). PostgreSQL, MariaDB and SQLite keep the digits.
 
 A few types do not match Java's JSON, so avoid them in events: `NaiveDateTime` (use `Instant`),
 `HashMap` (its order is random), and raw bytes.

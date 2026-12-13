@@ -274,7 +274,7 @@ You do not need all of it on day one. The rule that matters stays the same:
 business state + event row commit together
 ```
 
-ekbatan-rs runs on PostgreSQL, MySQL and MariaDB. It is not on crates.io yet.
+ekbatan-rs runs on PostgreSQL, MySQL, MariaDB and SQLite. It is not on crates.io yet.
 
 ## Suggested next steps
 
@@ -300,3 +300,5 @@ wallet through its life. It needs only Docker:
 ```bash
 cargo run -p wallet-service-pg
 ```
+
+With no Docker at all, `axum-wallet-rest-sqlite` runs the REST example on a SQLite file.

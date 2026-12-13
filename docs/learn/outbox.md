@@ -84,7 +84,8 @@ The action happened, and that is worth keeping. A reader skips those rows with
 The action's parameters are stored as they were passed. Keep secrets out of them.
 
 The table is `eventlog.events`, and you never write to it yourself. On PostgreSQL `eventlog` is a
-schema; on MySQL and MariaDB it is a database of its own, on the same server. Your
+schema; on MySQL and MariaDB it is a database of its own, on the same server; SQLite has no
+schemas, so there the table is plain `events`, in the app's own file. Your
 app's first migration creates it, as the examples' `V0001__eventlog.sql` does. All columns, for each database: [`events`](/reference/tables/events/).
 
 The table layout and the event JSON are the same as Ekbatan for Java's, so a Java service, or

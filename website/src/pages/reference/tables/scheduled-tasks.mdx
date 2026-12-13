@@ -9,8 +9,8 @@ lead: "Optional. One row per distributed job: the slot, the claim, the heartbeat
 [local event handler](/reference/events/local-event-handler/).
 **Written by:** the `JobRegistry`, on the pool you give it.
 **Created by:** your migration (`V0002__scheduled_tasks.sql` in the examples).
-**Where:** `scheduled_tasks`, in your own schema or database, beside your tables. The name is
-fixed.
+**Where:** `scheduled_tasks`, in your own schema or database (on SQLite, your file), beside your
+tables. The name is fixed.
 
 The table's layout is **[db-scheduler](https://github.com/kagkarlsson/db-scheduler)'s**, the
 scheduling library Ekbatan for Java runs its jobs on. This framework runs its jobs on
@@ -76,6 +76,34 @@ MariaDB: a UTC time to the microsecond, good until the year 9999. Older copies o
 `TIMESTAMP(6)`, which ends in January 2038 (on MariaDB 11.5 and later, in 2106); don't. It fails
 sooner than that, too: db-scheduler writes the year 2500 as "never" when a cron pattern has no next
 time, and a `TIMESTAMP` refuses it. The `(6)` matters: the times compared are not whole seconds.
+
+### SQLite
+
+```sql
+create table scheduled_tasks (
+    task_name varchar(100),
+    task_instance varchar(100),
+    task_data blob,
+    execution_time TIMESTAMP,
+    picked BIT,
+    picked_by varchar(50),
+    last_success TIMESTAMP,
+    last_failure TIMESTAMP,
+    consecutive_failures INT,
+    last_heartbeat TIMESTAMP,
+    version BIGINT,
+    priority SMALLINT,
+    PRIMARY KEY (task_name, task_instance)
+);
+
+CREATE INDEX execution_time_idx ON scheduled_tasks (execution_time);
+CREATE INDEX last_heartbeat_idx ON scheduled_tasks (last_heartbeat);
+CREATE INDEX priority_execution_time_idx on scheduled_tasks (priority desc, execution_time asc);
+```
+
+db-scheduler's `sqlite_tables.sql`, as it is. SQLite keeps the `TIMESTAMP` columns as text: the
+scheduler writes UTC times there, as Ekbatan writes them elsewhere on SQLite, and they sort as
+time. SQLite has no row locks, so due jobs are read first, then each is picked by its version.
 
 ## Columns
 

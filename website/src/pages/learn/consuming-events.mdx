@@ -331,7 +331,9 @@ writes it the same way every time.
 
 The event tables live in `eventlog`: a schema of its own on PostgreSQL, and a database of its
 own on MySQL and MariaDB. On MySQL and MariaDB that one database serves the whole server, which
-is also why each shard needs a server of its own there.
+is also why each shard needs a server of its own there. SQLite has no schemas: there the tables
+are plain `events` and `event_notifications`, in the app's own file, so a reader of SQLite's
+rows reads `events`.
 
 | column | holds |
 | --- | --- |

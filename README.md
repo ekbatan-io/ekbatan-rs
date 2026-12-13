@@ -2,7 +2,7 @@
 
 The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and
 [ekbatan-py](https://github.com/ekbatan-io/ekbatan-py) (Python): a persistence framework for
-event-driven systems on PostgreSQL, MySQL and MariaDB.
+event-driven systems on PostgreSQL, MySQL, MariaDB and SQLite.
 
 - **Actions** stage changes to immutable, versioned models; the executor writes them, together
   with the events the models carry, in **one transaction per shard** (the outbox pattern, built
@@ -26,18 +26,24 @@ cargo run -p wallet-service-pg   # one wallet's life, start to end
 ```
 
 More in [`ekbatan-rs-examples/`](ekbatan-rs-examples/): REST services on each database (axum),
-a sharded one, a saga, and a job worker.
+a sharded one, a saga, and a job worker. The SQLite one needs no Docker:
+
+```sh
+cd ekbatan-rs-examples/axum-wallet-rest-sqlite
+cargo run -p axum-wallet-rest-sqlite   # the API on http://localhost:8080/wallets
+```
 
 ## Develop
 
 ```sh
-cargo test                                   # the framework, on PostgreSQL, MySQL and MariaDB
+cargo test                                   # the framework, on PostgreSQL, MySQL, MariaDB and SQLite
 cargo test -p axum-wallet-rest-async-pg            # one example
 python3 ekbatan-rs-examples/sync-examples.py --check
 ```
 
 Both need Docker: the tests start their databases, and building generates each schema from a
-throwaway database with the migrations applied.
+throwaway database with the migrations applied. The SQLite examples need none: their databases
+are files.
 
 ## License
 

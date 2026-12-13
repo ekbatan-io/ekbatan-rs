@@ -153,10 +153,12 @@ Python task, back in.)
 | `InProcessKeyedLockProvider` | one process | a tokio mutex per key | for tests and single-process apps. Callers of one key are served in the order they came. Keys nobody holds or waits for are forgotten |
 | `SqlKeyedLockProvider` on PostgreSQL | every process on the database | `pg_advisory_lock`, held by a session | one connection per lease |
 | `SqlKeyedLockProvider` on MySQL or MariaDB | every process on the server | `GET_LOCK` | one connection per lease. Lock names are server-wide |
+| `SqlKeyedLockProvider` on SQLite | every process using the file | a row of your `keyed_locks` table, with a time it runs out | one connection per lease. A holder that dies frees the key only when `max_hold` runs out. See [below](#the-sql-provider-on-sqlite) |
 | `RedisKeyedLockProvider` (the `redis` feature) | every process on the Redis, Java's and Python's included | Redisson's lock: a hash with an expiry | no connection while held; one per waiter while it waits. A holder that dies frees the key only when `max_hold` runs out |
 
-`PostgresKeyedLockProvider`, `MySqlKeyedLockProvider` and `MariaDbKeyedLockProvider` are other
-names for `SqlKeyedLockProvider`; it picks its SQL from the pool's dialect.
+`PostgresKeyedLockProvider`, `MySqlKeyedLockProvider`, `MariaDbKeyedLockProvider` and
+`SqliteKeyedLockProvider` are other names for `SqlKeyedLockProvider`; it picks its SQL from the
+pool's dialect.
 
 ```rust
 use ekbatan::keyed_lock::{InProcessKeyedLockProvider, SqlKeyedLockProvider};
@@ -173,14 +175,15 @@ an `AsyncLease` of its own, so it can't write a fake provider. (Ekbatan for Java
 no in-process provider; their apps can.)
 
 **Services that share a lock must share where it lives:** the SQL provider's in one database (on
-MySQL and MariaDB, one server), the Redis provider's in one Redis.
+MySQL and MariaDB, one server; on SQLite, one file), the Redis provider's in one Redis.
 
 A provider is a plain value: build it, wrap it in an `Arc`, and hand it to whatever needs it.
 Nothing finds it for you.
 
 ### The SQL provider holds a session
 
-On the database, the lock exists because a connection is open and holds it. So:
+On PostgreSQL, MySQL and MariaDB, the lock exists because a connection is open and holds it.
+So (for SQLite, see [below](#the-sql-provider-on-sqlite)):
 
 - **A holder that dies frees the key.** When its process stops or its connection drops, the
   database ends the session and the lock with it. Nobody has to step in.
@@ -201,7 +204,35 @@ On the database, the lock exists because a connection is open and holds it. So:
 **What a held lock looks like on the server.** Each key is turned into a 64-bit number: the first
 8 bytes of its SHA-256 (`lock_key_hash(key)`). On PostgreSQL that number is the advisory lock's
 key. On MySQL and MariaDB the lock's name is that number in hex, with no prefix. That is what the
-server shows for a held lock. Ekbatan for Java turns keys into the same numbers.
+server shows for a held lock. On SQLite it is the row's `lock_key`. Ekbatan for Java turns keys
+into the same numbers.
+
+### The SQL provider on SQLite
+
+SQLite has no lock that a connection holds, so the lock is a row of a `keyed_locks` table: the
+key's number, its holder, and when it runs out (`max_hold` from when it was taken, in
+milliseconds since 1970, UTC). Taking the lock inserts the row, or takes over one whose time has
+run out; a release deletes it, if it is still the holder's. So:
+
+- **A holder that dies frees the key only when `max_hold` runs out**, as a Redis lock does. Its
+  row stays until then. Keep `max_hold` an honest upper bound for the work, not a generous one.
+- **A held lock still keeps one connection**, as on the other databases, so size `lockConfig`
+  the same way.
+- **A wait given up part way** (its future dropped while it was taking the row) deletes the row
+  it may have taken, in the background. Tested (`wallet-example/tests/keyed_locks.rs`).
+- **Waiters ask again** after a short pause, 5 ms at first, doubling up to 50 ms. So a waiter
+  sees a release within about 50 ms, and waiters are not served in the order they came.
+- **The table is yours to create**, in your migrations, from
+  `ekbatan::keyed_lock::SQLITE_KEYED_LOCKS_TABLE`. Without it, taking a lock fails, and the error
+  gives this `CREATE TABLE`:
+
+```sql
+CREATE TABLE keyed_locks (
+    lock_key INTEGER NOT NULL PRIMARY KEY,
+    owner INTEGER NOT NULL,
+    locked_until INTEGER NOT NULL
+);
+```
 
 ### Give the locks a pool of their own
 
@@ -232,11 +263,13 @@ It waits in **5-second segments**, not in one endless call, and asks again after
   error code (55P03), not its message, so it works whatever language the server answers in
   (tested on a server answering in German).
 - **MySQL and MariaDB:** `GET_LOCK(name, seconds)`, with the wait given in seconds.
+- **SQLite:** an `INSERT` that takes the row when it is free or its time has run out, tried again
+  after a short pause until the segment ends (above).
 
-Within a segment the waiter is queued inside the database, so it gets the lock the moment the
-holder lets go. Each new segment joins at the back, so a long waiter can lose its place to a newer
-one. The connection also sends traffic every five seconds, so network gear does not close a long
-wait as idle.
+Within a segment the waiter is queued inside the database (not on SQLite), so it gets the lock
+the moment the holder lets go. Each new segment joins at the back, so a long waiter can lose its
+place to a newer one. The connection also sends traffic every five seconds, so network gear does
+not close a long wait as idle.
 
 **On MySQL, give `max_wait` in whole seconds.** `GET_LOCK` takes its wait in seconds, and MySQL
 rounds a fraction to the nearest whole second: a 300 ms wait gives up at once, a 700 ms one after

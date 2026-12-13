@@ -31,6 +31,11 @@ the default shard's `max_connections`. **Size per copy, then multiply by the num
 before you compare with what the database allows. A pool opens connections only as they are
 needed, so you may not see the total until the first busy hour.
 
+**On SQLite** there is no server limit to count against, but one write runs at a time: more
+connections don't make writes faster, they wait in turn, each up to `busy_timeout`. And every
+copy of the service has to run on the machine that holds the file: SQLite's `wal` mode does not
+work over a network file system.
+
 What happens when a pool is empty:
 
 - a request waits for a free connection up to `connectionTimeout` (in milliseconds; 30
@@ -94,6 +99,8 @@ Either way:
 See [Migrations](/reference/migrations/).
 
 ## TLS
+
+SQLite is a file, with no network: this section is about the other three.
 
 Connections are encrypted with rustls. There is no OpenSSL to install, and the trusted root
 certificates are Mozilla's, built into the binary: the operating system's certificate store is
@@ -214,7 +221,7 @@ cross-shard action, and it means some shards committed and one did not. See
 
 Keep everything in UTC: the code, the columns and the database server. ekbatan's `Instant` is
 UTC, the framework's tables use time columns without a time zone (`TIMESTAMP` on PostgreSQL,
-`DATETIME(6)` on MySQL and MariaDB), and the examples'
+`DATETIME(6)` on MySQL and MariaDB, `TIMESTAMP` holding UTC text on SQLite), and the examples'
 databases run with `TZ: UTC`.
 
 ## What ekbatan does not do for you yet
@@ -243,8 +250,8 @@ databases run with `TZ: UTC`.
   them unless a `ForcedType` rule names a Rust type.
 
 **And one thing that is not a gap in the code:** this port has not run in production yet. Its
-tests pass on PostgreSQL, MySQL and MariaDB, against real databases, but a passing test suite
-is not the same as a service proven under real load.
+tests pass on PostgreSQL, MySQL, MariaDB and SQLite, against real databases, but a passing test
+suite is not the same as a service proven under real load.
 
 ## See also
 

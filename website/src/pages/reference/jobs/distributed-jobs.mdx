@@ -144,11 +144,11 @@ seconds. The job worker example polls every second for that reason
 **The claim is per slot.** If every instance is down when a slot comes due, the next instance to
 poll runs it, once. One instance never runs the same job twice at the same time.
 
-Tested on PostgreSQL 17, MySQL 8.4 and 26.7, and MariaDB 11.8
+Tested on PostgreSQL 17, MySQL 8.4 and 26.7, MariaDB 11.8, and SQLite 3.54.1
 (`wallet-example/tests/distributed_jobs.rs`): two instances running a 1-second job for 8 seconds
 make about 8 runs, with no slot run twice; failures are counted; a dead run is revived; a run taken
 over mid-way is not recorded; `stop()` waits for a running job; `start()` fails when a job's row
-could not be written. The scheduler underneath has its own tests on the same four databases.
+could not be written. The scheduler underneath has its own tests on the same databases.
 
 ### The rule every job has to obey
 
@@ -319,7 +319,7 @@ clock is the one given. It reports no job metrics either.
 
 One row per job. The row *is* the coordination, not a log of it: the next due time, which
 instance holds the job, and its heartbeat. The layout is db-scheduler's, unchanged; its
-PostgreSQL time columns are `timestamp with time zone`. See
+PostgreSQL time columns are `timestamp with time zone`, and on SQLite they hold UTC text. See
 [`scheduled_tasks`](/reference/tables/scheduled-tasks/) for the DDL and every column.
 
 ## See also

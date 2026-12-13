@@ -116,7 +116,7 @@ Then it runs your `validate` function, if you named one.
 - **`updated_date` defaults to `created_date`**: a row never changed was last updated when it was
   made.
 - **Both are cut to whole microseconds**, because PostgreSQL, MySQL and MariaDB keep no finer
-  detail. A date read back is then equal to the one written.
+  detail (SQLite keeps the text as written). A date read back is then equal to the one written.
 - Both are `Instant` (`chrono::DateTime<Utc>`), stored as given: nothing shifts their zone or
   value on the way in or out.
 

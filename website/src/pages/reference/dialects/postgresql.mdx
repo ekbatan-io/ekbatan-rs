@@ -35,7 +35,7 @@ migrations/
 ```
 
 No grant is needed: the connecting user can normally create a schema in its own database. That is
-why PostgreSQL is the least work of the three. Copy the framework's files from
+why PostgreSQL is the least work of the three servers. Copy the framework's files from
 `wallet-example/migrations/postgres`; each table's DDL is on its page under
 [Framework tables](/reference/tables/).
 
@@ -100,5 +100,6 @@ and `~/.pgpass`, as psql reads them; see
 ## See also
 
 - [Framework tables](/reference/tables/) - the DDL
-- [Multi-database](/reference/multi-database/) - where the three disagree
+- [Multi-database](/reference/multi-database/) - where the four disagree
+- [SQLite](/reference/dialects/sqlite/) - the database that is a file
 - [`axum-wallet-rest-async-pg`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-pg)

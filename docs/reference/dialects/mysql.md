@@ -109,5 +109,6 @@ operating-system user's, as with the `mysql` client.
 ## See also
 
 - [MariaDB](/reference/dialects/mariadb/) - close, and different in ways that matter
+- [SQLite](/reference/dialects/sqlite/) - the database that is a file
 - [Framework tables](/reference/tables/) · [Multi-database](/reference/multi-database/)
 - [`axum-wallet-rest-async-mysql`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/ekbatan-rs-examples/axum-wallet-rest-async-mysql)

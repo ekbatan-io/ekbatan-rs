@@ -9,7 +9,9 @@ Every entry of a shard member's `configs` - `primaryConfig`, `secondaryConfig`, 
 `lockConfig` or any name you add - is one `DataSourceConfig`. The pools, the migrator and the
 schema generator all connect the same way, from the same values. The pools are
 [bb8](https://github.com/djc/bb8) pools of [Diesel](https://diesel.rs) connections
-(diesel-async): tokio-postgres for PostgreSQL, and mysql_async for both MySQL and MariaDB.
+(diesel-async): tokio-postgres for PostgreSQL, mysql_async for both MySQL and MariaDB, and
+SQLite itself, built into the binary, for SQLite, each of its calls run on tokio's blocking
+threads.
 
 ## The fields
 
@@ -32,10 +34,10 @@ start empty and keep the pool's defaults.
 
 | field | default | what it is |
 | --- | --- | --- |
-| `dialect` | - | `Dialect::Postgres`, `Dialect::MySql` or `Dialect::MariaDb` |
-| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. One host; no login and no secret in it |
-| `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username) |
-| `password` | `None` | the login password. Leave it out for a login that has none |
+| `dialect` | - | `Dialect::Postgres`, `Dialect::MySql`, `Dialect::MariaDb` or `Dialect::Sqlite` |
+| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. One host; no login and no secret in it. For SQLite, `jdbc:sqlite:<path>` - see [A SQLite file](#a-sqlite-file) |
+| `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username). SQLite has no login: refused there |
+| `password` | `None` | the login password. Leave it out for a login that has none, and on SQLite |
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
 | `minimum_idle` | `None`: 0 | connections kept open even while unused. Not above `maximum_pool_size` |
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
@@ -62,6 +64,9 @@ So a busy service pays no extra round trip per call. The price, as in Java: if t
 a connection within half a second of its last use, the next query on it can fail once, and the
 connection is thrown away when it comes back.
 
+On SQLite there is no server to lose: a failed query never throws its connection away, as with
+HikariCP over the SQLite JDBC driver.
+
 **The pool opens no connection when it is built.** The first use opens one (with
 `minimum_idle` set, it starts opening those in the background, without waiting). So a service
 can start while its database is still coming up, and a wrong password shows up on the first
@@ -86,11 +91,12 @@ let config = DataSourceConfig::from_jdbc_url(
 | `jdbc:postgresql://`, `postgres://`, `postgresql://` | `Postgres` |
 | `jdbc:mysql://`, `mysql://` | `MySql` |
 | `jdbc:mariadb://`, `mariadb://` | `MariaDb` |
+| `jdbc:sqlite:` | `Sqlite` |
 
-Anything else is refused: PostgreSQL, MySQL and MariaDB are the only databases. The message tells
-two mistakes apart, as Java's does: a URL that names another database ("The URL names 'oracle',
-which Ekbatan does not support"), and one nothing can be read from ("Cannot determine the
-database dialect"). A Java driver's other forms of the three - `jdbc:mysql:aurora://`,
+Anything else is refused: PostgreSQL, MySQL, MariaDB and SQLite are the only databases. The
+message tells two mistakes apart, as Java's does: a URL that names another database ("The URL
+names 'oracle', which Ekbatan does not support"), and one nothing can be read from ("Cannot
+determine the database dialect"). A Java driver's other forms - `jdbc:mysql:aurora://`,
 `jdbc:mariadb:sequential://`, `jdbc:postgresql:database` with no host - are refused by name,
 with the form that is read.
 
@@ -100,6 +106,26 @@ no failover between hosts, and the migrator's driver reads only one.
 The URL's query settings become `data_source_properties`, in order, and are checked as such.
 `%XX` escapes are decoded (`application_name=wallet%20service` is `wallet service`); a `+` stays
 a `+`. The URL kept is the address alone, and an empty login (`//@host`) is dropped from it.
+
+### A SQLite file
+
+A SQLite URL names a file, as the SQLite JDBC driver and Flyway write it, in code and in a
+config file alike: `jdbc:sqlite:wallet.db` is `wallet.db` in the working directory, and
+`jdbc:sqlite:/var/lib/wallet/wallet.db` names it in full. The file is made the first time it is
+opened; its folder has to exist (`unable to open database file` otherwise). Refused, each with
+the reason:
+
+- `jdbc:sqlite::memory:`: an in-memory database lives inside one connection, and Ekbatan opens
+  several to one database (its pools' and the migrator's), so each would get an empty one. In
+  tests, use a file in a temporary folder;
+- a `file:` URI (`jdbc:sqlite:file:wallet.db?mode=ro`): name the path, and put the settings in
+  `data_source_properties`;
+- `sqlite://...`, without `jdbc:`;
+- settings after the path in `DataSourceConfig::new`: they go in `data_source_properties`.
+  `from_jdbc_url` and config files read them from the URL, as on the other databases;
+- a `username` or `password`: SQLite has no login.
+
+See [SQLite](/reference/dialects/sqlite/).
 
 ## The login
 
@@ -134,6 +160,8 @@ WARN No username is configured: the driver logs in as PGUSER, or as the operatin
 ```
 
 Set `username` to log in as anyone else.
+
+SQLite has no login, so there is no warning there either.
 
 **The password is never printed.** `Debug` on a `DataSourceConfig`, or on anything that holds one -
 a `ShardingConfig`, a member, a migration target - shows `<redacted>` for the password, for a
@@ -173,16 +201,28 @@ names that are.
 | `init_command` | one SQL statement run on every new connection, after the settings above: `SET SESSION wait_timeout = 600` |
 | `connect_timeout` | as above |
 
+**SQLite** (`SQLITE_PROPERTIES`), each set on every new connection:
+
+| name | what it does |
+| --- | --- |
+| `busy_timeout` | how many milliseconds a write waits for another before `database is locked`. **5000** unless set |
+| `journal_mode` | `delete`, `truncate`, `persist`, `memory`, `wal`, `off` - any letter case. **`wal`** unless set: readers go on while a write runs |
+| `synchronous` | `off`, `normal`, `full`, `extra`, or `0` to `3`. SQLite's own unless set |
+| `foreign_keys` | `true` or `false` (`on`/`off`, `1`/`0`, `yes`/`no`). **On** unless set, so SQLite checks your `FOREIGN KEY`s |
+| `cache_size` | SQLite's page cache: a number of pages, or of KiB when negative. SQLite's own unless set |
+| `statement-cache-capacity` | as above |
+
 The rules:
 
 - **Names are exactly as written above.** A name from a Java driver is refused, with the list:
   Java's `ApplicationName` is `application_name` here.
 - **`user` and `password` are refused**, in any letter case. They would quietly win over
   `username` and `password`; set those instead.
-- **A value that does not parse** (`sslmode=sometimes`, a cache size or a `connect_timeout` that
-  is not a whole number) is refused, naming the setting and not the value.
+- **A value that does not parse** (`sslmode=sometimes`, `journal_mode=fast`, a cache size or a
+  `connect_timeout` that is not a whole number) is refused, naming the setting and not the value.
 - **The migrator's connection reads them too**, each meaning the same: `options` and
-  `init_command` shape its session, and `connect_timeout` bounds its connect.
+  `init_command` shape its session, `connect_timeout` bounds its connect, and SQLite's settings
+  are set on it as on the app's.
 - **Every value is treated as a secret** and never printed, so a key path or anything else
   sensitive is safe here.
 
@@ -223,6 +263,8 @@ functions, and the files and lines too when the binary has debug info. Set it in
 tests, or in production at a few times the longest a connection should be held.
 
 ## TLS
+
+SQLite is a file, with no network, so this section is about the other three.
 
 Connections are encrypted with [rustls](https://github.com/rustls/rustls). There is no OpenSSL to
 install. The trusted certificate authorities are Mozilla's list, built into the binary; the
@@ -328,4 +370,4 @@ checks first, and warns the same way when no username is set. See
   with Java's key names
 - [Sharding](/reference/sharding/) - where each `DataSourceConfig` sits in the layout
 - [MySQL](/reference/dialects/mysql/) · [MariaDB](/reference/dialects/mariadb/) ·
-  [PostgreSQL](/reference/dialects/postgresql/)
+  [PostgreSQL](/reference/dialects/postgresql/) · [SQLite](/reference/dialects/sqlite/)

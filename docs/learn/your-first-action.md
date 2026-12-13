@@ -174,7 +174,8 @@ ekbatan::include_schema!();
 ```
 
 That gives `Wallets`, the table and its columns, and `WalletsRecord`, one row. So **building
-needs Docker**. The generated file is not committed; it is made again when a migration changes.
+needs Docker** (not on SQLite, whose throwaway database is a file). The generated file is not
+committed; it is made again when a migration changes.
 More in [Migrations](/reference/migrations/) and [Schema generation](/reference/schemagen/).
 
 ## 4. The repository
@@ -617,7 +618,7 @@ methods, so they test directly: `wallet.deposit(Decimal::NEGATIVE_ONE)` is an `E
 
 That is also the limit of it. **That state and events land *together* is a claim about a
 transaction**, and only a test against a real database checks it. Each example has one, run with
-`cargo test -p <example>`; it needs Docker.
+`cargo test -p <example>`; it needs Docker, except on SQLite.
 
 ## Next
 
@@ -633,5 +634,5 @@ transaction**, and only a test against a real database checks it. Each example h
 - Reference: [Action](/reference/action/), [Model](/reference/model/),
   [Repository](/reference/repository/), [`events`](/reference/tables/events/)
 - `ekbatan-rs-examples/wallet-service-pg` and `ekbatan-rs-examples/axum-wallet-rest-async-pg`:
-  the runnable projects this lesson is taken from, with copies of the REST one for MySQL and
-  MariaDB, and examples for sharding, sagas and jobs
+  the runnable projects this lesson is taken from, with copies of the REST one for MySQL,
+  MariaDB and SQLite, and examples for sharding, sagas and jobs

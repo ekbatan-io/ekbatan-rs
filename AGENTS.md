@@ -13,7 +13,7 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `config/` `DataSourceConfig` (`data_source.rs`), `ShardingConfig` / `EkbatanConfig` (`sharding.rs`).
   - `persistence/` `ConnectionProvider` (a bb8 pool of Diesel connections; `connect.rs` opens
     them, with TLS), `TransactionManager` and `DatabaseRegistry` (the blocking ones), `Dialect`,
-    `AnyConnection` (Diesel's connection for all three databases), the column types `DbUuid` /
+    `AnyConnection` (Diesel's connection for all four databases), the column types `DbUuid` /
     `DbDecimal` / `DbJson` / `DbInstant`, the framework's own tables (`tables.rs`); `blocking/`
     (`Db`, `Transaction`, the blocking methods) and `aio/` (`AsyncDb`, `AsyncTransaction`,
     `AsyncTransactionManager`, `AsyncDatabaseRegistry`). The blocking and async registries and
@@ -59,18 +59,20 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   `impl Action` (`impl AsyncAction` for an `async fn perform`), `Params` and `Result` read from
   the signature, the principal optional. Actions are built with struct literals (`pub` fields).
 - `ekbatan-schemagen/` - generates the app's `schema.rs` in `build.rs` from a Docker database
-  with the migrations applied (Java's jOOQ codegen). Building `wallet-example` needs Docker.
+  with the migrations applied (Java's jOOQ codegen); on SQLite from a throwaway file, with no
+  Docker. Building `wallet-example` needs Docker.
 - `db-scheduler/` - the port of db-scheduler (kagkarlsson/db-scheduler), a crate of its own that
   the distributed jobs run on; `ekbatan::db_scheduler` re-exports it. Its plan and ledgers are in
   `db-scheduler/docs` (`PORTING.md` first). Its tests start PostgreSQL 17, MySQL 8.4 and 26.7, and
-  MariaDB 11.8.
+  MariaDB 11.8, and run on SQLite files.
 - `ekbatan-test-support/` - what tests of an app use: `VirtualClock`, `ActionAssert`,
   `blocking::ActionSpec`, `aio::AsyncActionSpec`.
 - `wallet-example/` - the wallet model, schema, repositories, actions, migrations
   (`migrations/<database>`, Java's files), and the tests on real databases.
 - `ekbatan-rs-examples/` - standalone example apps (workspace members, not default members:
-  build one with `-p`): 14, every one a blocking twin (plain name) and an async twin (`-async-`),
-  as Python's. Each `-pg` REST project (blocking and async) is the source of its MySQL and MariaDB copies:
+  build one with `-p`): 16, every one a blocking twin (plain name) and an async twin (`-async-`),
+  as Python's. Each `-pg` REST project (blocking and async) is the source of its MySQL, MariaDB
+  and SQLite copies:
   `python3 ekbatan-rs-examples/sync-examples.py` (`--check` in CI).
 - `age-pins/` - no code: exact pins that hold transitive crates to the 2-week rule.
 - `docs/LEDGER.md` - what is done, what is next, and decisions taken.
@@ -84,12 +86,16 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   connections; the migrator and schemagen use the same drivers. Repository code
   never names a database or a SQL flavour, except a statement that differs by database, which
   matches on the connection in `with_connection`.
-- Supported databases: PostgreSQL, MySQL, MariaDB. A change to the database layer is proven on
-  all three (`cargo test`, needs Docker).
+- Supported databases: PostgreSQL, MySQL, MariaDB, SQLite (a file, built in: SQLite 3.54.1
+  through Diesel's `libsqlite3-sys`). A change to the database layer is proven on all four
+  (`cargo test`; Docker for the three servers, SQLite runs on files in a temporary folder).
+  SQLite's differences: `docs/reference/dialects/sqlite.md`; each SQLite behaviour and its
+  test: `docs/SQLITE-LEDGER.md`.
 - The migrator is Flyway 13.10.3 as a user sees it (`docs/FLYWAY-LEDGER.md`). A change to it is
-  also run beside real Flyway on the three databases: `scripts/flyway-twins/run.sh` (needs a
-  JDK and Docker; CI's `flyway-twins.yml` runs it when the migrator changes). A difference the
-  ledger doesn't allow fails the run.
+  also run beside real Flyway on the three server databases: `scripts/flyway-twins/run.sh` (needs
+  a JDK and Docker; CI's `flyway-twins.yml` runs it when the migrator changes). A difference the
+  ledger doesn't allow fails the run. SQLite's twin runs wait for the SQLite JDBC driver's
+  download to be approved; until then they say they are pending.
 - 2-week rule: a crate release is adopted only once it is at least 14 days old, transitive ones
   included. Stable cargo has no date cutoff, so young transitive crates are pinned in `age-pins/`.
 - The toolchain is pinned in `rust-toolchain.toml`.

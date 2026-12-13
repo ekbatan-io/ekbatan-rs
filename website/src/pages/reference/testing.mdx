@@ -194,8 +194,8 @@ A model keeps whole microseconds, so compare a model's date with
 
 `ActionSpec` checks what an action decides. What the executor then does - the transaction, the
 event rows, the retries - is tested by running the real executor against a real database. The
-examples start one in Docker with testcontainers; see `wallet-example/tests/actions.rs` in the
-repository.
+examples start one in Docker with testcontainers, or on SQLite open a file in a temporary
+folder; see `wallet-example/tests/actions.rs` in the repository.
 
 ## See also
 
