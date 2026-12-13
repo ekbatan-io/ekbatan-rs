@@ -139,6 +139,18 @@ pub(crate) trait Database: Send + Sized {
     /// The user the connection logged in as (`installed_by`, `${flyway:user}`).
     fn current_user(&self) -> &str;
 
+    /// Why no schema could be found for the history (PostgreSQL's `search_path` empty, no
+    /// database in a MySQL URL): Flyway's refusal, made once its first lines are logged.
+    fn schema_problem(&self) -> Option<&str>;
+
+    /// The start of the JDBC URL Java's driver would be given (`jdbc:postgresql:`), all Flyway
+    /// shows of it: `DatabaseTypeRegister.redactJdbcUrl` masks the rest.
+    fn jdbc_prefix(&self) -> &'static str;
+
+    /// The product and its major and minor version, as Java's driver reports them and Flyway
+    /// logs them (`PostgreSQL 17.12`, `MySQL 8.4`, `MariaDB 11.8`).
+    fn product(&self) -> String;
+
     /// A file cut into statements, each marked for whether it can run in a transaction;
     /// statements this database's migrator doesn't run are refused.
     fn script(

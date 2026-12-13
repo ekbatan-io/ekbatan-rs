@@ -58,36 +58,33 @@ pub(crate) struct Settings {
     pub output_query_results: bool,
 }
 
-/// The settings read: what Flyway refuses when it is configured.
-struct Checked {
-    target: MigrationVersion,
-    fail_on_missing_target: bool,
-    ignore_patterns: Vec<ValidatePattern>,
-    baseline_version: MigrationVersion,
-}
-
 impl Settings {
-    /// Refuses what Flyway's configuration refuses, before anything connects.
-    pub(crate) fn check(&self) -> Result<(), String> {
-        self.checked().map(|_| ())
+    /// Flyway's `getTarget`: the target version. Flyway 13.10.3 reads it, and refuses a value it
+    /// can't read, only where a command needs it (`info`, `validate`, `migrate`), once
+    /// connected; so does this.
+    fn target(&self) -> Result<MigrationVersion> {
+        let target = self.target.strip_suffix('?').unwrap_or(&self.target);
+        MigrationVersion::from_setting(target).map_err(other)
     }
 
-    fn checked(&self) -> Result<Checked, String> {
-        // Flyway's `setTarget`: a trailing `?` means a missing target version is no error.
-        let (target, fail_on_missing_target) = match self.target.strip_suffix('?') {
-            Some(target) => (target, false),
-            None => (self.target.as_str(), true),
-        };
-        Ok(Checked {
-            target: MigrationVersion::from_setting(target)?,
-            fail_on_missing_target,
-            ignore_patterns: self
-                .ignore_migration_patterns
-                .iter()
-                .map(|pattern| ValidatePattern::parse(pattern))
-                .collect::<Result<_, _>>()?,
-            baseline_version: MigrationVersion::from_setting(&self.baseline_version)?,
-        })
+    /// A trailing `?` on the target means a missing target version is no error.
+    fn fail_on_missing_target(&self) -> bool {
+        !self.target.ends_with('?')
+    }
+
+    /// Flyway's `getIgnoreMigrationPatterns`, read where Flyway reads it (`validate`, `migrate`
+    /// before it validates, `repair` for each migration it looks at).
+    fn ignore_patterns(&self) -> Result<Vec<ValidatePattern>> {
+        self.ignore_migration_patterns
+            .iter()
+            .map(|pattern| ValidatePattern::parse(pattern).map_err(other))
+            .collect()
+    }
+
+    /// Flyway's `getBaselineVersion`, read where Flyway reads it (`baseline`, and `migrate`
+    /// when it baselines).
+    fn baseline_version(&self) -> Result<MigrationVersion> {
+        MigrationVersion::from_setting(&self.baseline_version).map_err(other)
     }
 }
 
@@ -152,17 +149,16 @@ pub(crate) async fn run(
     config: &DataSourceConfig,
     settings: &Settings,
 ) -> std::result::Result<Outcome, Failure> {
-    let checked = settings.checked().map_err(other)?;
     match config.dialect {
         Dialect::Postgres => {
             let db = Postgres::open(config, settings.postgresql_transactional_lock)
                 .await
                 .map_err(Failure::Connect)?;
-            Runner::start(db, settings, checked, command).await
+            Runner::start(db, settings, command).await
         }
         Dialect::MySql | Dialect::MariaDb => {
             let db = MySql::open(config).await.map_err(Failure::Connect)?;
-            Runner::start(db, settings, checked, command).await
+            Runner::start(db, settings, command).await
         }
     }
 }
@@ -171,7 +167,6 @@ pub(crate) async fn run(
 struct Runner<'s, D: Database> {
     db: D,
     settings: &'s Settings,
-    checked: Checked,
     /// The history table's name, unquoted.
     table: String,
     /// `"schema"."table"`, as Flyway writes it.
@@ -194,9 +189,18 @@ impl<'s, D: Database> Runner<'s, D> {
     async fn start(
         db: D,
         settings: &'s Settings,
-        checked: Checked,
         command: Command,
     ) -> std::result::Result<Outcome, Failure> {
+        // Flyway's `FlywayExecutor.init`, once connected: the environment (Flyway's own, as
+        // ekbatan-rs has no other) and the database, its JDBC URL shown only up to the driver's
+        // name, as Flyway shows it.
+        info!("Environment: default");
+        info!("Database: {}******** ({})", db.jdbc_prefix(), db.product());
+        if let Some(problem) = db.schema_problem() {
+            let problem = other(problem);
+            db.close().await;
+            return Err(Failure::Migration(problem));
+        }
         let schema = db.schema().to_owned();
         let quoted_table = db.quote(&[&schema, &settings.table]);
         let quoted_schema = db.quote(&[&schema]);
@@ -231,7 +235,6 @@ impl<'s, D: Database> Runner<'s, D> {
         let mut runner = Runner {
             db,
             settings,
-            checked,
             table: settings.table.clone(),
             quoted_table,
             quoted_schema,
@@ -525,8 +528,9 @@ impl<'s, D: Database> Runner<'s, D> {
 
     async fn insert_baseline_row(&mut self) -> Result<()> {
         let description = &self.settings.baseline_description;
+        let version = self.settings.baseline_version()?;
         let row = NewRow {
-            version: Some(self.checked.baseline_version.clone()),
+            version: Some(version.clone()),
             description: abbreviate_description(description),
             kind: MigrationType::Baseline,
             script: abbreviate_script(description),
@@ -537,8 +541,8 @@ impl<'s, D: Database> Runner<'s, D> {
         let table = self.table.clone();
         let installed_by = self.installed_by.clone();
         let title = format!(
-            "Unable to insert row for version '{}' in Schema History table {}",
-            self.checked.baseline_version, self.quoted_table
+            "Unable to insert row for version '{version}' in Schema History table {}",
+            self.quoted_table
         );
         self.db
             .insert_history(&table, 1, &row, &installed_by)
@@ -923,7 +927,7 @@ impl<'s, D: Database> Runner<'s, D> {
 
     async fn migrate(&mut self) -> Result<Outcome> {
         if self.settings.validate_on_migrate {
-            let mut patterns = self.checked.ignore_patterns.clone();
+            let mut patterns = self.settings.ignore_patterns()?;
             patterns.push(ValidatePattern::parse("*:pending").map_err(other)?);
             let validated = self.validate(&patterns).await?;
             if let Some(error) = validated.error {
@@ -980,7 +984,7 @@ impl<'s, D: Database> Runner<'s, D> {
             let group = self.migrate_group(first, &mut run).await;
             let count = self.release(group).await?;
             run.started = true;
-            if count == 0 || self.checked.target.is_next() {
+            if count == 0 || self.settings.target()?.is_next() {
                 break;
             }
         }
@@ -1022,9 +1026,9 @@ impl<'s, D: Database> Runner<'s, D> {
 
     /// `DbMigrate.migrateGroup`: the next pending migration, applied; 0 when none is left.
     async fn migrate_group(&mut self, first: bool, run: &mut MigrateRun) -> Result<usize> {
+        let target = self.settings.target()?;
         let applied = self.all_applied().await?;
         let resolved = Arc::clone(&self.resolved);
-        let target = self.checked.target.clone();
         let info = InfoService::refresh(
             &resolved,
             &applied,
@@ -1032,7 +1036,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 target: &target,
                 out_of_order: self.settings.out_of_order,
                 ignore_patterns: &ignore_all(),
-                fail_on_missing_target: self.checked.fail_on_missing_target,
+                fail_on_missing_target: self.settings.fail_on_missing_target(),
             },
         )
         .map_err(other)?;
@@ -1088,7 +1092,7 @@ impl<'s, D: Database> Runner<'s, D> {
         if let Some(first_failed) = failed.first() {
             if failed.len() == 1
                 && info.state(first_failed) == MigrationState::FutureFailed
-                && is_future_ignored(&self.checked.ignore_patterns)
+                && is_future_ignored(&self.settings.ignore_patterns()?)
             {
                 warn!(
                     "Schema {schema} contains a failed future migration to version {} !",
@@ -1377,6 +1381,8 @@ impl<'s, D: Database> Runner<'s, D> {
     // validate (Flyway's `DbValidate`)
 
     async fn validate(&mut self, patterns: &[ValidatePattern]) -> Result<Validated> {
+        // `DbValidate` reads the target as it is made, before anything else.
+        let target = self.settings.target()?;
         if !self.schema_exists().await? {
             if !self.resolved.is_empty() && !is_pending_ignored(patterns) {
                 return Ok(Validated {
@@ -1390,7 +1396,6 @@ impl<'s, D: Database> Runner<'s, D> {
         let started = Instant::now();
         let applied = self.all_applied().await?;
         let resolved = Arc::clone(&self.resolved);
-        let target = self.checked.target.clone();
         let info = InfoService::refresh(
             &resolved,
             &applied,
@@ -1398,7 +1403,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 target: &target,
                 out_of_order: self.settings.out_of_order,
                 ignore_patterns: patterns,
-                fail_on_missing_target: self.checked.fail_on_missing_target,
+                fail_on_missing_target: self.settings.fail_on_missing_target(),
             },
         )
         .map_err(other)?;
@@ -1442,7 +1447,7 @@ impl<'s, D: Database> Runner<'s, D> {
     }
 
     async fn validate_command(&mut self) -> Result<Outcome> {
-        let patterns = self.checked.ignore_patterns.clone();
+        let patterns = self.settings.ignore_patterns()?;
         let validated = self.validate(&patterns).await?;
         match validated.error {
             Some(error) => Err(MigrationError::Validate {
@@ -1528,7 +1533,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 target: &latest,
                 out_of_order: true,
                 ignore_patterns: &ignore_all(),
-                fail_on_missing_target: self.checked.fail_on_missing_target,
+                fail_on_missing_target: self.settings.fail_on_missing_target(),
             },
         )
         .map_err(other)?;
@@ -1546,9 +1551,11 @@ impl<'s, D: Database> Runner<'s, D> {
                         | MigrationState::FutureSuccess
                         | MigrationState::FutureFailed
                 );
+                // Read for each migration looked at, as `DbRepair.deleteMissingMigrations` reads
+                // it: with none, a pattern Flyway can't read is never refused.
                 let ignored = self
-                    .checked
-                    .ignore_patterns
+                    .settings
+                    .ignore_patterns()?
                     .iter()
                     .any(|p| p.matches(item.version().is_some(), state));
                 if missing
@@ -1753,7 +1760,7 @@ impl<'s, D: Database> Runner<'s, D> {
     }
 
     async fn baseline(&mut self) -> Result<Outcome> {
-        let version = self.checked.baseline_version.clone();
+        let version = self.settings.baseline_version()?;
         let description = self.settings.baseline_description.clone();
         if !self.exists().await? {
             self.create(true).await?;
@@ -1817,9 +1824,10 @@ impl<'s, D: Database> Runner<'s, D> {
     // info (Flyway's `DbInfo`)
 
     async fn info(&mut self) -> Result<Outcome> {
+        // `MigrationInfoServiceImpl` is made with the target, before the history is read.
+        let target = self.settings.target()?;
         let applied = self.all_applied().await?;
         let resolved = Arc::clone(&self.resolved);
-        let target = self.checked.target.clone();
         let info = InfoService::refresh(
             &resolved,
             &applied,
@@ -1827,7 +1835,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 target: &target,
                 out_of_order: self.settings.out_of_order,
                 ignore_patterns: &ignore_all(),
-                fail_on_missing_target: self.checked.fail_on_missing_target,
+                fail_on_missing_target: self.settings.fail_on_missing_target(),
             },
         )
         .map_err(other)?;
@@ -2176,16 +2184,25 @@ mod tests {
             target: "5?".to_owned(),
             ..Settings::default()
         };
-        let checked = settings.checked().unwrap();
-        assert!(!checked.fail_on_missing_target);
-        assert_eq!(checked.target, v("5"));
+        assert!(!settings.fail_on_missing_target());
+        assert_eq!(settings.target().unwrap(), v("5"));
         settings.target = "latest".to_owned();
-        assert!(settings.checked().unwrap().fail_on_missing_target);
+        assert!(settings.fail_on_missing_target());
         settings.ignore_migration_patterns = vec!["*:nothing".to_owned()];
         assert_eq!(
-            settings.check().unwrap_err(),
-            "Invalid migration state 'nothing'. Valid states are: [*, missing, pending, ignored, \
-             future]"
+            settings.ignore_patterns().unwrap_err(),
+            MigrationError::Other(
+                "Invalid migration state 'nothing'. Valid states are: [*, missing, pending, \
+                 ignored, future]"
+                    .to_owned()
+            )
+        );
+        settings.baseline_version = "abc".to_owned();
+        assert_eq!(
+            settings.baseline_version().unwrap_err(),
+            MigrationError::Other(
+                "Version may only contain 0..9 and . (dot). Invalid version: abc".to_owned()
+            )
         );
     }
 

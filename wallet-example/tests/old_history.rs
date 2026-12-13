@@ -47,6 +47,7 @@ async fn run(dialect: Dialect) {
     eprintln!("{dialect:?}: the old history from {release}");
     history_moves(server).await;
     repair_moves_a_changed_file(server).await;
+    baseline_moves_first(server).await;
     rolling_deploy(server).await;
     the_old_lock_is_waited_for(server).await;
     several_at_once(server).await;
@@ -960,6 +961,61 @@ async fn repair_moves_a_changed_file(server: &Server) {
             ),
         ]
     );
+    assert!(
+        db.builder(&files).migrate().await.unwrap()[0]
+            .migrations
+            .is_empty()
+    );
+}
+
+/// `baseline` moves the history too, then refuses as Flyway refuses a table with migrations in
+/// it. Until it is moved, info shows the history and validate passes.
+async fn baseline_moves_first(server: &Server) {
+    let db = Db::fresh(server, "baseline_moves").await;
+    write_old(
+        &db,
+        &[
+            numbered(1, "wallets", V1, true, "2026-01-01 10:00:00"),
+            numbered(2, "accounts", V2, true, "2026-01-01 10:00:01"),
+        ],
+        &[],
+    )
+    .await;
+    let files = [("V0001__wallets.sql", V1), ("V0002__accounts.sql", V2)];
+    let refused = migration_error(db.builder(&files).baseline().await);
+    let table = db.table();
+    assert_eq!(
+        refused,
+        MigrationError::Other(format!(
+            "Unable to baseline schema history table {table} as it already contains \
+             migrations\nNeed to reset your baseline? Learn more: \
+             https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=rebaselining"
+        ))
+    );
+    assert_eq!(
+        db.history().await,
+        [
+            row(
+                1,
+                Some("0001"),
+                "wallets",
+                "SQL",
+                "V0001__wallets.sql",
+                Some(crc(V1)),
+                true
+            ),
+            row(
+                2,
+                Some("0002"),
+                "accounts",
+                "SQL",
+                "V0002__accounts.sql",
+                Some(crc(V2)),
+                true
+            ),
+        ]
+    );
+    assert!(!db.moved_mark().await.is_empty());
     assert!(
         db.builder(&files).migrate().await.unwrap()[0]
             .migrations

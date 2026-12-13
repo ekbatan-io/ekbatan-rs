@@ -32,6 +32,9 @@ pub(crate) struct MySql {
     lock_name: Option<String>,
 }
 
+const NO_DATABASE: &str = "Unable to determine schema for the schema history table. Set a \
+                           default schema for the connection (the database in the URL).";
+
 fn sql_error(error: mysql_async::Error) -> SqlError {
     match error {
         mysql_async::Error::Server(server) => SqlError {
@@ -111,13 +114,9 @@ impl MySql {
             .map_err(|e| Error::Pool(sql_error(e).titled("Unable to determine current user")))?;
         let values: Vec<Value> = row.map(Row::unwrap).unwrap_or_default();
         let value = |i: usize| values.get(i).cloned().unwrap_or(Value::NULL);
-        let Some(schema) = text(&value(0)) else {
-            return Err(Error::Config(
-                "Unable to determine schema for the schema history table. Set a default schema \
-                 for the connection (the database in the URL)."
-                    .to_owned(),
-            ));
-        };
+        // No database in the URL: refused once Flyway's first lines are out
+        // (`SchemaHistoryFactory`), as `schema_problem`.
+        let schema = text(&value(0)).unwrap_or_default();
         let version = conn.server_version();
         let user_variables = if (mariadb && version < (10, 2, 0))
             || (!mariadb && version < (5, 7, 0))
@@ -219,6 +218,24 @@ impl Database for MySql {
 
     fn current_user(&self) -> &str {
         &self.user
+    }
+
+    fn schema_problem(&self) -> Option<&str> {
+        self.schema.is_empty().then_some(NO_DATABASE)
+    }
+
+    fn jdbc_prefix(&self) -> &'static str {
+        if self.mariadb {
+            "jdbc:mariadb:"
+        } else {
+            "jdbc:mysql:"
+        }
+    }
+
+    fn product(&self) -> String {
+        let (major, minor, _) = self.conn.server_version();
+        let name = if self.mariadb { "MariaDB" } else { "MySQL" };
+        format!("{name} {major}.{minor}")
     }
 
     fn script(

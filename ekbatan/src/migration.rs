@@ -655,7 +655,8 @@ impl MigratorBuilder {
                 "locations cannot contain blank values".to_owned(),
             ));
         }
-        self.settings.check().map_err(Error::Config)?;
+        // A target, pattern or baseline version Flyway can't read is refused on each target
+        // once connected, by the commands that read it: Flyway's own error.
         let mut done: Vec<(MigrationTarget, Outcome)> = Vec::new();
         for target in self.targets {
             let label = target.label();

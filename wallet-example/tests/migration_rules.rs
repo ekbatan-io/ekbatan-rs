@@ -25,7 +25,7 @@ use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
-use common::{Cluster, Server, start};
+use common::{Cluster, Server, Session, start};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -54,12 +54,18 @@ async fn run(dialect: Dialect) {
     repeatables(server).await;
     baseline(server).await;
     commands(server).await;
+    settings_read_when_needed(server).await;
     statements(server).await;
     outside_a_transaction(server).await;
     lock(server).await;
     killed_halfway(server).await;
     several_at_once(&cluster).await;
     password_never_shown(server).await;
+    connections_and_session(server).await;
+    history_rules(server).await;
+    one_target_fails(server).await;
+    statements_by_design(server).await;
+    no_schema(server).await;
 }
 
 // -- the log -------------------------------------------------------------------------------------
@@ -81,13 +87,18 @@ struct Capture {
 struct Fields {
     message: String,
     target: Option<String>,
+    shard: Option<String>,
 }
+
+/// Each target's `ekbatanShard` span field, by its `ekbatanTarget`.
+static SHARDS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
 
 impl Visit for Fields {
     fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
         match field.name() {
             "message" => self.message = format!("{value:?}"),
             "ekbatanTarget" => self.target = Some(format!("{value:?}")),
+            "ekbatanShard" => self.shard = Some(format!("{value:?}")),
             _ => {}
         }
     }
@@ -96,6 +107,7 @@ impl Visit for Fields {
         match field.name() {
             "message" => self.message = value.to_owned(),
             "ekbatanTarget" => self.target = Some(value.to_owned()),
+            "ekbatanShard" => self.shard = Some(value.to_owned()),
             _ => {}
         }
     }
@@ -110,6 +122,13 @@ impl Subscriber for Capture {
         let id = self.next_span.fetch_add(1, Ordering::Relaxed) + 1;
         let mut fields = Fields::default();
         attributes.record(&mut fields);
+        if let (Some(target), Some(shard)) = (&fields.target, &fields.shard) {
+            SHARDS
+                .lock()
+                .unwrap()
+                .get_or_insert_with(HashMap::new)
+                .insert(target.clone(), shard.clone());
+        }
         if let Some(target) = fields.target {
             SPANS
                 .lock()
@@ -174,6 +193,21 @@ fn drain(name: &str) -> Vec<(Level, String)> {
     all.retain(|(target, level, message)| {
         if target == name {
             mine.push((*level, without_times(message)));
+            false
+        } else {
+            true
+        }
+    });
+    mine
+}
+
+/// Takes the lines logged outside any target's span that name `label`.
+fn outside_spans(label: &str) -> Vec<(Level, String)> {
+    let mut all = LINES.lock().unwrap();
+    let mut mine = Vec::new();
+    all.retain(|(target, level, message)| {
+        if target.is_empty() && message.contains(label) {
+            mine.push((*level, message.clone()));
             false
         } else {
             true
@@ -366,6 +400,32 @@ impl<'s> Db<'s> {
 
     async fn numbers(&self, sql: &str) -> Vec<i64> {
         self.server.numbers(&self.name, sql).await
+    }
+
+    /// Flyway's "Database:" line for this server, worked out here from what the server says it
+    /// is: the JDBC URL shown only up to the driver's name, then the product and its major and
+    /// minor version, as Java's drivers report them.
+    async fn database_line(&self) -> String {
+        let (sql, product, scheme) = match self.dialect() {
+            Dialect::Postgres => (
+                "SELECT current_setting('server_version')",
+                "PostgreSQL",
+                "postgresql",
+            ),
+            Dialect::MySql => ("SELECT VERSION()", "MySQL", "mysql"),
+            Dialect::MariaDb => ("SELECT VERSION()", "MariaDB", "mariadb"),
+        };
+        let version = self.server.texts(&self.name, sql).await.remove(0);
+        // "17.12 (Debian ...)", "8.4.7", "11.8.5-MariaDB-ubu2404": the first two numbers.
+        let numbers: Vec<&str> = version
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .take(2)
+            .collect();
+        format!(
+            "Database: jdbc:{scheme}:******** ({product} {}.{})",
+            numbers[0], numbers[1]
+        )
     }
 
     /// A table or a view of this name exists.
@@ -569,8 +629,21 @@ async fn basics(server: &Server) {
         ]
     );
     let (schema, table, label) = (db.schema(), db.table(), db.label());
+    let database = db.database_line().await;
+    // Java's MDC: the shard and the target's name on every line (the lines are found by the
+    // name).
+    assert_eq!(
+        SHARDS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|s| s.get(&db.name)),
+        Some(&"0:0".to_owned())
+    );
     let expected: Vec<(Level, String)> = vec![
         (Level::INFO, format!("Migrating {label}")),
+        (Level::INFO, "Environment: default".to_owned()),
+        (Level::INFO, database.clone()),
         (
             Level::INFO,
             format!("Schema history table {table} does not exist yet"),
@@ -625,6 +698,8 @@ async fn basics(server: &Server) {
         shown(db.lines()),
         vec![
             (Level::INFO, format!("Migrating {label}")),
+            (Level::INFO, "Environment: default".to_owned()),
+            (Level::INFO, database),
             (
                 Level::INFO,
                 "Successfully validated 5 migrations (execution time <time>)".to_owned()
@@ -1375,6 +1450,131 @@ async fn commands(server: &Server) {
     say(server.dialect, "validate, info and target");
 }
 
+/// Flyway 13.10.3 reads an ignore pattern, the target and the baseline version only when a
+/// command needs them, once it has connected: a value it can't read is refused by those
+/// commands alone, as Flyway's own error, between Java's lines; the other commands run. The
+/// same steps run against real Flyway in `flyway_twins.rs` (`refused_settings`).
+async fn settings_read_when_needed(server: &Server) {
+    let db = Db::fresh(server, "settings_read").await;
+    let files = [("V1__first.sql", "CREATE TABLE first_table (x BIGINT);")];
+    let bad_pattern = MigrationError::Other(
+        "Invalid migration state 'bogus'. Valid states are: [*, missing, pending, ignored, \
+         future]"
+            .to_owned(),
+    );
+    let bad_version = MigrationError::Other(
+        "Version may only contain 0..9 and . (dot). Invalid version: abc".to_owned(),
+    );
+    let (label, database) = (db.label(), db.database_line().await);
+    let pattern = |b: MigratorBuilder| b.ignore_migration_patterns(["*:bogus"]);
+
+    // info reads the target only.
+    pattern(db.builder(&files))
+        .baseline_version("abc")
+        .info()
+        .await
+        .unwrap();
+    db.lines();
+    let error = migration_error(db.builder(&files).target("abc").info().await);
+    assert_eq!(error, bad_version);
+    assert_eq!(
+        shown(db.lines()),
+        vec![
+            (Level::INFO, format!("Reading {label}")),
+            (Level::INFO, "Environment: default".to_owned()),
+            (Level::INFO, database.clone()),
+            (Level::ERROR, format!("Reading {label} failed")),
+        ]
+    );
+    // Java's last line comes after the target's span, as after Java's MDC.
+    assert_eq!(
+        outside_spans(&label),
+        [(
+            Level::ERROR,
+            format!("Stopped at {label}; already read: []")
+        )]
+    );
+
+    // validate reads the patterns and the target, not the baseline version.
+    let error = migration_error(pattern(db.builder(&files)).validate().await);
+    assert_eq!(error, bad_pattern);
+    assert_eq!(
+        shown(db.lines()),
+        vec![
+            (Level::INFO, format!("Validating {label}")),
+            (Level::INFO, "Environment: default".to_owned()),
+            (Level::INFO, database.clone()),
+            (Level::ERROR, format!("Validating {label} failed")),
+        ]
+    );
+    assert_eq!(
+        outside_spans(&label),
+        [(
+            Level::ERROR,
+            format!("Stopped at {label}; already validated: []")
+        )]
+    );
+    let error = migration_error(db.builder(&files).target("abc").validate().await);
+    assert_eq!(error, bad_version);
+    let error = migration_error(db.builder(&files).baseline_version("abc").validate().await);
+    assert!(
+        matches!(error, MigrationError::Validate { .. }),
+        "the pending file fails validation, as without the setting: {error:?}"
+    );
+
+    // repair reads the patterns, for each migration it looks at.
+    db.builder(&files)
+        .target("abc")
+        .baseline_version("abc")
+        .repair()
+        .await
+        .unwrap();
+    let error = migration_error(pattern(db.builder(&files)).repair().await);
+    assert_eq!(error, bad_pattern);
+
+    // baseline reads the baseline version only.
+    let error = migration_error(db.builder(&files).baseline_version("abc").baseline().await);
+    assert_eq!(error, bad_version);
+    assert!(!db.has("flyway_schema_history").await, "nothing written");
+
+    // migrate reads the patterns (to validate first) and the target; the baseline version only
+    // when it baselines.
+    let error = migration_error(pattern(db.builder(&files)).migrate().await);
+    assert_eq!(error, bad_pattern);
+    let error = migration_error(db.builder(&files).target("abc").migrate().await);
+    assert_eq!(error, bad_version);
+    assert!(!db.has("flyway_schema_history").await, "nothing written");
+    let result = db
+        .builder(&files)
+        .baseline_version("abc")
+        .migrate()
+        .await
+        .unwrap();
+    assert_eq!(result[0].migrations_executed, 1);
+    let error = migration_error(pattern(db.builder(&files)).target("abc").baseline().await);
+    assert!(
+        error.to_string().starts_with(&format!(
+            "Unable to baseline schema history table {} as it already contains migrations",
+            db.table()
+        )),
+        "{error}"
+    );
+    db.sql("DROP TABLE flyway_schema_history").await;
+    let error = migration_error(
+        db.builder(&files)
+            .baseline_on_migrate(true)
+            .baseline_version("abc")
+            .migrate()
+            .await,
+    );
+    assert_eq!(error, bad_version);
+    db.lines();
+    say(
+        server.dialect,
+        "a pattern, target or baseline version Flyway can't read: refused where Flyway reads it",
+    );
+}
+
 /// Statements with bodies, comments and strings holding semicolons; query results logged as
 /// Flyway's table; the database's warnings logged as Flyway logs them.
 async fn statements(server: &Server) {
@@ -1509,6 +1709,38 @@ async fn outside_a_transaction(server: &Server) {
             ),
         );
         assert_eq!(db.history().await.len(), 3);
+        // Under the session lock nothing rolls the failed row back: it stays, and the next run
+        // refuses until repair removes it.
+        let error = migration_error(
+            db.builder(&[v1, v2, mixed, failing])
+                .postgresql_transactional_lock(false)
+                .migrate()
+                .await,
+        );
+        assert!(
+            matches!(
+                error,
+                MigrationError::Failed {
+                    rolled_back: false,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        let history = db.history().await;
+        assert_eq!(
+            (history.len(), history[3].success),
+            (4, false),
+            "{history:?}"
+        );
+        assert!(matches!(
+            migration_error(db.migrate(&[v1, v2, mixed, failing]).await),
+            MigrationError::Validate { .. }
+        ));
+        let repaired = db.builder(&[v1, v2, mixed]).repair().await.unwrap();
+        assert_eq!(repaired[0].migrations_removed.len(), 1);
+        assert_eq!(db.history().await.len(), 3);
+        db.lines();
     }
     // `.sql.conf` takes a file out of its transaction.
     let conf = Db::fresh(server, "outside_conf").await;
@@ -1578,7 +1810,32 @@ async fn lock(server: &Server) {
                 )
             );
             assert!(started.elapsed() >= Duration::from_secs(1));
+            reads_without_the_lock(&db, &[v1]).await;
+            // `lock_retry_count(-1)`: no limit, waited for past the one try above.
+            let unlimited = Db::fresh(server, "locked_unlimited").await;
+            let other = server.session(&unlimited.name).await;
+            other
+                .run(&format!("SELECT pg_advisory_lock({number})"))
+                .await;
+            let patient = tokio::spawn(unlimited.builder(&[v1]).lock_retry_count(-1).migrate());
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert!(!patient.is_finished(), "ran while the lock was held");
+            other
+                .run(&format!("SELECT pg_advisory_unlock({number})"))
+                .await;
+            assert_eq!(patient.await.unwrap().unwrap()[0].migrations_executed, 1);
+            unlimited.lines();
+            // repair and baseline take it (ledger L7): refused after one more try.
+            assert_eq!(
+                migration_error(db.builder(&[v1]).lock_retry_count(1).repair().await),
+                error
+            );
+            assert_eq!(
+                migration_error(db.builder(&[v1]).lock_retry_count(1).baseline().await),
+                error
+            );
             // Waited for while held, then taken.
+            db.lines();
             let waiting = tokio::spawn(db.builder(&[v1]).migrate());
             tokio::time::sleep(Duration::from_secs(2)).await;
             assert!(!waiting.is_finished(), "ran while the lock was held");
@@ -1597,15 +1854,120 @@ async fn lock(server: &Server) {
                 holder.texts(&format!("SELECT GET_LOCK('{name}', 0)")).await,
                 ["1"]
             );
+            reads_without_the_lock(&db, &[v1]).await;
+            db.lines();
             let waiting = tokio::spawn(db.builder(&[v1]).migrate());
             tokio::time::sleep(Duration::from_secs(2)).await;
             assert!(!waiting.is_finished(), "ran while the lock was held");
             holder.run(&format!("SELECT RELEASE_LOCK('{name}')")).await;
             assert_eq!(waiting.await.unwrap().unwrap()[0].migrations_executed, 1);
+            // repair and baseline take it too (ledger L7), each on a database of its own.
+            let repair_db = Db::fresh(server, "locked_repair").await;
+            let (repair_holder, repair_lock) = hold_mysql_lock(server, &repair_db).await;
+            let repairing = tokio::spawn(repair_db.builder(&[v1]).repair());
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(!repairing.is_finished(), "repaired while the lock was held");
+            repair_holder
+                .run(&format!("SELECT RELEASE_LOCK('{repair_lock}')"))
+                .await;
+            repairing.await.unwrap().unwrap();
+            repair_db.lines();
+            let baseline_db = Db::fresh(server, "locked_baseline").await;
+            let (baseline_holder, baseline_lock) = hold_mysql_lock(server, &baseline_db).await;
+            let baselining = tokio::spawn(baseline_db.builder(&[v1]).baseline());
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert!(
+                !baselining.is_finished(),
+                "baselined while the lock was held"
+            );
+            baseline_holder
+                .run(&format!("SELECT RELEASE_LOCK('{baseline_lock}')"))
+                .await;
+            baselining.await.unwrap().unwrap();
+            baseline_db.lines();
         }
     }
-    db.lines();
+    // Nothing at INFO or above says the run waited (ledger L8): its lines are a run's lines.
+    let (label, schema, table) = (db.label(), db.schema(), db.table());
+    assert_eq!(
+        shown(db.lines()),
+        [
+            (Level::INFO, format!("Migrating {label}")),
+            (Level::INFO, "Environment: default".to_owned()),
+            (Level::INFO, db.database_line().await),
+            (
+                Level::INFO,
+                format!("Schema history table {table} does not exist yet")
+            ),
+            (
+                Level::INFO,
+                "Successfully validated 1 migration (execution time <time>)".to_owned()
+            ),
+            (
+                Level::INFO,
+                format!("Creating Schema History table {table} ...")
+            ),
+            (
+                Level::INFO,
+                format!("Current version of schema {schema}: << Empty Schema >>")
+            ),
+            (
+                Level::INFO,
+                format!("Migrating schema {schema} to version \"1 - first\"")
+            ),
+            (
+                Level::INFO,
+                format!(
+                    "Successfully applied 1 migration to schema {schema}, now at version v1 \
+                     (execution time <time>)"
+                )
+            ),
+            (Level::INFO, format!("{label} is at version 1 (1 applied)")),
+        ]
+    );
     say(server.dialect, "the lock: Flyway's own, waited for");
+}
+
+/// Takes the migrator's MySQL / MariaDB lock for `db` on a session of the test's own.
+async fn hold_mysql_lock(server: &Server, db: &Db<'_>) -> (Session, String) {
+    let name = format!(
+        "Flyway-{}",
+        java_hash(&format!("`{}`.`flyway_schema_history`", db.name))
+    );
+    let holder = server.session(&db.name).await;
+    assert_eq!(
+        holder.texts(&format!("SELECT GET_LOCK('{name}', 0)")).await,
+        ["1"]
+    );
+    (holder, name)
+}
+
+/// `validate` and `info` take no lock (ledger L6): they end while another session holds it.
+async fn reads_without_the_lock(db: &Db<'_>, files: &[(&str, &str)]) {
+    let validated = tokio::time::timeout(
+        Duration::from_secs(5),
+        db.builder(files).lock_retry_count(1).validate(),
+    )
+    .await
+    .expect("validate waited for the lock");
+    // The file is pending: validate's own refusal, not the lock's.
+    assert!(
+        matches!(
+            validated,
+            Err(Error::Migration {
+                source: MigrationError::Validate { .. },
+                ..
+            })
+        ),
+        "{validated:?}"
+    );
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        db.builder(files).lock_retry_count(1).info(),
+    )
+    .await
+    .expect("info waited for the lock")
+    .unwrap();
 }
 
 /// A process stopped in the middle of a file: its connections go, the server ends their
@@ -1638,6 +2000,9 @@ async fn killed_halfway(server: &Server) {
     }
     running.abort();
     assert!(running.await.unwrap_err().is_cancelled());
+    // What the file did so far: PostgreSQL's open transaction never commits; MySQL's and
+    // MariaDB's DDL committed on its own. No row either way.
+    assert_eq!(db.has("slow").await, server.dialect != Dialect::Postgres);
     let fixed = (
         "V2__slow.sql",
         "CREATE TABLE IF NOT EXISTS slow (x BIGINT);\n",
@@ -1807,5 +2172,708 @@ async fn password_never_shown(server: &Server) {
     say(
         server.dialect,
         "a real password: never in a line or an error",
+    );
+}
+
+// -- what a run's result doesn't show: seen from inside the database ------------------------------
+
+/// The first column of the first row a query gives, and the rest, as text.
+async fn first_row(db: &Db<'_>, sql: &str) -> Vec<Option<String>> {
+    db.server.rows(&db.name, sql).await.remove(0)
+}
+
+fn texts(values: &[&str]) -> Vec<Option<String>> {
+    values.iter().map(|v| Some((*v).to_owned())).collect()
+}
+
+/// Whether a query runs for the test's own login (a table that may not be there).
+async fn runs(server: &Server, database: &str, sql: &str) -> bool {
+    match server.session(database).await {
+        Session::Postgres(client) => client.simple_query(sql).await.is_ok(),
+        Session::MySql(conn) => {
+            use mysql_async::prelude::Queryable;
+            conn.lock().await.query_drop(sql).await.is_ok()
+        }
+    }
+}
+
+/// The connections and the session each file starts from. PostgreSQL runs the files on a
+/// connection of their own while the other holds the lock, or on the one connection with the
+/// session lock; MySQL and MariaDB run them on the connection holding the lock. What a file
+/// changes in its session is put back before the next file and before a history row is
+/// written. Each statement goes as plain text, not prepared; on MySQL and MariaDB the history
+/// table is locked (`SELECT ... FOR UPDATE`) before each row is written. A row's
+/// `execution_time` is in milliseconds, its `installed_on` the database's own time, in UTC.
+async fn connections_and_session(server: &Server) {
+    match server.dialect {
+        Dialect::Postgres => {
+            let held = "CREATE TABLE held AS SELECT \
+                        (SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' \
+                         AND pid = pg_backend_pid()) AS mine, \
+                        (SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+                         AND database = (SELECT oid FROM pg_database \
+                                         WHERE datname = current_database())) AS anyone;";
+            // Flyway's default lock: held by the other connection, not the files' one.
+            let two = Db::fresh(server, "two_connections").await;
+            two.migrate(&[("V1__held.sql", held)]).await.unwrap();
+            assert_eq!(
+                first_row(&two, "SELECT mine, anyone FROM held").await,
+                texts(&["0", "1"])
+            );
+            // The session lock: one connection, holding it while the file runs.
+            let one = Db::fresh(server, "one_connection").await;
+            one.builder(&[("V1__held.sql", held)])
+                .postgresql_transactional_lock(false)
+                .migrate()
+                .await
+                .unwrap();
+            assert_eq!(
+                first_row(&one, "SELECT mine, anyone FROM held").await,
+                texts(&["1", "1"])
+            );
+            // `SET ROLE` in a file: the login is back before the next file, and before the
+            // history row (a role with no rights on the table couldn't write it).
+            server
+                .run_sql(
+                    server.first_database,
+                    "DO $$ BEGIN CREATE ROLE x9_role; \
+                     EXCEPTION WHEN duplicate_object THEN NULL; END $$",
+                )
+                .await;
+            for transactional in [true, false] {
+                let name = if transactional {
+                    "role_back_two"
+                } else {
+                    "role_back_one"
+                };
+                let db = Db::fresh(server, name).await;
+                db.builder(&[
+                    ("V1__become.sql", "SET ROLE x9_role;"),
+                    (
+                        "V2__who.sql",
+                        "CREATE TABLE who AS SELECT current_user::text AS name;",
+                    ),
+                ])
+                .postgresql_transactional_lock(transactional)
+                .migrate()
+                .await
+                .unwrap();
+                assert_eq!(
+                    db.server.texts(&db.name, "SELECT name FROM who").await,
+                    [server.username]
+                );
+            }
+            // Plain text: a prepared statement would be listed while it runs.
+            let plain = Db::fresh(server, "plain_text").await;
+            plain
+                .migrate(&[(
+                    "V1__plain.sql",
+                    "CREATE TABLE plain AS SELECT COUNT(*) AS prepared \
+                     FROM pg_prepared_statements WHERE statement LIKE '%plain_marker%';",
+                )])
+                .await
+                .unwrap();
+            assert_eq!(plain.numbers("SELECT prepared FROM plain").await, [0]);
+        }
+        Dialect::MySql | Dialect::MariaDb => {
+            let db = Db::fresh(server, "one_connection").await;
+            let lock = format!(
+                "Flyway-{}",
+                java_hash(&format!("`{}`.`flyway_schema_history`", db.name))
+            );
+            let held = format!(
+                "CREATE TABLE held AS SELECT IS_USED_LOCK('{lock}') = CONNECTION_ID() AS mine;"
+            );
+            // The server's own log of every statement, as a table, for this run only.
+            let admin = server.session(server.first_database).await;
+            admin.run("SET GLOBAL log_output = 'TABLE'").await;
+            admin.run("TRUNCATE TABLE mysql.general_log").await;
+            admin.run("SET GLOBAL general_log = 'ON'").await;
+            let migrated = db
+                .migrate(&[
+                    ("V1__held.sql", &held),
+                    (
+                        "V2__plain.sql",
+                        "CREATE TABLE plain (x INT) COMMENT 'plain_marker';",
+                    ),
+                ])
+                .await;
+            admin.run("SET GLOBAL general_log = 'OFF'").await;
+            let logged = admin
+                .rows(
+                    "SELECT command_type, CONVERT(argument USING utf8mb4) \
+                     FROM mysql.general_log",
+                )
+                .await;
+            admin.run("TRUNCATE TABLE mysql.general_log").await;
+            migrated.unwrap();
+            assert_eq!(db.numbers("SELECT mine FROM held").await, [1]);
+            let marked: Vec<&str> = logged
+                .iter()
+                .filter(|row| {
+                    row[1]
+                        .as_deref()
+                        .is_some_and(|s| s.contains("'plain_marker'"))
+                })
+                .map(|row| row[0].as_deref().unwrap_or_default())
+                .collect();
+            assert_eq!(marked, ["Query"], "sent once, as plain text");
+            // The file in a transaction as Connector/J makes one: autocommit off, then COMMIT.
+            let sent: Vec<&str> = logged
+                .iter()
+                .filter(|row| row[0].as_deref() != Some("Prepare"))
+                .filter_map(|row| row[1].as_deref())
+                .collect();
+            let at = sent
+                .iter()
+                .position(|s| s.contains("'plain_marker'"))
+                .unwrap();
+            let before = sent[..at]
+                .iter()
+                .rev()
+                .find(|s| s.starts_with("SET autocommit="));
+            let after = sent[at..]
+                .iter()
+                .find(|s| ["COMMIT", "ROLLBACK"].contains(*s));
+            assert_eq!(
+                (before, after),
+                (Some(&"SET autocommit=0"), Some(&"COMMIT"))
+            );
+            let table = format!("`{}`.`flyway_schema_history`", db.name);
+            let (mut locked, mut written) = (false, 0);
+            for row in &logged {
+                let (kind, text) = (
+                    row[0].as_deref().unwrap_or_default(),
+                    row[1].as_deref().unwrap_or_default(),
+                );
+                if text == format!("SELECT * FROM {table} FOR UPDATE") {
+                    locked = true;
+                } else if kind != "Prepare" && text.starts_with(&format!("INSERT INTO {table}")) {
+                    assert!(
+                        locked,
+                        "a row written without the table locked first: {text}"
+                    );
+                    locked = false;
+                    written += 1;
+                }
+            }
+            assert_eq!(written, 2, "{logged:#?}");
+            // What a file changes in its session is put back before the next one; user
+            // variables only where the server lists them (MariaDB's list is a plugin, off by
+            // default: Flyway leaves them then, as here).
+            let session = Db::fresh(server, "session_back").await;
+            session
+                .migrate(&[
+                    (
+                        "V1__change.sql",
+                        "SET @x9 = 'left over';\nSET foreign_key_checks = 0;\n\
+                         SET sql_safe_updates = 1;",
+                    ),
+                    (
+                        "V2__read.sql",
+                        "CREATE TABLE seen AS SELECT COALESCE(@x9, 'cleared') AS x, \
+                         @@foreign_key_checks AS fk, @@sql_safe_updates AS su;",
+                    ),
+                ])
+                .await
+                .unwrap();
+            let listed = match server.dialect {
+                Dialect::MySql => {
+                    "SELECT variable_name FROM performance_schema.user_variables_by_thread"
+                }
+                _ => "SELECT variable_name FROM information_schema.user_variables",
+            };
+            let cleared = if runs(server, &session.name, listed).await {
+                "cleared"
+            } else {
+                "left over"
+            };
+            assert_eq!(
+                first_row(&session, "SELECT x, fk, su FROM seen").await,
+                texts(&[cleared, "1", "0"])
+            );
+        }
+    }
+    // Milliseconds, and the database's time in UTC.
+    let sleep = match server.dialect {
+        Dialect::Postgres => "SELECT pg_sleep(0.3);",
+        Dialect::MySql | Dialect::MariaDb => "DO SLEEP(0.3);",
+    };
+    let timed = Db::fresh(server, "timed").await;
+    timed.migrate(&[("V1__sleep.sql", sleep)]).await.unwrap();
+    let millis = timed
+        .numbers("SELECT execution_time FROM flyway_schema_history WHERE version = '1'")
+        .await[0];
+    assert!((300..30_000).contains(&millis), "{millis}");
+    let off_by = match server.dialect {
+        Dialect::Postgres => {
+            "SELECT ABS(EXTRACT(EPOCH FROM (installed_on - (now() AT TIME ZONE 'UTC'))))::bigint \
+             FROM flyway_schema_history"
+        }
+        Dialect::MySql | Dialect::MariaDb => {
+            "SELECT ABS(UNIX_TIMESTAMP(installed_on) - UNIX_TIMESTAMP()) FROM flyway_schema_history"
+        }
+    };
+    assert!(timed.numbers(off_by).await[0] < 300);
+    timed.lines();
+    say(
+        server.dialect,
+        "connections, the session put back, plain text, milliseconds, the database's time",
+    );
+}
+
+/// Rows of the history: an empty file recorded as run, a type Flyway doesn't know refused,
+/// baseline on an empty table refused, a repair leaving versions newer than every file alone
+/// and changing nothing when it fails halfway; the other prefixes, the placeholder marks and
+/// `executeInTransaction` set on the builder, a `.sql.conf` turning placeholders off, a
+/// missing location refused, and the lines when there are no migrations.
+async fn history_rules(server: &Server) {
+    let user = server.username;
+    let db = Db::fresh(server, "history_rules").await;
+    let empty = ("V1__empty.sql", "-- nothing to run here\n");
+    let one = ("V2__one.sql", "CREATE TABLE debug_seen (x INT);");
+    db.migrate(&[empty, one]).await.unwrap();
+    assert_eq!(
+        db.history().await,
+        [
+            row(
+                1,
+                Some("1"),
+                "empty",
+                "SQL",
+                "V1__empty.sql",
+                Some(flyway_checksum(empty.1)),
+                user,
+                true
+            ),
+            row(
+                2,
+                Some("2"),
+                "one",
+                "SQL",
+                "V2__one.sql",
+                Some(flyway_checksum(one.1)),
+                user,
+                true
+            ),
+        ]
+    );
+    assert_line(
+        &db.lines(),
+        Level::DEBUG,
+        "Executing SQL: CREATE TABLE debug_seen (x INT)",
+    );
+    db.sql("UPDATE flyway_schema_history SET type = 'BOGUS' WHERE version = '1'")
+        .await;
+    assert_eq!(
+        migration_error(db.builder(&[empty, one]).info().await),
+        MigrationError::Other(
+            "Unknown migration type 'BOGUS' found in schema history.\nYou might be missing a \
+             required extension JAR on the classpath."
+                .to_owned()
+        )
+    );
+    db.sql("UPDATE flyway_schema_history SET type = 'SQL' WHERE version = '1'")
+        .await;
+
+    // Baseline on a history table that is there but empty.
+    let fresh = Db::fresh(server, "baseline_on_empty").await;
+    fresh.builder(&[]).baseline().await.unwrap();
+    fresh.sql("DELETE FROM flyway_schema_history").await;
+    assert_eq!(
+        migration_error(fresh.builder(&[]).baseline().await),
+        MigrationError::Other(format!(
+            "Unable to baseline schema history table {} as it already exists, and is empty.\n\
+             Delete the schema history table, and run baseline again.",
+            fresh.table()
+        ))
+    );
+
+    // Repair: an applied version newer than every file is left alone (`*:future`), unless
+    // the patterns say otherwise.
+    let future = Db::fresh(server, "repair_future").await;
+    let f1 = ("V1__one.sql", "CREATE TABLE f1 (x INT);");
+    let f2 = ("V2__two.sql", "CREATE TABLE f2 (x INT);");
+    future.migrate(&[f1, f2]).await.unwrap();
+    let repaired = future.builder(&[f1]).repair().await.unwrap();
+    assert!(repaired[0].migrations_deleted.is_empty());
+    assert_eq!(future.history().await.len(), 2);
+    let repaired = future
+        .builder(&[f1])
+        .ignore_migration_patterns(Vec::<String>::new())
+        .repair()
+        .await
+        .unwrap();
+    assert_eq!(repaired[0].migrations_deleted.len(), 1);
+    assert_eq!(future.history().await[2].kind, "DELETE");
+
+    // Repair failing halfway changes nothing: the failed row it removed first is back.
+    let whole = Db::fresh(server, "repair_whole").await;
+    let a = ("V1__a.sql", "CREATE TABLE rp7a (x INT);");
+    let b = ("V2__b.sql", "CREATE TABLE rp7b (x INT);");
+    whole.migrate(&[a, b]).await.unwrap();
+    let no = if server.dialect == Dialect::Postgres {
+        "false"
+    } else {
+        "0"
+    };
+    whole
+        .sql(&format!(
+            "INSERT INTO flyway_schema_history (installed_rank, version, description, type, \
+             script, checksum, installed_by, execution_time, success) \
+             VALUES (3, '3', 'c', 'SQL', 'V3__c.sql', 1, 'someone', 0, {no})"
+        ))
+        .await;
+    whole
+        .sql(match server.dialect {
+            Dialect::Postgres => {
+                "ALTER TABLE flyway_schema_history ALTER COLUMN description TYPE VARCHAR(5)"
+            }
+            Dialect::MySql | Dialect::MariaDb => {
+                "ALTER TABLE flyway_schema_history MODIFY description VARCHAR(5) NOT NULL"
+            }
+        })
+        .await;
+    // The file renamed: repair would write the new description, too long now.
+    let renamed = ("V2__a_much_longer_name.sql", b.1);
+    let error = migration_error(whole.builder(&[a, renamed]).repair().await);
+    // The new description is what failed: after the failed row was removed.
+    let too_long = match server.dialect {
+        Dialect::Postgres => "value too long for type character varying(5)",
+        Dialect::MySql | Dialect::MariaDb => "Data too long for column 'description'",
+    };
+    assert!(
+        matches!(&error, MigrationError::Other(m) if m.contains(too_long)),
+        "{error:?}"
+    );
+    let history = whole.history().await;
+    assert_eq!(history.len(), 3);
+    assert!(!history[2].success, "the failed row is still there");
+    assert_eq!(history[1].description, "b");
+
+    // Repair realigns a repeatable only when its row holds the checksum of the file before its
+    // placeholders were filled in: the same file, read the old way. A file really changed is
+    // left to run again.
+    let realign = Db::fresh(server, "realign").await;
+    let raw = "CREATE OR REPLACE VIEW realign_v AS SELECT '${flyway:filename}' AS f;";
+    let view = ("R__view.sql", raw);
+    realign.migrate(&[view]).await.unwrap();
+    let filled = flyway_checksum("CREATE OR REPLACE VIEW realign_v AS SELECT 'R__view.sql' AS f;");
+    assert_eq!(realign.history().await[0].checksum, Some(filled));
+    realign
+        .sql(&format!(
+            "UPDATE flyway_schema_history SET checksum = {} WHERE version IS NULL",
+            flyway_checksum(raw)
+        ))
+        .await;
+    realign.builder(&[view]).validate().await.unwrap();
+    let repaired = realign.builder(&[view]).repair().await.unwrap();
+    assert_eq!(repaired[0].migrations_aligned.len(), 1);
+    assert_eq!(realign.history().await[0].checksum, Some(filled));
+    let changed = (
+        "R__view.sql",
+        "CREATE OR REPLACE VIEW realign_v AS SELECT 'changed' AS f;",
+    );
+    let repaired = realign.builder(&[changed]).repair().await.unwrap();
+    assert!(repaired[0].migrations_aligned.is_empty());
+    let again = realign.builder(&[changed]).migrate().await.unwrap();
+    assert_eq!(again[0].migrations_executed, 1);
+    realign.lines();
+
+    // The other prefixes, on the builder.
+    let prefixes = Db::fresh(server, "prefixes").await;
+    prefixes
+        .builder(&[
+            (
+                "BB2__snapshot.sql",
+                "CREATE TABLE s1 (x INT);\nCREATE TABLE s2 (x INT);",
+            ),
+            ("V1__one.sql", "CREATE TABLE s1 (x INT);"),
+            ("V2__two.sql", "CREATE TABLE s2 (x INT);"),
+            ("V3__three.sql", "CREATE TABLE s3 (x INT);"),
+            ("RR__view.sql", "CREATE VIEW s_view AS SELECT x FROM s3;"),
+        ])
+        .baseline_migration_prefix("BB")
+        .repeatable_sql_migration_prefix("RR")
+        .migrate()
+        .await
+        .unwrap();
+    let kinds: Vec<(Option<String>, String, String)> = prefixes
+        .history()
+        .await
+        .into_iter()
+        .map(|r| (r.version, r.description, r.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (
+                Some("2".to_owned()),
+                "snapshot".to_owned(),
+                "SQL_BASELINE".to_owned()
+            ),
+            (Some("3".to_owned()), "three".to_owned(), "SQL".to_owned()),
+            (None, "view".to_owned(), "SQL".to_owned()),
+        ]
+    );
+
+    // The placeholder marks and separator, on the builder.
+    let marks = Db::fresh(server, "placeholder_marks").await;
+    marks
+        .builder(&[(
+            "V1__marks.sql",
+            "CREATE TABLE marks (who VARCHAR(20), tbl VARCHAR(40));\n\
+             INSERT INTO marks VALUES ('#[who]', '#[flyway::table]');",
+        )])
+        .placeholder_prefix("#[")
+        .placeholder_suffix("]")
+        .placeholder_separator("::")
+        .placeholder("who", "Ada")
+        .migrate()
+        .await
+        .unwrap();
+    assert_eq!(
+        first_row(&marks, "SELECT who, tbl FROM marks").await,
+        texts(&["Ada", "flyway_schema_history"])
+    );
+
+    // A `.sql.conf` turning placeholders off for its file.
+    let literal = Db::fresh(server, "literal").await;
+    literal
+        .migrate(&[
+            (
+                "V1__literal.sql",
+                "CREATE TABLE literal (v VARCHAR(40));\n\
+                 INSERT INTO literal VALUES ('${not_a_placeholder}');",
+            ),
+            ("V1__literal.sql.conf", "placeholderReplacement=false\n"),
+        ])
+        .await
+        .unwrap();
+    assert_eq!(
+        literal
+            .server
+            .texts(&literal.name, "SELECT v FROM literal")
+            .await,
+        ["${not_a_placeholder}"]
+    );
+
+    // `execute_in_transaction(false)`: each statement commits on its own, so the one before
+    // a failing statement stays.
+    let outside = Db::fresh(server, "outside_builder").await;
+    let error = migration_error(
+        outside
+            .builder(&[
+                ("V1__kept.sql", "CREATE TABLE kept (x INT);"),
+                (
+                    "V2__half.sql",
+                    "INSERT INTO kept VALUES (1);\nINSERT INTO missing_table VALUES (2);",
+                ),
+            ])
+            .execute_in_transaction(false)
+            .migrate()
+            .await,
+    );
+    assert!(matches!(error, MigrationError::Failed { .. }), "{error:?}");
+    assert_eq!(outside.numbers("SELECT x FROM kept").await, [1]);
+    assert_line(
+        &outside.lines(),
+        Level::INFO,
+        &format!(
+            "Migrating schema {} to version \"2 - half\" [non-transactional]",
+            outside.schema()
+        ),
+    );
+
+    // A location that isn't there, with `fail_on_missing_locations`.
+    let missing = outside.next_folder().join("not_there");
+    assert_eq!(
+        migration_error(
+            Migrator::builder()
+                .with_target(outside.target())
+                .locations([missing.clone()])
+                .fail_on_missing_locations(true)
+                .migrate()
+                .await
+        ),
+        MigrationError::Other(format!(
+            "Failed to find filesystem location: {} (not found)",
+            missing.display()
+        ))
+    );
+
+    // No migrations at all: Flyway's lines and its table of the settings that find them.
+    let none = Db::fresh(server, "no_files").await;
+    none.migrate(&[]).await.unwrap();
+    let lines = shown(none.lines());
+    assert_line(
+        &lines,
+        Level::INFO,
+        "No migrations found on disk.\nHere are some relevant configuration settings.",
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|(_, m)| m.starts_with("\n+-") && m.contains("| sqlMigrationPrefix ")),
+        "{lines:#?}"
+    );
+    db.lines();
+    fresh.lines();
+    future.lines();
+    whole.lines();
+    prefixes.lines();
+    marks.lines();
+    literal.lines();
+    say(
+        server.dialect,
+        "history rows, repair, prefixes, placeholder marks, .sql.conf, no migrations",
+    );
+}
+
+/// Java's lines when one of several targets fails: ERROR "Migrating {label} failed" in its
+/// span, then "Stopped at {label}; already migrated: [names]" after it.
+async fn one_target_fails(server: &Server) {
+    let first = Db::fresh(server, "stops_first").await;
+    let second = Db::fresh(server, "stops_second").await;
+    // A table and no history: refused.
+    second.sql("CREATE TABLE in_the_way (x INT)").await;
+    let files = [("V1__one.sql", "CREATE TABLE one (x INT);")];
+    let error = Migrator::builder()
+        .with_target(first.target())
+        .with_target(second.target())
+        .locations([first.folder(&files)])
+        .migrate()
+        .await
+        .unwrap_err();
+    match error {
+        Error::Migration { target, .. } => assert_eq!(target, second.label()),
+        other => panic!("expected a migration error, got {other:?}"),
+    }
+    assert_line(
+        &first.lines(),
+        Level::INFO,
+        &format!("{} is at version 1 (1 applied)", first.label()),
+    );
+    let lines = shown(second.lines());
+    assert_eq!(
+        lines.last(),
+        Some(&(Level::ERROR, format!("Migrating {} failed", second.label())))
+    );
+    assert_eq!(
+        outside_spans(&second.label()),
+        [(
+            Level::ERROR,
+            format!(
+                "Stopped at {}; already migrated: [{}]",
+                second.label(),
+                first.name
+            )
+        )]
+    );
+    say(server.dialect, "one target of two fails: Java's lines");
+}
+
+/// Where the simple statement splitter differs from Flyway's parser, by design: a statement
+/// left open at the end of a file goes to the database, which refuses it (Flyway refuses the
+/// file before running any of it); MariaDB's `BEGIN NOT ATOMIC` block needs `DELIMITER`.
+async fn statements_by_design(server: &Server) {
+    let open = Db::fresh(server, "left_open").await;
+    let error = migration_error(
+        open.migrate(&[(
+            "V1__open.sql",
+            "CREATE TABLE before_it (x INT);\nINSERT INTO before_it VALUES ('never closed);\n",
+        )])
+        .await,
+    );
+    let MigrationError::Failed { message, .. } = &error else {
+        panic!("expected the database's refusal, got {error:?}");
+    };
+    assert!(!message.contains("Unable to parse statement"), "{message}");
+    // The statement before it ran: rolled back with the file on PostgreSQL, kept on MySQL and
+    // MariaDB, whose DDL commits on its own.
+    assert_eq!(
+        open.has("before_it").await,
+        server.dialect != Dialect::Postgres
+    );
+    open.lines();
+    if server.dialect == Dialect::MariaDb {
+        let block = Db::fresh(server, "not_atomic").await;
+        let table = ("V1__table.sql", "CREATE TABLE p10 (x INT);");
+        let with_delimiter = (
+            "V2__block.sql",
+            "DELIMITER $$\nBEGIN NOT ATOMIC\n  INSERT INTO p10 VALUES (1);\n  \
+             INSERT INTO p10 VALUES (2);\nEND$$\nDELIMITER ;\n",
+        );
+        block.migrate(&[table, with_delimiter]).await.unwrap();
+        assert_eq!(block.numbers("SELECT COUNT(*) FROM p10").await, [2]);
+        let without = (
+            "V3__cut.sql",
+            "BEGIN NOT ATOMIC\n  INSERT INTO p10 VALUES (3);\nEND;\n",
+        );
+        let error = migration_error(block.migrate(&[table, with_delimiter, without]).await);
+        assert!(matches!(error, MigrationError::Failed { .. }), "{error:?}");
+        block.lines();
+    }
+    say(
+        server.dialect,
+        "a statement left open, and BEGIN NOT ATOMIC: the database decides",
+    );
+}
+
+/// No schema for the history: PostgreSQL's `search_path` empty, or a MySQL / MariaDB URL
+/// naming no database. Flyway refuses it once connected, after its first two lines, as its
+/// own error (`SchemaHistoryFactory`, `PostgreSQLConnection.doGetCurrentSchema`); the advice
+/// names where ekbatan-rs takes the schema from.
+async fn no_schema(server: &Server) {
+    let db = Db::fresh(server, "no_schema_here").await;
+    let name = format!("no_schema_{}", tag(server.dialect));
+    let (config, message) = match server.dialect {
+        Dialect::Postgres => {
+            let mut config = server.config(&db.name);
+            config
+                .data_source_properties
+                .push(("options".to_owned(), "-c search_path=".to_owned()));
+            (
+                config,
+                "Unable to determine current schema as search_path is empty. Set the current \
+                 schema in the connection's search_path.",
+            )
+        }
+        Dialect::MySql | Dialect::MariaDb => (
+            server.config(""),
+            "Unable to determine schema for the schema history table. Set a default schema for \
+             the connection (the database in the URL).",
+        ),
+    };
+    let error = Migrator::builder()
+        .with_target(Migrator::named_target(
+            ShardIdentifier::new(0, 0),
+            &name,
+            config,
+        ))
+        .locations([db.folder(&[("V1__one.sql", "CREATE TABLE one (x INT);")])])
+        .migrate()
+        .await
+        .unwrap_err();
+    let label = format!("{name} (0:0)");
+    match error {
+        Error::Migration { target, source } => {
+            assert_eq!(target, label);
+            assert_eq!(source, MigrationError::Other(message.to_owned()));
+        }
+        other => panic!("expected Flyway's own error, got {other:?}"),
+    }
+    assert_eq!(
+        shown(drain(&name)),
+        [
+            (Level::INFO, format!("Migrating {label}")),
+            (Level::INFO, "Environment: default".to_owned()),
+            (Level::INFO, db.database_line().await),
+            (Level::ERROR, format!("Migrating {label} failed")),
+        ]
+    );
+    say(
+        server.dialect,
+        "no schema for the history: Flyway's refusal",
     );
 }

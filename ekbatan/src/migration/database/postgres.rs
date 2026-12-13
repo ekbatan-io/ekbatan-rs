@@ -143,17 +143,14 @@ impl Postgres {
         } else {
             (number / 10_000, (number / 100) % 100)
         };
-        // Flyway's `doGetCurrentSchema`: the current schema, else the whole search path.
+        // Flyway's `doGetCurrentSchema`: the current schema, else the whole search path; with
+        // neither, refused once Flyway's first lines are out, as `schema_problem`.
         let schema = if !current_schema.trim().is_empty() {
             current_schema
         } else if !main.original_search_path.trim().is_empty() {
             main.original_search_path.clone()
         } else {
-            return Err(Error::Config(
-                "Unable to determine current schema as search_path is empty. Set the current \
-                 schema in the connection's search_path."
-                    .to_owned(),
-            ));
+            String::new()
         };
         let migration = if transactional_lock {
             Some(PgConn::open(config).await?)
@@ -285,6 +282,21 @@ impl Database for Postgres {
 
     fn current_user(&self) -> &str {
         &self.user
+    }
+
+    fn schema_problem(&self) -> Option<&str> {
+        self.schema.is_empty().then_some(
+            "Unable to determine current schema as search_path is empty. Set the current schema \
+             in the connection's search_path.",
+        )
+    }
+
+    fn jdbc_prefix(&self) -> &'static str {
+        "jdbc:postgresql:"
+    }
+
+    fn product(&self) -> String {
+        format!("PostgreSQL {}.{}", self.version.0, self.version.1)
     }
 
     fn script(
