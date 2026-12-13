@@ -805,10 +805,15 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
     // own connections do. The scheduler's heartbeat relies on it (it can write the time already
     // there), and every count then means the same on all three databases.
+    // `stmt_cache_size(0)`: mysql_async's own statement cache off, as diesel-async's own
+    // connections have it. Diesel keeps the statements it prepares in its own cache; mysql_async's,
+    // full at 32, closed the oldest on the server while Diesel still held it, and running it
+    // again failed ("Unknown prepared statement handler").
     let mut builder = mysql_async::OptsBuilder::from_opts(base)
         .user(Some(config.username.clone().unwrap_or_else(os_user)))
         .pass(config.password.clone())
-        .client_found_rows(true);
+        .client_found_rows(true)
+        .stmt_cache_size(0);
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
     let (mut charset, mut collation) = (None, None);
     let mut timezone = "+00:00".to_owned();
