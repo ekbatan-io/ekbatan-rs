@@ -520,8 +520,8 @@ impl Reader<'_> {
         Ok(config)
     }
 
-    /// A datasource, by Java's keys. `driverClassName` is accepted and unused: sqlx picks its
-    /// driver from the URL.
+    /// A datasource, by Java's keys. `driverClassName` is accepted and unused: the URL picks the
+    /// driver.
     fn data_source(&self, value: &Value, path: &str) -> Result<DataSourceConfig, Error> {
         let map = object(value, path)?;
         self.refuse_unknown(

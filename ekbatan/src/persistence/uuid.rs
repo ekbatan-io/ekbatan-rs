@@ -6,10 +6,6 @@ use diesel::mysql::{Mysql, MysqlValue};
 use diesel::pg::{Pg, PgValue};
 use diesel::serialize::{self, IsNull, Output, ToSql};
 use diesel::sql_types::HasSqlType;
-use sqlx::error::BoxDynError;
-use sqlx::mysql::{MySql, MySqlTypeInfo, MySqlValueRef};
-use sqlx::postgres::{PgTypeInfo, PgValueRef, Postgres};
-use sqlx::{Decode, Type};
 use uuid::Uuid;
 
 use crate::persistence::any_connection::MultiBackend;
@@ -99,38 +95,5 @@ impl ToSql<DbUuidSql, MultiBackend> for DbUuid {
     fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, MultiBackend>) -> serialize::Result {
         out.set_value((DbUuidSql, self));
         Ok(IsNull::No)
-    }
-}
-
-impl Type<Postgres> for DbUuid {
-    fn type_info() -> PgTypeInfo {
-        <Uuid as Type<Postgres>>::type_info()
-    }
-}
-
-impl<'r> Decode<'r, Postgres> for DbUuid {
-    fn decode(value: PgValueRef<'r>) -> Result<Self, BoxDynError> {
-        Ok(DbUuid(<Uuid as Decode<Postgres>>::decode(value)?))
-    }
-}
-
-impl Type<MySql> for DbUuid {
-    fn type_info() -> MySqlTypeInfo {
-        <str as Type<MySql>>::type_info()
-    }
-
-    fn compatible(ty: &MySqlTypeInfo) -> bool {
-        <str as Type<MySql>>::compatible(ty) || <[u8] as Type<MySql>>::compatible(ty)
-    }
-}
-
-impl<'r> Decode<'r, MySql> for DbUuid {
-    fn decode(value: MySqlValueRef<'r>) -> Result<Self, BoxDynError> {
-        let bytes = <&[u8] as Decode<MySql>>::decode(value)?;
-        let uuid = match bytes.len() {
-            16 => Uuid::from_slice(bytes)?,
-            _ => Uuid::try_parse_ascii(bytes)?,
-        };
-        Ok(DbUuid(uuid))
     }
 }

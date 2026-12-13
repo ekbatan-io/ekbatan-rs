@@ -309,7 +309,7 @@ one.
 
 | ID | What | before | after | decision | tests | Flyway test |
 | --- | --- | --- | --- | --- | --- | --- |
-| D1 | migrations connect with the app's own connection code and `DataSourceConfig` | sqlx | the app's code | built | | - |
-| D2 | sqlx gone from the workspace (`cargo tree` shows none) | in 4 crates | gone | built | | - |
-| D3 | schemagen reads the catalog with the app's driver | sqlx | the app's driver | built | | - |
-| D4 | no password in any log, error or `Debug` output | - | proved with a real password | built | | - |
+| D1 | migrations connect with the app's own connection code and `DataSourceConfig` | sqlx | the app's code | built | `wallet-example/tests/driver_settings.rs`, `tls.rs`, `pg_environment.rs`, and every migration test | - |
+| D2 | sqlx gone from the workspace (`cargo tree` shows none) | in 4 crates | gone | built | `ekbatan/tests/one_driver.rs` | - |
+| D3 | schemagen reads the catalog with the app's driver | sqlx | the app's driver | built | `ekbatan-schemagen` tests; wallet-example's `build.rs` on the three databases | - |
+| D4 | no password in any log, error or `Debug` output | - | proved with a real password | built | `migration_rules.rs` `password_never_shown`, `connection_provider.rs`, `tls.rs` | - |

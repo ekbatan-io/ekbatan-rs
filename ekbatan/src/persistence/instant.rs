@@ -2,7 +2,8 @@
 //! and `TIMESTAMP` on MySQL and MariaDB (the `scheduled_tasks` columns), and `DbInstant`, the
 //! `DateTime<Utc>` it reads and writes.
 //! MySQL and MariaDB keep a `TIMESTAMP` in UTC and convert through the session's time zone, which
-//! every connection sets to `+00:00` (as sqlx did), so the value goes in and comes out unshifted.
+//! every connection sets to `+00:00` (unless the config's `timezone` says otherwise), so the value
+//! goes in and comes out unshifted.
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use diesel::deserialize::{self, FromSql};

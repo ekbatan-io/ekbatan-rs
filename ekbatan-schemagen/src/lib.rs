@@ -33,11 +33,11 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use diesel::sql_types::Text;
 use ekbatan::migration::{MigrationLocation, Migrator};
-use ekbatan::{DataSourceConfig, Dialect, Error};
+use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, Error};
 use heck::{ToSnakeCase, ToUpperCamelCase};
 use regex::Regex;
-use sqlx::Connection;
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
 use testcontainers_modules::postgres::Postgres;
@@ -329,6 +329,19 @@ fn unsupported(row: &ColumnRow) -> Error {
         "{}.{} has type {}, which schemagen has no Rust type for: add a ForcedType for it",
         row.table, row.column, row.db_type
     ))
+}
+
+/// One column as `information_schema` gives it, every value as text.
+#[derive(diesel::QueryableByName)]
+struct CatalogRow {
+    #[diesel(sql_type = Text)]
+    table_name: String,
+    #[diesel(sql_type = Text)]
+    column_name: String,
+    #[diesel(sql_type = Text)]
+    db_type: String,
+    #[diesel(sql_type = Text)]
+    is_nullable: String,
 }
 
 /// One column as `information_schema` describes it.
@@ -678,53 +691,41 @@ impl TestDatabase {
         }
     }
 
-    fn login_url(&self) -> String {
-        let login = match self.password {
-            Some(password) => format!("{}:{password}@", self.username),
-            None => format!("{}@", self.username),
-        };
-        self.url.replacen("://", &format!("://{login}"), 1)
-    }
-
-    /// Every column of every base table in the default schema, in table and column order.
+    /// Every column of every base table in the default schema, in table and column order, read
+    /// through ekbatan's own connection, as the app reads its tables.
     async fn columns(&self) -> Result<Vec<ColumnRow>, Error> {
-        let rows: Vec<(String, String, String, String)> = match self.dialect {
+        let sql = match self.dialect {
             Dialect::Postgres => {
-                let mut connection = sqlx::PgConnection::connect(&self.login_url()).await?;
-                sqlx::query_as(
-                    "SELECT c.table_name::text, c.column_name::text, c.data_type::text, \
-                     c.is_nullable::text \
-                     FROM information_schema.columns c \
-                     JOIN information_schema.tables t \
-                       ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
-                     WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' \
-                     ORDER BY c.table_name, c.ordinal_position",
-                )
-                .fetch_all(&mut connection)
-                .await?
+                "SELECT c.table_name::text AS table_name, c.column_name::text AS column_name, \
+                 c.data_type::text AS db_type, c.is_nullable::text AS is_nullable \
+                 FROM information_schema.columns c \
+                 JOIN information_schema.tables t \
+                   ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
+                 WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' \
+                 ORDER BY c.table_name, c.ordinal_position"
             }
             Dialect::MySql | Dialect::MariaDb => {
-                let mut connection = sqlx::MySqlConnection::connect(&self.login_url()).await?;
-                sqlx::query_as(
-                    "SELECT CAST(c.TABLE_NAME AS CHAR), CAST(c.COLUMN_NAME AS CHAR), \
-                     CAST(c.COLUMN_TYPE AS CHAR), CAST(c.IS_NULLABLE AS CHAR) \
-                     FROM information_schema.COLUMNS c \
-                     JOIN information_schema.TABLES t \
-                       ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
-                     WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
-                     ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION",
-                )
-                .fetch_all(&mut connection)
-                .await?
+                "SELECT CAST(c.TABLE_NAME AS CHAR) AS table_name, \
+                 CAST(c.COLUMN_NAME AS CHAR) AS column_name, \
+                 CAST(c.COLUMN_TYPE AS CHAR) AS db_type, \
+                 CAST(c.IS_NULLABLE AS CHAR) AS is_nullable \
+                 FROM information_schema.COLUMNS c \
+                 JOIN information_schema.TABLES t \
+                   ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
+                 WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
+                 ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION"
             }
         };
-        Ok(rows
+        let provider = ConnectionProvider::from_config(&self.config())?;
+        let rows: Result<Vec<CatalogRow>, Error> = provider.db().load(diesel::sql_query(sql)).await;
+        provider.close().await;
+        Ok(rows?
             .into_iter()
-            .map(|(table, column, db_type, nullable)| ColumnRow {
-                table,
-                column,
-                db_type,
-                nullable: nullable == "YES",
+            .map(|row| ColumnRow {
+                table: row.table_name,
+                column: row.column_name,
+                db_type: row.db_type,
+                nullable: row.is_nullable == "YES",
             })
             .collect())
     }

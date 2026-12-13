@@ -8,8 +8,6 @@ use diesel::prelude::*;
 use diesel::sql_types::{Bool, Integer};
 use ekbatan::aio::AsyncTransactionManager;
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier};
-use sqlx::Connection as _;
-use sqlx::postgres::PgConnection;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
@@ -51,13 +49,15 @@ async fn connection_structs_on_postgres() {
         .await
         .expect("PostgreSQL starts");
     let port = container.get_host_port_ipv4(5432).await.unwrap();
-    let mut setup = PgConnection::connect(&format!(
-        "postgres://postgres:{PASSWORD}@127.0.0.1:{port}/postgres"
-    ))
+    let (setup, connection) = tokio_postgres::connect(
+        &format!("postgres://postgres:{PASSWORD}@127.0.0.1:{port}/postgres"),
+        tokio_postgres::NoTls,
+    )
     .await
     .unwrap();
-    sqlx::raw_sql("CREATE TABLE notes (id INT PRIMARY KEY)")
-        .execute(&mut setup)
+    tokio::spawn(connection);
+    setup
+        .batch_execute("CREATE TABLE notes (id INT PRIMARY KEY)")
         .await
         .unwrap();
 
@@ -123,9 +123,8 @@ async fn connection_structs_on_postgres() {
     let idle_pid: i32 = provider.db().get_result(pid()).await.unwrap();
     let pids = pids_in_pool(&provider, 3).await;
     for pid in &pids {
-        sqlx::query("SELECT pg_terminate_backend($1)")
-            .bind(pid)
-            .execute(&mut setup)
+        setup
+            .execute("SELECT pg_terminate_backend($1)", &[pid])
             .await
             .unwrap();
     }

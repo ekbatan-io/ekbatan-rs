@@ -10,8 +10,6 @@ use ekbatan::aio::AsyncKeyedLockProvider;
 use ekbatan::keyed_lock::{SqlKeyedLockProvider, lock_key_hash};
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect};
 use futures_util::FutureExt;
-use sqlx::Connection;
-use sqlx::postgres::PgConnection;
 use testcontainers_modules::testcontainers::core::{IntoContainerPort, WaitFor};
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 use testcontainers_modules::testcontainers::{GenericImage, ImageExt};
@@ -250,27 +248,31 @@ async fn postgres_with_german_messages() {
         .expect("PostgreSQL starts");
     let port = container.get_host_port_ipv4(5432).await.expect("a port");
     let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
-    let mut admin = PgConnection::connect(&url).await.unwrap();
-    sqlx::raw_sql("ALTER DATABASE postgres SET lc_messages TO 'de_DE.UTF-8'")
-        .execute(&mut admin)
+    let connect = || async {
+        let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        tokio::spawn(connection);
+        client
+    };
+    connect()
+        .await
+        .batch_execute("ALTER DATABASE postgres SET lc_messages TO 'de_DE.UTF-8'")
         .await
         .unwrap();
     // The server does answer in German now.
-    let mut one = PgConnection::connect(&url).await.unwrap();
-    let mut two = PgConnection::connect(&url).await.unwrap();
-    sqlx::raw_sql("SELECT pg_advisory_lock(7)")
-        .execute(&mut one)
+    let (one, two) = (connect().await, connect().await);
+    one.batch_execute("SELECT pg_advisory_lock(7)")
         .await
         .unwrap();
-    sqlx::raw_sql("SET lock_timeout = 100")
-        .execute(&mut two)
+    two.batch_execute("SET lock_timeout = 100").await.unwrap();
+    let refused = two
+        .batch_execute("SELECT pg_advisory_lock(7)")
         .await
-        .unwrap();
-    let refused = sqlx::raw_sql("SELECT pg_advisory_lock(7)")
-        .execute(&mut two)
-        .await
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+    let refused = refused
+        .as_db_error()
+        .map_or_else(|| refused.to_string(), |e| e.message().to_owned());
     assert!(
         refused.contains("Sperre") && !refused.contains("lock timeout"),
         "{refused}"

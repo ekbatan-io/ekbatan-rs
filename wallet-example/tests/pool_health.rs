@@ -14,7 +14,6 @@ use std::time::Duration;
 use common::{Cluster, GLOBAL, start};
 use diesel::sql_types::BigInt;
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect};
-use sqlx::Connection;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -192,21 +191,13 @@ async fn scenarios(dialect: Dialect) {
 
 /// How many `SELECT 1` checks the server has logged (MySQL, MariaDB).
 async fn pings(cluster: &Cluster) -> i64 {
-    let server = &cluster.shard(GLOBAL).server;
-    let login = match server.password {
-        Some(password) => format!("{}:{password}@", server.username),
-        None => format!("{}@", server.username),
-    };
-    let url = format!(
-        "{}/mysql",
-        server.host.replacen("://", &format!("://{login}"), 1)
-    );
-    let mut connection = sqlx::MySqlConnection::connect(&url).await.unwrap();
-    sqlx::query_scalar(
-        "SELECT COUNT(*) FROM mysql.general_log \
-         WHERE command_type = 'Execute' AND CAST(argument AS CHAR) = 'SELECT 1'",
-    )
-    .fetch_one(&mut connection)
-    .await
-    .unwrap()
+    cluster
+        .shard(GLOBAL)
+        .server
+        .numbers(
+            "mysql",
+            "SELECT COUNT(*) FROM mysql.general_log \
+             WHERE command_type = 'Execute' AND CAST(argument AS CHAR) = 'SELECT 1'",
+        )
+        .await[0]
 }

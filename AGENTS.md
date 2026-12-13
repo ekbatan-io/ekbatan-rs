@@ -26,9 +26,14 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `action/` `ActionPlan`, `ActionRegistry`, `ExecutionConfiguration`, the event log
     (`event_persister.rs`); `blocking/` (`Action`, `ActionExecutor`), `aio/` (`AsyncAction`,
     `AsyncActionExecutor`: the engine).
-  - `migration.rs` `Migrator`: Java's `FlywayMigrator` on sqlx's migrator (Flyway file names);
-    `migration/files.rs` reads the files, `migration/plan.rs` decides what runs and what
-    `repair()` changes, as Flyway does (no database in it: unit-tested).
+  - `migration.rs` `Migrator`: Java's `FlywayMigrator`, with Flyway 13.10.3's rules, history
+    table (`flyway_schema_history`), checksums, lock and messages, on the app's own drivers
+    (docs/FLYWAY-LEDGER.md: every Flyway behaviour, and whether it is the same here).
+    `migration/resolver.rs` reads the files, `migration/info.rs` decides each one's state as
+    Flyway does (no database in it: unit-tested), `migration/runner.rs` runs the commands,
+    `migration/database/` holds what differs per database (Flyway's `Database` classes), and
+    `migration/convert.rs` moves the history the releases before kept (`_sqlx_migrations`,
+    `_ekbatan_migrations`) to Flyway's table on first start.
   - `keyed_lock/` `lock_key_hash`, `InProcessKeyedLockProvider`, `SqlKeyedLockProvider`,
     `RedisKeyedLockProvider` (`redis.rs`, only with the `redis` feature, which also re-exports the
     client crate as `ekbatan::redis`); `blocking.rs` (`KeyedLockProvider`, `Lease`), `aio.rs`
@@ -76,14 +81,14 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
 - Names follow Java: Java's type names, Java's field and method names in snake_case. Only what
   Rust forces differs (no inheritance, no `ScopedValue`, `Result` instead of exceptions).
 - SQL is written with Diesel, typed against the generated `table!`s, and runs on diesel-async
-  connections; sqlx only runs the migrations and reads the schema in schemagen. Repository code
+  connections; the migrator and schemagen use the same drivers. Repository code
   never names a database or a SQL flavour, except a statement that differs by database, which
   matches on the connection in `with_connection`.
 - Supported databases: PostgreSQL, MySQL, MariaDB. A change to the database layer is proven on
   all three (`cargo test`, needs Docker).
 - 2-week rule: a crate release is adopted only once it is at least 14 days old, transitive ones
   included. Stable cargo has no date cutoff, so young transitive crates are pinned in `age-pins/`.
-- The toolchain is pinned in `rust-toolchain.toml` (sqlx 0.9 needs Rust 1.94+).
+- The toolchain is pinned in `rust-toolchain.toml`.
 - Event JSON must stay byte-compatible with Java's Jackson: `ekbatan/tests/java_json.rs` checks
   it against output recorded from Java.
 - Never print secrets: no password in any `Debug`, log, error or result. `DataSourceConfig`

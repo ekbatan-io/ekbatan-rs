@@ -1,5 +1,5 @@
-//! Opening Diesel connections and pooling them: the connection settings, TLS included, come from
-//! the same `DataSourceConfig` (and `dataSourceProperties`) as sqlx's, with the same meanings.
+//! Opening Diesel connections and pooling them, and the migrator's connections: one code, from the
+//! same `DataSourceConfig` (and `dataSourceProperties`), TLS included.
 //!
 //! - PostgreSQL through tokio-postgres; `sslmode`: `disable`; `allow` and `prefer` (the
 //!   default) try TLS and fall back to plain, without checking the certificate; `require`
@@ -16,8 +16,7 @@
 //! `sslca` names a file.
 //!
 //! What a PostgreSQL config leaves out comes from libpq's environment (`PGUSER`, `PGPASSWORD`,
-//! `PGSSLMODE` ...) and `~/.pgpass`, as for the migrator's connection, where sqlx reads them: the
-//! two connect alike. With no username, every driver logs in as the operating-system user (or
+//! `PGSSLMODE` ...) and `~/.pgpass`, as psql reads them. With no username, every driver logs in as the operating-system user (or
 //! `PGUSER`). No message of ours repeats a property's value or the password; the database's own
 //! errors are passed on (it never repeats a password).
 
@@ -205,7 +204,7 @@ impl DieselPool {
     }
 
     /// A connection: an idle one, or a new one. A failed connect fails the call at once with
-    /// the database's reason (a refused certificate, a wrong password), as sqlx did; bb8 itself
+    /// the database's reason (a refused certificate, a wrong password); bb8 itself
     /// would only report a timeout, since it connects in the background and hands connect
     /// errors to its error sink, never to the caller.
     pub(crate) async fn get(&self) -> Result<PooledAnyConnection, Error> {
@@ -367,8 +366,8 @@ where
     notices
 }
 
-/// The pool for `config`. Opens no connection yet; the first use does (as sqlx's
-/// `connect_lazy` and Java's Hikari with `initializationFailTimeout = -1`).
+/// The pool for `config`. Opens no connection yet; the first use does (as Java's Hikari with
+/// `initializationFailTimeout = -1`).
 pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
     let setup = Arc::new(Setup::from_config(config)?);
     config.warn_without_username();
@@ -631,8 +630,8 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     let mut pg: tokio_postgres::Config = config.url.parse().map_err(|_| {
         Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned())
     })?;
-    // What neither the config nor the URL says comes from libpq's environment, as sqlx fills it
-    // in for the migrator's connection.
+    // What neither the config nor the URL says comes from libpq's environment, as psql fills it
+    // in.
     let env = |name: &str| std::env::var(name).ok();
     if pg.get_hosts().is_empty() {
         pg.host(env("PGHOST").as_deref().unwrap_or("localhost"));
@@ -675,7 +674,7 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         }
     }
     use tokio_postgres::config::SslMode;
-    // `sslmode`: a property, else the URL's (as with sqlx, libpq and Java's driver), else
+    // `sslmode`: a property, else the URL's (as with libpq and Java's driver), else
     // PGSSLMODE, else `prefer`. tokio-postgres has read the URL's already; the mode set below
     // replaces it.
     let mut mode = url_setting(&config.url, "sslmode")
@@ -710,7 +709,8 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     }) {
         pg.application_name(name);
     }
-    // As sqlx sends them: PGOPTIONS, then the URL's, then the property's (a later `-c` wins).
+    // All sent, as the releases before sent them: PGOPTIONS, then the URL's, then the property's
+    // (a later `-c` wins).
     let startup: Vec<String> = [
         env("PGOPTIONS"),
         pg.get_options().map(str::to_owned),
@@ -795,7 +795,8 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             _ => {}
         }
     }
-    // What sqlx set on every MySQL / MariaDB session, so the two read and write alike:
+    // What every MySQL / MariaDB session has had since the first release, whose migrations ran
+    // on sqlx, which set it, so queries and migrations written for it keep their meaning:
     // `PIPES_AS_CONCAT` and `NO_ENGINE_SUBSTITUTION` added to `sql_mode`, the session in UTC
     // unless `timezone` says otherwise (a `TIMESTAMP` converts through it), and `utf8mb4`.
     let names = match collation {
@@ -855,7 +856,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     })
 }
 
-/// A setting written in the URL's query: what tokio-postgres and sqlx read there too.
+/// A setting written in the URL's query: what tokio-postgres reads there too.
 fn url_setting(url: &str, name: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
     let query = query.split_once('#').map_or(query, |(query, _)| query);
@@ -866,8 +867,8 @@ fn url_setting(url: &str, name: &str) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
-/// The password `.pgpass` holds for this connection, found as sqlx finds it for the migrator
-/// (and libpq for psql): in `PGPASSFILE`, else `~/.pgpass`, the first line whose host, port,
+/// The password `.pgpass` holds for this connection, found as libpq finds it for psql: in
+/// `PGPASSFILE`, else `~/.pgpass`, the first line whose host, port,
 /// database and user match, `*` matching anything.
 fn pgpass(pg: &tokio_postgres::Config) -> Option<String> {
     use tokio_postgres::config::Host;
@@ -889,7 +890,7 @@ fn pgpass(pg: &tokio_postgres::Config) -> Option<String> {
 
 fn pgpass_in(file: &Path, wanted: [&str; 4]) -> Option<String> {
     let text = std::fs::read_to_string(file).ok()?;
-    // As sqlx (and libpq): a file others can read is ignored.
+    // As libpq: a file others can read is ignored.
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;

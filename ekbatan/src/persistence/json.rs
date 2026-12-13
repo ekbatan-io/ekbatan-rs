@@ -1,6 +1,6 @@
 //! JSON columns on Diesel: `DbJsonSql`, a column type of `jsonb` on PostgreSQL and text (`JSON`)
-//! on MySQL and MariaDB, and `DbJson`, the JSON text it reads and writes (as the sqlx code read
-//! them as text and wrote them with a `jsonb` cast).
+//! on MySQL and MariaDB, and `DbJson`, the JSON text it reads and writes (as ekbatan did before it
+//! moved to Diesel: read as text, written with a `jsonb` cast).
 
 use std::io::Write;
 

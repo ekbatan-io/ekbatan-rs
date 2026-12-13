@@ -14,7 +14,7 @@ const PASSWORD: &str = "Wallet-Secret-77";
 
 /// Java's `spring-boot-wallet-rest-gradle-sharded-pg` application.yml, as JSON, with the
 /// password from the environment and one pgjdbc-only property (`ApplicationName`) renamed to
-/// sqlx's (`application_name`).
+/// the one tokio-postgres reads (`application_name`).
 fn java_sharded_example() -> Value {
     let member = |name: &str, port: u16, db: &str| {
         json!({

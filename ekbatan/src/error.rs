@@ -141,13 +141,6 @@ impl From<db_scheduler::Error> for Error {
     }
 }
 
-/// sqlx is left only under the migrator and schemagen's schema reading.
-impl From<sqlx::Error> for Error {
-    fn from(error: sqlx::Error) -> Self {
-        Error::Unexpected(format!("database error: {error}"))
-    }
-}
-
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

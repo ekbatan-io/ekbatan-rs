@@ -1,6 +1,6 @@
 //! The framework tables' column types on Diesel (docs/DIESEL-REWRITE.md, step 6), on each
 //! database: JSON (`jsonb` / `JSON`), BOOLEAN, binary data and instants (`timestamptz` /
-//! `TIMESTAMP(6)`) read back equal, and MySQL / MariaDB sessions run in UTC as with sqlx.
+//! `TIMESTAMP(6)`) read back equal, and MySQL / MariaDB sessions run in UTC, as they always have.
 
 mod common;
 
@@ -241,6 +241,6 @@ async fn round_trips(dialect: Dialect) {
             .await
             .unwrap();
         assert_eq!(names.value, "utf8mb4");
-        say("the session runs in UTC with utf8mb4, as sqlx set it");
+        say("the session runs in UTC with utf8mb4, as in the releases before");
     }
 }

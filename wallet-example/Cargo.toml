@@ -16,7 +16,6 @@ uuid.workspace = true
 [dev-dependencies]
 # The tests take the Redis keyed lock provider too.
 ekbatan = { path = "../ekbatan", features = ["redis"] }
-sqlx.workspace = true
 ekbatan-test-support = { path = "../ekbatan-test-support" }
 futures-util.workspace = true
 mysql_async.workspace = true

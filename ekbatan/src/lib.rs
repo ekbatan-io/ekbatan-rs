@@ -1,6 +1,7 @@
 //! Ekbatan for Rust: models with history, actions that write them with their events in one
 //! transaction per shard, on PostgreSQL, MySQL and MariaDB (Diesel for typed SQL, diesel-async
-//! and bb8 for connections; sqlx runs the migrations). Modules follow Java's packages:
+//! and bb8 for connections; migrations run on the same drivers, by Flyway's rules). Modules
+//! follow Java's packages:
 //!
 //! - `domain`: `Model`, `Entity`, `ModelEvent`, `Id`.
 //! - `shard`: `ShardIdentifier`, `ShardedId`, `ShardingStrategy`.
