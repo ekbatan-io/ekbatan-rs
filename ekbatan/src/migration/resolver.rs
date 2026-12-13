@@ -61,9 +61,10 @@ impl MigrationType {
             "SQL_BASELINE" => MigrationType::SqlBaseline,
             "JDBC_BASELINE" => MigrationType::JdbcBaseline,
             other => {
+                // Flyway goes on "You might be missing a required extension JAR on the
+                // classpath.": ekbatan-rs has no extensions to add.
                 return Err(format!(
-                    "Unknown migration type '{other}' found in schema history.\nYou might be \
-                     missing a required extension JAR on the classpath."
+                    "Unknown migration type '{other}' found in schema history."
                 ));
             }
         })

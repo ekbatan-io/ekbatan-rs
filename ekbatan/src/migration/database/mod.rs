@@ -170,9 +170,9 @@ pub(crate) trait Database: Send + Sized {
     /// database in a MySQL URL): Flyway's refusal, made once its first lines are logged.
     fn schema_problem(&self) -> Option<&str>;
 
-    /// The start of the JDBC URL Java's driver would be given (`jdbc:postgresql:`), all Flyway
-    /// shows of it: `DatabaseTypeRegister.redactJdbcUrl` masks the rest.
-    fn jdbc_prefix(&self) -> &'static str;
+    /// The scheme of the database's URL in Rust's form (`postgres://`), all the `Database:` line
+    /// shows of a URL: it comes from the dialect, never from the URL's text.
+    fn url_scheme(&self) -> &'static str;
 
     /// The product and its major and minor version, as Java's driver reports them and Flyway
     /// logs them (`PostgreSQL 17.12`, `MySQL 8.4`, `MariaDB 11.8`).

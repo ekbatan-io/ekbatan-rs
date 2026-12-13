@@ -545,7 +545,7 @@ fn not_resolved(version: &str) -> String {
 fn pending_problem(version: &str) -> String {
     format!(
         "Detected resolved migration not applied to database: {version}.\nTo fix this error, \
-         either run migrate, or set -ignoreMigrationPatterns='*:pending'."
+         either run migrate, or set 'ignore_migration_patterns' to '*:pending'."
     )
 }
 
@@ -562,7 +562,7 @@ fn checksum_mismatch(version: &str, applied: Option<i32>, resolved: Option<i32>)
 fn non_empty_schema_refused(db: &Db<'_>) -> MigrationError {
     MigrationError::Other(format!(
         "Found non-empty schema(s) {} but no schema history table. Use baseline() or set \
-         baselineOnMigrate to true to initialize the schema history table.",
+         'baseline_on_migrate' to true to initialize the schema history table.",
         db.schema()
     ))
 }
@@ -2033,7 +2033,7 @@ mod flyway_medium_test {
                 error.to_string(),
                 validate_failed(&["Detected resolved repeatable migration not applied to \
                                    database: Fail.\nTo fix this error, either run migrate, or \
-                                   set -ignoreMigrationPatterns='*:pending'."
+                                   set 'ignore_migration_patterns' to '*:pending'."
                     .to_owned()])
             );
             assert_eq!(
@@ -2322,8 +2322,8 @@ mod flyway_medium_test {
             error.to_string(),
             validate_failed(&["Detected resolved migration not applied to database: \
                                1.1.1.\nTo ignore this migration, set \
-                               -ignoreMigrationPatterns='*:ignored'. To allow executing this \
-                               migration, set -outOfOrder=true."
+                               'ignore_migration_patterns' to '*:ignored'. To allow executing \
+                               this migration, set 'out_of_order' to true."
                 .to_owned()])
         );
         let error = migration_error(

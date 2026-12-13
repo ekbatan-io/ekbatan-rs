@@ -298,8 +298,8 @@ impl Database for Postgres {
         )
     }
 
-    fn jdbc_prefix(&self) -> &'static str {
-        "jdbc:postgresql:"
+    fn url_scheme(&self) -> &'static str {
+        "postgres://"
     }
 
     fn product(&self) -> String {
@@ -579,7 +579,7 @@ impl Database for Postgres {
             if retry_count >= 0 && retries <= 0 {
                 break Err(format!(
                     "Number of retries exceeded while attempting to acquire PostgreSQL advisory \
-                     lock. Configure the number of retries with the 'lockRetryCount' \
+                     lock. Configure the number of retries with the 'lock_retry_count' \
                      configuration option: {}",
                     help_link!(
                         "reference/configuration/flyway-namespace/flyway-lock-retry-count-setting"

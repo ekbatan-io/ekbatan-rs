@@ -1876,7 +1876,38 @@ fn flyway_line(dialect: Dialect, level: &str, message: &str, rules: &mut Rules) 
             .insert("M27 Redgate's advert for a file only its paid editions read");
         return None;
     }
+    // W1: Flyway's environment line; ekbatan-rs has no environments.
+    if level == "INFO" && message == "Environment: default" {
+        rules
+            .seen
+            .insert("W1 Flyway's Environment line (ekbatan-rs has no environments)");
+        return None;
+    }
     let mut message = flyway_text(dialect, message, rules);
+    // W2: the Database line shows the URL's scheme in Rust's form, as the dialect gives it.
+    let (jdbc, scheme) = match dialect {
+        Dialect::Postgres => ("jdbc:postgresql:", "postgres://"),
+        Dialect::MySql => ("jdbc:mysql:", "mysql://"),
+        Dialect::MariaDb => ("jdbc:mariadb:", "mariadb://"),
+        Dialect::Sqlite => ("jdbc:sqlite:", "sqlite://"),
+    };
+    if level == "INFO"
+        && let Some(rest) = message.strip_prefix(&format!("Database: {jdbc}******** ("))
+    {
+        message = format!("Database: {scheme}******** ({rest}");
+        rules
+            .seen
+            .insert("W2 the Database line's URL scheme in Rust's form");
+    }
+    // W5: the table of settings, under the builder's names.
+    if level == "INFO"
+        && let Some(table) = settings_table(&message)
+    {
+        message = table;
+        rules
+            .seen
+            .insert("W5 the settings table under the builder's names");
+    }
     if dialect != Dialect::Postgres && level == "WARN" && message.starts_with("DB: ") {
         // X14: MySQL Connector/J gives a warning an SQL state from its own table; MariaDB's
         // driver gives none, as ekbatan-rs gives none.
@@ -1947,7 +1978,142 @@ fn flyway_text(dialect: Dialect, text: &str, rules: &mut Rules) -> String {
             .seen
             .insert("X19 the -X hint names ekbatan::migration's DEBUG");
     }
+    // W3: Flyway's settings and command-line flags named by the builder's methods, in quotes;
+    // and the migrator, not Flyway, configured not to create schemas.
+    for (flyway, ours) in [
+        (
+            "Set 'validateMigrationNaming' to true",
+            "Set 'validate_migration_naming' to true",
+        ),
+        (
+            "The configuration option 'createSchemas' is false.",
+            "The configuration option 'create_schemas' is false.",
+        ),
+        (
+            "Even though Flyway is configured not to create any schemas,",
+            "Even though the migrator is configured not to create any schemas,",
+        ),
+        (
+            "Use baseline() or set baselineOnMigrate to true",
+            "Use baseline() or set 'baseline_on_migrate' to true",
+        ),
+        (
+            "outOfOrder mode is active.",
+            "'out_of_order' mode is active.",
+        ),
+        (
+            "set -ignoreMigrationPatterns='*:ignored'.",
+            "set 'ignore_migration_patterns' to '*:ignored'.",
+        ),
+        (
+            "set -ignoreMigrationPatterns='*:pending'.",
+            "set 'ignore_migration_patterns' to '*:pending'.",
+        ),
+        ("set -outOfOrder=true.", "set 'out_of_order' to true."),
+        (
+            "with the 'lockRetryCount' configuration option",
+            "with the 'lock_retry_count' configuration option",
+        ),
+    ] {
+        if text.contains(flyway) {
+            text = text.replace(flyway, ours);
+            rules
+                .seen
+                .insert("W3 the builder's names for Flyway's settings and flags");
+        }
+    }
+    // W4: one schema, the connection's, where Flyway speaks of its configured schemas.
+    let flyway = "All configured schemas are empty;";
+    let flyway_check = "Check the Schemas parameter if this is not intended.";
+    if text.contains(flyway) && text.contains(flyway_check) {
+        text = text
+            .replace(
+                flyway,
+                &format!("Schema {} is empty;", twin_schema(dialect)),
+            )
+            .replace(
+                flyway_check,
+                "Check the connection's schema if this is not intended.",
+            );
+        rules
+            .seen
+            .insert("W4 the connection's one schema, not Flyway's configured ones");
+    }
+    // W6: no link to Flyway's parser's known limitations; ekbatan-rs doesn't run that parser.
+    let flyway = " See https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
+                  learn-more-about-flyway/troubleshooting/known-parser-limitations for more \
+                  information.";
+    if text.contains(flyway) {
+        text = text.replace(flyway, "");
+        rules
+            .seen
+            .insert("W6 no link to Flyway's parser limitations");
+    }
     text
+}
+
+/// W4: the schema the twins' connections use where Flyway's "All configured schemas are empty"
+/// line comes (`baseline_on_empty_schema`), as both tools quote it.
+fn twin_schema(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Postgres => "\"public\"",
+        Dialect::MySql | Dialect::MariaDb => "`twin`",
+        Dialect::Sqlite => "\"main\"",
+    }
+}
+
+/// W5: Flyway's table of settings (logged when no migration is found) as ekbatan-rs shows it:
+/// the builder's names, the locations without Flyway's `filesystem:`, no `callbackLocations`
+/// (ekbatan-rs runs no callbacks), and the working directory under that name (Flyway's
+/// `workingDirectory` setting). `None` for any other line.
+fn settings_table(message: &str) -> Option<String> {
+    let table = message.strip_prefix('\n')?;
+    if !table.starts_with("+-") || !table.contains("\n| sqlMigrationPrefix ") {
+        return None;
+    }
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for line in table.lines().filter(|line| line.starts_with("| ")) {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        let (name, value) = (cells[1], cells[2]);
+        let name = match name {
+            "callbackLocations" if value.is_empty() => continue,
+            "workingDirectory" => "working directory",
+            "repeatableSqlMigrationPrefix" => "repeatable_sql_migration_prefix",
+            "sqlMigrationPrefix" => "sql_migration_prefix",
+            "baselineMigrationPrefix" => "baseline_migration_prefix",
+            "sqlMigrationSeparator" => "sql_migration_separator",
+            "sqlMigrationSuffixes" => "sql_migration_suffixes",
+            other => other,
+        };
+        let value = if name == "locations" {
+            value
+                .split(", ")
+                .map(|location| location.strip_prefix("filesystem:").unwrap_or(location))
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            value.to_owned()
+        };
+        rows.push((name.to_owned(), value));
+    }
+    // Drawn again as Flyway draws a table (`AsciiTable`): each column as wide as its widest
+    // cell. The values here are ASCII, so a character is one of Java's units.
+    let name_width = rows.iter().map(|(n, _)| n.len()).max()?;
+    let value_width = rows.iter().map(|(_, v)| v.len()).max()?;
+    let ruler = format!(
+        "+-{}-+-{}-+\n",
+        "-".repeat(name_width),
+        "-".repeat(value_width)
+    );
+    let row = |(name, value): &(String, String)| {
+        format!("| {name:<name_width$} | {value:<value_width$} |\n")
+    };
+    let mut out = format!("\n{ruler}{}{ruler}", row(&rows[0]));
+    for each in &rows[1..] {
+        out.push_str(&row(each));
+    }
+    out.push_str(&ruler);
+    Some(out)
 }
 
 /// P19: a placeholder with no value; Flyway names where its statement starts, ekbatan-rs the
@@ -2018,7 +2184,7 @@ fn ours_line(message: &str, rules: &mut Rules) -> Option<String> {
 /// Q7: each tool reports its own SQLite library's version (xerial's bundled one, ekbatan-rs's
 /// `libsqlite3-sys`'s): "(SQLite 3.55)" read as "(SQLite <version>)".
 fn sqlite_version(line: &str, rules: &mut Rules) -> String {
-    let Some(rest) = line.strip_prefix("Database: jdbc:sqlite:") else {
+    let Some(rest) = line.strip_prefix("Database: sqlite://") else {
         return line.to_owned();
     };
     let Some(at) = rest.rfind(" (SQLite ") else {
@@ -2027,7 +2193,7 @@ fn sqlite_version(line: &str, rules: &mut Rules) -> String {
     rules
         .seen
         .insert("Q7 each tool's own SQLite library version");
-    format!("Database: jdbc:sqlite:{} (SQLite <version>)", &rest[..at])
+    format!("Database: sqlite://{} (SQLite <version>)", &rest[..at])
 }
 
 /// "(execution time 00:00.012s)" read as "(execution time <time>)".

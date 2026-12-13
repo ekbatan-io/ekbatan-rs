@@ -67,7 +67,7 @@ async fn on_sqlite() {
         migration_error(refused),
         MigrationError::Other(
             "Found non-empty schema(s) \"main\" but no schema history table. Use baseline() or \
-             set baselineOnMigrate to true to initialize the schema history table."
+             set 'baseline_on_migrate' to true to initialize the schema history table."
                 .to_owned()
         )
     );

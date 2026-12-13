@@ -859,12 +859,12 @@ impl<'a> InfoService<'a> {
             return Some(match info.version() {
                 Some(version) => format!(
                     "Detected resolved migration not applied to database: {version}.\nTo ignore \
-                     this migration, set -ignoreMigrationPatterns='*:ignored'. To allow \
-                     executing this migration, set -outOfOrder=true."
+                     this migration, set 'ignore_migration_patterns' to '*:ignored'. To allow \
+                     executing this migration, set 'out_of_order' to true."
                 ),
                 None => format!(
                     "Detected resolved repeatable migration not applied to database: {}.\nTo \
-                     ignore this migration, set -ignoreMigrationPatterns='*:ignored'.",
+                     ignore this migration, set 'ignore_migration_patterns' to '*:ignored'.",
                     info.description()
                 ),
             });
@@ -873,11 +873,12 @@ impl<'a> InfoService<'a> {
             return Some(match info.version() {
                 Some(version) => format!(
                     "Detected resolved migration not applied to database: {version}.\nTo fix this \
-                     error, either run migrate, or set -ignoreMigrationPatterns='*:pending'."
+                     error, either run migrate, or set 'ignore_migration_patterns' to '*:pending'."
                 ),
                 None => format!(
                     "Detected resolved repeatable migration not applied to database: {}.\nTo fix \
-                     this error, either run migrate, or set -ignoreMigrationPatterns='*:pending'.",
+                     this error, either run migrate, or set 'ignore_migration_patterns' to \
+                     '*:pending'.",
                     info.description()
                 ),
             });

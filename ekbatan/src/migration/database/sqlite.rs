@@ -129,10 +129,13 @@ impl Sqlite {
         }
     }
 
-    fn log_no_lock(&self, table: &str) {
+    /// Where Flyway logs "Unable to lock TABLE as SQLite does not support locking. No
+    /// concurrent migration supported.": here the file's write lock is held, and a second
+    /// migrator waits for it.
+    fn log_locked(&self, table: &str) {
         debug!(
-            "Unable to lock {} as SQLite does not support locking. No concurrent migration \
-             supported.",
+            "Locked {} with SQLite's write lock on the file (BEGIN IMMEDIATE): a concurrent \
+             migration waits for it.",
             self.table(table)
         );
     }
@@ -381,8 +384,8 @@ impl Database for Sqlite {
         None
     }
 
-    fn jdbc_prefix(&self) -> &'static str {
-        "jdbc:sqlite:"
+    fn url_scheme(&self) -> &'static str {
+        "sqlite://"
     }
 
     fn product(&self) -> String {
@@ -595,7 +598,7 @@ impl Database for Sqlite {
 
     async fn lock_table(&mut self, table: &str) -> Result<(), SqlError> {
         // Not called: SQLite runs DDL in transactions. Flyway's `doLock` would log this.
-        self.log_no_lock(table);
+        self.log_locked(table);
         Ok(())
     }
 
@@ -610,7 +613,7 @@ impl Database for Sqlite {
         self.locked = true;
         match self.table_exists(table).await {
             Ok(true) => {
-                self.log_no_lock(table);
+                self.log_locked(table);
                 Ok(())
             }
             Ok(false) => Ok(()),

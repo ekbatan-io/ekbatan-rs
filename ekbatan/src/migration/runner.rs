@@ -198,11 +198,10 @@ impl<'s, D: Database> Runner<'s, D> {
         settings: &'s Settings,
         command: Command,
     ) -> std::result::Result<Outcome, Failure> {
-        // Flyway's `FlywayExecutor.init`, once connected: the environment (Flyway's own, as
-        // ekbatan-rs has no other) and the database, its JDBC URL shown only up to the driver's
-        // name, as Flyway shows it.
-        info!("Environment: default");
-        info!("Database: {}******** ({})", db.jdbc_prefix(), db.product());
+        // Where Flyway's `FlywayExecutor.init` logs its database line once connected: the URL's
+        // scheme, taken from the dialect and never from the URL, then the server. Flyway's
+        // `Environment: default` line before it is left out: ekbatan-rs has no environments.
+        info!("Database: {}******** ({})", db.url_scheme(), db.product());
         if let Some(problem) = db.schema_problem() {
             let problem = other(problem);
             db.close().await;
@@ -334,7 +333,7 @@ impl<'s, D: Database> Runner<'s, D> {
             errors.len()
         );
         info!(
-            "Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid \
+            "Set 'validate_migration_naming' to true to fail fast and see a list of the invalid \
              file names."
         );
         Ok(())
@@ -955,7 +954,7 @@ impl<'s, D: Database> Runner<'s, D> {
             self.create_schemas(false).await?;
         } else if !self.schema_exists().await? {
             warn!(
-                "The configuration option 'createSchemas' is false.\nHowever, the schema history \
+                "The configuration option 'create_schemas' is false.\nHowever, the schema history \
                  table still needs a schema to reside in.\nYou must manually create a schema for \
                  the schema history table to reside in.\nSee {}",
                 help_link!("flyway-concepts/migrations")
@@ -965,10 +964,11 @@ impl<'s, D: Database> Runner<'s, D> {
             let non_empty = self.schema_exists().await? && !self.schema_empty().await?;
             if !non_empty && self.settings.baseline_on_migrate {
                 info!(
-                    "All configured schemas are empty; a baseline marker will not be added to \
-                     Flyway's schema history table. A baseline or migration script with a lower \
-                     version than the baseline version may execute if available. Check the \
-                     Schemas parameter if this is not intended. See {} for more info",
+                    "Schema {} is empty; a baseline marker will not be added to Flyway's schema \
+                     history table. A baseline or migration script with a lower version than the \
+                     baseline version may execute if available. Check the connection's schema if \
+                     this is not intended. See {} for more info",
+                    self.quoted_schema,
                     help_link!("baseline-on-migrate")
                 );
             }
@@ -978,7 +978,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 } else if !self.exists().await? {
                     return Err(other(format!(
                         "Found non-empty schema(s) {} but no schema history table. Use \
-                         baseline() or set baselineOnMigrate to true to initialize the schema \
+                         baseline() or set 'baseline_on_migrate' to true to initialize the schema \
                          history table.",
                         self.quoted_schema
                     )));
@@ -1073,7 +1073,7 @@ impl<'s, D: Database> Runner<'s, D> {
                 .map(|v| v.to_string());
             if self.settings.out_of_order {
                 info!(
-                    "outOfOrder mode is active. Migration of schema {schema} may not be \
+                    "'out_of_order' mode is active. Migration of schema {schema} may not be \
                      reproducible."
                 );
             }
@@ -1151,14 +1151,17 @@ impl<'s, D: Database> Runner<'s, D> {
         Ok(1)
     }
 
-    /// `MigrationConfigPrinter.printIfNoOnDiskMigrations`.
+    /// `MigrationConfigPrinter.printIfNoOnDiskMigrations`, with the builder's names: the
+    /// locations as given (Flyway writes `filesystem:` before a folder), the working directory
+    /// a relative folder is read from (Flyway's `workingDirectory` setting; ekbatan-rs has the
+    /// process's), and no `callbackLocations` (ekbatan-rs runs no callbacks).
     fn print_settings(&self) {
         let settings = self.settings;
         let locations: Vec<String> = settings
             .locations
             .iter()
             .map(|location| match location {
-                MigrationLocation::Dir(dir) => format!("filesystem:{}", dir.display()),
+                MigrationLocation::Dir(dir) => dir.display().to_string(),
                 MigrationLocation::Embedded(_) => "embedded".to_owned(),
             })
             .collect();
@@ -1167,22 +1170,21 @@ impl<'s, D: Database> Runner<'s, D> {
             .unwrap_or_default();
         let rows: Vec<Vec<Option<String>>> = [
             ("locations", locations.join(", ")),
-            ("callbackLocations", String::new()),
-            ("workingDirectory", working_directory),
+            ("working directory", working_directory),
             (
-                "repeatableSqlMigrationPrefix",
+                "repeatable_sql_migration_prefix",
                 settings.names.repeatable_prefix.clone(),
             ),
             (
-                "sqlMigrationPrefix",
+                "sql_migration_prefix",
                 settings.names.versioned_prefix.clone(),
             ),
             (
-                "baselineMigrationPrefix",
+                "baseline_migration_prefix",
                 settings.names.baseline_prefix.clone(),
             ),
-            ("sqlMigrationSeparator", settings.names.separator.clone()),
-            ("sqlMigrationSuffixes", settings.names.suffixes.join(", ")),
+            ("sql_migration_separator", settings.names.separator.clone()),
+            ("sql_migration_suffixes", settings.names.suffixes.join(", ")),
         ]
         .into_iter()
         .map(|(name, value)| vec![Some(name.to_owned()), Some(value)])
@@ -1300,12 +1302,11 @@ impl<'s, D: Database> Runner<'s, D> {
             placeholders.insert_builtin("filename", &migration.file_name);
             placeholders.replace(&migration.text).map_err(|e| {
                 let (line, col) = line_and_col(&migration.text, e.at);
+                // Flyway's line also points at its parser's known limitations; ekbatan-rs
+                // doesn't run Flyway's parser.
                 other(format!(
-                    "Unable to parse statement in {} at line {line} col {col}. See {} for more \
-                     information. {}",
-                    migration.absolute_path,
-                    help_link!("learn-more-about-flyway/troubleshooting/known-parser-limitations"),
-                    e.message
+                    "Unable to parse statement in {} at line {line} col {col}. {}",
+                    migration.absolute_path, e.message
                 ))
             })?
         } else {
@@ -1779,8 +1780,8 @@ impl<'s, D: Database> Runner<'s, D> {
             self.create_schemas(true).await?;
         } else {
             warn!(
-                "The configuration option 'createSchemas' is false.\nEven though Flyway is \
-                 configured not to create any schemas, the schema history table still needs a \
+                "The configuration option 'create_schemas' is false.\nEven though the migrator \
+                 is configured not to create any schemas, the schema history table still needs a \
                  schema to reside in.\nYou must manually create a schema for the schema history \
                  table to reside in.\nSee {}",
                 help_link!("flyway-concepts/migrations")

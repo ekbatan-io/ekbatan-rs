@@ -227,11 +227,11 @@ impl Database for MySql {
         self.schema.is_empty().then_some(NO_DATABASE)
     }
 
-    fn jdbc_prefix(&self) -> &'static str {
+    fn url_scheme(&self) -> &'static str {
         if self.mariadb {
-            "jdbc:mariadb:"
+            "mariadb://"
         } else {
-            "jdbc:mysql:"
+            "mysql://"
         }
     }
 

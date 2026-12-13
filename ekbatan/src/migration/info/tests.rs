@@ -192,8 +192,8 @@ fn one_applied_one_skipped() {
         s.validate(),
         [
             "Detected resolved migration not applied to database: 1.\nTo ignore this migration, set \
-          -ignoreMigrationPatterns='*:ignored'. To allow executing this migration, set \
-          -outOfOrder=true."
+          'ignore_migration_patterns' to '*:ignored'. To allow executing this migration, set \
+          'out_of_order' to true."
         ]
     );
 }
@@ -507,7 +507,7 @@ fn a_repeatable_runs_again_when_its_file_changes() {
             "Detected outdated resolved repeatable migration that should be re-applied to \
              database: views.\nRun migrate to execute this migration.",
             "Detected resolved repeatable migration not applied to database: views.\nTo fix \
-             this error, either run migrate, or set -ignoreMigrationPatterns='*:pending'."
+             this error, either run migrate, or set 'ignore_migration_patterns' to '*:pending'."
         ]
     );
     let unchanged = [resolved(None, "views", 1)];

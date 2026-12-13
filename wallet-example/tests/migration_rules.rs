@@ -434,15 +434,15 @@ impl<'s> Db<'s> {
         self.server.numbers(&self.name, sql).await
     }
 
-    /// Flyway's "Database:" line for this server, worked out here from what the server says it
-    /// is: the JDBC URL shown only up to the driver's name, then the product and its major and
-    /// minor version, as Java's drivers report them.
+    /// The "Database:" line for this server, worked out here from what the server says it is:
+    /// the URL's scheme in Rust's form, the rest hidden, then the product and its major and
+    /// minor version.
     async fn database_line(&self) -> String {
         let (sql, product, scheme) = match self.dialect() {
             Dialect::Postgres => (
                 "SELECT current_setting('server_version')",
                 "PostgreSQL",
-                "postgresql",
+                "postgres",
             ),
             Dialect::MySql => ("SELECT VERSION()", "MySQL", "mysql"),
             Dialect::MariaDb => ("SELECT VERSION()", "MariaDB", "mariadb"),
@@ -456,7 +456,7 @@ impl<'s> Db<'s> {
             .take(2)
             .collect();
         format!(
-            "Database: jdbc:{scheme}:******** ({product} {}.{})",
+            "Database: {scheme}://******** ({product} {}.{})",
             numbers[0], numbers[1]
         )
     }
@@ -685,7 +685,6 @@ async fn basics(server: &Server) {
     );
     let expected: Vec<(Level, String)> = vec![
         (Level::INFO, format!("Migrating {label}")),
-        (Level::INFO, "Environment: default".to_owned()),
         (Level::INFO, database.clone()),
         (
             Level::INFO,
@@ -741,7 +740,6 @@ async fn basics(server: &Server) {
         shown(db.lines()),
         vec![
             (Level::INFO, format!("Migrating {label}")),
-            (Level::INFO, "Environment: default".to_owned()),
             (Level::INFO, database),
             (
                 Level::INFO,
@@ -835,8 +833,9 @@ async fn validation(server: &Server) {
         error.to_string(),
         validate_failed(&[
             "Detected resolved migration not applied to database: 1.5.\nTo \
-                           ignore this migration, set -ignoreMigrationPatterns='*:ignored'. To \
-                           allow executing this migration, set -outOfOrder=true."
+                           ignore this migration, set 'ignore_migration_patterns' to \
+                           '*:ignored'. To allow executing this migration, set 'out_of_order' \
+                           to true."
                 .to_owned()
         ])
     );
@@ -855,7 +854,7 @@ async fn validation(server: &Server) {
         &lines,
         Level::INFO,
         &format!(
-            "outOfOrder mode is active. Migration of schema {} may not be reproducible.",
+            "'out_of_order' mode is active. Migration of schema {} may not be reproducible.",
             db.schema()
         ),
     );
@@ -911,7 +910,7 @@ async fn validation(server: &Server) {
         error,
         MigrationError::Other(format!(
             "Found non-empty schema(s) {} but no schema history table. Use baseline() or set \
-             baselineOnMigrate to true to initialize the schema history table.",
+             'baseline_on_migrate' to true to initialize the schema history table.",
             other.schema()
         ))
     );
@@ -945,8 +944,8 @@ async fn file_names(server: &Server) {
     assert_line(
         &lines,
         Level::INFO,
-        "Set 'validateMigrationNaming' to true to fail fast and see a list of the invalid file \
-         names.",
+        "Set 'validate_migration_naming' to true to fail fast and see a list of the invalid \
+         file names.",
     );
     let error = migration_error(
         db.builder(&files)
@@ -1431,11 +1430,14 @@ async fn baseline(server: &Server) {
     assert_line(
         &empty.lines(),
         Level::INFO,
-        "All configured schemas are empty; a baseline marker will not be added to Flyway's \
-         schema history table. A baseline or migration script with a lower version than the \
-         baseline version may execute if available. Check the Schemas parameter if this is not \
-         intended. See https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
-         baseline-on-migrate for more info",
+        &format!(
+            "Schema {} is empty; a baseline marker will not be added to Flyway's schema history \
+             table. A baseline or migration script with a lower version than the baseline \
+             version may execute if available. Check the connection's schema if this is not \
+             intended. See https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
+             baseline-on-migrate for more info",
+            empty.schema()
+        ),
     );
     assert_eq!(empty.history().await.len(), 2);
     say(server.dialect, "baseline, and baseline_on_migrate");
@@ -1454,7 +1456,7 @@ async fn commands(server: &Server) {
     let pending = |v: &str| {
         format!(
             "Detected resolved migration not applied to database: {v}.\nTo fix this error, \
-             either run migrate, or set -ignoreMigrationPatterns='*:pending'."
+             either run migrate, or set 'ignore_migration_patterns' to '*:pending'."
         )
     };
     assert_eq!(
@@ -1534,7 +1536,6 @@ async fn settings_read_when_needed(server: &Server) {
         shown(db.lines()),
         vec![
             (Level::INFO, format!("Reading {label}")),
-            (Level::INFO, "Environment: default".to_owned()),
             (Level::INFO, database.clone()),
             (Level::ERROR, format!("Reading {label} failed")),
         ]
@@ -1555,7 +1556,6 @@ async fn settings_read_when_needed(server: &Server) {
         shown(db.lines()),
         vec![
             (Level::INFO, format!("Validating {label}")),
-            (Level::INFO, "Environment: default".to_owned()),
             (Level::INFO, database.clone()),
             (Level::ERROR, format!("Validating {label} failed")),
         ]
@@ -1942,7 +1942,7 @@ async fn lock(server: &Server) {
                 error,
                 MigrationError::Other(
                     "Number of retries exceeded while attempting to acquire PostgreSQL advisory \
-                     lock. Configure the number of retries with the 'lockRetryCount' \
+                     lock. Configure the number of retries with the 'lock_retry_count' \
                      configuration option: https://help.red-gate.com/help/flyway-cli13/\
                      help_10.aspx?topic=reference/configuration/flyway-namespace/\
                      flyway-lock-retry-count-setting"
@@ -2060,11 +2060,22 @@ async fn lock(server: &Server) {
     }
     // Nothing at INFO or above says the run waited (ledger L8): its lines are a run's lines.
     let (label, schema, table) = (db.label(), db.schema(), db.table());
+    let lines = db.lines();
+    if server.dialect == Dialect::Sqlite {
+        // Where Flyway's DEBUG line says SQLite can't be locked (ledger W9).
+        assert_line(
+            &lines,
+            Level::DEBUG,
+            &format!(
+                "Locked {table} with SQLite's write lock on the file (BEGIN IMMEDIATE): a \
+                 concurrent migration waits for it."
+            ),
+        );
+    }
     assert_eq!(
-        shown(db.lines()),
+        shown(lines),
         [
             (Level::INFO, format!("Migrating {label}")),
-            (Level::INFO, "Environment: default".to_owned()),
             (Level::INFO, db.database_line().await),
             (
                 Level::INFO,
@@ -2730,11 +2741,7 @@ async fn history_rules(server: &Server) {
         .await;
     assert_eq!(
         migration_error(db.builder(&[empty, one]).info().await),
-        MigrationError::Other(
-            "Unknown migration type 'BOGUS' found in schema history.\nYou might be missing a \
-             required extension JAR on the classpath."
-                .to_owned()
-        )
+        MigrationError::Other("Unknown migration type 'BOGUS' found in schema history.".to_owned())
     );
     db.sql("UPDATE flyway_schema_history SET type = 'SQL' WHERE version = '1'")
         .await;
@@ -2915,6 +2922,28 @@ async fn history_rules(server: &Server) {
         texts(&["Ada", "flyway_schema_history"])
     );
 
+    // A placeholder with no value: refused where it stands, with no link to Flyway's parser's
+    // limitations (ledger W6).
+    let missing = Db::fresh(server, "placeholder_missing").await;
+    let folder = missing.next_folder();
+    assert_eq!(
+        migration_error(
+            missing
+                .migrate(&[(
+                    "V1__missing.sql",
+                    "CREATE TABLE missing (v VARCHAR(40));\n\
+                     INSERT INTO missing VALUES ('${nobody}');",
+                )])
+                .await
+        ),
+        MigrationError::Other(format!(
+            "Unable to parse statement in {} at line 2 col 30. No value provided for \
+             placeholder: ${{nobody}}.  Check your configuration!",
+            folder.join("V1__missing.sql").display()
+        ))
+    );
+    missing.lines();
+
     // A `.sql.conf` turning placeholders off for its file.
     let literal = Db::fresh(server, "literal").await;
     literal
@@ -2980,8 +3009,10 @@ async fn history_rules(server: &Server) {
         ))
     );
 
-    // No migrations at all: Flyway's lines and its table of the settings that find them.
+    // No migrations at all: Flyway's lines and its table of the settings that find them, under
+    // the builder's names.
     let none = Db::fresh(server, "no_files").await;
+    let folder = none.next_folder();
     none.migrate(&[]).await.unwrap();
     let lines = shown(none.lines());
     assert_line(
@@ -2989,11 +3020,34 @@ async fn history_rules(server: &Server) {
         Level::INFO,
         "No migrations found on disk.\nHere are some relevant configuration settings.",
     );
-    assert!(
-        lines
-            .iter()
-            .any(|(_, m)| m.starts_with("\n+-") && m.contains("| sqlMigrationPrefix ")),
-        "{lines:#?}"
+    let table = lines
+        .iter()
+        .find(|(_, m)| m.starts_with("\n+-"))
+        .map(|(_, m)| m.as_str())
+        .unwrap_or_else(|| panic!("{lines:#?}"));
+    let rows: Vec<(&str, &str)> = table
+        .lines()
+        .filter(|line| line.starts_with("| "))
+        .map(|line| {
+            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+            (cells[1], cells[2])
+        })
+        .collect();
+    let working_directory = std::env::current_dir().unwrap().display().to_string();
+    let location = folder.display().to_string();
+    assert_eq!(
+        rows,
+        [
+            ("Setting", "Value"),
+            ("locations", location.as_str()),
+            ("working directory", working_directory.as_str()),
+            ("repeatable_sql_migration_prefix", "R"),
+            ("sql_migration_prefix", "V"),
+            ("baseline_migration_prefix", "B"),
+            ("sql_migration_separator", "__"),
+            ("sql_migration_suffixes", ".sql"),
+        ],
+        "{table}"
     );
     db.lines();
     fresh.lines();
@@ -3167,11 +3221,31 @@ async fn no_schema(server: &Server) {
         shown(drain(&name)),
         [
             (Level::INFO, format!("Migrating {label}")),
-            (Level::INFO, "Environment: default".to_owned()),
             (Level::INFO, db.database_line().await),
             (Level::ERROR, format!("Migrating {label} failed")),
         ]
     );
+    if server.dialect == Dialect::Postgres {
+        // `create_schemas(false)` on baseline: Flyway's warning, naming the builder's setting
+        // (ledger W3), even with the schema there. migrate's warning, logged only when the
+        // schema is missing (then the history table is tried 10 times, a second apart), is
+        // compared in the twin runs (`no_schema_not_created`).
+        let kept = Db::fresh(server, "baseline_not_created").await;
+        kept.builder(&[("V1__one.sql", "CREATE TABLE one (x INT);")])
+            .create_schemas(false)
+            .baseline()
+            .await
+            .unwrap();
+        assert_line(
+            &kept.lines(),
+            Level::WARN,
+            "The configuration option 'create_schemas' is false.\nEven though the migrator is \
+             configured not to create any schemas, the schema history table still needs a schema \
+             to reside in.\nYou must manually create a schema for the schema history table to \
+             reside in.\nSee https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
+             flyway-concepts/migrations",
+        );
+    }
     say(
         server.dialect,
         "no schema for the history: Flyway's refusal",

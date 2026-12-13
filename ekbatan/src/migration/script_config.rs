@@ -33,9 +33,10 @@ impl ScriptConfig {
         }
         let placeholder_replacement = remove_boolean(&mut properties, "placeholderReplacement")?;
         if remove(&mut properties, "shouldExecute").is_some() {
+            // Flyway's open-source edition: "Upgrade required: shouldExecute is not supported
+            // by OSS.". ekbatan-rs has no edition to upgrade to.
             return Err(
-                "Upgrade required: shouldExecute is not supported by OSS. (A Flyway Teams \
-                 feature, not built in ekbatan-rs.)"
+                "shouldExecute is not supported: a Flyway Teams feature, not built in ekbatan-rs."
                     .to_owned(),
             );
         }
@@ -205,10 +206,9 @@ mod tests {
             parse("b=1\na=2").unwrap_err(),
             "Unknown configuration properties: a,b. Please check your script config files"
         );
-        assert!(
-            parse("shouldExecute=true")
-                .unwrap_err()
-                .starts_with("Upgrade required: shouldExecute is not supported by OSS.")
+        assert_eq!(
+            parse("shouldExecute=true").unwrap_err(),
+            "shouldExecute is not supported: a Flyway Teams feature, not built in ekbatan-rs."
         );
         assert!(
             parse("encoding=ISO-8859-1")
