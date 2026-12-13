@@ -55,8 +55,7 @@ a driver setting from `ekbatan.toml` that its test reads back from a live connec
 The domain is byte-identical across the databases. Four things differ, each a real difference
 rather than a setting:
 
-- the **URL** scheme (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`,
-  `jdbc:sqlite:wallet.db`);
+- the **URL** scheme (`postgres://`, `mysql://`, `mariadb://`, `jdbc:sqlite:wallet.db`);
 - the **migrations**: native `UUID` and `JSONB` against `CHAR(36)` and `JSON`; on SQLite,
   `CHAR(36)`, `TEXT`, money as `DECIMAL_TEXT(19, 4) COLLATE decimal` (exact text), and one more
   file, `V0005__keyed_locks.sql`, the table SQLite's keyed locks are rows of;

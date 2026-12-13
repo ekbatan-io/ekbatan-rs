@@ -23,7 +23,7 @@ name = "global"
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
 # at most connectionTimeout milliseconds, then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"
@@ -37,7 +37,7 @@ dataSourceProperties = { application_name = "wallet-service" }
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
 [ekbatan.sharding.groups.members.configs.jobsConfig]
-jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"
 maximumPoolSize = 5
@@ -45,7 +45,7 @@ maximumPoolSize = 5
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
 # at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
 [ekbatan.sharding.groups.members.configs.lockConfig]
-jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"
 maximumPoolSize = 30

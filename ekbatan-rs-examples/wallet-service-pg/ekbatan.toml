@@ -23,7 +23,7 @@ name = "global"
 
 # The story's one pool. It takes one step at a time, so a few connections are plenty.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-jdbcUrl = "${DATABASE_URL:jdbc:postgresql://localhost:5432/wallet}"
+url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:wallet}"
 password = "${DATABASE_PASSWORD:wallet}"

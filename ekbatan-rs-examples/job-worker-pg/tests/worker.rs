@@ -24,7 +24,7 @@ const CONFIG: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/ekbatan.toml");
 fn the_stipend_tops_up_poor_wallets_and_each_top_up_notifies() {
     let container = block_on(Postgres::default().with_tag("17-alpine").start()).unwrap();
     let port = block_on(container.get_host_port_ipv4(5432)).unwrap();
-    let url = format!("jdbc:postgresql://127.0.0.1:{port}/postgres");
+    let url = format!("postgres://127.0.0.1:{port}/postgres");
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("postgres".to_owned()),

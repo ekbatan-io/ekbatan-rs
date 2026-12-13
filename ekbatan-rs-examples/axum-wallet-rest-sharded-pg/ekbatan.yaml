@@ -25,7 +25,7 @@ ekbatan:
               # Requests. Sized for how many requests are served at once. Past maximumPoolSize
               # they queue, for at most connectionTimeout milliseconds, then fail.
               primaryConfig:
-                jdbcUrl: ${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}
+                url: ${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}
                 # The login lives here, never in the URL - a URL is logged and repeated.
                 username: ${DATABASE_USER:wallet}
                 password: ${DATABASE_PASSWORD:wallet}
@@ -41,7 +41,7 @@ ekbatan:
               # heartbeat on it. A job holding the last connection would starve the heartbeat, so
               # it has a pool of its own.
               jobsConfig:
-                jdbcUrl: ${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}
+                url: ${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}
                 username: ${DATABASE_USER:wallet}
                 password: ${DATABASE_PASSWORD:wallet}
                 maximumPoolSize: 5
@@ -49,7 +49,7 @@ ekbatan:
               # most locks held at once. A lock is held on purpose for as long as it takes, so
               # leak detection stays off (0).
               lockConfig:
-                jdbcUrl: ${GLOBAL_DATABASE_URL:jdbc:postgresql://localhost:5432/wallet_global}
+                url: ${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}
                 username: ${DATABASE_USER:wallet}
                 password: ${DATABASE_PASSWORD:wallet}
                 maximumPoolSize: 30
@@ -64,7 +64,7 @@ ekbatan:
             name: mexico
             configs:
               primaryConfig:
-                jdbcUrl: ${MEXICO_DATABASE_URL:jdbc:postgresql://localhost:5433/wallet_mexico}
+                url: ${MEXICO_DATABASE_URL:postgres://localhost:5433/wallet_mexico}
                 username: ${DATABASE_USER:wallet}
                 password: ${DATABASE_PASSWORD:wallet}
                 maximumPoolSize: 20

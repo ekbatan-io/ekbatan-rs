@@ -75,7 +75,7 @@ async fn the_wallet_api_end_to_end() {
 
     // The shipped config file, read as `main` reads it, with the container's address in its
     // placeholders.
-    let url = format!("jdbc:mariadb://127.0.0.1:{port}/test");
+    let url = format!("mariadb://127.0.0.1:{port}/test");
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("wallet".to_owned()),

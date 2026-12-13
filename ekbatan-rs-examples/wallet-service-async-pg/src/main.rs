@@ -1,7 +1,7 @@
 //! `cargo run -p wallet-service-async-pg`: one wallet's life, told step by step.
 //!
 //! The settings are the example's `ekbatan.toml` (or the file `EKBATAN_CONFIG` names). With
-//! `DATABASE_URL` set (a `jdbc:postgresql://` URL, with `DATABASE_USER` and `DATABASE_PASSWORD`),
+//! `DATABASE_URL` set (a `postgres://` URL, with `DATABASE_USER` and `DATABASE_PASSWORD`),
 //! the file is read as it is and the story runs on that database. Without it, a throwaway
 //! PostgreSQL starts in Docker, fills the file's three placeholders, and is removed at the end.
 
@@ -27,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _throwaway = Some(container);
         // The throwaway's address and login fill the file's placeholders through the lookup,
         // not the environment; any other variable the file names still comes from it.
-        let url = format!("jdbc:postgresql://127.0.0.1:{port}/postgres");
+        let url = format!("postgres://127.0.0.1:{port}/postgres");
         EkbatanConfig::load_with_env(&path, &|name| match name {
             "DATABASE_URL" => Some(url.clone()),
             "DATABASE_USER" | "DATABASE_PASSWORD" => Some("postgres".to_owned()),

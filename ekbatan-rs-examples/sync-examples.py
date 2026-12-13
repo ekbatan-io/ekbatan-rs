@@ -26,9 +26,9 @@ DATABASES = {
     "mysql": {
         "name": "MySQL",
         "dialect": "MySql",
-        "jdbc": "jdbc:mysql://localhost:3306/wallet",
+        "url": "mysql://localhost:3306/wallet",
         "container": ("mysql::Mysql", "Mysql", "8.4", 3306),
-        "test_url": "jdbc:mysql://127.0.0.1:{port}/test",
+        "test_url": "mysql://127.0.0.1:{port}/test",
         "env": ("MYSQL_USER", "MYSQL_PASSWORD"),
         "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
@@ -51,9 +51,9 @@ services:
     "mariadb": {
         "name": "MariaDB",
         "dialect": "MariaDb",
-        "jdbc": "jdbc:mariadb://localhost:3306/wallet",
+        "url": "mariadb://localhost:3306/wallet",
         "container": ("mariadb::Mariadb", "Mariadb", "11.8", 3306),
-        "test_url": "jdbc:mariadb://127.0.0.1:{port}/test",
+        "test_url": "mariadb://127.0.0.1:{port}/test",
         "env": ("MARIADB_USER", "MARIADB_PASSWORD"),
         "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
@@ -76,7 +76,7 @@ services:
     "sqlite": {
         "name": "SQLite",
         "dialect": "Sqlite",
-        "jdbc": "jdbc:sqlite:wallet.db",
+        "url": "jdbc:sqlite:wallet.db",
     },
 }
 
@@ -189,7 +189,7 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
             text,
             """    // The shipped config file, read as `main` reads it, with the container's address in its
     // placeholders.
-    let url = format!("jdbc:postgresql://127.0.0.1:{port}/postgres");
+    let url = format!("postgres://127.0.0.1:{port}/postgres");
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         "DATABASE_USER" | "DATABASE_PASSWORD" => Some("postgres".to_owned()),
@@ -306,7 +306,7 @@ def rewrite(text: str, source: str, db: str, path: Path) -> str:
     twin = SOURCES[1 - SOURCES.index(source)]
     text = text.replace(f"twin of [`{twin}-pg`](../{twin}-pg)", f"twin of [`{twin}-{db}`](../{twin}-{db})")
     text = text.replace("ekbatan::Dialect::Postgres", f"ekbatan::Dialect::{d['dialect']}")
-    text = text.replace("jdbc:postgresql://localhost:5432/wallet", d["jdbc"])
+    text = text.replace("postgres://localhost:5432/wallet", d["url"])
     # What each database calls the currency's CHAR(3) type, for the forced type in build.rs.
     text = text.replace(
         "        // PostgreSQL names the type `character`, MySQL and MariaDB `char(3)`.\n",
@@ -353,7 +353,7 @@ dataSourceProperties = { init_command = "SET SESSION innodb_lock_wait_timeout = 
     )
     text = text.replace("get_host_port_ipv4(5432)", f"get_host_port_ipv4({port})")
     text = text.replace(
-        'format!("jdbc:postgresql://127.0.0.1:{port}/postgres")',
+        'format!("postgres://127.0.0.1:{port}/postgres")',
         'format!("' + d["test_url"] + '")',
     )
     text = text.replace(

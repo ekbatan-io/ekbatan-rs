@@ -27,7 +27,7 @@ no DATABASE_URL: starting a throwaway PostgreSQL in Docker
 To use a database of your own, `docker compose up -d` starts one, then:
 
 ```bash
-DATABASE_URL=jdbc:postgresql://localhost:5432/wallet cargo run -p wallet-service-pg
+DATABASE_URL=postgres://localhost:5432/wallet cargo run -p wallet-service-pg
 ```
 
 With `DATABASE_URL` set, `ekbatan.toml` is read as it is: its login (`wallet`) is compose.yaml's,

@@ -70,7 +70,7 @@ async fn wallets_live_on_the_shard_their_id_names() {
     };
     let (global, mexico) = tokio::join!(server(), server());
     let (global, mexico) = (global.unwrap(), mexico.unwrap());
-    let url = |port: u16| format!("jdbc:postgresql://127.0.0.1:{port}/wallet");
+    let url = |port: u16| format!("postgres://127.0.0.1:{port}/wallet");
     let global_url = url(global.get_host_port_ipv4(5432).await.unwrap());
     let mexico_url = url(mexico.get_host_port_ipv4(5432).await.unwrap());
 
