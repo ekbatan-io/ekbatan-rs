@@ -40,11 +40,11 @@ starts from what it learned.
 
 ## The Rust shape
 
-- **Databases**: PostgreSQL, MySQL and MariaDB, the three ekbatan-rs supports (not Oracle, SQL
-  Server, HSQLDB or SQLite).
+- **Databases**: PostgreSQL, MySQL, MariaDB and SQLite, the four ekbatan-rs supports (not
+  Oracle, SQL Server or HSQLDB).
 - **Database access**: Diesel and diesel-async, as the rest of ekbatan-rs. The seam is a
-  `DataSource`, as in Java: something that lends a connection, here a PostgreSQL, MySQL or
-  MariaDB one. ekbatan lends its pools through it; the crate has its own pooled `DataSource`
+  `DataSource`, as in Java: something that lends a connection, here a PostgreSQL, MySQL,
+  MariaDB or SQLite one. ekbatan lends its pools through it; the crate has its own pooled `DataSource`
   (`PooledDataSource`, bb8) for use without ekbatan, and for its tests. A lent connection must
   report the rows a statement found, not only those it changed (diesel-async's connections do;
   the heartbeat relies on it), and, on MySQL and MariaDB, run its session in UTC if the time
@@ -63,7 +63,8 @@ Recorded as they are made, not at the end.
 | --- | --- | --- |
 | `DataSource` (JDBC) | `DataSource` lending a Diesel async connection | Rust has no JDBC; Diesel is ekbatan-rs's database layer |
 | `Serializable` / `JavaSerializer` | not ported | as ekbatan-py: no Rust counterpart, and Java-native serialization is a deserialization risk. JSON (serde) is the default |
-| Oracle, SQL Server, HSQLDB, SQLite customizations | not ported | ekbatan-rs supports PostgreSQL, MySQL and MariaDB only |
+| Oracle, SQL Server, HSQLDB customizations | not ported | ekbatan-rs supports PostgreSQL, MySQL, MariaDB and SQLite only |
+| SQLite through xerial's JDBC driver; Java's `SqliteCompatibilityTest` runs on `jdbc:sqlite:memory:myDb` with a pool of one | Diesel's SQLite (`jdbc::sqlite`), each call on tokio's blocking threads; every transaction starts `BEGIN IMMEDIATE`; the crate's pool opens a file (`sqlite://jobs.db`), several connections to it; all of Java's `CompatibilityTest` and every other database case run on such a file | SQLite blocks its thread while it reads or writes, so it must not run on the async ones. A plain `BEGIN` fails at once ("database is locked") when a reader turns writer after another writer got in; `BEGIN IMMEDIATE` takes the write lock first and waits up to `busy_timeout`. A file, not memory: an in-memory database is one connection's own |
 | `Schedule.getNextExecutionTime` returns an `Instant` and may throw | returns `Result<Instant, Error>` | Rust has no exceptions; asking a disabled schedule for a time is an error value |
 | `DisabledSchedule.isDeterministic()` throws | `false` | a `bool` has no room for an error, and nothing asks: a disabled schedule is checked for being disabled first |
 | `FixedDelay.of(Duration.ZERO)` is allowed (the task runs back to back); `ofSeconds(0)` and the others refuse it | every constructor refuses zero | one rule for all; a zero delay is a mistake |
@@ -99,8 +100,8 @@ Recorded as they are made, not at the end.
 | a data field of the abstract type `Schedule` takes any schedule | `Box<dyn Schedule>` takes the three that can be kept (cron, fixed delay, daily); `PlainScheduleAndData<Box<dyn Schedule>, D>` is a `ScheduleAndData` | Rust needs a concrete type to read into; a box of the trait is the open one |
 | `scheduledAccordingToData()` and a persistent task's `schedulableInstance(id, data)` capture the data's schedule | the instance reads its time from its own data when asked | so the data need not be cloned (a `Box<dyn Schedule>` cannot be) |
 | `JdbcTaskRepository` builds its statements as text for JDBC | the same text through Diesel's `sql_query`; the table name must be an identifier (perhaps `schema.table`) | the name is chosen at run time, which Diesel's typed tables do not allow; the check keeps the text safe to build |
-| `JdbcCustomization` is an interface, with Oracle, SQL Server, SQLite and HSQLDB forms | a closed enum: PostgreSQL (the one-statement claim, or the generic one when told), MySQL before 8, MySQL 8 and later, MariaDB | the three databases ekbatan-rs supports; MariaDB's lock-and-fetch stays off, as in Java and ekbatan-py |
-| `persistTimestampInUTC`, `setInstant`/`getInstant`: times go through a calendar or the JVM's zone, and the MySQL forms warn when UTC is off | no such setting: a time is written and read as UTC (`timestamptz` on PostgreSQL, a zone-less UTC value on MySQL and MariaDB) | one rule, and nothing can shift a time; tested with the session in another zone |
+| `JdbcCustomization` is an interface, with Oracle, SQL Server, SQLite and HSQLDB forms | a closed enum: PostgreSQL (the one-statement claim, or the generic one when told), MySQL before 8, MySQL 8 and later, MariaDB, SQLite | the four databases ekbatan-rs supports; MariaDB's and SQLite's lock-and-fetch stay off, as in Java (SQLite has no `SELECT ... FOR UPDATE`) |
+| `persistTimestampInUTC`, `setInstant`/`getInstant`: times go through a calendar or the JVM's zone, and the MySQL forms warn when UTC is off | no such setting: a time is written and read as UTC (`timestamptz` on PostgreSQL, a zone-less UTC value on MySQL and MariaDB, UTC text on SQLite, which has no time type: `2026-12-13 06:30:00.123456`, which sorts as time) | one rule, and nothing can shift a time; tested with the session in another zone |
 | `AutodetectJdbcCustomization` wraps the detected form and asks on first use | `JdbcCustomization::autodetect` asks (`SELECT VERSION()` on MySQL and MariaDB) when the repository is built without one | the answer, or the error, comes before the first statement |
 | `priority` is written only when ordering by priority, and read as 0 otherwise | always written and read; NULL reads as MEDIUM; a priority outside SMALLINT is refused | a row holds what it is whatever the reader's setting (as ekbatan-py); the column is a SMALLINT |
 | `replace` keeps the old row's priority | writes the new instance's | the new instance is what was asked for |

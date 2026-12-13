@@ -1,6 +1,6 @@
-//! Distributed jobs on real databases: PostgreSQL 17, MySQL 8.4, the newest MySQL and MariaDB
-//! 11.8. The coordination itself (claiming a row, heartbeats, reviving a dead run, counting
-//! failures) is db-scheduler's, tested in its own crate on the same four databases. These check
+//! Distributed jobs on real databases: PostgreSQL 17, MySQL 8.4, the newest MySQL, MariaDB 11.8
+//! and SQLite. The coordination itself (claiming a row, heartbeats, reviving a dead run, counting
+//! failures) is db-scheduler's, tested in its own crate on the same databases. These check
 //! ekbatan's layer on top, on each of them: Java's `JobRegistryIntegrationTest`, ekbatan-py's
 //! integration `test_jobs`, and the earlier Rust scenarios.
 //!
@@ -68,6 +68,11 @@ async fn on_current_mysql() {
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mariadb() {
     run(start(Dialect::MariaDb).await, "MariaDB 11.8".to_owned()).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(start(Dialect::Sqlite).await, "SQLite".to_owned()).await;
 }
 
 async fn run(cluster: Cluster, label: String) {
@@ -832,11 +837,25 @@ async fn start_fails_when_it_cannot_check_the_rows(env: &Env) {
 
 /// ekbatan-py's `test_it_refuses_to_report_success_when_a_job_has_no_row`, which uses a stand-in
 /// because the write must fail while the read works. A database user that may only read the
-/// table does exactly that, for real.
+/// table does exactly that, for real. SQLite has no users: a trigger refuses the write there.
 async fn start_fails_when_a_job_got_no_row(env: &Env) {
     env.clean().await;
+    if env.cluster.dialect == Dialect::Sqlite {
+        env.cluster
+            .run_sql(
+                GLOBAL,
+                "CREATE TRIGGER only_read BEFORE INSERT ON scheduled_tasks BEGIN \
+                 SELECT RAISE(ABORT, 'this pool may only read'); END",
+            )
+            .await;
+        let config = env.cluster.config(GLOBAL);
+        refused_without_a_row(env, config).await;
+        env.cluster.run_sql(GLOBAL, "DROP TRIGGER only_read").await;
+        return;
+    }
     let database = env.cluster.shard(GLOBAL).database.clone();
     let grants = match env.cluster.dialect {
+        Dialect::Sqlite => unreachable!(),
         Dialect::Postgres => vec![
             "CREATE ROLE jobs_reader LOGIN PASSWORD 'reader-password'".to_owned(),
             "GRANT SELECT ON scheduled_tasks TO jobs_reader".to_owned(),
@@ -845,7 +864,6 @@ async fn start_fails_when_a_job_got_no_row(env: &Env) {
             "CREATE USER 'jobs_reader'@'%' IDENTIFIED BY 'reader-password'".to_owned(),
             format!("GRANT SELECT ON `{database}`.scheduled_tasks TO 'jobs_reader'@'%'"),
         ],
-        Dialect::Sqlite => unreachable!("no SQLite run here yet"),
     };
     for grant in &grants {
         env.cluster.run_sql(GLOBAL, grant).await;
@@ -853,6 +871,11 @@ async fn start_fails_when_a_job_got_no_row(env: &Env) {
     let mut config = env.cluster.config(GLOBAL);
     config.username = Some("jobs_reader".to_owned());
     config.password = Some("reader-password".to_owned());
+    refused_without_a_row(env, config).await;
+}
+
+/// `start()` with a pool that can read `scheduled_tasks` but not write it.
+async fn refused_without_a_row(env: &Env, config: ekbatan::DataSourceConfig) {
     let reader = ConnectionProvider::from_config(&config).unwrap();
     let runs = Arc::new(AtomicU32::new(0));
     let jobs = JobRegistry::builder()
@@ -895,6 +918,10 @@ async fn start_fails_when_a_job_got_no_row(env: &Env) {
 /// and `test_work_done_by_a_job_is_audited_like_any_other`: a job is a caller like any other,
 /// so its work leaves the same event row an HTTP request's would.
 async fn a_job_works_as_any_caller_does_and_recurs(env: &Env) {
+    // The event log doesn't run on SQLite yet: this action's events have nowhere to go.
+    if env.cluster.dialect == Dialect::Sqlite {
+        return;
+    }
     env.clean().await;
     let (executor, wallets) = env.executor();
     let wallet = executor

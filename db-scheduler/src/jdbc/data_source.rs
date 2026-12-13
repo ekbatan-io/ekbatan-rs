@@ -1,5 +1,5 @@
 //! Where the repository gets its connections: Java's `javax.sql.DataSource`, here something that
-//! lends a diesel-async connection to PostgreSQL, MySQL or MariaDB.
+//! lends a diesel-async connection to PostgreSQL, MySQL, MariaDB or SQLite.
 //!
 //! The repository borrows a connection for each call and gives it back when the call ends; it
 //! never keeps one between calls, and never joins a transaction of the caller's (scheduling is
@@ -21,6 +21,8 @@ use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager, PoolError, PoolableConnection,
 };
 use diesel_async::{AsyncMariadbConnection, AsyncMysqlConnection, AsyncPgConnection};
+
+use super::sqlite::AsyncSqliteConnection;
 use futures_util::future::BoxFuture;
 
 use crate::Error;
@@ -31,6 +33,7 @@ pub enum Database {
     Postgresql,
     Mysql,
     Mariadb,
+    Sqlite,
 }
 
 impl fmt::Display for Database {
@@ -39,6 +42,7 @@ impl fmt::Display for Database {
             Database::Postgresql => "PostgreSQL",
             Database::Mysql => "MySQL",
             Database::Mariadb => "MariaDB",
+            Database::Sqlite => "SQLite",
         })
     }
 }
@@ -48,6 +52,7 @@ pub enum DbConnection<'a> {
     Postgresql(&'a mut AsyncPgConnection),
     Mysql(&'a mut AsyncMysqlConnection),
     Mariadb(&'a mut AsyncMariadbConnection),
+    Sqlite(&'a mut AsyncSqliteConnection),
 }
 
 impl DbConnection<'_> {
@@ -56,6 +61,7 @@ impl DbConnection<'_> {
             DbConnection::Postgresql(_) => Database::Postgresql,
             DbConnection::Mysql(_) => Database::Mysql,
             DbConnection::Mariadb(_) => Database::Mariadb,
+            DbConnection::Sqlite(_) => Database::Sqlite,
         }
     }
 
@@ -65,6 +71,7 @@ impl DbConnection<'_> {
             DbConnection::Postgresql(c) => DbConnection::Postgresql(c),
             DbConnection::Mysql(c) => DbConnection::Mysql(c),
             DbConnection::Mariadb(c) => DbConnection::Mariadb(c),
+            DbConnection::Sqlite(c) => DbConnection::Sqlite(c),
         }
     }
 }
@@ -112,13 +119,15 @@ enum Pool {
     Postgresql(bb8::Pool<Manager<AsyncPgConnection>>),
     Mysql(bb8::Pool<Manager<AsyncMysqlConnection>>),
     Mariadb(bb8::Pool<Manager<AsyncMariadbConnection>>),
+    Sqlite(bb8::Pool<Manager<AsyncSqliteConnection>>),
 }
 
 impl PooledDataSource {
     /// A pool of up to `max_size` connections to the database at `url`: `postgres://` or
-    /// `postgresql://`, `mysql://`, or `mariadb://`. No connection is opened until one is asked
-    /// for; a connection that cannot be opened fails that call at once, with the database's
-    /// reason. Neither the URL nor its password appears in any error or in `Debug`.
+    /// `postgresql://`, `mysql://`, `mariadb://`, or `sqlite://` and a file's path
+    /// (`sqlite://jobs.db`, `sqlite:///var/lib/app/jobs.db`). No connection is opened until one
+    /// is asked for; a connection that cannot be opened fails that call at once, with the
+    /// database's reason. Neither the URL nor its password appears in any error or in `Debug`.
     pub async fn connect(url: &str, max_size: u32) -> Result<Self, Error> {
         if max_size == 0 {
             return Err(Error::illegal_argument(
@@ -131,10 +140,11 @@ impl PooledDataSource {
             "postgres" | "postgresql" => Pool::Postgresql(pool(url, max_size, &errors).await?),
             "mysql" => Pool::Mysql(pool(url, max_size, &errors).await?),
             "mariadb" => Pool::Mariadb(pool(url, max_size, &errors).await?),
+            "sqlite" => Pool::Sqlite(pool(url, max_size, &errors).await?),
             _ => {
                 return Err(Error::illegal_argument(
-                    "a data source URL starts with postgres://, postgresql://, mysql:// or \
-                     mariadb://",
+                    "a data source URL starts with postgres://, postgresql://, mysql://, \
+                     mariadb:// or sqlite://",
                 ));
             }
         };
@@ -150,6 +160,7 @@ impl PooledDataSource {
             Pool::Postgresql(_) => Database::Postgresql,
             Pool::Mysql(_) => Database::Mysql,
             Pool::Mariadb(_) => Database::Mariadb,
+            Pool::Sqlite(_) => Database::Sqlite,
         }
     }
 
@@ -159,6 +170,7 @@ impl PooledDataSource {
             Pool::Postgresql(pool) => pool.state(),
             Pool::Mysql(pool) => pool.state(),
             Pool::Mariadb(pool) => pool.state(),
+            Pool::Sqlite(pool) => pool.state(),
         };
         (state.connections, state.idle_connections)
     }
@@ -236,6 +248,7 @@ impl DataSource for PooledDataSource {
                 Pool::Postgresql(pool) => Box::new(Lent::Postgresql(get(pool, errors).await?)),
                 Pool::Mysql(pool) => Box::new(Lent::Mysql(get(pool, errors).await?)),
                 Pool::Mariadb(pool) => Box::new(Lent::Mariadb(get(pool, errors).await?)),
+                Pool::Sqlite(pool) => Box::new(Lent::Sqlite(get(pool, errors).await?)),
             };
             Ok(lent)
         })
@@ -253,6 +266,7 @@ enum Lent<'a> {
     Postgresql(bb8::PooledConnection<'a, Manager<AsyncPgConnection>>),
     Mysql(bb8::PooledConnection<'a, Manager<AsyncMysqlConnection>>),
     Mariadb(bb8::PooledConnection<'a, Manager<AsyncMariadbConnection>>),
+    Sqlite(bb8::PooledConnection<'a, Manager<AsyncSqliteConnection>>),
 }
 
 impl LentConnection for Lent<'_> {
@@ -261,6 +275,7 @@ impl LentConnection for Lent<'_> {
             Lent::Postgresql(c) => DbConnection::Postgresql(&mut c.connection),
             Lent::Mysql(c) => DbConnection::Mysql(&mut c.connection),
             Lent::Mariadb(c) => DbConnection::Mariadb(&mut c.connection),
+            Lent::Sqlite(c) => DbConnection::Sqlite(&mut c.connection),
         }
     }
 }
@@ -377,7 +392,8 @@ mod tests {
         let message = refused.unwrap_err().to_string();
         assert_eq!(
             message,
-            "a data source URL starts with postgres://, postgresql://, mysql:// or mariadb://"
+            "a data source URL starts with postgres://, postgresql://, mysql://, mariadb:// or \
+             sqlite://"
         );
         assert!(!message.contains("s3cret"));
     }

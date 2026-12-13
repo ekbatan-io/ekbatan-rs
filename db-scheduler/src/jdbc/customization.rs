@@ -1,5 +1,5 @@
 //! What differs between the databases: Java's `JdbcCustomization`, its PostgreSQL, MySQL (before
-//! and from 8) and MariaDB implementations, and `AutodetectJdbcCustomization`.
+//! and from 8), MariaDB and SQLite implementations, and `AutodetectJdbcCustomization`.
 //!
 //! The difference that matters is how due executions are claimed:
 //!
@@ -8,11 +8,11 @@
 //! | PostgreSQL | one statement: `UPDATE ... WHERE (name, id) IN (SELECT ... FOR UPDATE SKIP LOCKED) RETURNING *` |
 //! | PostgreSQL, told to | `SELECT ... FOR UPDATE SKIP LOCKED` in a transaction, then an `UPDATE` per row |
 //! | MySQL 8 and later | the same transaction |
-//! | MySQL before 8, MariaDB | no lock-and-fetch: fetch the due executions, then pick each by its version |
+//! | MySQL before 8, MariaDB, SQLite | no lock-and-fetch: fetch the due executions, then pick each by its version |
 //!
 //! MariaDB has `SKIP LOCKED` from 10.6; Java leaves its lock-and-fetch off ("fix syntax and enable
-//! it"), and so does this port. Fetch-then-pick is correct everywhere: the claim is the version
-//! check, not the row lock.
+//! it"), and so does this port. SQLite has no row locks at all. Fetch-then-pick is correct
+//! everywhere: the claim is the version check, not the row lock.
 //!
 //! Java's `setInstant` / `getInstant` and its `persistTimestampInUTC` have no counterpart: a time
 //! here is always UTC, and is written and read as UTC on every database.
@@ -35,6 +35,8 @@ pub enum JdbcCustomization {
     MySql8,
     /// Java's `MariaDBJdbcCustomization`.
     MariaDb,
+    /// Java's `SqliteJdbcCustomization`: no lock-and-fetch, `LIMIT n`, times in UTC.
+    Sqlite,
 }
 
 impl JdbcCustomization {
@@ -50,6 +52,7 @@ impl JdbcCustomization {
             JdbcCustomization::MySql => "MySQL < v8",
             JdbcCustomization::MySql8 => "MySQL => v8",
             JdbcCustomization::MariaDb => "MariaDB",
+            JdbcCustomization::Sqlite => "SQLite",
         }
     }
 
@@ -59,6 +62,7 @@ impl JdbcCustomization {
             JdbcCustomization::PostgreSql { .. } => Database::Postgresql,
             JdbcCustomization::MySql | JdbcCustomization::MySql8 => Database::Mysql,
             JdbcCustomization::MariaDb => Database::Mariadb,
+            JdbcCustomization::Sqlite => Database::Sqlite,
         }
     }
 
@@ -85,7 +89,7 @@ impl JdbcCustomization {
         self.supports_single_statement_lock_and_fetch() || self.supports_generic_lock_and_fetch()
     }
 
-    /// Java's `getQueryLimitPart`: ` LIMIT n` on all three databases.
+    /// Java's `getQueryLimitPart`: ` LIMIT n` on all four databases.
     pub(crate) fn query_limit_part(limit: usize) -> String {
         format!(" LIMIT {limit}")
     }
@@ -128,7 +132,7 @@ impl JdbcCustomization {
         let (before_limit, after_limit) = match self {
             JdbcCustomization::PostgreSql { .. } => (" FOR UPDATE SKIP LOCKED ", ""),
             JdbcCustomization::MySql8 => ("", " FOR UPDATE SKIP LOCKED "),
-            JdbcCustomization::MySql | JdbcCustomization::MariaDb => {
+            JdbcCustomization::MySql | JdbcCustomization::MariaDb | JdbcCustomization::Sqlite => {
                 return Err(Error::UnsupportedOperation(format!(
                     "{} does not support generic lock-and-fetch (SELECT FOR UPDATE .. SKIP LOCKED)",
                     self.name()
@@ -151,6 +155,7 @@ impl JdbcCustomization {
         match database {
             Database::Postgresql => JdbcCustomization::POSTGRESQL,
             Database::Mariadb => JdbcCustomization::MariaDb,
+            Database::Sqlite => JdbcCustomization::Sqlite,
             Database::Mysql if version.contains("MariaDB") => JdbcCustomization::MariaDb,
             Database::Mysql => match major_version(version) {
                 Some(major) if major < 8 => JdbcCustomization::MySql,
@@ -168,7 +173,7 @@ impl JdbcCustomization {
         let mut connection = lent.get();
         let database = connection.database();
         let version = match connection.reborrow() {
-            DbConnection::Postgresql(_) => String::new(),
+            DbConnection::Postgresql(_) | DbConnection::Sqlite(_) => String::new(),
             mysql_like => {
                 let rows: Vec<TextRow> =
                     load(mysql_like, Statement::new("SELECT VERSION() AS text"))
@@ -195,6 +200,7 @@ impl JdbcCustomization {
                 "Using MySQL jdbc-overrides for version older than 8. (v {})",
                 version
             ),
+            JdbcCustomization::Sqlite => tracing::info!("Using SQLite jdbc-overrides."),
         }
         Ok(customization)
     }
@@ -220,7 +226,7 @@ fn major_version(version: &str) -> Option<u32> {
 mod tests {
     use super::*;
 
-    const ALL: [JdbcCustomization; 5] = [
+    const ALL: [JdbcCustomization; 6] = [
         JdbcCustomization::POSTGRESQL,
         JdbcCustomization::PostgreSql {
             use_generic_lock_and_fetch: true,
@@ -228,6 +234,7 @@ mod tests {
         JdbcCustomization::MySql,
         JdbcCustomization::MySql8,
         JdbcCustomization::MariaDb,
+        JdbcCustomization::Sqlite,
     ];
 
     #[test]
@@ -244,10 +251,14 @@ mod tests {
     }
 
     #[test]
-    fn mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch() {
+    fn mysql_8_uses_the_generic_form_and_mysql_before_8_mariadb_and_sqlite_cannot_lock_and_fetch() {
         assert!(JdbcCustomization::MySql8.supports_generic_lock_and_fetch());
         assert!(!JdbcCustomization::MySql8.supports_single_statement_lock_and_fetch());
-        for none in [JdbcCustomization::MySql, JdbcCustomization::MariaDb] {
+        for none in [
+            JdbcCustomization::MySql,
+            JdbcCustomization::MariaDb,
+            JdbcCustomization::Sqlite,
+        ] {
             assert!(!none.supports_lock_and_fetch(), "{none}");
         }
     }
@@ -262,7 +273,8 @@ mod tests {
                 "PostgreSQL",
                 "MySQL < v8",
                 "MySQL => v8",
-                "MariaDB"
+                "MariaDB",
+                "SQLite"
             ]
         );
         assert_eq!(JdbcCustomization::MySql8.to_string(), "MySQL => v8");
@@ -278,13 +290,14 @@ mod tests {
                 Database::Postgresql,
                 Database::Mysql,
                 Database::Mysql,
-                Database::Mariadb
+                Database::Mariadb,
+                Database::Sqlite
             ]
         );
     }
 
     #[test]
-    fn the_limit_is_written_as_limit_on_all_three() {
+    fn the_limit_is_written_as_limit_on_all_four() {
         // Java's PostgreSqlJdbcCustomizationTest
         for limit in [1, 5, 20, 100] {
             assert_eq!(
@@ -333,6 +346,11 @@ mod tests {
             refused.unwrap_err().to_string(),
             "MariaDB does not support generic lock-and-fetch (SELECT FOR UPDATE .. SKIP LOCKED)"
         );
+        let refused = JdbcCustomization::Sqlite.generic_select_for_update_query("t", 3, "", false);
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "SQLite does not support generic lock-and-fetch (SELECT FOR UPDATE .. SKIP LOCKED)"
+        );
     }
 
     #[test]
@@ -341,6 +359,7 @@ mod tests {
         let cases = [
             (Database::Postgresql, "", C::POSTGRESQL),
             (Database::Mariadb, "11.8.2-MariaDB-ubu2404", C::MariaDb),
+            (Database::Sqlite, "", C::Sqlite),
             (Database::Mysql, "8.4.3", C::MySql8),
             (Database::Mysql, "8.0.40", C::MySql8),
             (Database::Mysql, "9.1.0", C::MySql8),

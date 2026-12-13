@@ -39,14 +39,14 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `can_customize_table_name` | `jdbc::tests::a_table_in_another_schema` (four databases); every case runs on a table of its own name | done |
+| `can_customize_table_name` | `jdbc::tests::a_table_in_another_schema` (four databases; not SQLite, whose other schemas are attached files, one connection's own); every case runs on a table of its own name | done |
 
 ## Java `scheduler/DeadExecutionsTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `scheduler_should_handle_dead_executions` | `testhelper::tests::scheduler_should_handle_dead_executions` (four databases) | done - the row is put in through the manual scheduler's client (Java's, through its repository); picked and its heartbeat set by a repository named `scheduler1`, as in Java |
-| `scheduler_should_detect_dead_execution_that_never_updated_heartbeat` | `testhelper::tests::scheduler_should_detect_dead_execution_that_never_updated_heartbeat` (four databases) | done |
+| `scheduler_should_handle_dead_executions` | `testhelper::tests::scheduler_should_handle_dead_executions` (five databases) | done - the row is put in through the manual scheduler's client (Java's, through its repository); picked and its heartbeat set by a repository named `scheduler1`, as in Java |
+| `scheduler_should_detect_dead_execution_that_never_updated_heartbeat` | `testhelper::tests::scheduler_should_detect_dead_execution_that_never_updated_heartbeat` (five databases) | done |
 
 ## Java `scheduler/DueExecutionsBatchTest.java` (1)
 
@@ -80,35 +80,35 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_createIfNotExists` | `jdbc::tests::create_if_not_exists` (four databases) | done |
-| `test_createBatch` | `jdbc::tests::create_batch` (four databases) | done |
-| `test_createBatch_fails_if_any_execution_already_exists` | `jdbc::tests::create_batch_fails_if_any_execution_already_exists_and_writes_none` (four databases) | done |
-| `test_replace` | `jdbc::tests::replace` (four databases) | done |
-| `get_due_should_only_include_due_executions` | `jdbc::tests::get_due_should_only_include_due_executions` (four databases) | done |
-| `get_due_should_honor_max_results_limit` | `jdbc::tests::get_due_should_honor_max_results_limit` (four databases) | done |
-| `get_due_should_be_sorted` | `jdbc::tests::get_due_should_be_sorted` (four databases) | done |
-| `get_due_should_be_sorted_by_priority_when_enabled` | `jdbc::tests::get_due_should_be_sorted_by_priority_when_enabled` (four databases) | done |
-| `get_due_should_not_include_previously_unresolved` | `jdbc::tests::get_due_should_not_include_previously_unresolved` (four databases) | done |
-| `picked_executions_should_not_be_returned_as_due` | `jdbc::tests::picked_executions_should_not_be_returned_as_due` (four databases) | done |
-| `picked_execution_should_have_information_about_which_scheduler_processes_it` | `jdbc::tests::picked_execution_should_have_information_about_which_scheduler_processes_it` (four databases) | done |
-| `should_not_be_able_to_pick_execution_that_has_been_rescheduled` | `jdbc::tests::should_not_be_able_to_pick_execution_that_has_been_rescheduled` (four databases) | done |
-| `reschedule_should_move_execution_in_time` | `jdbc::tests::reschedule_should_move_execution_in_time` (four databases) | done |
-| `reschedule_should_persist_consecutive_failures` | `jdbc::tests::reschedule_should_persist_consecutive_failures` (four databases) | done |
-| `reschedule_should_update_data_if_specified` | `jdbc::tests::reschedule_should_update_data_if_specified` (four databases) | done |
-| `test_get_failing_executions` | `jdbc::tests::get_failing_executions` (four databases) | done |
-| `get_failing_executions_should_not_return_previously_failed_but_currently_successful` | `jdbc::tests::get_failing_executions_should_not_return_previously_failed_but_currently_successful` (four databases) | done |
-| `get_scheduled_executions` | `jdbc::tests::get_scheduled_executions` (four databases) | done |
-| `summary_by_task_name` | `jdbc::tests::summary_by_task_name` (four databases) | done |
-| `get_scheduled_by_task_name` | `jdbc::tests::get_scheduled_by_task_name` (four databases) | done |
-| `get_dead_executions_should_not_include_previously_unresolved` | `jdbc::tests::get_dead_executions_should_not_include_previously_unresolved` (four databases) | done |
-| `get_scheduled_executions_should_work_with_unresolved` | `jdbc::tests::get_scheduled_executions_should_work_with_unresolved` (four databases) | done |
-| `lockAndGetDue_should_pick_due` | `jdbc::tests::lock_and_get_due_should_pick_due` (four databases); refused on MariaDB, as in Java | done |
-| `lockAndGetDue_should_not_include_previously_unresolved` | `jdbc::tests::lock_and_get_due_should_not_include_previously_unresolved` (four databases) | done |
-| `lockAndFetchGeneric_happy` | `jdbc::tests::lock_and_fetch_generic_happy` (four databases) | done |
-| `should_release_unresolved_tasks` | `jdbc::tests::should_release_unresolved_tasks` (four databases) | done |
-| `unpickPickedBatch_should_log_warn_if_one_of_tasks_is_not_picked` | `jdbc::tests::unpick_picked_batch_should_log_if_one_of_the_executions_is_not_picked` (four databases) | done |
-| `unpickPickedBatch_should_handle_empty_collection_gracefully` | `jdbc::tests::unpick_picked_batch_should_handle_an_empty_list` (four databases) | done |
-| `unpickPickedBatch_should_not_crash_when_Picked_batch_task_not_in_database` | `jdbc::tests::unpick_picked_batch_should_not_fail_when_the_executions_are_not_in_the_database` (four databases) | done |
+| `test_createIfNotExists` | `jdbc::tests::create_if_not_exists` (five databases) | done |
+| `test_createBatch` | `jdbc::tests::create_batch` (five databases) | done |
+| `test_createBatch_fails_if_any_execution_already_exists` | `jdbc::tests::create_batch_fails_if_any_execution_already_exists_and_writes_none` (five databases) | done |
+| `test_replace` | `jdbc::tests::replace` (five databases) | done |
+| `get_due_should_only_include_due_executions` | `jdbc::tests::get_due_should_only_include_due_executions` (five databases) | done |
+| `get_due_should_honor_max_results_limit` | `jdbc::tests::get_due_should_honor_max_results_limit` (five databases) | done |
+| `get_due_should_be_sorted` | `jdbc::tests::get_due_should_be_sorted` (five databases) | done |
+| `get_due_should_be_sorted_by_priority_when_enabled` | `jdbc::tests::get_due_should_be_sorted_by_priority_when_enabled` (five databases) | done |
+| `get_due_should_not_include_previously_unresolved` | `jdbc::tests::get_due_should_not_include_previously_unresolved` (five databases) | done |
+| `picked_executions_should_not_be_returned_as_due` | `jdbc::tests::picked_executions_should_not_be_returned_as_due` (five databases) | done |
+| `picked_execution_should_have_information_about_which_scheduler_processes_it` | `jdbc::tests::picked_execution_should_have_information_about_which_scheduler_processes_it` (five databases) | done |
+| `should_not_be_able_to_pick_execution_that_has_been_rescheduled` | `jdbc::tests::should_not_be_able_to_pick_execution_that_has_been_rescheduled` (five databases) | done |
+| `reschedule_should_move_execution_in_time` | `jdbc::tests::reschedule_should_move_execution_in_time` (five databases) | done |
+| `reschedule_should_persist_consecutive_failures` | `jdbc::tests::reschedule_should_persist_consecutive_failures` (five databases) | done |
+| `reschedule_should_update_data_if_specified` | `jdbc::tests::reschedule_should_update_data_if_specified` (five databases) | done |
+| `test_get_failing_executions` | `jdbc::tests::get_failing_executions` (five databases) | done |
+| `get_failing_executions_should_not_return_previously_failed_but_currently_successful` | `jdbc::tests::get_failing_executions_should_not_return_previously_failed_but_currently_successful` (five databases) | done |
+| `get_scheduled_executions` | `jdbc::tests::get_scheduled_executions` (five databases) | done |
+| `summary_by_task_name` | `jdbc::tests::summary_by_task_name` (five databases) | done |
+| `get_scheduled_by_task_name` | `jdbc::tests::get_scheduled_by_task_name` (five databases) | done |
+| `get_dead_executions_should_not_include_previously_unresolved` | `jdbc::tests::get_dead_executions_should_not_include_previously_unresolved` (five databases) | done |
+| `get_scheduled_executions_should_work_with_unresolved` | `jdbc::tests::get_scheduled_executions_should_work_with_unresolved` (five databases) | done |
+| `lockAndGetDue_should_pick_due` | `jdbc::tests::lock_and_get_due_should_pick_due` (five databases); refused on MariaDB and SQLite, as in Java | done |
+| `lockAndGetDue_should_not_include_previously_unresolved` | `jdbc::tests::lock_and_get_due_should_not_include_previously_unresolved` (five databases) | done |
+| `lockAndFetchGeneric_happy` | `jdbc::tests::lock_and_fetch_generic_happy` (five databases) | done |
+| `should_release_unresolved_tasks` | `jdbc::tests::should_release_unresolved_tasks` (five databases) | done |
+| `unpickPickedBatch_should_log_warn_if_one_of_tasks_is_not_picked` | `jdbc::tests::unpick_picked_batch_should_log_if_one_of_the_executions_is_not_picked` (five databases) | done |
+| `unpickPickedBatch_should_handle_empty_collection_gracefully` | `jdbc::tests::unpick_picked_batch_should_handle_an_empty_list` (five databases) | done |
+| `unpickPickedBatch_should_not_crash_when_Picked_batch_task_not_in_database` | `jdbc::tests::unpick_picked_batch_should_not_fail_when_the_executions_are_not_in_the_database` (five databases) | done |
 | `task_data_should_be_deserialized_once_and_shared_when_accessed_concurrently` | - | n/a - the repository hands back the stored bytes; a task turns them into its type (PORTING.md, the `TaskInstance` row) |
 
 ## Java `scheduler/RunUntilShutdownTest.java` (2)
@@ -130,39 +130,39 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `failsToRescheduleWhenTaskIsNotFound` | `client::tests::fails_to_reschedule_when_task_is_not_found` (four databases) | done - Java's mocked repository is a real table |
-| `failsToRescheduleWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (four databases) | done - the row is really picked |
-| `failsToCancelWhenTaskIsNotFound` | `client::tests::fails_to_cancel_when_task_is_not_found` (four databases) | done |
-| `failsToCancelWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (four databases) | done |
+| `failsToRescheduleWhenTaskIsNotFound` | `client::tests::fails_to_reschedule_when_task_is_not_found` (five databases) | done - Java's mocked repository is a real table |
+| `failsToRescheduleWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (five databases) | done - the row is really picked |
+| `failsToCancelWhenTaskIsNotFound` | `client::tests::fails_to_cancel_when_task_is_not_found` (five databases) | done |
+| `failsToCancelWhenATaskIsPickedAndExecuting` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (five databases) | done |
 
 ## Java `scheduler/SchedulerClientTest.java` (9)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `client_should_be_able_to_schedule_executions` | `client::tests::client_should_be_able_to_schedule_executions` (four databases) | done - the rows, and a manual scheduler running them, as Java's; the deprecated `schedule` is not ported: `schedule_if_not_exists` both times |
-| `client_should_be_able_to_schedule_batch_executions` | `client::tests::client_should_be_able_to_schedule_batch_executions` (four databases) | done - the rows, and a manual scheduler running them |
-| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | `testhelper::tests::should_be_able_to_schedule_other_executions_from_an_executionhandler` (four databases), and on a real scheduler `scheduler::tests::cases::a_running_task_can_schedule_other_executions` (four databases) | done - a run's context carries the scheduler's client |
-| `client_should_be_able_to_fetch_executions_for_task` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (four databases) | done - listings return a `Vec` (no consumer form) |
-| `client_should_be_able_to_fetch_single_scheduled_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
-| `client_should_be_able_to_reschedule_executions` | `client::tests::client_should_be_able_to_reschedule_executions` (four databases) | done - the rows' times and data, and a manual scheduler running them |
-| `client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | done - the rows, and a manual scheduler running them |
-| `client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (four databases) | done - the rows, and a manual scheduler running them |
-| `raw_client_should_be_able_to_fetch_executions` | `client::tests::raw_client_should_be_able_to_fetch_executions` (four databases) | done - JSON bytes where Java has Java-serialized ones |
+| `client_should_be_able_to_schedule_executions` | `client::tests::client_should_be_able_to_schedule_executions` (five databases) | done - the rows, and a manual scheduler running them, as Java's; the deprecated `schedule` is not ported: `schedule_if_not_exists` both times |
+| `client_should_be_able_to_schedule_batch_executions` | `client::tests::client_should_be_able_to_schedule_batch_executions` (five databases) | done - the rows, and a manual scheduler running them |
+| `should_be_able_to_schedule_other_executions_from_an_executionhandler` | `testhelper::tests::should_be_able_to_schedule_other_executions_from_an_executionhandler` (five databases), and on a real scheduler `scheduler::tests::cases::a_running_task_can_schedule_other_executions` (five databases) | done - a run's context carries the scheduler's client |
+| `client_should_be_able_to_fetch_executions_for_task` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (five databases) | done - listings return a `Vec` (no consumer form) |
+| `client_should_be_able_to_fetch_single_scheduled_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (five databases) | done |
+| `client_should_be_able_to_reschedule_executions` | `client::tests::client_should_be_able_to_reschedule_executions` (five databases) | done - the rows' times and data, and a manual scheduler running them |
+| `client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (five databases) | done - the rows, and a manual scheduler running them |
+| `client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (five databases) | done - the rows, and a manual scheduler running them |
+| `raw_client_should_be_able_to_fetch_executions` | `client::tests::raw_client_should_be_able_to_fetch_executions` (five databases) | done - JSON bytes where Java has Java-serialized ones |
 
 ## Java `scheduler/SchedulerTest.java` (10)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `scheduler_should_execute_task_when_exactly_due` | `testhelper::tests::scheduler_should_execute_task_when_exactly_due` (four databases) | done |
-| `scheduler_should_execute_rescheduled_task_when_exactly_due` | `testhelper::tests::scheduler_should_execute_rescheduled_task_when_exactly_due` (four databases) | done |
-| `scheduler_should_not_execute_canceled_tasks` | `testhelper::tests::scheduler_should_not_execute_canceled_tasks` (four databases) | done - Java's `executeDue()` on the manual scheduler is `run_any_due_executions()`, which does the same |
-| `scheduler_should_execute_recurring_task_and_reschedule` | `testhelper::tests::scheduler_should_execute_recurring_task_and_reschedule` (four databases) | done - `run_any_due_executions()` for Java's `executeDue()` |
-| `scheduler_should_track_duration` | `scheduler::tests::cases::scheduler_should_track_duration` (four databases) | done |
-| `should_expose_cause_of_failure_to_completion_handler` | `testhelper::tests::should_expose_cause_of_failure_to_completion_handler` (four databases) | done - the cause is the error the run returned, read by its message |
-| `should_only_attempt_task_when_max_retries_handler_used` | `testhelper::tests::should_only_attempt_task_when_max_retries_handler_used` (four databases) | done - Java draws the limit from 1 to 9 at random; here 1, 5 and 9, each a task of its own; Java's deprecated `MaxRetriesFailureHandler` is `max_retries(n).retry_every(..).then_remove()`, which also ends the execution after the limit |
-| `should_reschedule_failure_on_exponential_backoff_with_default_rate` | `testhelper::tests::should_reschedule_failure_on_exponential_backoff_with_default_rate` (four databases) | done |
-| `should_reschedule_failure_on_exponential_backoff_with_defined_rate` | `testhelper::tests::should_reschedule_failure_on_exponential_backoff_with_defined_rate` (four databases) | done |
-| `should_unpick_unresolved_tasks_during_rolling_update` | `scheduler::tests::cases::should_unpick_unresolved_tasks_during_rolling_update` (four databases) | done - both ways of polling, as Java's parameters; lock-and-fetch is skipped on MariaDB, which refuses it |
+| `scheduler_should_execute_task_when_exactly_due` | `testhelper::tests::scheduler_should_execute_task_when_exactly_due` (five databases) | done |
+| `scheduler_should_execute_rescheduled_task_when_exactly_due` | `testhelper::tests::scheduler_should_execute_rescheduled_task_when_exactly_due` (five databases) | done |
+| `scheduler_should_not_execute_canceled_tasks` | `testhelper::tests::scheduler_should_not_execute_canceled_tasks` (five databases) | done - Java's `executeDue()` on the manual scheduler is `run_any_due_executions()`, which does the same |
+| `scheduler_should_execute_recurring_task_and_reschedule` | `testhelper::tests::scheduler_should_execute_recurring_task_and_reschedule` (five databases) | done - `run_any_due_executions()` for Java's `executeDue()` |
+| `scheduler_should_track_duration` | `scheduler::tests::cases::scheduler_should_track_duration` (five databases) | done |
+| `should_expose_cause_of_failure_to_completion_handler` | `testhelper::tests::should_expose_cause_of_failure_to_completion_handler` (five databases) | done - the cause is the error the run returned, read by its message |
+| `should_only_attempt_task_when_max_retries_handler_used` | `testhelper::tests::should_only_attempt_task_when_max_retries_handler_used` (five databases) | done - Java draws the limit from 1 to 9 at random; here 1, 5 and 9, each a task of its own; Java's deprecated `MaxRetriesFailureHandler` is `max_retries(n).retry_every(..).then_remove()`, which also ends the execution after the limit |
+| `should_reschedule_failure_on_exponential_backoff_with_default_rate` | `testhelper::tests::should_reschedule_failure_on_exponential_backoff_with_default_rate` (five databases) | done |
+| `should_reschedule_failure_on_exponential_backoff_with_defined_rate` | `testhelper::tests::should_reschedule_failure_on_exponential_backoff_with_defined_rate` (five databases) | done |
+| `should_unpick_unresolved_tasks_during_rolling_update` | `scheduler::tests::cases::should_unpick_unresolved_tasks_during_rolling_update` (five databases) | done - both ways of polling, as Java's parameters; lock-and-fetch is skipped on MariaDB and SQLite, which refuse it |
 
 ## Java `scheduler/SerializerExceptionsTest.java` (2)
 
@@ -175,7 +175,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_truncate` | `jdbc::tests::picked_by_is_cut_to_fifty_characters` (four databases) | done - the one use of Java's `truncate`; a name of 50 characters or fewer is kept whole in every pick case; a name cannot be null in Rust |
+| `test_truncate` | `jdbc::tests::picked_by_is_cut_to_fifty_characters` (five databases) | done - the one use of Java's `truncate`; a name of 50 characters or fewer is kept whole in every pick case; a name cannot be null in Rust |
 
 ## Java `scheduler/TaskResolverTest.java` (5)
 
@@ -200,34 +200,34 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_compatibility_fetch_and_lock_on_execute` | `scheduler::tests::cases::test_compatibility_fetch_and_lock_on_execute` (four databases) | done |
-| `test_compatibility_lock_and_fetch` | `scheduler::tests::cases::test_compatibility_lock_and_fetch` (PostgreSQL and both MySQLs; MariaDB refuses lock-and-fetch) | done |
-| `test_jdbc_repository_compatibility` | `jdbc::tests::compatibility_without_data` (four databases) | done |
-| `test_jdbc_limit_before_after_compatibility` | `jdbc::tests::limit_before_after` (four databases) | done |
-| `test_jdbc_repository_summary_by_task` | `jdbc::tests::summary_by_task` (four databases) | done |
-| `test_jdbc_repository_compatibility_with_data` | `jdbc::tests::compatibility_with_data` (four databases) | done |
-| `test_jdbc_repository_select_for_update_compatibility` | `jdbc::tests::select_for_update_compatibility` (four databases) | done |
-| `test_jdbc_repository_get_due_correct_order_with_priority` | `jdbc::tests::due_order_with_priority` (four databases) | done |
-| `test_jdbc_repository_get_due_correct_order_without_priority` | `jdbc::tests::due_order_without_priority` (four databases) | done |
-| `test_jdbc_repository_lock_and_get_due_correct_order_with_priority` | `jdbc::tests::lock_and_get_due_order_with_priority` (four databases) | done |
-| `test_jdbc_repository_lock_and_get_due_correct_order_without_priority` | `jdbc::tests::lock_and_get_due_order_without_priority` (four databases) | done |
-| `test_jdbc_repository_support_timestamps_in_far_future` | `jdbc::tests::timestamps_in_the_far_future` (four databases) | done |
-| `test_has_peristent_time_zone` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): no time goes through a zone here, so the session's zone is what is changed | done |
-| `test_no_drift_when_storing_and_retrieving_instants` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases) (Oslo's clock changes), `instants_keep_their_microseconds` | done |
-| `test_jdbc_repository_compatibility_set_data` | `jdbc::tests::compatibility_set_data` (four databases) | done |
-| `test_compatibility_manual_scheduler` | `testhelper::tests::test_compatibility_manual_scheduler` (four databases) | done - Java's five repetitions are a loop, each run taking 200 ms as Java's handler does; the customization is the case database's |
+| `test_compatibility_fetch_and_lock_on_execute` | `scheduler::tests::cases::test_compatibility_fetch_and_lock_on_execute` (five databases) | done |
+| `test_compatibility_lock_and_fetch` | `scheduler::tests::cases::test_compatibility_lock_and_fetch` (PostgreSQL and both MySQLs; MariaDB and SQLite refuse lock-and-fetch) | done |
+| `test_jdbc_repository_compatibility` | `jdbc::tests::compatibility_without_data` (five databases) | done |
+| `test_jdbc_limit_before_after_compatibility` | `jdbc::tests::limit_before_after` (five databases) | done |
+| `test_jdbc_repository_summary_by_task` | `jdbc::tests::summary_by_task` (five databases) | done |
+| `test_jdbc_repository_compatibility_with_data` | `jdbc::tests::compatibility_with_data` (five databases) | done |
+| `test_jdbc_repository_select_for_update_compatibility` | `jdbc::tests::select_for_update_compatibility` (five databases) | done |
+| `test_jdbc_repository_get_due_correct_order_with_priority` | `jdbc::tests::due_order_with_priority` (five databases) | done |
+| `test_jdbc_repository_get_due_correct_order_without_priority` | `jdbc::tests::due_order_without_priority` (five databases) | done |
+| `test_jdbc_repository_lock_and_get_due_correct_order_with_priority` | `jdbc::tests::lock_and_get_due_order_with_priority` (five databases) | done |
+| `test_jdbc_repository_lock_and_get_due_correct_order_without_priority` | `jdbc::tests::lock_and_get_due_order_without_priority` (five databases) | done |
+| `test_jdbc_repository_support_timestamps_in_far_future` | `jdbc::tests::timestamps_in_the_far_future` (five databases) | done |
+| `test_has_peristent_time_zone` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases; SQLite has no session zone): no time goes through a zone here, so the session's zone is what is changed | done |
+| `test_no_drift_when_storing_and_retrieving_instants` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases; SQLite has no session zone) (Oslo's clock changes), `instants_keep_their_microseconds` | done |
+| `test_jdbc_repository_compatibility_set_data` | `jdbc::tests::compatibility_set_data` (five databases) | done |
+| `test_compatibility_manual_scheduler` | `testhelper::tests::test_compatibility_manual_scheduler` (five databases) | done - Java's five repetitions are a loop, each run taking 200 ms as Java's handler does; the customization is the case database's |
 
 ## Java `scheduler/compatibility/MssqlCompatibilityTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_task_data_byte_array_roundtrip_with_odd_length` | `jdbc::tests::data_of_odd_length_round_trips` (four databases) (SQL Server is not ported; the bytes are tested on the three databases) | done |
+| `test_task_data_byte_array_roundtrip_with_odd_length` | `jdbc::tests::data_of_odd_length_round_trips` (five databases) (SQL Server is not ported; the bytes are tested on the three databases) | done |
 
 ## Java `scheduler/compatibility/NoAutocommitTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `onstartup_should_always_commit` | `scheduler::tests::cases::onstartup_should_always_commit` (four databases) | done - Diesel runs a statement outside a transaction in autocommit, and there is no setting to turn that off; the case checks that the start task's row is seen from another connection once `start()` returns |
+| `onstartup_should_always_commit` | `scheduler::tests::cases::onstartup_should_always_commit` (five databases) | done - Diesel runs a statement outside a transaction in autocommit, and there is no setting to turn that off; the case checks that the start task's row is seen from another connection once `start()` returns |
 
 ## Java `scheduler/concurrent/MssqlClusterTest.java` (3)
 
@@ -241,10 +241,10 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_concurrency_optimistic_locking` | `scheduler::tests::cases::test_concurrency_optimistic_locking` (four databases) | done - 10,000 executions, written 100 at a time rather than one at a time; the counts come from a listener rather than Java's stats registry (layer 11) |
-| `test_concurrency_select_for_update` | `scheduler::tests::cases::test_concurrency_select_for_update` (PostgreSQL and both MySQLs; MariaDB refuses lock-and-fetch) | done - as the row above; on MySQL it claims in a transaction, its only way |
+| `test_concurrency_optimistic_locking` | `scheduler::tests::cases::test_concurrency_optimistic_locking` (five databases) | done - 10,000 executions, written 100 at a time rather than one at a time; the counts come from a listener rather than Java's stats registry (layer 11) |
+| `test_concurrency_select_for_update` | `scheduler::tests::cases::test_concurrency_select_for_update` (PostgreSQL and both MySQLs; MariaDB and SQLite refuse lock-and-fetch) | done - as the row above; on MySQL it claims in a transaction, its only way |
 | `test_concurrency_select_for_update_generic` | `scheduler::tests::cases::test_concurrency_select_for_update_generic` (PostgreSQL; elsewhere the generic claim is what the row above runs) | done |
-| `test_concurrency_recurring` | `scheduler::tests::cases::test_concurrency_recurring` (four databases) | done - Java's recurring task has no delay at all; the shortest `FixedDelay` here is 1 ms |
+| `test_concurrency_recurring` | `scheduler::tests::cases::test_concurrency_recurring` (five databases) | done - Java's recurring task has no delay at all; the shortest `FixedDelay` here is 1 ms |
 
 ## Java `scheduler/event/ExecutionChainTest.java` (1)
 
@@ -256,54 +256,54 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_dead_execution` | `scheduler::tests::cases::a_run_whose_completion_does_nothing_is_found_dead_and_revived` (four databases) | done |
+| `test_dead_execution` | `scheduler::tests::cases::a_run_whose_completion_does_nothing_is_found_dead_and_revived` (five databases) | done |
 
 ## Java `scheduler/functional/DeleteUnresolvedTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_delete_executions_with_old_unresolved_tasknames` | `testhelper::tests::should_delete_executions_with_old_unresolved_tasknames` (four databases), and on a real scheduler `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period`, `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (four databases) | done - the manual scheduler's clock moved 30 days, as Java's |
+| `should_delete_executions_with_old_unresolved_tasknames` | `testhelper::tests::should_delete_executions_with_old_unresolved_tasknames` (five databases), and on a real scheduler `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period`, `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (five databases) | done - the manual scheduler's clock moved 30 days, as Java's |
 
 ## Java `scheduler/functional/DetectStaleHeartbeatTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_dead_execution` | `scheduler::tests::cases::a_heartbeat_that_fails_leaves_the_execution_stale` (four databases) | done |
+| `test_dead_execution` | `scheduler::tests::cases::a_heartbeat_that_fails_leaves_the_execution_stale` (five databases) | done |
 
 ## Java `scheduler/functional/DisabledCronTaskTest.java` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_remove_existing_executions_for_tasks_with_disabled_schedule` | `testhelper::tests::should_remove_existing_executions_for_tasks_with_disabled_schedule` (four databases) | done |
+| `should_remove_existing_executions_for_tasks_with_disabled_schedule` | `testhelper::tests::should_remove_existing_executions_for_tasks_with_disabled_schedule` (five databases) | done |
 
 ## Java `scheduler/functional/DynamicRecurringTaskTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_schedule_multiple_instances_with_different_schedules` | `testhelper::tests::should_schedule_multiple_instances_with_different_schedules` (four databases) | done - `PlainScheduleAndData<Daily>`; Java's deprecated `schedule(instance)` is `schedule_if_not_exists_schedulable` |
-| `should_support_statechanging_tasks` | `testhelper::tests::should_support_statechanging_tasks` (four databases) | done - Java's `PersistentFixedDelaySchedule` is `PlainScheduleAndData<FixedDelay, i32>` |
+| `should_schedule_multiple_instances_with_different_schedules` | `testhelper::tests::should_schedule_multiple_instances_with_different_schedules` (five databases) | done - `PlainScheduleAndData<Daily>`; Java's deprecated `schedule(instance)` is `schedule_if_not_exists_schedulable` |
+| `should_support_statechanging_tasks` | `testhelper::tests::should_support_statechanging_tasks` (five databases) | done - Java's `PersistentFixedDelaySchedule` is `PlainScheduleAndData<FixedDelay, i32>` |
 
 ## Java `scheduler/functional/ExecutorPoolTest.java` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_execute_until_none_left_happy` | `scheduler::tests::cases::test_execute_until_none_left_happy` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
-| `test_execute_until_none_left_low_polling_limit` | `scheduler::tests::cases::test_execute_until_none_left_low_polling_limit` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
-| `test_execute_until_none_left_high_volume` | `scheduler::tests::cases::test_execute_until_none_left_high_volume` (four databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
+| `test_execute_until_none_left_happy` | `scheduler::tests::cases::test_execute_until_none_left_happy` (five databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
+| `test_execute_until_none_left_low_polling_limit` | `scheduler::tests::cases::test_execute_until_none_left_low_polling_limit` (five databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
+| `test_execute_until_none_left_high_volume` | `scheduler::tests::cases::test_execute_until_none_left_high_volume` (five databases) | done - every run done within 30 s rather than Java's 1.1 s, timed from the same point (before the rows are written): with four databases tested at once beside the heavy cases, 200 runs on MySQL took 1.103 s in one full run and 6.6 s in another; half the one-minute poll interval still proves that no run waited for the next poll |
 
 ## Java `scheduler/functional/ImmediateExecutionTest.java` (2)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_immediate_execution` | `scheduler::tests::cases::test_immediate_execution` (four databases) | done |
-| `test_immediate_execution_by_completion_handler` | `scheduler::tests::cases::test_immediate_execution_by_completion_handler` (four databases) | done |
+| `test_immediate_execution` | `scheduler::tests::cases::test_immediate_execution` (five databases) | done |
+| `test_immediate_execution_by_completion_handler` | `scheduler::tests::cases::test_immediate_execution_by_completion_handler` (five databases) | done |
 
 ## Java `scheduler/functional/MaxRetriesFailureHandlerTest.java` (4)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `maxRetries_thenRemove_should_remove_after_max_failures` | `testhelper::tests::max_retries_then_remove_should_remove_after_max_failures` (four databases) | done |
-| `maxRetries_then_callback_should_run_when_max_exceeded` | `testhelper::tests::max_retries_then_callback_should_run_when_max_exceeded` (four databases) | done |
+| `maxRetries_thenRemove_should_remove_after_max_failures` | `testhelper::tests::max_retries_then_remove_should_remove_after_max_failures` (five databases) | done |
+| `maxRetries_then_callback_should_run_when_max_exceeded` | `testhelper::tests::max_retries_then_callback_should_run_when_max_exceeded` (five databases) | done |
 | `deprecated_MaxRetriesFailureHandler_should_still_work` | - (deprecated in Java, not ported) | n/a |
 | `builder_should_throw_when_no_retry_strategy_set` | doc test on `MaxRetriesBuilder`: does not compile (E0599) | done |
 
@@ -311,41 +311,41 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_when_priority_is_enabled` | `scheduler::tests::cases::test_when_priority_is_enabled` (four databases) | done |
-| `test_when_priority_is_disabled` | `scheduler::tests::cases::test_when_priority_is_disabled` (four databases) | done |
+| `test_when_priority_is_enabled` | `scheduler::tests::cases::test_when_priority_is_enabled` (five databases) | done |
+| `test_when_priority_is_disabled` | `scheduler::tests::cases::test_when_priority_is_disabled` (five databases) | done |
 
 ## Java `scheduler/functional/RecurringTaskScheduleTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_have_starttime_according_to_schedule_by_default` | `testhelper::tests::should_have_starttime_according_to_schedule_by_default` (four databases) | done |
-| `should_have_starttime_now_if_overridden_by_schedule` | `testhelper::tests::should_have_starttime_now_if_overridden_by_schedule` (four databases) | done |
-| `should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` | `testhelper::tests::should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` (four databases) | done - Java's names, misspelling and all, so a search finds both |
-| `should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` | `testhelper::tests::should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` (four databases) | done |
-| `should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` | `testhelper::tests::should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` (four databases) | done |
+| `should_have_starttime_according_to_schedule_by_default` | `testhelper::tests::should_have_starttime_according_to_schedule_by_default` (five databases) | done |
+| `should_have_starttime_now_if_overridden_by_schedule` | `testhelper::tests::should_have_starttime_now_if_overridden_by_schedule` (five databases) | done |
+| `should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` | `testhelper::tests::should_update_preexisting_exeutions_with_new_schedule_if_new_next_execution_time_before_preexisting` (five databases) | done - Java's names, misspelling and all, so a search finds both |
+| `should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` | `testhelper::tests::should_update_preexisting_exeutions_with_new_deterministic_schedule_if_new_next_execution_time_after_preexisting` (five databases) | done |
+| `should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` | `testhelper::tests::should_not_update_data_of_preexisting_exeutions_even_if_rescheduling_because_of_updated_schedule` (five databases) | done |
 
 ## Java `scheduler/jdbc/ExecutionUpdateTest.java` (8)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `should_update_execution_time` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_last_success` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_last_failed` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_picked` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_picked_by` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_consecutive_failures` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_last_heartbeat` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
-| `should_update_task_data` | `jdbc::tests::execution_update_writes_each_column` (four databases) | done |
+| `should_update_execution_time` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_last_success` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_last_failed` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_picked` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_picked_by` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_consecutive_failures` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_last_heartbeat` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
+| `should_update_task_data` | `jdbc::tests::execution_update_writes_each_column` (five databases) | done |
 
 ## Java `scheduler/jdbc/JdbcTaskRepositoryExceptionsTest.java` (5)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `createIfNotExistsFailsToAddNewTask` | `jdbc::tests::create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there` (four databases): a CHECK constraint refuses the row where Java mocks the failure | done |
-| `getExecutionIsMoreThanOne` | `jdbc::tests::get_execution_refuses_more_than_one_row` (four databases) (a table without its key) | done |
-| `removesUnexpectedNumberOfRows` | `jdbc::tests::remove_refuses_a_count_other_than_one` (four databases) (0 by a stale version, 2 without the key) | done |
-| `rescheduleUpdatesUnexpectedNumberOfRowsWithoutNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (four databases) | done |
-| `rescheduleUpdatesUnexpectedNumberOfRowsWithNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (four databases) | done |
+| `createIfNotExistsFailsToAddNewTask` | `jdbc::tests::create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there` (five databases): a CHECK constraint refuses the row where Java mocks the failure | done |
+| `getExecutionIsMoreThanOne` | `jdbc::tests::get_execution_refuses_more_than_one_row` (five databases) (a table without its key) | done |
+| `removesUnexpectedNumberOfRows` | `jdbc::tests::remove_refuses_a_count_other_than_one` (five databases) (0 by a stale version, 2 without the key) | done |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithoutNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (five databases) | done |
+| `rescheduleUpdatesUnexpectedNumberOfRowsWithNewData` | `jdbc::tests::reschedule_refuses_a_count_other_than_one` (five databases) | done |
 
 ## Java `scheduler/jdbc/PostgreSqlJdbcCustomizationTest.java` (1)
 
@@ -387,7 +387,7 @@ the reason. Status: **done** (ported, and passing on every database it applies t
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_scrolling` | `client::tests::test_scrolling` (four databases), and on the repository `jdbc::tests::scrolling_through_one_task_s_executions` (four databases) | done |
+| `test_scrolling` | `client::tests::test_scrolling` (five databases), and on the repository `jdbc::tests::scrolling_through_one_task_s_executions` (five databases) | done |
 
 ## Java `scheduler/serializer/gson/GsonSerializerTest.java` (5)
 
@@ -567,76 +567,76 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_writes_a_row` | `client::tests::it_writes_a_row` (four databases) | done |
-| `test_a_schedulable_instance_carries_its_own_time` | `client::tests::a_schedulable_instance_carries_its_own_time` (four databases) | done |
-| `test_scheduling_the_same_instance_twice_is_declined` | `client::tests::client_should_be_able_to_schedule_executions` (four databases) | done |
-| `test_it_says_what_it_scheduled` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (four databases) | done |
-| `test_and_says_nothing_when_it_declined` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (four databases) | done |
-| `test_data_goes_with_it` | `client::tests::data_goes_with_it` (four databases) | done |
+| `test_it_writes_a_row` | `client::tests::it_writes_a_row` (five databases) | done |
+| `test_a_schedulable_instance_carries_its_own_time` | `client::tests::a_schedulable_instance_carries_its_own_time` (five databases) | done |
+| `test_scheduling_the_same_instance_twice_is_declined` | `client::tests::client_should_be_able_to_schedule_executions` (five databases) | done |
+| `test_it_says_what_it_scheduled` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (five databases) | done |
+| `test_and_says_nothing_when_it_declined` | `client::tests::it_says_what_it_scheduled_and_nothing_when_it_declined` (five databases) | done |
+| `test_data_goes_with_it` | `client::tests::data_goes_with_it` (five databases) | done |
 | `test_with_no_options_it_is_schedule_if_not_exists` | - | n/a - `schedule` always takes options; without them it is `schedule_if_not_exists` (PORTING.md) |
-| `test_do_nothing_keeps_the_existing_time` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (four databases) | done |
-| `test_reschedule_moves_it` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | done |
-| `test_reschedule_carries_the_new_data` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (four databases) | done |
+| `test_do_nothing_keeps_the_existing_time` | `client::tests::client_should_do_nothing_when_task_instance_exists_and_schedule_with_when_exists_do_nothing` (five databases) | done |
+| `test_reschedule_moves_it` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (five databases) | done |
+| `test_reschedule_carries_the_new_data` | `client::tests::client_should_be_able_to_reschedule_executions_via_schedule_when_exists_reschedule` (five databases) | done |
 | `test_the_options_object_reads_back` | `client::tests::the_options_object_reads_back` | done - no `default_options()` without a policy (PORTING.md) |
-| `test_a_batch_shares_one_execution_time` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (four databases) | done |
-| `test_a_batch_of_schedulable_instances_keeps_its_own_times` | `client::tests::a_batch_of_schedulable_instances_keeps_its_own_times` (four databases) | done |
-| `test_a_collision_fails_the_whole_batch` | `client::tests::a_collision_fails_the_whole_batch` (four databases) | done |
-| `test_a_lazy_iterable_is_chunked` | `client::tests::a_long_iterator_is_written_in_chunks` (four databases) | done - `schedule_batch_in_chunks` |
-| `test_it_says_what_it_scheduled` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (four databases) | done |
-| `test_it_moves_the_execution` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (four databases) | done |
-| `test_it_resets_the_failure_history` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (four databases) | done |
-| `test_new_data_can_be_given` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history`, `client::tests::client_should_be_able_to_reschedule_executions` (four databases) | done |
-| `test_a_schedulable_instance_says_it_all_at_once` | `client::tests::a_schedulable_instance_says_it_all_at_once` (four databases) | done |
-| `test_rescheduling_something_that_is_not_there_says_so` | `client::tests::fails_to_reschedule_when_task_is_not_found` (four databases) | done |
-| `test_rescheduling_something_that_is_running_is_refused` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (four databases) | done |
-| `test_it_says_what_it_rescheduled` | `client::tests::it_says_what_it_rescheduled` (four databases) | done |
-| `test_it_removes_the_row` | `client::tests::cancel_removes_the_row` (four databases) | done |
-| `test_cancelling_something_that_is_not_there_says_so` | `client::tests::fails_to_cancel_when_task_is_not_found` (four databases) | done |
-| `test_cancelling_something_that_is_running_is_refused` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (four databases) | done |
-| `test_one_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
-| `test_one_that_is_not_there` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (four databases) | done |
-| `test_the_default_listing_leaves_out_what_is_running` | `client::tests::the_default_listing_leaves_out_what_is_running` (four databases) | done |
-| `test_a_filter_can_ask_for_everything` | `client::tests::a_filter_can_ask_for_everything` (four databases) | done |
-| `test_by_task_name` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (four databases) | done |
-| `test_a_data_class_can_be_named` | `client::tests::raw_client_should_be_able_to_fetch_executions`, `client::tests::data_goes_with_it` (four databases) | done - the type is named when reading: `data::<T>()` |
+| `test_a_batch_shares_one_execution_time` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (five databases) | done |
+| `test_a_batch_of_schedulable_instances_keeps_its_own_times` | `client::tests::a_batch_of_schedulable_instances_keeps_its_own_times` (five databases) | done |
+| `test_a_collision_fails_the_whole_batch` | `client::tests::a_collision_fails_the_whole_batch` (five databases) | done |
+| `test_a_lazy_iterable_is_chunked` | `client::tests::a_long_iterator_is_written_in_chunks` (five databases) | done - `schedule_batch_in_chunks` |
+| `test_it_says_what_it_scheduled` | `client::tests::a_batch_shares_one_execution_time_and_says_what_it_scheduled` (five databases) | done |
+| `test_it_moves_the_execution` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (five databases) | done |
+| `test_it_resets_the_failure_history` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history` (five databases) | done |
+| `test_new_data_can_be_given` | `client::tests::rescheduling_moves_it_and_resets_the_failure_history`, `client::tests::client_should_be_able_to_reschedule_executions` (five databases) | done |
+| `test_a_schedulable_instance_says_it_all_at_once` | `client::tests::a_schedulable_instance_says_it_all_at_once` (five databases) | done |
+| `test_rescheduling_something_that_is_not_there_says_so` | `client::tests::fails_to_reschedule_when_task_is_not_found` (five databases) | done |
+| `test_rescheduling_something_that_is_running_is_refused` | `client::tests::fails_to_reschedule_when_a_task_is_picked_and_executing` (five databases) | done |
+| `test_it_says_what_it_rescheduled` | `client::tests::it_says_what_it_rescheduled` (five databases) | done |
+| `test_it_removes_the_row` | `client::tests::cancel_removes_the_row` (five databases) | done |
+| `test_cancelling_something_that_is_not_there_says_so` | `client::tests::fails_to_cancel_when_task_is_not_found` (five databases) | done |
+| `test_cancelling_something_that_is_running_is_refused` | `client::tests::fails_to_cancel_when_a_task_is_picked_and_executing` (five databases) | done |
+| `test_one_execution` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (five databases) | done |
+| `test_one_that_is_not_there` | `client::tests::client_should_be_able_to_fetch_single_scheduled_execution` (five databases) | done |
+| `test_the_default_listing_leaves_out_what_is_running` | `client::tests::the_default_listing_leaves_out_what_is_running` (five databases) | done |
+| `test_a_filter_can_ask_for_everything` | `client::tests::a_filter_can_ask_for_everything` (five databases) | done |
+| `test_by_task_name` | `client::tests::client_should_be_able_to_fetch_executions_for_task` (five databases) | done |
+| `test_a_data_class_can_be_named` | `client::tests::raw_client_should_be_able_to_fetch_executions`, `client::tests::data_goes_with_it` (five databases) | done - the type is named when reading: `data::<T>()` |
 | `test_fetching_hands_them_over_one_at_a_time` | - | n/a - listings return a `Vec`, as the repository's (no consumer form, PORTING.md) |
-| `test_a_summary_by_task` | `client::tests::a_summary_by_task` (four databases) | done |
-| `test_it_names_itself` | `client::tests::it_names_itself`; picking under it: `client::tests::the_builder_passes_on_every_setting` (four databases) | done |
+| `test_a_summary_by_task` | `client::tests::a_summary_by_task` (five databases) | done |
+| `test_it_names_itself` | `client::tests::it_names_itself`; picking under it: `client::tests::the_builder_passes_on_every_setting` (five databases) | done |
 | `test_it_carries_what_happened` | `client::tests::a_client_event_carries_what_happened` | done |
 | `test_the_three_kinds` | `client::tests::the_three_kinds_of_client_event` | done |
-| `test_its_client_schedules_what_a_scheduler_over_the_same_table_runs` | `client::tests::its_client_schedules_what_a_scheduler_over_the_same_table_runs` (four databases) | done - a built client schedules and lists; a manual scheduler over the same table a minute later runs it |
-| `test_it_passes_on_every_setting_as_java_s_does` | `client::tests::the_builder_passes_on_every_setting` (four databases) | done - each setting seen at work (table, priority, serializer, customization, name) |
+| `test_its_client_schedules_what_a_scheduler_over_the_same_table_runs` | `client::tests::its_client_schedules_what_a_scheduler_over_the_same_table_runs` (five databases) | done - a built client schedules and lists; a manual scheduler over the same table a minute later runs it |
+| `test_it_passes_on_every_setting_as_java_s_does` | `client::tests::the_builder_passes_on_every_setting` (five databases) | done - each setting seen at work (table, priority, serializer, customization, name) |
 | `test_one_list_of_tasks_is_taken_as_the_tasks` | - | n/a - the builder takes one `Vec` of tasks |
 
 ## Python `integration/test_scheduler.py` (50)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_scheduled_task_runs` | `scheduler::tests::cases::a_scheduled_task_runs` (four databases) | done |
-| `test_its_row_is_gone_afterwards` | `scheduler::tests::cases::its_row_is_gone_afterwards` (four databases) | done |
-| `test_the_data_reaches_the_task` | `scheduler::tests::cases::the_data_reaches_the_task` (four databases) | done |
-| `test_a_failing_task_is_rescheduled_rather_than_lost` | `scheduler::tests::cases::a_failing_task_is_rescheduled_rather_than_lost` (four databases) | done |
-| `test_a_recurring_task_schedules_itself_at_startup` | `scheduler::tests::cases::a_recurring_task_schedules_itself_at_startup` (four databases) | done |
-| `test_many_tasks_all_run` | `scheduler::tests::cases::many_tasks_all_run` (four databases) | done |
-| `test_work_scheduled_for_now_does_not_wait_out_the_poll` | `scheduler::tests::cases::work_scheduled_for_now_does_not_wait_out_the_poll` (four databases) | done |
-| `test_an_abandoned_execution_is_revived` | `scheduler::tests::cases::an_abandoned_execution_is_revived` (four databases) | done |
-| `test_a_task_can_refuse_to_be_revived` | `scheduler::tests::cases::a_task_can_refuse_to_be_revived` (four databases) | done |
-| `test_unresolvable_rows_are_deleted_after_the_grace_period` | `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period` (four databases), `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (four databases) | done |
-| `test_a_running_execution_is_kept_alive` | `scheduler::tests::cases::a_running_execution_is_kept_alive` (four databases) | done |
-| `test_currently_executing_is_visible` | `scheduler::tests::cases::currently_executing_is_visible` (four databases) | done |
-| `test_a_paused_scheduler_runs_nothing` | `scheduler::tests::cases::a_paused_scheduler_runs_nothing` (four databases) | done |
-| `test_each_execution_runs_exactly_once` | `scheduler::tests::cases::each_execution_runs_exactly_once` (four databases) | done |
-| `test_it_runs_work_where_the_dialect_supports_it` | `scheduler::tests::cases::lock_and_fetch_runs_work_where_the_database_supports_it` (four databases) | done |
-| `test_it_is_refused_where_the_dialect_cannot` | `scheduler::tests::cases::lock_and_fetch_is_refused_where_the_database_cannot` (four databases), `scheduler::tests::lock_and_fetch_is_refused_on_a_database_without_it` | done |
-| `test_stopping_twice_is_harmless` | `scheduler::tests::cases::stopping_twice_is_harmless` (four databases) | done |
-| `test_the_state_reads_back` | `scheduler::tests::cases::the_state_reads_back` (four databases) | done |
-| `test_a_scheduler_is_also_a_client` | `scheduler::tests::cases::a_scheduler_is_also_a_client` (four databases) | done |
+| `test_a_scheduled_task_runs` | `scheduler::tests::cases::a_scheduled_task_runs` (five databases) | done |
+| `test_its_row_is_gone_afterwards` | `scheduler::tests::cases::its_row_is_gone_afterwards` (five databases) | done |
+| `test_the_data_reaches_the_task` | `scheduler::tests::cases::the_data_reaches_the_task` (five databases) | done |
+| `test_a_failing_task_is_rescheduled_rather_than_lost` | `scheduler::tests::cases::a_failing_task_is_rescheduled_rather_than_lost` (five databases) | done |
+| `test_a_recurring_task_schedules_itself_at_startup` | `scheduler::tests::cases::a_recurring_task_schedules_itself_at_startup` (five databases) | done |
+| `test_many_tasks_all_run` | `scheduler::tests::cases::many_tasks_all_run` (five databases) | done |
+| `test_work_scheduled_for_now_does_not_wait_out_the_poll` | `scheduler::tests::cases::work_scheduled_for_now_does_not_wait_out_the_poll` (five databases) | done |
+| `test_an_abandoned_execution_is_revived` | `scheduler::tests::cases::an_abandoned_execution_is_revived` (five databases) | done |
+| `test_a_task_can_refuse_to_be_revived` | `scheduler::tests::cases::a_task_can_refuse_to_be_revived` (five databases) | done |
+| `test_unresolvable_rows_are_deleted_after_the_grace_period` | `scheduler::tests::cases::unresolvable_rows_are_deleted_after_the_grace_period` (five databases), `scheduler::tests::cases::but_not_before_the_grace_period_is_over` (five databases) | done |
+| `test_a_running_execution_is_kept_alive` | `scheduler::tests::cases::a_running_execution_is_kept_alive` (five databases) | done |
+| `test_currently_executing_is_visible` | `scheduler::tests::cases::currently_executing_is_visible` (five databases) | done |
+| `test_a_paused_scheduler_runs_nothing` | `scheduler::tests::cases::a_paused_scheduler_runs_nothing` (five databases) | done |
+| `test_each_execution_runs_exactly_once` | `scheduler::tests::cases::each_execution_runs_exactly_once` (five databases) | done |
+| `test_it_runs_work_where_the_dialect_supports_it` | `scheduler::tests::cases::lock_and_fetch_runs_work_where_the_database_supports_it` (five databases) | done |
+| `test_it_is_refused_where_the_dialect_cannot` | `scheduler::tests::cases::lock_and_fetch_is_refused_where_the_database_cannot` (five databases), `scheduler::tests::lock_and_fetch_is_refused_on_a_database_without_it` | done |
+| `test_stopping_twice_is_harmless` | `scheduler::tests::cases::stopping_twice_is_harmless` (five databases) | done |
+| `test_the_state_reads_back` | `scheduler::tests::cases::the_state_reads_back` (five databases) | done |
+| `test_a_scheduler_is_also_a_client` | `scheduler::tests::cases::a_scheduler_is_also_a_client` (five databases) | done |
 | `test_the_heartbeat_limit_has_a_floor` | `scheduler::tests::the_heartbeat_limit_has_a_floor` | done |
 | `test_the_polling_strategy_defaults_to_fetch` | `scheduler::tests::the_polling_strategy_defaults_to_fetch` | done |
 | `test_a_clock_can_be_substituted` | `scheduler::tests::a_clock_can_be_substituted` | done |
-| `test_a_hanging_task_does_not_block_stop_for_ever` | `scheduler::tests::cases::a_hanging_task_does_not_block_stop_for_ever` (four databases) | done |
-| `test_and_names_what_did_not_finish` | `scheduler::tests::cases::a_blocking_task_left_running_is_named` (four databases) | done - only a blocking body can be left running (an async one is cancelled), and it is named when it is |
-| `test_stopping_mid_poll_does_not_wait_out_the_poll_interval` | `scheduler::tests::cases::stopping_mid_poll_does_not_wait_out_the_poll_interval` (four databases) | done |
+| `test_a_hanging_task_does_not_block_stop_for_ever` | `scheduler::tests::cases::a_hanging_task_does_not_block_stop_for_ever` (five databases) | done |
+| `test_and_names_what_did_not_finish` | `scheduler::tests::cases::a_blocking_task_left_running_is_named` (five databases) | done - only a blocking body can be left running (an async one is cancelled), and it is named when it is |
+| `test_stopping_mid_poll_does_not_wait_out_the_poll_interval` | `scheduler::tests::cases::stopping_mid_poll_does_not_wait_out_the_poll_interval` (five databases) | done |
 | `test_a_poll_interval_of_zero_or_less_is_refused` | `scheduler::tests::a_poll_interval_of_zero_is_refused` | done - a `Duration` cannot be negative |
 | `test_a_heartbeat_interval_of_zero_or_less_is_refused` | `scheduler::tests::a_heartbeat_interval_of_zero_is_refused` | done - a `Duration` cannot be negative |
 | `test_a_thread_count_of_zero_or_less_is_refused` | `scheduler::tests::a_thread_count_of_zero_is_refused` | done - the count is a `usize`, never negative |
@@ -644,63 +644,63 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_but_a_zero_shutdown_wait_is_allowed` | `scheduler::tests::but_a_zero_shutdown_wait_is_allowed` | done |
 | `test_a_negative_unresolved_deletion_window_is_refused` | - | n/a - a `Duration` cannot be negative |
 | `test_but_zero_is_allowed` | `scheduler::tests::and_so_is_deleting_unresolved_rows_at_once` | done |
-| `test_a_valid_configuration_still_polls_at_its_interval` | `scheduler::tests::cases::a_valid_configuration_still_polls_at_its_interval` (four databases) | done |
-| `test_a_task_name_over_the_column_width_is_never_silently_truncated` | `scheduler::tests::cases::a_task_name_over_the_column_width_is_never_silently_truncated` (four databases) | done |
-| `test_unicode_survives_a_round_trip` | `scheduler::tests::cases::unicode_survives_a_round_trip` (four databases) | done |
-| `test_task_data_that_cannot_be_deserialized_does_not_break_the_poll` | `scheduler::tests::cases::task_data_that_cannot_be_read_fails_alone` (four databases) | done - the poll reads bytes, so the row reaches its run, which fails reading the data and is tried again later; the other row runs |
-| `test_a_long_running_execution_is_not_taken_over_while_it_lives` | `scheduler::tests::cases::a_long_running_execution_is_not_taken_over_while_it_lives` (four databases) | done |
-| `test_but_one_that_stopped_heartbeating_is` | `scheduler::tests::cases::but_one_that_stopped_heartbeating_is` (four databases) | done |
-| `test_it_warns_when_the_pool_cannot_outnumber_the_workers` | `scheduler::tests::it_warns_when_the_pool_cannot_outnumber_the_threads`, `scheduler::tests::cases::the_crate_s_own_pool_tells_the_builder_its_size` (four databases) | done |
+| `test_a_valid_configuration_still_polls_at_its_interval` | `scheduler::tests::cases::a_valid_configuration_still_polls_at_its_interval` (five databases) | done |
+| `test_a_task_name_over_the_column_width_is_never_silently_truncated` | `scheduler::tests::cases::a_task_name_over_the_column_width_is_never_silently_truncated` (five databases) | done |
+| `test_unicode_survives_a_round_trip` | `scheduler::tests::cases::unicode_survives_a_round_trip` (five databases) | done |
+| `test_task_data_that_cannot_be_deserialized_does_not_break_the_poll` | `scheduler::tests::cases::task_data_that_cannot_be_read_fails_alone` (five databases) | done - the poll reads bytes, so the row reaches its run, which fails reading the data and is tried again later; the other row runs |
+| `test_a_long_running_execution_is_not_taken_over_while_it_lives` | `scheduler::tests::cases::a_long_running_execution_is_not_taken_over_while_it_lives` (five databases) | done |
+| `test_but_one_that_stopped_heartbeating_is` | `scheduler::tests::cases::but_one_that_stopped_heartbeating_is` (five databases) | done |
+| `test_it_warns_when_the_pool_cannot_outnumber_the_workers` | `scheduler::tests::it_warns_when_the_pool_cannot_outnumber_the_threads`, `scheduler::tests::cases::the_crate_s_own_pool_tells_the_builder_its_size` (five databases) | done |
 | `test_it_is_quiet_when_there_is_headroom` | `scheduler::tests::it_is_quiet_when_there_is_room` | done |
 | `test_it_catches_the_default_pool_with_too_many_threads` | `scheduler::tests::it_catches_the_default_threads_on_a_pool_of_ten` | done - there is no default pool here; the case that looks fine is the default ten threads on a pool of ten |
 | `test_a_pool_with_no_ceiling_is_not_second_guessed` | `scheduler::tests::a_data_source_with_no_limit_is_not_second_guessed` | done |
-| `test_a_recurring_task_carries_state_to_its_next_run` | `scheduler::tests::cases::a_recurring_task_carries_state_to_its_next_run` (four databases) | done |
-| `test_a_task_whose_schedule_lives_in_its_own_row` | `scheduler::tests::cases::a_task_whose_schedule_lives_in_its_own_row` (four databases) | done |
-| `test_a_task_gives_up_after_its_retry_limit` | `scheduler::tests::cases::a_task_gives_up_after_its_retry_limit` (four databases) | done |
-| `test_a_task_can_hand_off_to_another` | `scheduler::tests::cases::a_task_can_hand_off_to_another` (four databases) | done |
-| `test_sharing_an_exhausted_pool_loses_the_heartbeat` | `scheduler::tests::cases::sharing_an_exhausted_pool_loses_the_heartbeat` (four databases) | done |
-| `test_a_dedicated_engine_prevents_it_entirely` | `scheduler::tests::cases::a_pool_of_its_own_prevents_it_entirely` (four databases) | done |
-| `test_synchronised_clocks_never_take_live_work` | `scheduler::tests::cases::synchronised_clocks_never_take_live_work` (four databases) | done |
-| `test_skew_beyond_the_dead_threshold_does` | `scheduler::tests::cases::skew_beyond_the_dead_threshold_does` (four databases) | done |
+| `test_a_recurring_task_carries_state_to_its_next_run` | `scheduler::tests::cases::a_recurring_task_carries_state_to_its_next_run` (five databases) | done |
+| `test_a_task_whose_schedule_lives_in_its_own_row` | `scheduler::tests::cases::a_task_whose_schedule_lives_in_its_own_row` (five databases) | done |
+| `test_a_task_gives_up_after_its_retry_limit` | `scheduler::tests::cases::a_task_gives_up_after_its_retry_limit` (five databases) | done |
+| `test_a_task_can_hand_off_to_another` | `scheduler::tests::cases::a_task_can_hand_off_to_another` (five databases) | done |
+| `test_sharing_an_exhausted_pool_loses_the_heartbeat` | `scheduler::tests::cases::sharing_an_exhausted_pool_loses_the_heartbeat` (five databases) | done |
+| `test_a_dedicated_engine_prevents_it_entirely` | `scheduler::tests::cases::a_pool_of_its_own_prevents_it_entirely` (five databases) | done |
+| `test_synchronised_clocks_never_take_live_work` | `scheduler::tests::cases::synchronised_clocks_never_take_live_work` (five databases) | done |
+| `test_skew_beyond_the_dead_threshold_does` | `scheduler::tests::cases::skew_beyond_the_dead_threshold_does` (five databases) | done |
 
 ## Python `integration/test_shutdown_exit.py` (1)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_hanging_execution_does_not_keep_the_process_alive` | `scheduler::tests::cases::a_hanging_execution_does_not_keep_the_runtime_alive` (four databases) | done - a runtime rather than a process: the case drops a runtime of its own after the stop and times it |
+| `test_a_hanging_execution_does_not_keep_the_process_alive` | `scheduler::tests::cases::a_hanging_execution_does_not_keep_the_runtime_alive` (five databases) | done - a runtime rather than a process: the case drops a runtime of its own after the stop and times it |
 
 ## Python `integration/test_testhelper.py` (20)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_nothing_runs_until_it_is_asked_to` | `testhelper::tests::nothing_runs_until_it_is_asked_to` (four databases) | done |
-| `test_work_in_the_future_is_not_due_yet` | `testhelper::tests::work_in_the_future_is_not_due_yet` (four databases) | done |
-| `test_the_clock_can_be_set_outright` | `testhelper::tests::the_clock_can_be_set_outright` (four databases) | done - and the scheduler runs on that clock |
-| `test_it_runs_on_the_calling_thread` | `testhelper::tests::it_runs_in_the_calling_task` (four databases) | done - in the calling tokio task: what runs here is a task, not a thread |
-| `test_an_hour_of_backoff_asserted_without_waiting_an_hour` | `testhelper::tests::an_hour_of_backoff_asserted_without_waiting_an_hour` (four databases) | done |
-| `test_a_recurring_task_schedules_itself_at_start` | `testhelper::tests::a_recurring_task_schedules_itself_at_start` (four databases) | done |
-| `test_and_reschedules_itself_after_each_run` | `testhelper::tests::and_reschedules_itself_after_each_run` (four databases) | done |
-| `test_a_dead_execution_is_produced_without_killing_anything` | `testhelper::tests::a_dead_execution_is_produced_without_killing_anything` (four databases) | done |
-| `test_a_task_that_refuses_revival_has_its_row_dropped` | `testhelper::tests::a_task_that_refuses_revival_has_its_row_dropped` (four databases) | done |
+| `test_nothing_runs_until_it_is_asked_to` | `testhelper::tests::nothing_runs_until_it_is_asked_to` (five databases) | done |
+| `test_work_in_the_future_is_not_due_yet` | `testhelper::tests::work_in_the_future_is_not_due_yet` (five databases) | done |
+| `test_the_clock_can_be_set_outright` | `testhelper::tests::the_clock_can_be_set_outright` (five databases) | done - and the scheduler runs on that clock |
+| `test_it_runs_on_the_calling_thread` | `testhelper::tests::it_runs_in_the_calling_task` (five databases) | done - in the calling tokio task: what runs here is a task, not a thread |
+| `test_an_hour_of_backoff_asserted_without_waiting_an_hour` | `testhelper::tests::an_hour_of_backoff_asserted_without_waiting_an_hour` (five databases) | done |
+| `test_a_recurring_task_schedules_itself_at_start` | `testhelper::tests::a_recurring_task_schedules_itself_at_start` (five databases) | done |
+| `test_and_reschedules_itself_after_each_run` | `testhelper::tests::and_reschedules_itself_after_each_run` (five databases) | done |
+| `test_a_dead_execution_is_produced_without_killing_anything` | `testhelper::tests::a_dead_execution_is_produced_without_killing_anything` (five databases) | done |
+| `test_a_task_that_refuses_revival_has_its_row_dropped` | `testhelper::tests::a_task_that_refuses_revival_has_its_row_dropped` (five databases) | done |
 | `test_it_insists_on_a_settable_clock` | doc test on `ManualSchedulerBuilder::clock`: does not compile (E0308) | done - the type insists, as Java's signature does |
-| `test_tasks_can_be_given_at_creation` | `testhelper::tests::tasks_can_be_given_at_creation` (four databases) | done - there is no list to read: the scheduler runs the task it was given |
-| `test_starting_returns_a_started_scheduler` | `testhelper::tests::starting_returns_a_started_scheduler` (four databases) | done - and a built one is not started |
-| `test_the_scheduler_is_named_manual` | `testhelper::tests::the_scheduler_is_named_manual` (four databases) | done - the run sees `manual` as its picker |
-| `test_it_is_a_client_too` | `testhelper::tests::it_is_a_client_too` (four databases) | done - through `client()`, as for any scheduler |
-| `test_an_unchanged_schedule_leaves_the_row_alone` | `testhelper::tests::an_unchanged_schedule_leaves_the_row_alone` (four databases) | done |
-| `test_a_changed_deterministic_schedule_moves_the_row` | `testhelper::tests::a_changed_deterministic_schedule_moves_the_row` (four databases) | done |
-| `test_a_non_deterministic_schedule_never_pushes_the_row_later` | `testhelper::tests::a_non_deterministic_schedule_never_pushes_the_row_later` (four databases) | done |
-| `test_but_it_does_move_the_row_earlier` | `testhelper::tests::but_it_does_move_the_row_earlier` (four databases) | done |
-| `test_disabling_the_schedule_removes_the_row` | `testhelper::tests::disabling_the_schedule_removes_the_row` (four databases) | done |
-| `test_and_a_disabled_schedule_creates_nothing` | `testhelper::tests::and_a_disabled_schedule_creates_nothing` (four databases) | done |
+| `test_tasks_can_be_given_at_creation` | `testhelper::tests::tasks_can_be_given_at_creation` (five databases) | done - there is no list to read: the scheduler runs the task it was given |
+| `test_starting_returns_a_started_scheduler` | `testhelper::tests::starting_returns_a_started_scheduler` (five databases) | done - and a built one is not started |
+| `test_the_scheduler_is_named_manual` | `testhelper::tests::the_scheduler_is_named_manual` (five databases) | done - the run sees `manual` as its picker |
+| `test_it_is_a_client_too` | `testhelper::tests::it_is_a_client_too` (five databases) | done - through `client()`, as for any scheduler |
+| `test_an_unchanged_schedule_leaves_the_row_alone` | `testhelper::tests::an_unchanged_schedule_leaves_the_row_alone` (five databases) | done |
+| `test_a_changed_deterministic_schedule_moves_the_row` | `testhelper::tests::a_changed_deterministic_schedule_moves_the_row` (five databases) | done |
+| `test_a_non_deterministic_schedule_never_pushes_the_row_later` | `testhelper::tests::a_non_deterministic_schedule_never_pushes_the_row_later` (five databases) | done |
+| `test_but_it_does_move_the_row_earlier` | `testhelper::tests::but_it_does_move_the_row_earlier` (five databases) | done |
+| `test_disabling_the_schedule_removes_the_row` | `testhelper::tests::disabling_the_schedule_removes_the_row` (five databases) | done |
+| `test_and_a_disabled_schedule_creates_nothing` | `testhelper::tests::and_a_disabled_schedule_creates_nothing` (five databases) | done |
 
 ## Python `integration/test_time_as_is.py` (3)
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_a_naive_time_is_written_as_it_is_and_read_back_equal` | `jdbc::tests::instants_keep_their_microseconds` (four databases), `the_session_time_zone_moves_no_instant` | done |
+| `test_a_naive_time_is_written_as_it_is_and_read_back_equal` | `jdbc::tests::instants_keep_their_microseconds` (five databases), `the_session_time_zone_moves_no_instant` | done |
 | `test_an_aware_time_is_handed_to_the_driver_unchanged` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
-| `test_the_clock_s_own_value_is_what_a_pick_writes` | `jdbc::tests::lock_and_fetch_generic_happy` (four databases), `picked_execution_should_have_information_about_which_scheduler_processes_it` | done |
+| `test_the_clock_s_own_value_is_what_a_pick_writes` | `jdbc::tests::lock_and_fetch_generic_happy` (five databases), `picked_execution_should_have_information_about_which_scheduler_processes_it` | done |
 
 ## Python `unit/test_cron.py` (32)
 
@@ -748,19 +748,19 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_mysql_8_uses_the_generic_form` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch` | done |
 | `test_mysql_before_8_cannot_lock_and_fetch_at_all` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch` | done |
 | `test_mssql_can_but_is_not_recommended_to` | - | n/a - SQL Server is not ported |
-| `test_the_rest_fall_back_to_fetch_then_pick` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch`; on MariaDB, `jdbc::tests::verify_supports_lock_and_fetch_per_database` (four databases) | done |
+| `test_the_rest_fall_back_to_fetch_then_pick` | `jdbc::customization::tests::mysql_8_uses_the_generic_form_and_mysql_before_8_and_mariadb_cannot_lock_and_fetch`; on MariaDB and SQLite, `jdbc::tests::verify_supports_lock_and_fetch_per_database` (five databases) | done |
 | `test_the_names_are_the_java_ones` | `jdbc::customization::tests::the_names_are_java_s` | done |
 | `test_utc_is_the_default_here` | - | n/a - no `persistTimestampInUTC` switch: times are always UTC (PORTING.md) |
 | `test_it_can_be_turned_off` | - | n/a - as the row above |
-| `test_sqlite_is_always_utc` | - | n/a - SQLite is not ported |
+| `test_sqlite_is_always_utc` | `jdbc::tests::instants_keep_their_microseconds` and `timestamps_in_the_far_future` on SQLite | done - no switch: a time is written as UTC text and read back equal |
 | `test_mysql_warns_when_it_is_off` | - | n/a - no switch, so no warning |
 | `test_and_does_not_when_it_is_on` | - | n/a - as the row above |
 | `test_it_recognises_the_dialects` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
 | `test_mysql_is_split_on_the_major_version` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
-| `test_mysqls_calendar_versions_are_on_the_modern_side` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` (26.7.0); `jdbc::tests::autodetect_finds_the_database` (four databases) on MySQL 26.7 | done |
+| `test_mysqls_calendar_versions_are_on_the_modern_side` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` (26.7.0); `jdbc::tests::autodetect_finds_the_database` (five databases) on MySQL 26.7 | done |
 | `test_an_unknown_mysql_version_is_assumed_to_be_modern` | `jdbc::customization::tests::it_recognises_the_databases_and_splits_mysql_on_its_major_version` | done |
 | `test_an_unknown_database_gets_the_default_rather_than_a_failure` | - | n/a - the database is known from the kind of connection (one of three) |
-| `test_it_forwards_everything_to_what_it_detected` | `jdbc::tests::autodetect_finds_the_database` (four databases): a repository built without a customization asks the database and uses the answer | done |
+| `test_it_forwards_everything_to_what_it_detected` | `jdbc::tests::autodetect_finds_the_database` (five databases): a repository built without a customization asks the database and uses the answer | done |
 | `test_the_utc_setting_reaches_the_detected_one` | - | n/a - no UTC switch |
 | `test_mssql_is_always_utc_whatever_it_was_asked_for` | - | n/a - SQL Server is not ported |
 
@@ -1010,23 +1010,23 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 | test | Rust | status |
 | --- | --- | --- |
-| `test_it_schedules_the_named_instance_at_now_by_default` | `client::tests::once_on_startup_schedules_the_named_instance_at_now` (four databases) | done - the real client, where ekbatan-py has a fake |
-| `test_it_carries_data` | `client::tests::once_on_startup_carries_data` (four databases) | done |
-| `test_the_first_time_is_a_function_of_now` | `client::tests::once_on_startup_first_time_is_a_function_of_now` (four databases) | done |
-| `test_if_not_exists_is_what_it_calls` | `client::tests::once_on_startup_leaves_an_existing_row` (four databases) | done |
-| `test_it_creates_the_initial_execution` | `client::tests::recurring_on_startup_creates_the_initial_execution` (four databases) | done |
-| `test_a_daily_schedule_starts_at_its_next_time` | `client::tests::recurring_on_startup_daily_starts_at_its_next_time` (four databases) | done |
-| `test_it_carries_initial_data` | `client::tests::recurring_on_startup_carries_initial_data` (four databases) | done |
-| `test_it_removes_an_existing_execution` | `client::tests::a_disabled_schedule_removes_an_existing_execution` (four databases) | done |
-| `test_it_creates_nothing_when_there_is_nothing` | `client::tests::a_disabled_schedule_creates_nothing` (four databases) | done |
-| `test_a_failed_cancel_is_survivable` | `client::tests::a_failed_cancel_is_survivable` (four databases) | done - the cancel fails for real: the row is running |
-| `test_an_execution_due_within_ten_seconds_is_left_alone` | `client::tests::an_execution_due_within_ten_seconds_is_left_alone` (four databases) | done |
-| `test_a_deterministic_schedule_that_moved_reschedules_the_row` | `client::tests::a_deterministic_schedule_that_moved_reschedules_the_row` (four databases) | done |
-| `test_a_deterministic_schedule_that_agrees_changes_nothing` | `client::tests::a_deterministic_schedule_that_agrees_changes_nothing` (four databases) | done |
-| `test_a_second_of_drift_is_not_a_changed_schedule` | `client::tests::a_second_of_drift_is_not_a_changed_schedule` (four databases) | done |
-| `test_a_non_deterministic_schedule_only_ever_moves_earlier` | `client::tests::a_non_deterministic_schedule_only_ever_moves_earlier` (four databases) | done |
-| `test_a_non_deterministic_schedule_never_moves_later` | `client::tests::a_non_deterministic_schedule_never_moves_later` (four databases) | done |
-| `test_rescheduling_leaves_the_data_alone` | `client::tests::rescheduling_on_startup_leaves_the_data_alone` (four databases) | done |
+| `test_it_schedules_the_named_instance_at_now_by_default` | `client::tests::once_on_startup_schedules_the_named_instance_at_now` (five databases) | done - the real client, where ekbatan-py has a fake |
+| `test_it_carries_data` | `client::tests::once_on_startup_carries_data` (five databases) | done |
+| `test_the_first_time_is_a_function_of_now` | `client::tests::once_on_startup_first_time_is_a_function_of_now` (five databases) | done |
+| `test_if_not_exists_is_what_it_calls` | `client::tests::once_on_startup_leaves_an_existing_row` (five databases) | done |
+| `test_it_creates_the_initial_execution` | `client::tests::recurring_on_startup_creates_the_initial_execution` (five databases) | done |
+| `test_a_daily_schedule_starts_at_its_next_time` | `client::tests::recurring_on_startup_daily_starts_at_its_next_time` (five databases) | done |
+| `test_it_carries_initial_data` | `client::tests::recurring_on_startup_carries_initial_data` (five databases) | done |
+| `test_it_removes_an_existing_execution` | `client::tests::a_disabled_schedule_removes_an_existing_execution` (five databases) | done |
+| `test_it_creates_nothing_when_there_is_nothing` | `client::tests::a_disabled_schedule_creates_nothing` (five databases) | done |
+| `test_a_failed_cancel_is_survivable` | `client::tests::a_failed_cancel_is_survivable` (five databases) | done - the cancel fails for real: the row is running |
+| `test_an_execution_due_within_ten_seconds_is_left_alone` | `client::tests::an_execution_due_within_ten_seconds_is_left_alone` (five databases) | done |
+| `test_a_deterministic_schedule_that_moved_reschedules_the_row` | `client::tests::a_deterministic_schedule_that_moved_reschedules_the_row` (five databases) | done |
+| `test_a_deterministic_schedule_that_agrees_changes_nothing` | `client::tests::a_deterministic_schedule_that_agrees_changes_nothing` (five databases) | done |
+| `test_a_second_of_drift_is_not_a_changed_schedule` | `client::tests::a_second_of_drift_is_not_a_changed_schedule` (five databases) | done |
+| `test_a_non_deterministic_schedule_only_ever_moves_earlier` | `client::tests::a_non_deterministic_schedule_only_ever_moves_earlier` (five databases) | done |
+| `test_a_non_deterministic_schedule_never_moves_later` | `client::tests::a_non_deterministic_schedule_never_moves_later` (five databases) | done |
+| `test_rescheduling_leaves_the_data_alone` | `client::tests::rescheduling_on_startup_leaves_the_data_alone` (five databases) | done |
 | `test_it_is_absolute` | `task::helper::startup::tests::the_difference_is_absolute_and_in_whole_milliseconds` | done |
 
 ## Python `unit/test_scheduled_execution.py` (24)
@@ -1040,7 +1040,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_typed_data_comes_back_typed` | `client::tests::test_data_class_type_equals` | done |
 | `test_no_data_is_no_data` | `client::tests::no_data_is_no_data` | done |
 | `test_data_of_the_wrong_type_is_refused` | `client::tests::test_data_class_type_not_equals` | done |
-| `test_raw_data_when_the_bytes_were_never_deserialized` | `client::tests::raw_client_should_be_able_to_fetch_executions` (four databases), `it_exposes_the_row` | done - the bytes are always there |
+| `test_raw_data_when_the_bytes_were_never_deserialized` | `client::tests::raw_client_should_be_able_to_fetch_executions` (five databases), `it_exposes_the_row` | done - the bytes are always there |
 | `test_raw_data_is_refused_once_the_data_is_typed` | - | n/a - an execution carries its stored bytes, typed or not, so there is nothing to refuse (PORTING.md) |
 | `test_equality_is_the_execution` | `client::tests::test_equals`, `a_scheduled_execution_shows_as_java_s` | done |
 | `test_it_round_trips_through_its_encoded_form` | `repository::tests::a_cursor_reads_back_as_the_position_it_was_made_from` | done |
@@ -1056,7 +1056,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_a_limit_must_be_positive` | `repository::tests::a_limit_of_zero_is_refused` | done |
 | `test_the_cursor_goes_either_way` | `repository::tests::a_filter_keeps_what_it_is_given` | done |
 | `test_it_chains` | `repository::tests::a_filter_keeps_what_it_is_given` | done |
-| `test_it_carries_the_counts_an_operations_page_needs` | `repository::tests::a_summary_shows_as_java_s_record`, `jdbc::tests::summary_by_task_name` (four databases) | done |
+| `test_it_carries_the_counts_an_operations_page_needs` | `repository::tests::a_summary_shows_as_java_s_record`, `jdbc::tests::summary_by_task_name` (five databases) | done |
 
 ## Python `unit/test_scheduler_loop.py` (13)
 
@@ -1203,16 +1203,16 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_its_single_instance_is_called_recurring` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
 | `test_its_default_priority_is_high` | `helper::tests::a_recurring_task_s_default_priority_is_high` | done |
 | `test_a_failure_leaves_the_schedule_alone` | `helper::tests::a_recurring_task_s_failure_leaves_the_schedule_alone` | done |
-| `test_it_schedules_itself_on_startup` | `client::tests::a_recurring_task_schedules_itself_on_startup` (four databases) | done |
-| `test_initial_data_reaches_the_scheduled_instance` | `client::tests::initial_data_reaches_the_scheduled_instance` (four databases) | done |
+| `test_it_schedules_itself_on_startup` | `client::tests::a_recurring_task_schedules_itself_on_startup` (five databases) | done |
+| `test_initial_data_reaches_the_scheduled_instance` | `client::tests::initial_data_reaches_the_scheduled_instance` (five databases) | done |
 | `test_the_single_instance_has_a_name` | `helper::tests::a_recurring_task_s_single_instance_is_called_recurring` | done |
-| `test_do_not_schedule_on_startup_does_exactly_that` | `client::tests::do_not_schedule_on_startup_does_exactly_that` (four databases) | done |
+| `test_do_not_schedule_on_startup_does_exactly_that` | `client::tests::do_not_schedule_on_startup_does_exactly_that` (five databases) | done |
 | `test_execute_stateful_carries_data_to_the_next_run` | `helper::tests::execute_stateful_carries_data_to_the_next_run` | done |
 | `test_the_handler_decides_what_happens_next` | `helper::tests::a_custom_task_s_body_decides_what_happens_next` | done |
 | `test_its_default_execution_time_can_be_set` | `helper::tests::a_custom_task_s_default_execution_time_can_be_set` | done |
-| `test_it_can_schedule_one_execution_on_startup` | `client::tests::a_custom_task_can_schedule_one_execution_on_startup` (four databases) | done |
-| `test_schedule_on_startup_can_take_a_schedule` | `client::tests::schedule_on_startup_can_take_a_schedule` (four databases) | done |
-| `test_nothing_happens_on_startup_when_none_was_asked_for` | `client::tests::nothing_happens_on_startup_when_none_was_asked_for` (four databases) | done |
+| `test_it_can_schedule_one_execution_on_startup` | `client::tests::a_custom_task_can_schedule_one_execution_on_startup` (five databases) | done |
+| `test_schedule_on_startup_can_take_a_schedule` | `client::tests::schedule_on_startup_can_take_a_schedule` (five databases) | done |
+| `test_nothing_happens_on_startup_when_none_was_asked_for` | `client::tests::nothing_happens_on_startup_when_none_was_asked_for` (five databases) | done |
 | `test_a_task_makes_instances_of_itself` | `helper::tests::a_task_makes_instances_of_itself` | done |
 | `test_an_instance_inherits_the_task_default_priority` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |
 | `test_a_priority_can_be_set_per_instance` | `helper::tests::an_instance_inherits_the_task_s_default_priority_and_can_set_its_own` | done |
@@ -1241,7 +1241,7 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 | `test_a_settable_clock_keeps_what_it_is_given` | `clock::a_settable_clock_moves_only_when_told` | done |
 | `test_task_data_writes_a_time_as_it_is` | `serializer::tests::a_time_in_task_data_is_written_as_it_is` | done |
 | `test_a_daily_schedule_answers_in_the_kind_it_was_asked_in` | - | n/a - Python has naive and aware datetimes; Rust's `Instant` is one kind |
-| `test_no_conversion_in_the_persistence_path` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases): Python scans its sources; here the type is UTC and the round trips are run | done |
+| `test_no_conversion_in_the_persistence_path` | `jdbc::tests::the_session_time_zone_moves_no_instant` (four databases; SQLite has no session zone): Python scans its sources; here the type is UTC and the round trips are run | done |
 | `test_the_allow_list_is_still_true` | - | n/a - the allow-list of Python's source scan |
 
 ## Rust only (layer 1)
@@ -1290,8 +1290,8 @@ With their parametrised runs (databases, timestamp shapes) pytest collects 1,394
 
 ## Rust only (layer 6)
 
-The `jdbc::tests::` cases run on PostgreSQL 17, MySQL 8.4, MySQL 26.7 and MariaDB 11.8, each on a
-table of its own (`cargo test -p db-scheduler`, Docker running; `DB_SCHEDULER_CASE=<name>` runs one).
+The `jdbc::tests::` cases run on the five databases: PostgreSQL 17, MySQL 8.4, MySQL 26.7,
+MariaDB 11.8 and SQLite 3.54 (a file in the temporary folder), each on a table of its own (`cargo test -p db-scheduler`, Docker running; `DB_SCHEDULER_CASE=<name>` runs one).
 
 | test | what it holds | status |
 | --- | --- | --- |
@@ -1311,12 +1311,12 @@ table of its own (`cargo test -p db-scheduler`, Docker running; `DB_SCHEDULER_CA
 
 ## Rust only (layer 9)
 
-The `poll::tests::` cases run on the four databases, each on a table of its own (Java tests the
+The `poll::tests::` cases run on the five databases, each on a table of its own (Java tests the
 poll strategies only through the scheduler, in layers 10 and 12).
 
 | test | what it holds | status |
 | --- | --- | --- |
-| `poll::tests::` (15 database cases; 5 also stand for ekbatan-py rows above) | a fetch runs what is due and leaves the rest; skips what another scheduler picked first (ALREADY_PICKED); a newer fetch leaves the older one's queued executions behind (STALE); asks for the next fetch when few are left, and not when it got less than it asked for; a stopping scheduler skips what it fetched; lock-and-fetch runs what is due (MariaDB refuses it), claims only the room left, says nothing when nothing is due, asks for more when the database had more; a failing statement comes back from the poll; a recurring task moves to its next time, a failed run is retried later, data reaches the task, an unknown task's row is left alone | done |
+| `poll::tests::` (15 database cases; 5 also stand for ekbatan-py rows above) | a fetch runs what is due and leaves the rest; skips what another scheduler picked first (ALREADY_PICKED); a newer fetch leaves the older one's queued executions behind (STALE); asks for the next fetch when few are left, and not when it got less than it asked for; a stopping scheduler skips what it fetched; lock-and-fetch runs what is due (MariaDB and SQLite refuse it), claims only the room left, says nothing when nothing is due, asks for more when the database had more; a failing statement comes back from the poll; a recurring task moves to its next time, a failed run is retried later, data reaches the task, an unknown task's row is left alone | done |
 | `poll::tests` (2 more) | limits are whole numbers rounded down; the polling types show as Java's constants | done |
 | `executor::tests` (7 more) | the failure handler sees why the run failed; an interceptor can fail the run; a completion handler for another data type is a completion error; the data reaches the body, and data of the wrong type fails the run; a stop that took longer than a long wait says so; a panic is described whatever it carried | done |
 | `event::tests` (1 more), `logging::tests` (1 more) | the candidate event types show as Java's constants; the logger says how it was made | done |
@@ -1336,4 +1336,4 @@ poll strategies only through the scheduler, in layers 10 and 12).
 | --- | --- | --- |
 | `executor::tests` (7) | the manual scheduler's executor holds the work until it is run, then runs it in order, each callback before the next piece; in the task that runs it; a piece that panics is logged and the next one runs; work handed over while it runs is run in the same call; it takes work after a stop, as Java's; an executor that runs tasks holds nothing, and refuses work after a stop; it needs a thread | done |
 | `testhelper::tests` (9) | without a database: the clock starts where Java's does unless one is given; ticking and setting it move the clock the scheduler runs on; the heartbeat limit is Java's, the interval the one given; building writes neither the configuration line nor the pool warning (the real builder writes both); its own start marks it started, the scheduler's start is refused; stopping waits for nothing; without a customization it asks the database; a failing poll or dead-execution check is returned; it shows its time | done |
-| `testhelper::tests::` (10 database cases) | the poll is reported after its runs, as in Java, and the builder's listeners and stats registry hear the runs; fetching picks each execution at its turn, lock-and-fetch picks them all before running any (not on MariaDB); a poll fetches three times the threads; priority orders the runs when enabled; an interceptor wraps each run; the serializer given writes and reads the data; unresolved rows go after the time given; a failed run is logged at DEBUG with its chain; after a stop, fetched executions are skipped, as in Java | done |
+| `testhelper::tests::` (10 database cases) | the poll is reported after its runs, as in Java, and the builder's listeners and stats registry hear the runs; fetching picks each execution at its turn, lock-and-fetch picks them all before running any (not on MariaDB or SQLite); a poll fetches three times the threads; priority orders the runs when enabled; an interceptor wraps each run; the serializer given writes and reads the data; unresolved rows go after the time given; a failed run is logged at DEBUG with its chain; after a stop, fetched executions are skipped, as in Java | done |

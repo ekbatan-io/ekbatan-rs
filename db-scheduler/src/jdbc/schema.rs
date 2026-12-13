@@ -1,8 +1,8 @@
 //! The table the repository works on, as Java ships it (`postgresql_tables.sql`,
-//! `mysql_tables.sql`, `mariadb_tables.sql`): one `CREATE TABLE`, with its indexes, per database,
-//! for the application's migrations. The time columns are `timestamp with time zone` on
-//! PostgreSQL and `DATETIME(6)` on MySQL and MariaDB (a `TIMESTAMP` stops at 2038 on MySQL, at
-//! 2106 on MariaDB 11.5+).
+//! `mysql_tables.sql`, `mariadb_tables.sql`, `sqlite_tables.sql`): one `CREATE TABLE`, with its
+//! indexes, per database, for the application's migrations. The time columns are `timestamp with
+//! time zone` on PostgreSQL and `DATETIME(6)` on MySQL and MariaDB (a `TIMESTAMP` stops at 2038 on
+//! MySQL, at 2106 on MariaDB 11.5+); SQLite's `TIMESTAMP` columns hold the time as text.
 
 use super::JdbcTaskRepository;
 use super::data_source::Database;
@@ -18,12 +18,16 @@ pub const MYSQL: &str = include_str!("../../schema/mysql_tables.sql");
 /// MariaDB's table (Java's `mariadb_tables.sql`, without its `test.` database).
 pub const MARIADB: &str = include_str!("../../schema/mariadb_tables.sql");
 
+/// SQLite's table (Java's `sqlite_tables.sql`).
+pub const SQLITE: &str = include_str!("../../schema/sqlite_tables.sql");
+
 /// The table definition for a database.
 pub fn for_database(database: Database) -> &'static str {
     match database {
         Database::Postgresql => POSTGRESQL,
         Database::Mysql => MYSQL,
         Database::Mariadb => MARIADB,
+        Database::Sqlite => SQLITE,
     }
 }
 
@@ -130,6 +134,15 @@ mod tests {
         assert_eq!(for_database(Database::Postgresql), POSTGRESQL);
         assert_eq!(for_database(Database::Mysql), MYSQL);
         assert_eq!(for_database(Database::Mariadb), MARIADB);
+        assert_eq!(for_database(Database::Sqlite), SQLITE);
         assert!(POSTGRESQL.contains("execution_time timestamp with time zone not null"));
+        // Java's SQLite table, as it is: TIMESTAMP columns, which SQLite keeps as text
+        assert!(SQLITE.contains("execution_time TIMESTAMP,"));
+        assert_eq!(
+            statements(Database::Sqlite, "scheduled_tasks")
+                .unwrap()
+                .len(),
+            4
+        );
     }
 }

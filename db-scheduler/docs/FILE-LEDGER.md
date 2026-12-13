@@ -98,7 +98,7 @@ is given).
 | PostgreSqlJdbcCustomization | 105 | `JdbcCustomization::PostgreSql` | done |
 | Queries | 53 | `JdbcCustomization::generic_select_for_update_query`, `query_limit_part`, `order_part` | done - no SQL Server or Oracle forms, no ANSI limit |
 | QueryBuilder | 85 | `jdbc::query_builder::QueryBuilder` | done |
-| SqliteJdbcCustomization | 33 | - | n/a - SQLite is not ported |
+| SqliteJdbcCustomization | 33 | `JdbcCustomization::Sqlite` | done |
 | **`scheduler/logging`** | | | |
 | ConfigurableLogger | 85 | `logging::ConfigurableLogger` | done - logs under `db_scheduler::scheduler`; the stack trace is the cause and its `Caused by:` chain (PORTING.md) |
 | LogLevel | 23 | `logging::LogLevel` | done |

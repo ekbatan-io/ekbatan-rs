@@ -65,6 +65,15 @@ macro_rules! transaction {
                 })
                 .await
             }
+            // `BEGIN IMMEDIATE`: the SQLite connection starts every transaction so.
+            DbConnection::Sqlite(c) => {
+                c.transaction(async |c| {
+                    #[allow(unused_mut)]
+                    let mut $conn = DbConnection::Sqlite(c);
+                    $body
+                })
+                .await
+            }
         }
     }};
 }

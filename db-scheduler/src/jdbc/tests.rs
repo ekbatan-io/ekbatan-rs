@@ -1160,12 +1160,21 @@ async fn execution_update_writes_each_column(ctx: Ctx) {
 // ---------------------------------------------------------------- Java's JdbcTaskRepositoryExceptionsTest
 
 async fn create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there(ctx: Ctx) {
-    // Java mocks the failing insert; here a CHECK constraint refuses the row
-    ctx.sql(&format!(
-        "alter table {} add constraint {}_refuse check (task_instance <> 'refused')",
-        ctx.table, ctx.table
-    ))
-    .await;
+    // Java mocks the failing insert; here a CHECK constraint refuses the row (on SQLite, which
+    // adds no constraint to a table that is there, a trigger)
+    let refuse = if ctx.database == Database::Sqlite {
+        format!(
+            "create trigger {t}_refuse before insert on {t} when new.task_instance = 'refused' \
+             begin select raise(abort, 'refused'); end",
+            t = ctx.table
+        )
+    } else {
+        format!(
+            "alter table {t} add constraint {t}_refuse check (task_instance <> 'refused')",
+            t = ctx.table
+        )
+    };
+    ctx.sql(&refuse).await;
     let fx = fixture(&ctx).await;
     let failed = fx
         .repository
@@ -1186,8 +1195,17 @@ async fn create_if_not_exists_fails_when_the_insert_fails_and_no_row_is_there(ct
 /// A copy of the table without its primary key, for the counts a key makes impossible.
 async fn table_without_key(ctx: &Ctx) -> JdbcTaskRepository {
     let table = format!("{}_nokey", ctx.table);
+    const KEY: &str = "PRIMARY KEY (task_name, task_instance)";
     for statement in schema::statements(ctx.database, &table).unwrap() {
-        let statement = statement.replace(",\n  PRIMARY KEY (task_name, task_instance)", "");
+        // The key's line and the comma before it, however the file indents it.
+        let statement = match statement.find(KEY) {
+            Some(at) => {
+                let before = statement[..at].trim_end();
+                let before = before.strip_suffix(',').unwrap_or(before);
+                format!("{before}{}", &statement[at + KEY.len()..])
+            }
+            None => statement,
+        };
         assert!(!statement.contains("PRIMARY KEY"), "{statement}");
         ctx.sql(&statement).await;
     }
@@ -1303,11 +1321,13 @@ async fn reschedule_refuses_a_count_other_than_one(ctx: Ctx) {
 
 async fn a_table_in_another_schema(ctx: Ctx) {
     // every case runs on a table of its own name; this one is in another schema (a database of
-    // its own on MySQL and MariaDB)
+    // its own on MySQL and MariaDB). SQLite's schemas are other files, each attached to one
+    // connection: no pool's table can be in one.
     let schema = format!("s_{}", ctx.table);
     let create = match ctx.database {
         Database::Postgresql => format!("create schema {schema}"),
         Database::Mysql | Database::Mariadb => format!("create database {schema}"),
+        Database::Sqlite => return,
     };
     ctx.sql(&create).await;
     let table = format!("{schema}.jobs");
@@ -1666,6 +1686,8 @@ async fn the_session_time_zone_moves_no_instant(ctx: Ctx) {
     let set_zone = match ctx.database {
         Database::Postgresql => "SET TIME ZONE 'Europe/Oslo'",
         Database::Mysql | Database::Mariadb => "SET time_zone = '-08:00'",
+        // no session time zone: a time is UTC text
+        Database::Sqlite => return,
     };
     // a pool of one connection, so every statement runs on the session set here
     let zoned = Arc::new(PooledDataSource::connect(&ctx.url, 1).await.unwrap());
@@ -1675,6 +1697,7 @@ async fn the_session_time_zone_moves_no_instant(ctx: Ctx) {
             DbConnection::Postgresql(c) => c.batch_execute(set_zone).await,
             DbConnection::Mysql(c) => c.batch_execute(set_zone).await,
             DbConnection::Mariadb(c) => c.batch_execute(set_zone).await,
+            DbConnection::Sqlite(c) => c.batch_execute(set_zone).await,
         }
         .unwrap();
     }
@@ -1706,6 +1729,7 @@ async fn the_session_time_zone_moves_no_instant(ctx: Ctx) {
     let statement = Statement::new(match ctx.database {
         Database::Postgresql => "SELECT current_setting('TimeZone') AS text",
         Database::Mysql | Database::Mariadb => "SELECT @@session.time_zone AS text",
+        Database::Sqlite => unreachable!("returned above"),
     });
     let zone: Vec<sql::TextRow> = load(lent.get(), statement).await.unwrap();
     assert_ne!(zone[0].text, "UTC");
@@ -1783,7 +1807,8 @@ async fn instants_keep_their_microseconds(ctx: Ctx) {
 /// repository works on them too, the session being in UTC (until a `TIMESTAMP`'s end: 2038 on
 /// MySQL, 2106 on MariaDB 11.5+).
 async fn a_timestamp_schema_works_too(ctx: Ctx) {
-    if ctx.database == Database::Postgresql {
+    // SQLite's table is Java's, with TIMESTAMP columns already
+    if matches!(ctx.database, Database::Postgresql | Database::Sqlite) {
         return;
     }
     let table = format!("{}_timestamp", ctx.table);
@@ -1834,6 +1859,7 @@ async fn autodetect_finds_the_database(ctx: Ctx) {
     let expected = match detected {
         JdbcCustomization::MySql8 => "Using MySQL jdbc-overrides version 8 and later. (v ",
         JdbcCustomization::MariaDb => "Using MariaDB jdbc-overrides.",
+        JdbcCustomization::Sqlite => "Using SQLite jdbc-overrides.",
         _ => "Using PostgreSQL jdbc-overrides.",
     };
     assert!(log.contains(expected), "{log}");
@@ -2139,10 +2165,17 @@ async fn verify_supports_lock_and_fetch_per_database(ctx: Ctx) {
     if ctx.supports_lock_and_fetch() {
         verified.unwrap();
     } else {
+        let name = if ctx.database == Database::Sqlite {
+            "SQLite"
+        } else {
+            "MariaDB"
+        };
         assert_eq!(
             verified.unwrap_err().to_string(),
-            "Database using jdbc-customization 'MariaDB' does not support lock-and-fetch polling \
-             (i.e. Select-for-update)"
+            format!(
+                "Database using jdbc-customization '{name}' does not support lock-and-fetch \
+                 polling (i.e. Select-for-update)"
+            )
         );
     }
 }
@@ -2221,10 +2254,15 @@ async fn a_heartbeat_is_retried_then_given_up(ctx: Ctx) {
 /// A connection the server closed while it sat in the pool is checked before it is lent, and
 /// replaced: the next statement works.
 async fn the_pool_replaces_a_connection_the_server_closed(ctx: Ctx) {
+    // SQLite has no server to close a connection
+    if ctx.database == Database::Sqlite {
+        return;
+    }
     let single = Arc::new(PooledDataSource::connect(&ctx.url, 1).await.unwrap());
     let id_query = match ctx.database {
         Database::Postgresql => "SELECT CAST(pg_backend_pid() AS TEXT) AS text",
         Database::Mysql | Database::Mariadb => "SELECT CAST(CONNECTION_ID() AS CHAR) AS text",
+        Database::Sqlite => unreachable!("returned above"),
     };
     let connection_id = |pool: Arc<PooledDataSource>| async move {
         let mut lent = pool.connection().await.unwrap();
@@ -2235,6 +2273,7 @@ async fn the_pool_replaces_a_connection_the_server_closed(ctx: Ctx) {
     let kill = match ctx.database {
         Database::Postgresql => format!("SELECT pg_terminate_backend({first})"),
         Database::Mysql | Database::Mariadb => format!("KILL {first}"),
+        Database::Sqlite => unreachable!("returned above"),
     };
     ctx.sql(&kill).await;
     // idle for longer than the half second: checked when lent

@@ -1,5 +1,5 @@
 //! Running the repository's statements: SQL text with a `?` for each value, the values, and the
-//! rows read back, on whichever of the three databases the connection is to. Java's `JdbcRunner`
+//! rows read back, on whichever of the four databases the connection is to. Java's `JdbcRunner`
 //! and the customizations' `setInstant` / `getInstant`, over Diesel's `sql_query`.
 //!
 //! The statements are text, as Java's are, so the table name can be chosen at run time (Java's
@@ -16,6 +16,7 @@ use diesel::serialize::{self, IsNull, Output, ToSql};
 use diesel::sql_types::{
     BigInt, Binary, Bool, Integer, Nullable, SmallInt, Text, Timestamp, Timestamptz,
 };
+use diesel::sqlite::{Sqlite, SqliteValue};
 use diesel_async::RunQueryDsl;
 
 use super::data_source::DbConnection;
@@ -23,13 +24,16 @@ use crate::{Error, Instant};
 
 /// The column type of an instant: `timestamp with time zone` on PostgreSQL (OID 1184), and
 /// `DATETIME` or `TIMESTAMP` on MySQL and MariaDB, read and written as UTC (MySQL's wire type
-/// for both is the same).
+/// for both is the same). On SQLite, which has no date-time type, the UTC time as text
+/// (`YYYY-MM-DD HH:MM:SS` and the fraction Diesel writes for a `NaiveDateTime` there: 3, 6 or 9
+/// digits, none for a whole second), which sorts and compares as time.
 #[derive(
     Clone, Copy, Debug, Default, diesel::sql_types::SqlType, diesel::query_builder::QueryId,
 )]
 #[diesel(postgres_type(oid = 1184, array_oid = 1185))]
 #[diesel(mysql_type(name = "Timestamp"))]
 #[diesel(mariadb_type(name = "Timestamp"))]
+#[diesel(sqlite_type(name = "Text"))]
 pub(crate) struct InstantSql;
 
 /// An instant column's value.
@@ -91,6 +95,21 @@ impl FromSql<InstantSql, Mariadb> for DbInstant {
     fn from_sql(value: MariadbValue<'_>) -> deserialize::Result<Self> {
         Ok(DbInstant(
             <NaiveDateTime as FromSql<Timestamp, Mariadb>>::from_sql(value)?.and_utc(),
+        ))
+    }
+}
+
+impl ToSql<InstantSql, Sqlite> for DbInstant {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.0.naive_utc().format("%F %T%.f").to_string());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<InstantSql, Sqlite> for DbInstant {
+    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
+        Ok(DbInstant(
+            <NaiveDateTime as FromSql<Timestamp, Sqlite>>::from_sql(value)?.and_utc(),
         ))
     }
 }
@@ -197,6 +216,10 @@ pub(crate) async fn execute(
             let sql = statement.sql.clone();
             boxed!(Mariadb, statement, sql).execute(c).await
         }
+        DbConnection::Sqlite(c) => {
+            let sql = statement.sql.clone();
+            boxed!(Sqlite, statement, sql).execute(c).await
+        }
     }
 }
 
@@ -209,6 +232,7 @@ where
     R: diesel::QueryableByName<Pg>
         + diesel::QueryableByName<Mysql>
         + diesel::QueryableByName<Mariadb>
+        + diesel::QueryableByName<Sqlite>
         + Send
         + 'static,
 {
@@ -225,6 +249,10 @@ where
         DbConnection::Mariadb(c) => {
             let sql = statement.sql.clone();
             boxed!(Mariadb, statement, sql).load::<R>(c).await
+        }
+        DbConnection::Sqlite(c) => {
+            let sql = statement.sql.clone();
+            boxed!(Sqlite, statement, sql).load::<R>(c).await
         }
     }
 }

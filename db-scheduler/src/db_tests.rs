@@ -1,6 +1,7 @@
 //! The database tests: PostgreSQL 17, MySQL 8.4, the current MySQL (26.7) and MariaDB 11.8, each
-//! in a container (Docker must be running). One test per database runs every case against it,
-//! each case on a table of its own, and reports all the failing cases together.
+//! in a container (Docker must be running), and SQLite, in a file of its own. One test per
+//! database runs every case against it, each case on a table of its own, and reports all the
+//! failing cases together.
 //! `DB_SCHEDULER_CASE=<name>[,<name>...]` runs only those cases. With `--nocapture`, each case's
 //! time is printed.
 //!
@@ -58,6 +59,11 @@ async fn on_mariadb() {
     run_all(Server::Mariadb).await;
 }
 
+#[tokio::test]
+async fn on_sqlite() {
+    run_all(Server::Sqlite).await;
+}
+
 // ---------------------------------------------------------------- the servers and the cases
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,9 +72,11 @@ pub(crate) enum Server {
     Mysql84,
     MysqlCurrent,
     Mariadb,
+    Sqlite,
 }
 
-/// A database server in a container; the container stops when this is dropped.
+/// A database server in a container; the container stops when this is dropped. (SQLite's is a
+/// file, deleted when this is dropped.)
 struct Db {
     database: Database,
     url: String,
@@ -125,6 +133,40 @@ async fn start(server: Server) -> Db {
                 url: format!("mariadb://root@127.0.0.1:{port}/test"),
                 _container: Box::new(container),
             }
+        }
+        Server::Sqlite => {
+            let file = SqliteFile::new();
+            Db {
+                database: Database::Sqlite,
+                url: format!("sqlite://{}", file.0.display()),
+                _container: Box::new(file),
+            }
+        }
+    }
+}
+
+/// A SQLite database file of a test's own, deleted (with its WAL files) when dropped.
+pub(crate) struct SqliteFile(pub(crate) std::path::PathBuf);
+
+impl SqliteFile {
+    pub(crate) fn new() -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        SqliteFile(std::env::temp_dir().join(format!(
+            "db-scheduler-test-{}-{nanos}.db",
+            std::process::id()
+        )))
+    }
+}
+
+impl Drop for SqliteFile {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let mut path = self.0.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
         }
     }
 }
@@ -216,6 +258,7 @@ impl Ctx {
             DbConnection::Postgresql(c) => c.batch_execute(sql).await,
             DbConnection::Mysql(c) => c.batch_execute(sql).await,
             DbConnection::Mariadb(c) => c.batch_execute(sql).await,
+            DbConnection::Sqlite(c) => c.batch_execute(sql).await,
         };
         result.unwrap_or_else(|e| panic!("{sql}: {e}"));
     }
@@ -231,7 +274,7 @@ impl Ctx {
     }
 
     pub(crate) fn supports_lock_and_fetch(&self) -> bool {
-        self.database != Database::Mariadb
+        !matches!(self.database, Database::Mariadb | Database::Sqlite)
     }
 
     pub(crate) fn customization(&self) -> JdbcCustomization {
@@ -239,6 +282,7 @@ impl Ctx {
             Server::Postgresql => JdbcCustomization::POSTGRESQL,
             Server::Mysql84 | Server::MysqlCurrent => JdbcCustomization::MySql8,
             Server::Mariadb => JdbcCustomization::MariaDb,
+            Server::Sqlite => JdbcCustomization::Sqlite,
         }
     }
 
