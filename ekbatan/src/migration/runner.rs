@@ -447,7 +447,7 @@ impl<'s, D: Database> Runner<'s, D> {
         self.db
             .begin(Conn::Main)
             .await
-            .map_err(|e| other(e.titled("Unable to commit transaction")))?;
+            .map_err(|e| other(e.titled("Unable to begin transaction")))?;
         Ok(true)
     }
 
@@ -1225,7 +1225,7 @@ impl<'s, D: Database> Runner<'s, D> {
             self.db
                 .begin(Conn::Migration)
                 .await
-                .map_err(|e| other(e.titled("Unable to commit transaction")))?;
+                .map_err(|e| other(e.titled("Unable to begin transaction")))?;
         }
         let ran = self.run_migration(migration, &script, &text, started).await;
         match ran {
@@ -1390,7 +1390,7 @@ impl<'s, D: Database> Runner<'s, D> {
             self.db
                 .autocommit(false)
                 .await
-                .map_err(|e| Ran::Other(other(e.titled("Unable to commit transaction"))))?;
+                .map_err(|e| Ran::Other(other(e.titled("Unable to begin transaction"))))?;
         }
         debug!("Successfully completed migration of {text}");
         let execution_time = elapsed(started);

@@ -609,7 +609,7 @@ impl Database for Sqlite {
         // Flyway waits for MySQL's named lock: a second migrator waits for the first.
         self.write_lock()
             .await
-            .map_err(|e| e.titled("Unable to commit transaction"))?;
+            .map_err(|e| e.titled("Unable to begin transaction"))?;
         self.locked = true;
         match self.table_exists(table).await {
             Ok(true) => {

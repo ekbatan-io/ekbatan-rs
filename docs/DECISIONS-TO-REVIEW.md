@@ -2514,7 +2514,10 @@ Judgement calls:
    baseline on migrate, the lock's retries, rebaselining, the history's schema): each page
    explains a rule or setting ekbatan-rs follows, and the docs' Settings table gives each Flyway
    name's builder method. Not taken: dropping them as Redgate's pages.
-10. **"Unable to commit transaction" stays the title when a transaction can't even begin**
-    (Flyway's own template does the same), and SQLite keeps "Unable to rollback transaction"
-    with "database in auto-commit mode": they name nothing ekbatan-rs lacks, and only a broken
-    connection reaches the first. Not taken: "Unable to begin transaction".
+10. **A transaction that can't begin says "Unable to begin transaction"** (changed the same
+    day, on review: the first pass kept Flyway's "Unable to commit transaction" there, because
+    Flyway's template titles both alike. A failed begin is not a failed commit, so the copy
+    said something false, which is what this section removes). A failed commit keeps "Unable to
+    commit transaction", and SQLite keeps "Unable to rollback transaction" with "database in
+    auto-commit mode", both true. Only a broken connection reaches a failed begin, so no test
+    does.
