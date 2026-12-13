@@ -10,7 +10,8 @@
 //! - MySQL and MariaDB through mysql_async; `sslmode`: `DISABLED`; `PREFERRED` (the default) uses
 //!   TLS if the server offers it, without checking the certificate, else plain; `REQUIRED`
 //!   encrypts without checking it; `VERIFY_CA` checks the chain; `VERIFY_IDENTITY` the chain and
-//!   the host name.
+//!   the host name. Or, instead of `sslmode`, mysql_async's own `require_ssl`, `verify_ca` and
+//!   `verify_identity`, read as mysql_async reads them.
 //!
 //! TLS is rustls with the `ring` backend; roots are `webpki-roots` unless `sslrootcert` /
 //! `sslca` names a file.
@@ -510,18 +511,19 @@ impl Setup {
         };
         match &self.target {
             Target::Postgres { config, tls } => {
+                let failed = |e: &tokio_postgres::Error| channel_binding_said(config, chain(e));
                 let (client, notices) = match tls {
                     None => {
                         let (client, connection) = config
                             .connect(tokio_postgres::NoTls)
                             .await
-                            .map_err(|e| chain(&e))?;
+                            .map_err(|e| failed(&e))?;
                         (client, drive_postgres(connection))
                     }
                     Some(tls) => {
                         let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
                         let (client, connection) =
-                            config.connect(connector).await.map_err(|e| chain(&e))?;
+                            config.connect(connector).await.map_err(|e| failed(&e))?;
                         (client, drive_postgres(connection))
                     }
                 };
@@ -577,7 +579,7 @@ impl Setup {
         // The whole chain: tokio-postgres says only \"error performing TLS handshake\" and keeps
         // the reason (\"invalid peer certificate: UnknownIssuer\") as its source. None of these
         // messages carry a login detail.
-        let bad = |error: &dyn std::error::Error| {
+        let message = |error: &dyn std::error::Error| {
             let mut message = error.to_string();
             let mut source = error.source();
             while let Some(cause) = source {
@@ -588,23 +590,27 @@ impl Setup {
                 }
                 source = cause.source();
             }
-            ConnectionError::BadConnection(message)
+            message
         };
+        let bad = |error: &dyn std::error::Error| ConnectionError::BadConnection(message(error));
         let mut connection = match &self.target {
             Target::Postgres { config, tls } => {
+                let failed = |e: &tokio_postgres::Error| {
+                    ConnectionError::BadConnection(channel_binding_said(config, message(e)))
+                };
                 let connection = match tls {
                     None => {
                         let (client, connection) = config
                             .connect(tokio_postgres::NoTls)
                             .await
-                            .map_err(|e| bad(&e))?;
+                            .map_err(|e| failed(&e))?;
                         AsyncPgConnection::try_from_client_and_connection(client, connection)
                             .await?
                     }
                     Some(tls) => {
                         let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
                         let (client, connection) =
-                            config.connect(connector).await.map_err(|e| bad(&e))?;
+                            config.connect(connector).await.map_err(|e| failed(&e))?;
                         AsyncPgConnection::try_from_client_and_connection(client, connection)
                             .await?
                     }
@@ -677,29 +683,155 @@ fn passed<'a>(config: &'a DataSourceConfig, own: &[&str]) -> Vec<(&'a str, &'a s
         .collect()
 }
 
-/// `url` with `settings` added after its own query, each `%XX`-escaped, so a property wins over
-/// the URL's setting of the same name (the driver reads the later one).
-fn with_query(url: &str, settings: &[(&str, &str)]) -> String {
-    let (url, fragment) = url
+/// The PostgreSQL URL tokio-postgres is given: the driver's settings after the URL's own, each
+/// replacing the URL's setting of the same name, so a property wins. For most names the driver
+/// reads the later of two anyway; a second `host`, `hostaddr` or `port` it adds to the URL's own
+/// (several hosts, tried in turn), where libpq replaces it. And the URL's address always gives
+/// one of each: so where a property gives `host` or `port`, the address is moved into the
+/// query first, less what the property replaces.
+fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
+    let given = |name: &str| settings.iter().any(|(given, _)| *given == name);
+    let (rest, fragment) = url
         .split_once('#')
         .map_or((url, None), |(u, f)| (u, Some(f)));
-    let mut out = url.to_owned();
-    for (name, value) in settings {
-        let separator = match out.split_once('?') {
-            None => Some('?'),
-            Some((_, query)) if query.is_empty() || query.ends_with('&') => None,
-            Some(_) => Some('&'),
-        };
-        out.extend(separator);
-        out.push_str(&crate::config::url_encoded(name));
-        out.push('=');
-        out.push_str(&crate::config::url_encoded(value));
+    let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (scheme, after) = address.split_once("://").unwrap_or(("postgres", address));
+    let (mut authority, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+    let mut kept = Vec::new();
+    if given("host") || given("port") {
+        // An empty login before an `@` (the only one `validate` lets through) carries nothing.
+        let hosts = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, hosts)| hosts);
+        // Each host of the address with its port, 5432 where none is written, as tokio-postgres
+        // reads them.
+        let mut ports = Vec::new();
+        for chunk in hosts.split(',').filter(|_| !hosts.is_empty()) {
+            let (host, port) = host_and_port(chunk);
+            if !given("host") {
+                kept.push(format!(
+                    "host={}",
+                    crate::config::url_encoded(&crate::config::decoded(host))
+                ));
+            }
+            ports.push(port.unwrap_or("5432"));
+        }
+        if !ports.is_empty() && !given("port") {
+            kept.push(format!("port={}", ports.join(",")));
+        }
+        authority = "";
+    }
+    for piece in query.split('&').filter(|piece| !piece.is_empty()) {
+        let name = crate::config::decoded(piece.split_once('=').map_or(piece, |(name, _)| name));
+        if !given(&name) {
+            kept.push(piece.to_owned());
+        }
+    }
+    let mut out = format!("{scheme}://{authority}{path}");
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
     }
     if let Some(fragment) = fragment {
         out.push('#');
         out.push_str(fragment);
     }
-    out
+    // A `host` setting is a list, `db1,db2`, as libpq reads it and tokio-postgres reads it in a
+    // `key=value` string; a URL's `host=` it reads as one host, so each goes in one of its own.
+    let settings: Vec<(&str, &str)> = settings
+        .iter()
+        .flat_map(|&(name, value)| match name {
+            "host" => value.split(',').map(|host| ("host", host)).collect(),
+            _ => vec![(name, value)],
+        })
+        .collect();
+    crate::config::with_query(&out, &settings)
+}
+
+/// A URL's address as tokio-postgres splits it: `host`, `host:port`, `[v6]`, `[v6]:port`.
+fn host_and_port(address: &str) -> (&str, Option<&str>) {
+    if let Some((host, after)) = address
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+    {
+        return (host, after.strip_prefix(':'));
+    }
+    match address.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (address, None),
+    }
+}
+
+/// A libpq `key=value` connection string with the driver's settings after its own, each
+/// replacing its setting of the same name, as in `postgres_url`; values quoted as libpq quotes
+/// them.
+fn postgres_conninfo(conninfo: &str, settings: &[(&str, &str)]) -> String {
+    let given = |name: &str| settings.iter().any(|(given, _)| *given == name);
+    let mut out: Vec<String> = match conninfo_pieces(conninfo) {
+        Some(pieces) => pieces
+            .into_iter()
+            .filter(|(keyword, _)| !given(keyword))
+            .map(|(_, text)| text.to_owned())
+            .collect(),
+        // One tokio-postgres can't read either: given as it is, for tokio-postgres to say so.
+        None => vec![conninfo.to_owned()],
+    };
+    for (name, value) in settings {
+        let value = value.replace('\\', "\\\\").replace('\'', "\\'");
+        out.push(format!("{name}='{value}'"));
+    }
+    out.join(" ")
+}
+
+/// The `keyword = value` pieces of a libpq connection string, each with its text as written,
+/// read as tokio-postgres reads them; `None` for a string it can't read.
+fn conninfo_pieces(text: &str) -> Option<Vec<(&str, &str)>> {
+    let mut pieces = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    let at = |chars: &mut std::iter::Peekable<std::str::CharIndices>| {
+        chars.peek().map_or(text.len(), |(i, _)| *i)
+    };
+    loop {
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        let Some(&(start, _)) = chars.peek() else {
+            return Some(pieces);
+        };
+        while chars
+            .next_if(|(_, c)| !c.is_whitespace() && *c != '=')
+            .is_some()
+        {}
+        let keyword = &text[start..at(&mut chars)];
+        if keyword.is_empty() {
+            return None;
+        }
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        chars.next_if(|(_, c)| *c == '=')?;
+        while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
+        if chars.next_if(|(_, c)| *c == '\'').is_some() {
+            // Up to the closing quote; a backslash takes the character after it.
+            loop {
+                match chars.next()? {
+                    (_, '\\') => {
+                        chars.next()?;
+                    }
+                    (_, '\'') => break,
+                    _ => {}
+                }
+            }
+        } else {
+            let mut empty = true;
+            while let Some((_, c)) = chars.next_if(|(_, c)| !c.is_whitespace()) {
+                empty = false;
+                if c == '\\' {
+                    chars.next();
+                }
+            }
+            if empty {
+                return None;
+            }
+        }
+        pieces.push((keyword, &text[start..at(&mut chars)]));
+    }
 }
 
 /// `url` without the settings of its query named in `names`, and those settings, decoded, in the
@@ -753,17 +885,14 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
             .map(|(_, value)| value.clone())
     };
     // tokio-postgres reads the driver's settings as it reads the URL's: added to the URL, or to
-    // a `key=value` connection string as libpq writes one.
+    // a `key=value` connection string as libpq writes one, each replacing the URL's own. So the
+    // server, port and database it connects to, and the host name TLS checks, are a property's
+    // where one gives them; the pgpass lookup and the migrator's database below follow.
     let passed = passed(config, crate::config::POSTGRES_PROPERTIES);
     let url = if is_url {
-        with_query(&url, &passed)
+        postgres_url(&url, &passed)
     } else {
-        let mut conninfo = config.url.clone();
-        for (name, value) in &passed {
-            let value = value.replace('\\', "\\\\").replace('\'', "\\'");
-            conninfo.push_str(&format!(" {name}='{value}'"));
-        }
-        conninfo
+        postgres_conninfo(&config.url, &passed)
     };
     let mut pg: tokio_postgres::Config = url.parse().map_err(|_| {
         Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned())
@@ -910,26 +1039,47 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
 }
 
 fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
-    // mysql_async reads the driver's settings as URL parameters, added to the URL.
+    // mysql_async reads the driver's settings as URL parameters, added to the URL (the later of
+    // two of one name wins).
     let passed = passed(config, crate::config::MYSQL_PROPERTIES);
-    let base = mysql_async::Opts::from_url(&with_query(&config.url, &passed))
+    let base = mysql_async::Opts::from_url(&crate::config::with_query(&config.url, &passed))
         .map_err(|_| Error::Config("jdbcUrl is not a MySQL URL mysql_async can read".to_owned()))?;
+    // What the config says to mysql_async itself, in a property or else in the URL's query.
+    // Ekbatan's own choices below give way to it: the property wins, never a later builder call.
+    let in_url = crate::config::url_settings(&config.url);
+    let given = |name: &str| -> Option<&str> {
+        passed
+            .iter()
+            .rfind(|(given, _)| *given == name)
+            .map(|(_, value)| *value)
+            .or_else(|| {
+                in_url
+                    .iter()
+                    .rfind(|(given, _)| given == name)
+                    .map(|(_, value)| value.as_str())
+            })
+    };
+    // TLS as mysql_async read its own switches (`require_ssl` ...), before a builder call below
+    // can replace it.
+    let driver_tls = base.ssl_opts().cloned();
+    let mut builder = mysql_async::OptsBuilder::from_opts(base)
+        .user(Some(config.username.clone().unwrap_or_else(os_user)))
+        .pass(config.password.clone());
     // `stmt_cache_size(0)`: mysql_async's own statement cache off, as diesel-async's own
     // connections have it. Diesel keeps the statements it prepares in its own cache; mysql_async's,
     // full at 32, closed the oldest on the server while Diesel still held it, and running it
-    // again failed ("Unknown prepared statement handler").
-    let mut builder = mysql_async::OptsBuilder::from_opts(base)
-        .user(Some(config.username.clone().unwrap_or_else(os_user)))
-        .pass(config.password.clone())
-        .stmt_cache_size(0);
+    // again failed ("Unknown prepared statement handler"). A `stmt_cache_size` the config gives
+    // wins, and brings that failure back once a connection has run more distinct statements than
+    // it holds (the docs warn).
+    if given("stmt_cache_size").is_none() {
+        builder = builder.stmt_cache_size(0);
+    }
     // `client_found_rows`: an UPDATE reports the rows it matched, not only those it changed, as
     // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
     // own connections do. The scheduler's heartbeat relies on it (it can write the time already
     // there), and every count then means the same on all three databases. A
     // `client_found_rows` the config gives wins, as Python's `client_flag` does.
-    let found_rows_given = passed.iter().any(|(name, _)| *name == "client_found_rows")
-        || url_setting(&config.url, "client_found_rows").is_some();
-    if !found_rows_given {
+    if given("client_found_rows").is_none() {
         builder = builder.client_found_rows(true);
     }
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
@@ -945,7 +1095,9 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             "sslkey" => key = Some(PathBuf::from(value)),
             "charset" => charset = Some(identifier(name, value)?),
             "collation" => collation = Some(identifier(name, value)?),
-            "socket" => builder = builder.socket(Some(value.clone())).prefer_socket(true),
+            // With a socket, mysql_async connects through it and reads no `prefer_socket`, so a
+            // `prefer_socket` the config gives is left as it is.
+            "socket" => builder = builder.socket(Some(value.clone())),
             "timezone" => {
                 if value.contains(['\'', '\\']) {
                     return Err(Error::Config(
@@ -982,8 +1134,13 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             ));
         }
     };
+    // `built_in_roots=false`: only `sslca` is trusted, not the roots built in. mysql_async reads it
+    // only beside `require_ssl=true`; with `sslmode`, Ekbatan's TLS carries it too.
+    let built_in_roots = given("built_in_roots") != Some("false");
     let ssl = |verify: Verify| {
-        let mut ssl = mysql_async::SslOpts::default().with_client_identity(identity.clone());
+        let mut ssl = mysql_async::SslOpts::default()
+            .with_client_identity(identity.clone())
+            .with_disable_built_in_roots(!built_in_roots);
         if let Some(ca) = &ca {
             ssl = ssl.with_root_certs(vec![ca.clone().into()]);
         }
@@ -993,21 +1150,41 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             Verify::ChainAndName => ssl,
         }
     };
-    let (options, plain) = match mode.as_str() {
-        "disabled" => (builder, None),
-        "preferred" => (
-            builder.clone().ssl_opts(Some(ssl(Verify::Nothing))),
-            Some(builder),
-        ),
-        "required" => (builder.ssl_opts(Some(ssl(Verify::Nothing))), None),
-        "verify_ca" => (builder.ssl_opts(Some(ssl(Verify::Chain))), None),
-        "verify_identity" => (builder.ssl_opts(Some(ssl(Verify::ChainAndName))), None),
-        _ => {
-            return Err(Error::Config(
-                "dataSourceProperties 'sslmode' must be DISABLED, PREFERRED, REQUIRED, VERIFY_CA \
-                 or VERIFY_IDENTITY"
-                    .to_owned(),
-            ));
+    let switches = crate::config::MYSQL_TLS_SWITCHES
+        .iter()
+        .any(|switch| given(switch).is_some());
+    let (options, plain) = if switches {
+        // TLS by mysql_async's own switches (`validate` refused them beside `sslmode`): as
+        // mysql_async read them - TLS only with `require_ssl=true`, then the chain and the host
+        // name checked unless `verify_ca` / `verify_identity` say `false` - with `sslca`,
+        // `sslcert` and `sslkey` added. Ekbatan's default, `preferred`, is not applied over them.
+        let tls = driver_tls.map(|mut tls| {
+            if let Some(ca) = &ca {
+                tls = tls.with_root_certs(vec![ca.clone().into()]);
+            }
+            if identity.is_some() {
+                tls = tls.with_client_identity(identity.clone());
+            }
+            tls
+        });
+        (builder.ssl_opts(tls), None)
+    } else {
+        match mode.as_str() {
+            "disabled" => (builder, None),
+            "preferred" => (
+                builder.clone().ssl_opts(Some(ssl(Verify::Nothing))),
+                Some(builder),
+            ),
+            "required" => (builder.ssl_opts(Some(ssl(Verify::Nothing))), None),
+            "verify_ca" => (builder.ssl_opts(Some(ssl(Verify::Chain))), None),
+            "verify_identity" => (builder.ssl_opts(Some(ssl(Verify::ChainAndName))), None),
+            _ => {
+                return Err(Error::Config(
+                    "dataSourceProperties 'sslmode' must be DISABLED, PREFERRED, REQUIRED, \
+                     VERIFY_CA or VERIFY_IDENTITY"
+                        .to_owned(),
+                ));
+            }
         }
     };
     Ok(Target::MySql {
@@ -1019,15 +1196,23 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     })
 }
 
-/// A setting written in the URL's query: what tokio-postgres reads there too.
-fn url_setting(url: &str, name: &str) -> Option<String> {
-    let query = url.split_once('?')?.1;
-    let query = query.split_once('#').map_or(query, |(query, _)| query);
-    query
-        .split('&')
-        .filter_map(|piece| piece.split_once('='))
-        .rfind(|(n, _)| *n == name)
-        .map(|(_, value)| value.to_owned())
+/// tokio-postgres's refusal when `channel_binding=require` finds no binding, which here is every
+/// login: tokio-postgres-rustls, the TLS Ekbatan gives tokio-postgres, hands it no hash of the
+/// server's certificate (measured on PostgreSQL 17 with TLS on, where psql binds), so
+/// tokio-postgres never binds, and its message blames the server. Said plainly after it.
+fn channel_binding_said(config: &tokio_postgres::Config, mut message: String) -> String {
+    if matches!(
+        config.get_channel_binding(),
+        tokio_postgres::config::ChannelBinding::Require
+    ) && message.contains("server did not use channel binding")
+    {
+        message.push_str(
+            " (dataSourceProperties 'channel_binding': tokio-postgres binds no login, over the \
+             TLS Ekbatan gives it (tokio-postgres-rustls) or without TLS, so a login that must be \
+             bound is refused)",
+        );
+    }
+    message
 }
 
 /// The password `.pgpass` holds for this connection, found as libpq finds it for psql: in
@@ -1329,9 +1514,12 @@ mod tests {
                 "postgres://db/app?compression=true&init=a%20b%26c#part",
             ),
         ] {
-            assert_eq!(with_query(url, &settings), expected);
+            assert_eq!(crate::config::with_query(url, &settings), expected);
         }
-        assert_eq!(with_query("mysql://db/app", &[]), "mysql://db/app");
+        assert_eq!(
+            crate::config::with_query("mysql://db/app", &[]),
+            "mysql://db/app"
+        );
     }
 
     /// What the PostgreSQL driver is given: a URL's settings or a connection string's, with the
@@ -1398,5 +1586,187 @@ mod tests {
             panic!("a PostgreSQL target");
         };
         assert!(tls.is_none());
+    }
+
+    fn pg_target(url: &str, properties: &[(&str, &str)]) -> tokio_postgres::Config {
+        let mut config = DataSourceConfig::new(Dialect::Postgres, url, 1);
+        config.data_source_properties = properties
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .collect();
+        config.validate().unwrap();
+        let Target::Postgres { config, .. } = postgres(&config).unwrap() else {
+            panic!("a PostgreSQL target");
+        };
+        config
+    }
+
+    /// A property's `host`, `port` or `hostaddr` replaces the URL's, as libpq reads them and as
+    /// every other property wins: tokio-postgres alone would add it as a second host, tried after
+    /// the URL's (or, a second port, refuse to connect).
+    #[test]
+    fn a_propertys_host_port_and_hostaddr_replace_the_urls() {
+        use std::net::{IpAddr, Ipv4Addr};
+        use tokio_postgres::config::Host;
+        let tcp = |host: &str| vec![Host::Tcp(host.to_owned())];
+        let pg = pg_target("postgres://db:5433/app", &[("host", "db2")]);
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports(), pg.get_dbname()),
+            (&tcp("db2")[..], &[5433][..], Some("app"))
+        );
+        let pg = pg_target("postgres://db/app", &[("port", "6543")]);
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports()),
+            (&tcp("db")[..], &[6543][..])
+        );
+        let pg = pg_target(
+            "postgres://db:5433/app?application_name=x",
+            &[("port", "6543"), ("host", "db2"), ("dbname", "other")],
+        );
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports(), pg.get_dbname()),
+            (&tcp("db2")[..], &[6543][..], Some("other"))
+        );
+        assert_eq!(pg.get_application_name(), Some("x"));
+        let pg = pg_target("postgres://[::1]:5433/app", &[("host", "db2")]);
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports()),
+            (&tcp("db2")[..], &[5433][..])
+        );
+        let pg = pg_target("postgres://[::1]:5433/app", &[("port", "1")]);
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports()),
+            (&tcp("::1")[..], &[1][..])
+        );
+        // A Unix socket's folder, as libpq names one.
+        let pg = pg_target("postgres://db/app", &[("host", "/var/run/postgresql")]);
+        assert_eq!(pg.get_hosts(), [Host::Unix("/var/run/postgresql".into())]);
+        let pg = pg_target(
+            "postgres://db/app?hostaddr=10.0.0.1",
+            &[("hostaddr", "127.0.0.1")],
+        );
+        assert_eq!(pg.get_hostaddrs(), [IpAddr::V4(Ipv4Addr::LOCALHOST)]);
+        assert_eq!(pg.get_hosts(), tcp("db"));
+        // No `host` or `port` among the properties: the URL as written.
+        let pg = pg_target("postgres://db:5433/app", &[("dbname", "other")]);
+        assert_eq!(
+            (pg.get_hosts(), pg.get_ports(), pg.get_dbname()),
+            (&tcp("db")[..], &[5433][..], Some("other"))
+        );
+        assert_eq!(
+            postgres_url("postgres://@db:5433/app?x=1#f", &[("host", "db2")]),
+            "postgres:///app?port=5433&x=1&host=db2#f"
+        );
+        // Several hosts in a property, as libpq lists them (tokio-postgres tries each in turn).
+        let pg = pg_target("postgres://db:5433/app", &[("host", "a,b,c")]);
+        assert_eq!(pg.get_hosts(), [tcp("a"), tcp("b"), tcp("c")].concat());
+        assert_eq!(pg.get_ports(), [5433]);
+        let pg = pg_target("postgres://db/app", &[("host", "a,b"), ("port", "1,2")]);
+        assert_eq!(pg.get_hosts(), [tcp("a"), tcp("b")].concat());
+        assert_eq!(pg.get_ports(), [1, 2]);
+        // An address of several hosts (which `validate` refuses) moves whole, each with its port.
+        assert_eq!(
+            postgres_url("postgres://db:5433,db2/app", &[("host", "a")]),
+            "postgres:///app?port=5433,5432&host=a"
+        );
+        assert_eq!(
+            postgres_url("postgres://db:5433,[::1]/app", &[("port", "1")]),
+            "postgres:///app?host=db&host=%3A%3A1&port=1"
+        );
+    }
+
+    /// The same in a libpq `key=value` connection string given as the URL.
+    #[test]
+    fn a_propertys_host_replaces_a_connection_strings() {
+        use tokio_postgres::config::Host;
+        let pg = pg_target(
+            "host=db port = 5433 dbname='my app' options='-c a=\\'b c\\''",
+            &[("host", "db2"), ("target_session_attrs", "read-write")],
+        );
+        assert_eq!(pg.get_hosts(), [Host::Tcp("db2".to_owned())]);
+        assert_eq!(pg.get_ports(), [5433]);
+        assert_eq!(pg.get_dbname(), Some("my app"));
+        assert_eq!(pg.get_options(), Some("-c a='b c'"));
+        assert_eq!(
+            conninfo_pieces("a=1  b = 'x y'\tc=d\\ e"),
+            Some(vec![("a", "a=1"), ("b", "b = 'x y'"), ("c", "c=d\\ e")])
+        );
+        for unreadable in ["a", "a=", "a='open", "=1"] {
+            assert_eq!(conninfo_pieces(unreadable), None, "{unreadable}");
+        }
+    }
+
+    fn mysql_target(url: &str, properties: &[(&str, &str)]) -> mysql_async::Opts {
+        let mut config = DataSourceConfig::new(Dialect::MySql, url, 1);
+        config.data_source_properties = properties
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .collect();
+        config.validate().unwrap();
+        let Target::MySql { options, .. } = mysql(&config).unwrap() else {
+            panic!("a MySQL target");
+        };
+        options
+    }
+
+    /// Where Ekbatan sets something itself, a setting the config gives mysql_async wins:
+    /// `stmt_cache_size`, `client_found_rows`, `prefer_socket` beside a `socket`, and TLS by
+    /// mysql_async's own switches, which Ekbatan's default `preferred` does not replace.
+    #[test]
+    fn mysql_async_settings_win_over_ekbatans_own() {
+        let defaults = mysql_target("mysql://db/app", &[]);
+        assert_eq!(defaults.stmt_cache_size(), 0);
+        assert!(defaults.client_found_rows());
+        assert!(defaults.ssl_opts().unwrap().accept_invalid_certs());
+        let given = mysql_target(
+            "mysql://db/app?client_found_rows=false",
+            &[("stmt_cache_size", "64")],
+        );
+        assert_eq!(given.stmt_cache_size(), 64);
+        assert!(!given.client_found_rows());
+        let socket = mysql_target(
+            "mysql://db/app",
+            &[("socket", "/tmp/mysql.sock"), ("prefer_socket", "false")],
+        );
+        assert_eq!(socket.socket(), Some("/tmp/mysql.sock"));
+        assert!(!socket.prefer_socket());
+
+        // mysql_async's switches: TLS as mysql_async reads them, `sslca` added; no fallback to
+        // plain.
+        let config = |properties: &[(&str, &str)]| {
+            let mut config = DataSourceConfig::new(Dialect::MySql, "mysql://db/app", 1);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            mysql(&config).unwrap()
+        };
+        let Target::MySql { options, plain, .. } = config(&[
+            ("require_ssl", "true"),
+            ("verify_identity", "false"),
+            ("sslca", "/ca.pem"),
+        ]) else {
+            panic!("a MySQL target");
+        };
+        let tls = options.ssl_opts().unwrap();
+        assert!(!tls.accept_invalid_certs() && tls.skip_domain_validation());
+        assert_eq!(tls.root_certs().len(), 1);
+        assert!(plain.is_none());
+        let Target::MySql { options, plain, .. } = config(&[("require_ssl", "false")]) else {
+            panic!("a MySQL target");
+        };
+        assert!(options.ssl_opts().is_none() && plain.is_none());
+        let Target::MySql { options, .. } = config(&[("verify_ca", "false")]) else {
+            panic!("a MySQL target");
+        };
+        assert!(options.ssl_opts().is_none());
+        // `built_in_roots` goes with Ekbatan's sslmode too.
+        let Target::MySql { options, .. } =
+            config(&[("sslmode", "verify_identity"), ("built_in_roots", "false")])
+        else {
+            panic!("a MySQL target");
+        };
+        let tls = options.ssl_opts().unwrap();
+        assert!(tls.disable_built_in_roots() && !tls.accept_invalid_certs());
     }
 }

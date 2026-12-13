@@ -34,7 +34,8 @@ pub const MYSQL_PROPERTIES: &[&str] = &[
 
 /// The `data_source_properties` Ekbatan reads itself for SQLite: the PRAGMAs it sets on every
 /// connection anyway, and its own `statement-cache-capacity`. Every other name is a PRAGMA,
-/// run as `PRAGMA name = 'value'` on each new connection; SQLite must know it.
+/// run as `PRAGMA name = 'value'` on each new connection; SQLite must know it. A PRAGMA's name is
+/// read in any letter case, as SQLite reads it (`Cache_Size` is `cache_size`).
 pub const SQLITE_PROPERTIES: &[&str] = &[
     "busy_timeout",
     "journal_mode",
@@ -44,140 +45,10 @@ pub const SQLITE_PROPERTIES: &[&str] = &[
     "statement-cache-capacity",
 ];
 
-/// Names tokio-postgres reads that Ekbatan refuses, and why. Every other name passes.
-const POSTGRES_REFUSED: &[(&str, &str)] = &[(
-    "channel_binding",
-    "the TLS library Ekbatan uses for PostgreSQL (tokio-postgres-rustls) gives tokio-postgres \
-     nothing to bind the login to, so 'require' fails every connection and the other values \
-     change nothing; sslmode verify-full makes sure of the server",
-)];
-
-/// Names tokio-postgres reads that say which server and database to reach: jdbcUrl says that,
-/// and a property would silently win over it or add a second host to it.
-const POSTGRES_IN_URL: &[&str] = &["dbname", "host", "hostaddr", "port"];
-
-/// Names mysql_async reads that Ekbatan refuses, and why. Every other name passes.
-const MYSQL_REFUSED: &[(&str, &str)] = &[
-    (
-        "pool_min",
-        "it sizes mysql_async's own pool, which Ekbatan does not use; set minimumIdle",
-    ),
-    (
-        "pool_max",
-        "it sizes mysql_async's own pool, which Ekbatan does not use; set maximumPoolSize",
-    ),
-    (
-        "inactive_connection_ttl",
-        "it is for mysql_async's own pool, which Ekbatan does not use; set idleTimeout",
-    ),
-    (
-        "ttl_check_interval",
-        "it is for mysql_async's own pool, which Ekbatan does not use; set idleTimeout",
-    ),
-    (
-        "conn_ttl",
-        "it is for mysql_async's own pool, which Ekbatan does not use; set idleTimeout",
-    ),
-    (
-        "abs_conn_ttl",
-        "it is for mysql_async's own pool, which Ekbatan does not use; Ekbatan's pool replaces \
-         a connection after 30 minutes, as Hikari does",
-    ),
-    (
-        "abs_conn_ttl_jitter",
-        "it is for mysql_async's own pool, which Ekbatan does not use; Ekbatan's pool replaces \
-         a connection after 30 minutes, as Hikari does",
-    ),
-    (
-        "reset_connection",
-        "mysql_async resets a connection as it goes back into its own pool, which Ekbatan does \
-         not use",
-    ),
-    (
-        "wait_timeout",
-        "only mysql_async's own pool reads it, which Ekbatan does not use, and the server's \
-         wait_timeout stays as it was; set that with init_command: SET SESSION wait_timeout = \
-         <seconds>",
-    ),
-    (
-        "stmt_cache_size",
-        "mysql_async's statement cache closes statements Ekbatan's (Diesel's) cache still \
-         holds, so Ekbatan keeps it off; set statement-cache-capacity",
-    ),
-    (
-        "require_ssl",
-        "TLS is set by sslmode, with sslca, sslcert and sslkey",
-    ),
-    (
-        "verify_ca",
-        "TLS is set by sslmode, with sslca, sslcert and sslkey",
-    ),
-    (
-        "verify_identity",
-        "TLS is set by sslmode, with sslca, sslcert and sslkey",
-    ),
-    (
-        "built_in_roots",
-        "TLS is set by sslmode, with sslca, sslcert and sslkey",
-    ),
-];
-
-/// PRAGMAs SQLite knows that Ekbatan refuses, and why. Every other PRAGMA passes.
-const SQLITE_REFUSED: &[(&str, &str)] = &[
-    (
-        "defer_foreign_keys",
-        "SQLite turns it off at each COMMIT and ROLLBACK, so set on a connection it holds for \
-         that connection's first transaction only; declare the foreign key DEFERRABLE INITIALLY \
-         DEFERRED",
-    ),
-    (
-        "read_uncommitted",
-        "it works only on SQLite's shared cache, which Ekbatan never opens",
-    ),
-    (
-        "empty_result_callbacks",
-        "it changes only the callbacks of sqlite3_exec, which Ekbatan never passes",
-    ),
-    (
-        "full_column_names",
-        "it names result columns table.column, and Ekbatan's jobs read rows by column name",
-    ),
-    (
-        "schema_version",
-        "SQLite uses it to notice a schema change; set on each connection, it hides the \
-         migrations' changes from statements already prepared, and SQLite warns it can corrupt \
-         the file",
-    ),
-    (
-        "temp_store_directory",
-        "it changes a setting the whole process shares, which SQLite says must not change while \
-         other connections are open, and Ekbatan's pools keep several open; set the \
-         SQLITE_TMPDIR environment variable instead",
-    ),
-];
-
-/// PRAGMAs that only report (a list, a count, a check): set on a connection they do nothing.
-const SQLITE_REPORTS: &[&str] = &[
-    "collation_list",
-    "compile_options",
-    "data_version",
-    "database_list",
-    "foreign_key_check",
-    "foreign_key_list",
-    "freelist_count",
-    "function_list",
-    "index_info",
-    "index_list",
-    "index_xinfo",
-    "integrity_check",
-    "module_list",
-    "page_count",
-    "pragma_list",
-    "quick_check",
-    "table_info",
-    "table_list",
-    "table_xinfo",
-];
+/// mysql_async's own switches that say whether TLS is used and what is checked (with
+/// `built_in_roots`, its fourth TLS setting). A config gives TLS with these or with Ekbatan's
+/// `sslmode`, never both: each would replace the other.
+pub(crate) const MYSQL_TLS_SWITCHES: &[&str] = &["require_ssl", "verify_ca", "verify_identity"];
 
 const SQLITE_JOURNAL_MODES: &[&str] = &["delete", "truncate", "persist", "memory", "wal", "off"];
 const SQLITE_SYNCHRONOUS: &[&str] = &["off", "normal", "full", "extra", "0", "1", "2", "3"];
@@ -226,10 +97,10 @@ pub struct DataSourceConfig {
     /// `target_session_attrs`, `compression`, a SQLite PRAGMA, ...): Java's
     /// `dataSourceProperties`. Every value is treated as a secret and never printed. Ekbatan
     /// reads the names in `POSTGRES_PROPERTIES` / `MYSQL_PROPERTIES` / `SQLITE_PROPERTIES` itself
-    /// and passes every other one to the driver, which reads it or refuses it; the app's
-    /// connections and the migrator's get the same. `user` and `password` never, as in Java; a
-    /// few names that would do nothing or work against Ekbatan are refused, each saying what to
-    /// set instead.
+    /// and passes every other one to the driver as written, which reads it or refuses it; the
+    /// app's connections, the migrator's and the distributed jobs' get the same. A property wins
+    /// over the URL's setting of the same name. Refused, as in Java: `user` and `password` in any
+    /// letter case (the login goes in `username` and `password`), and a blank name.
     pub data_source_properties: Vec<(String, String)>,
     /// Java's `leakDetectionThreshold`: 0 (off) or at least 2s, as Hikari accepts. A connection
     /// held longer than this is reported with a warning showing where it was taken, as Hikari
@@ -342,18 +213,22 @@ impl DataSourceConfig {
                     .to_owned(),
             ));
         }
-        self.refuse_in_url()?;
         let (own, modes) = match self.dialect {
             Dialect::Postgres => (POSTGRES_PROPERTIES, POSTGRES_SSL_MODES),
             Dialect::MySql | Dialect::MariaDb => (MYSQL_PROPERTIES, MYSQL_SSL_MODES),
             Dialect::Sqlite => (SQLITE_PROPERTIES, &[][..]),
         };
+        // What goes to mysql_async, asked about all together after the loop: it reads some
+        // settings against each other (`pool_min` against `pool_max`).
+        let mut to_mysql_async = Vec::new();
         for (name, value) in &self.data_source_properties {
             if name.trim().is_empty() {
                 return Err(Error::Config(
                     "a dataSourceProperties name cannot be blank".to_owned(),
                 ));
             }
+            // Java's one refusal. The drivers read no other name as the login: tokio-postgres
+            // reads `user` and `password`, mysql_async no login at all among its settings.
             if name.eq_ignore_ascii_case("user") || name.eq_ignore_ascii_case("password") {
                 let login = if name.eq_ignore_ascii_case("user") {
                     "username"
@@ -365,17 +240,21 @@ impl DataSourceConfig {
                      win over {login}; set {login} instead"
                 )));
             }
-            // Every name Ekbatan does not read itself goes to the driver, asked here whether it
-            // reads it.
-            if !own.contains(&name.as_str()) {
+            let key = self.read_as(name);
+            // Every name Ekbatan does not read itself goes to the driver as written. A name or a
+            // value the driver can't read is refused here, before connecting, as the driver
+            // would refuse it.
+            if !own.contains(&key.as_str()) {
                 match self.dialect {
                     Dialect::Postgres => postgres_property(name, value)?,
-                    Dialect::MySql | Dialect::MariaDb => mysql_property(name, value)?,
+                    Dialect::MySql | Dialect::MariaDb => {
+                        to_mysql_async.push((name.as_str(), value.as_str()))
+                    }
                     Dialect::Sqlite => sqlite_property(name)?,
                 }
                 continue;
             }
-            match name.as_str() {
+            match key.as_str() {
                 "sslmode" if !modes.contains(&value.to_ascii_lowercase().as_str()) => {
                     return Err(Error::Config(format!(
                         "dataSourceProperties 'sslmode' must be one of: {}",
@@ -389,7 +268,7 @@ impl DataSourceConfig {
                     parse::<i64>(name, value)?;
                 }
                 "journal_mode" | "synchronous" | "foreign_keys" => {
-                    let allowed = match name.as_str() {
+                    let allowed = match key.as_str() {
                         "journal_mode" => SQLITE_JOURNAL_MODES,
                         "synchronous" => SQLITE_SYNCHRONOUS,
                         _ => SQLITE_SWITCHES,
@@ -404,7 +283,51 @@ impl DataSourceConfig {
                 _ => {}
             }
         }
+        if matches!(self.dialect, Dialect::MySql | Dialect::MariaDb) {
+            mysql_properties(&self.url, &to_mysql_async)?;
+            self.mysql_tls_given_once()?;
+        }
         Ok(())
+    }
+
+    /// The name Ekbatan reads a property by: on SQLite, a PRAGMA's name in lower case, since
+    /// SQLite reads it in any letter case (`Cache_Size` is `cache_size`, `Journal_Mode` Ekbatan's
+    /// own `journal_mode`); any other name as written, Ekbatan's `statement-cache-capacity`
+    /// included.
+    fn read_as(&self, name: &str) -> String {
+        if self.dialect == Dialect::Sqlite && pragma_shaped(name) {
+            name.to_ascii_lowercase()
+        } else {
+            name.to_owned()
+        }
+    }
+
+    /// MySQL and MariaDB: TLS is given by Ekbatan's `sslmode` or by mysql_async's own switches
+    /// (`require_ssl`, `verify_ca`, `verify_identity`), never both. Each says whether TLS is
+    /// used and what is checked, and each would replace the other, so one would be dropped in
+    /// silence. `built_in_roots`, `sslca`, `sslcert` and `sslkey` go with either.
+    fn mysql_tls_given_once(&self) -> Result<(), Error> {
+        if self.property("sslmode").is_none() {
+            return Ok(());
+        }
+        let in_url = url_settings(&self.url);
+        let switches: Vec<String> = MYSQL_TLS_SWITCHES
+            .iter()
+            .filter(|switch| {
+                self.property(switch).is_some() || in_url.iter().any(|(name, _)| name == *switch)
+            })
+            .map(|switch| format!("'{switch}'"))
+            .collect();
+        if switches.is_empty() {
+            return Ok(());
+        }
+        Err(Error::Config(format!(
+            "dataSourceProperties give TLS twice: Ekbatan's 'sslmode' and mysql_async's {}, and \
+             each would replace the other. Give one: sslmode, or mysql_async's require_ssl, \
+             verify_ca and verify_identity (sslca, sslcert, sslkey and built_in_roots go with \
+             either)",
+            switches.join(", ")
+        )))
     }
 
     /// SQLite's own rules: a file named by `jdbc:sqlite:`, no login (SQLite has none, as
@@ -458,61 +381,34 @@ impl DataSourceConfig {
         self.url.strip_prefix(SQLITE_PREFIX)
     }
 
-    /// How a SQLite connection is set up: the properties given, Ekbatan's defaults for the rest.
+    /// How a SQLite connection is set up: the properties given, in the order given (the last
+    /// value of a name wins), Ekbatan's defaults for the rest. A PRAGMA's name is read in any
+    /// letter case, and handed over in lower case, which SQLite reads the same.
     pub(crate) fn sqlite_settings(
         &self,
     ) -> Result<crate::persistence::sqlite::SqliteSettings, Error> {
         let mut settings = crate::persistence::sqlite::SqliteSettings::default();
-        if let Some(value) = self.property("busy_timeout") {
-            settings.busy_timeout = Duration::from_millis(parse::<u64>("busy_timeout", value)?);
-        }
-        if let Some(value) = self.property("journal_mode") {
-            settings.journal_mode = value.trim().to_ascii_uppercase();
-        }
-        if let Some(value) = self.property("synchronous") {
-            settings.synchronous = Some(value.trim().to_ascii_uppercase());
-        }
-        if let Some(value) = self.property("foreign_keys") {
-            settings.foreign_keys = matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "true" | "on" | "1" | "yes"
-            );
-        }
-        if let Some(value) = self.property("cache_size") {
-            settings.cache_size = Some(parse::<i64>("cache_size", value)?);
-        }
-        settings.other_pragmas = self
-            .data_source_properties
-            .iter()
-            .filter(|(name, _)| !SQLITE_PROPERTIES.contains(&name.as_str()))
-            .cloned()
-            .collect();
-        Ok(settings)
-    }
-
-    /// A name refused as a property is refused in the URL's query too (a URL given to
-    /// `DataSourceConfig::new` goes to the driver as it is): each would do nothing there either,
-    /// or work against Ekbatan. Only names are read, never values.
-    fn refuse_in_url(&self) -> Result<(), Error> {
-        let refused = match self.dialect {
-            Dialect::Postgres => POSTGRES_REFUSED,
-            Dialect::MySql | Dialect::MariaDb => MYSQL_REFUSED,
-            // A SQLite URL names its file only.
-            Dialect::Sqlite => return Ok(()),
-        };
-        let Some(query) = self.url.split_once('?').map(|(_, query)| query) else {
-            return Ok(());
-        };
-        let query = query.split_once('#').map_or(query, |(query, _)| query);
-        for piece in query.split('&') {
-            let name = decoded(piece.split_once('=').map_or(piece, |(name, _)| name));
-            if let Some(reason) = reason(refused, &name) {
-                return Err(Error::Config(format!(
-                    "jdbcUrl's '{name}' setting is refused: {reason}"
-                )));
+        for (name, value) in &self.data_source_properties {
+            match self.read_as(name).as_str() {
+                "statement-cache-capacity" => {}
+                "busy_timeout" => {
+                    settings.busy_timeout = Duration::from_millis(parse::<u64>(name, value)?);
+                }
+                "journal_mode" => settings.journal_mode = value.trim().to_ascii_uppercase(),
+                "synchronous" => settings.synchronous = Some(value.trim().to_ascii_uppercase()),
+                "foreign_keys" => {
+                    settings.foreign_keys = matches!(
+                        value.trim().to_ascii_lowercase().as_str(),
+                        "true" | "on" | "1" | "yes"
+                    );
+                }
+                "cache_size" => settings.cache_size = Some(parse::<i64>(name, value)?),
+                pragma => settings
+                    .other_pragmas
+                    .push((pragma.to_owned(), value.clone())),
             }
         }
-        Ok(())
+        Ok(settings)
     }
 
     /// The last value given for a property, if any.
@@ -780,32 +676,9 @@ pub(crate) fn decoded(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-/// Why Ekbatan refuses `name`, when one of `refused` names it.
-fn reason(refused: &[(&str, &'static str)], name: &str) -> Option<&'static str> {
-    refused
-        .iter()
-        .find(|(refused, _)| *refused == name)
-        .map(|(_, reason)| *reason)
-}
-
-fn refused(name: &str, reason: &str) -> Error {
-    Error::Config(format!(
-        "dataSourceProperties '{name}' is refused: {reason}"
-    ))
-}
-
 /// A name Ekbatan does not read itself, for PostgreSQL: tokio-postgres is asked whether it reads
 /// it with this value, as it reads a URL's settings. The value never shows in a refusal.
 fn postgres_property(name: &str, value: &str) -> Result<(), Error> {
-    if let Some(reason) = reason(POSTGRES_REFUSED, name) {
-        return Err(refused(name, reason));
-    }
-    if POSTGRES_IN_URL.contains(&name) {
-        return Err(refused(
-            name,
-            "it says which server or database to reach, which jdbcUrl says; put it in jdbcUrl",
-        ));
-    }
     let probe = format!(
         "postgres://localhost/ekbatan?{}={}",
         url_encoded(name),
@@ -830,64 +703,120 @@ fn postgres_property(name: &str, value: &str) -> Result<(), Error> {
     }))
 }
 
-/// A name Ekbatan does not read itself, for MySQL and MariaDB: mysql_async is asked whether it
-/// reads it with this value, as a URL parameter. The value never shows in a refusal (mysql_async's
+/// The names Ekbatan does not read itself, for MySQL and MariaDB: mysql_async is asked whether it
+/// reads them, all together after the URL's own settings, as the connection will hand them over
+/// (it reads `pool_min` against `pool_max`). The value never shows in a refusal (mysql_async's
 /// own message repeats it).
-fn mysql_property(name: &str, value: &str) -> Result<(), Error> {
-    if let Some(reason) = reason(MYSQL_REFUSED, name) {
-        return Err(refused(name, reason));
-    }
-    let probe = format!(
-        "mysql://localhost/ekbatan?{}={}",
-        url_encoded(name),
-        url_encoded(value)
-    );
+fn mysql_properties(url: &str, passed: &[(&str, &str)]) -> Result<(), Error> {
+    let query = url
+        .split_once('#')
+        .map_or(url, |(url, _)| url)
+        .split_once('?')
+        .map_or("", |(_, query)| query);
+    let probe = with_query(&format!("mysql://localhost/ekbatan?{query}"), passed);
+    // Where the setting was written, for the message.
+    let named = |param: &str| {
+        if passed.iter().any(|(name, _)| *name == param) {
+            format!("dataSourceProperties '{param}'")
+        } else {
+            format!("jdbcUrl's '{param}' setting")
+        }
+    };
     match mysql_async::Opts::from_url(&probe) {
         Ok(_) => Ok(()),
-        Err(mysql_async::UrlError::UnknownParameter { .. }) => Err(Error::Config(format!(
-            "dataSourceProperties '{name}' is not a setting read for MySQL and MariaDB: Ekbatan \
-             reads {}, and mysql_async (the driver) reads its URL parameters, such as compression \
-             and tcp_keepalive. Names are case-sensitive.",
+        Err(mysql_async::UrlError::UnknownParameter { param }) => Err(Error::Config(format!(
+            "{} is not a setting read for MySQL and MariaDB: Ekbatan reads {}, and mysql_async \
+             (the driver) reads its URL parameters, such as compression and tcp_keepalive. Names \
+             are case-sensitive.",
+            named(&param),
             MYSQL_PROPERTIES.join(", ")
         ))),
-        Err(mysql_async::UrlError::FeatureRequired { .. }) => Err(Error::Config(format!(
-            "dataSourceProperties '{name}' needs a part of mysql_async that Ekbatan is not built \
-             with"
+        Err(mysql_async::UrlError::InvalidParamValue { param, .. }) => Err(Error::Config(format!(
+            "{} has a value mysql_async (the driver) can't read",
+            named(&param)
         ))),
-        Err(_) => Err(Error::Config(format!(
-            "dataSourceProperties '{name}' has a value mysql_async (the driver) can't read"
+        Err(mysql_async::UrlError::InvalidPoolConstraints { .. }) => Err(Error::Config(
+            "mysql_async (the driver) refuses its pool_min above its pool_max (10 and 100 unless \
+             set)"
+                .to_owned(),
+        )),
+        Err(mysql_async::UrlError::FeatureRequired { param, .. }) => Err(Error::Config(format!(
+            "{} needs a part of mysql_async that Ekbatan is not built with",
+            named(&param)
         ))),
+        Err(_) => Err(Error::Config(
+            "jdbcUrl's settings are not ones mysql_async (the driver) can read".to_owned(),
+        )),
     }
 }
 
-/// A name Ekbatan does not read itself, for SQLite: a PRAGMA, which SQLite must know. Its value
-/// is SQLite's to read when a connection opens.
+/// A name Ekbatan does not read itself, for SQLite: a PRAGMA, which SQLite must know, in any
+/// letter case as SQLite reads it. One it doesn't know is refused: SQLite would skip it in
+/// silence, so a misspelt name would do nothing. Its value is SQLite's to read when a
+/// connection opens.
 fn sqlite_property(name: &str) -> Result<(), Error> {
-    if let Some(reason) = reason(SQLITE_REFUSED, name) {
-        return Err(refused(name, reason));
-    }
-    if SQLITE_REPORTS.contains(&name) {
-        return Err(refused(
-            name,
-            "the PRAGMA only reports, so set on a connection it would do nothing",
-        ));
-    }
     let pragmas = crate::persistence::sqlite::pragmas()?;
-    if pragmas.names.iter().any(|known| known == name) {
+    if pragma_shaped(name)
+        && pragmas
+            .names
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
+    {
         return Ok(());
     }
-    let lower = name.to_ascii_lowercase();
-    let hint = if pragmas.names.contains(&lower) {
-        format!(" ('{lower}' is one)")
-    } else {
-        String::new()
-    };
     Err(Error::Config(format!(
         "dataSourceProperties '{name}' is not a setting read for SQLite: Ekbatan reads \
-         statement-cache-capacity, and runs any other name as a PRAGMA of SQLite {}, named in \
-         lower case as PRAGMA pragma_list lists them{hint}",
+         statement-cache-capacity, and runs any other name as a PRAGMA, which SQLite {} must know \
+         (PRAGMA pragma_list lists them; any letter case). SQLite would skip one it doesn't know \
+         in silence.",
         pragmas.version
     )))
+}
+
+/// Whether `name` has a PRAGMA's shape: letters and `_`.
+fn pragma_shaped(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_')
+}
+
+/// The settings of a URL's query, names and values `%XX`-decoded, in the order written.
+pub(crate) fn url_settings(url: &str) -> Vec<(String, String)> {
+    let Some((_, query)) = url.split_once('?') else {
+        return Vec::new();
+    };
+    let query = query.split_once('#').map_or(query, |(query, _)| query);
+    query
+        .split('&')
+        .filter(|piece| !piece.is_empty())
+        .map(|piece| {
+            let (name, value) = piece.split_once('=').unwrap_or((piece, ""));
+            (decoded(name), decoded(value))
+        })
+        .collect()
+}
+
+/// `url` with `settings` added after its own query, each `%XX`-escaped, before any `#`: the
+/// drivers read the later of two settings of one name.
+pub(crate) fn with_query(url: &str, settings: &[(&str, &str)]) -> String {
+    let (url, fragment) = url
+        .split_once('#')
+        .map_or((url, None), |(u, f)| (u, Some(f)));
+    let mut out = url.to_owned();
+    for (name, value) in settings {
+        let separator = match out.split_once('?') {
+            None => Some('?'),
+            Some((_, query)) if query.is_empty() || query.ends_with('&') => None,
+            Some(_) => Some('&'),
+        };
+        out.extend(separator);
+        out.push_str(&url_encoded(name));
+        out.push('=');
+        out.push_str(&url_encoded(value));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
 }
 
 /// `text` as a URL's query holds it: every byte but letters, digits and `-._~` written `%XX`.
@@ -1355,9 +1284,25 @@ mod tests {
             "{m}"
         );
         assert!(
-            m.contains("runs any other name as a PRAGMA of SQLite 3."),
+            m.contains("runs any other name as a PRAGMA, which SQLite 3."),
             "{m}"
         );
+        // Ekbatan's own PRAGMAs in any letter case, as SQLite reads them: the value given wins
+        // over Ekbatan's default.
+        let mixed = with(&[
+            ("Journal_Mode", "delete"),
+            ("BUSY_TIMEOUT", "300"),
+            ("Cache_Size", "77"),
+        ])
+        .unwrap();
+        assert_eq!(mixed.journal_mode, "DELETE");
+        assert_eq!(mixed.busy_timeout, Duration::from_millis(300));
+        assert_eq!(mixed.cache_size, Some(77));
+        assert!(mixed.other_pragmas.is_empty(), "{mixed:?}");
+        assert!(refused("Journal_Mode", "fast").contains("'Journal_Mode' must be one of: delete"));
+        // Ekbatan's own `statement-cache-capacity` is no PRAGMA: read as written, as on the other
+        // databases.
+        assert!(refused("Statement-Cache-Capacity", "0").contains("not a setting read for SQLite"));
         // SQLite's PRAGMAs are not settings of PostgreSQL's or MySQL's drivers: each refuses them.
         let mut postgres = DataSourceConfig::new(Dialect::Postgres, "postgres://db/app", 5);
         postgres.data_source_properties = vec![("busy_timeout".to_owned(), "1".to_owned())];
@@ -1435,8 +1380,10 @@ mod tests {
             m.contains("'no_such_pragma' is not a setting read for SQLite"),
             "{m}"
         );
-        let m = checked(Dialect::Sqlite, "Mmap_Size", "1").unwrap_err();
-        assert!(m.contains("('mmap_size' is one)"), "{m}");
+        assert!(m.contains("SQLite would skip one it doesn't know"), "{m}");
+        // SQLite reads a PRAGMA's name in any letter case, so Ekbatan does.
+        checked(Dialect::Sqlite, "Mmap_Size", "1").unwrap();
+        checked(Dialect::Sqlite, "TEMP_STORE", "memory").unwrap();
         // The driver's switch is 1 or 0: libpq's form (a config file's true becomes 1).
         let m = checked(Dialect::Postgres, "keepalives", "true").unwrap_err();
         assert!(
@@ -1445,104 +1392,210 @@ mod tests {
         );
     }
 
-    /// Names a driver reads that would do nothing, or work against Ekbatan: refused, each saying
-    /// why and what to set instead.
+    /// The user's decision of 2026-12-13: Ekbatan refuses only what Java refuses. Each name it
+    /// refused before on its own judgment now goes to the driver, which reads it.
     #[test]
-    fn names_that_would_do_nothing_or_work_against_ekbatan_are_refused() {
-        let refused = |dialect: Dialect, name: &str| {
-            let m = checked(dialect, name, "1").unwrap_err();
-            assert!(m.contains(&format!("'{name}' is refused: ")), "{m}");
-            m
-        };
-        assert!(refused(Dialect::Postgres, "channel_binding").contains("verify-full"));
-        for name in ["dbname", "host", "hostaddr", "port"] {
-            assert!(refused(Dialect::Postgres, name).contains("put it in jdbcUrl"));
-        }
-        for (name, pointer) in [
-            ("pool_min", "set minimumIdle"),
-            ("pool_max", "set maximumPoolSize"),
-            ("inactive_connection_ttl", "set idleTimeout"),
-            ("ttl_check_interval", "set idleTimeout"),
-            ("conn_ttl", "set idleTimeout"),
-            ("abs_conn_ttl", "after 30 minutes"),
-            ("abs_conn_ttl_jitter", "after 30 minutes"),
-            ("reset_connection", "its own pool"),
-            ("wait_timeout", "init_command: SET SESSION wait_timeout"),
-            ("stmt_cache_size", "set statement-cache-capacity"),
-            ("require_ssl", "set by sslmode"),
-            ("verify_ca", "set by sslmode"),
-            ("verify_identity", "set by sslmode"),
-            ("built_in_roots", "set by sslmode"),
+    fn the_names_refused_before_go_to_the_driver() {
+        for (name, value) in [
+            ("channel_binding", "require"),
+            ("dbname", "other"),
+            ("host", "db2.internal"),
+            ("hostaddr", "10.0.0.5"),
+            ("port", "6543"),
         ] {
-            for dialect in [Dialect::MySql, Dialect::MariaDb] {
-                let m = refused(dialect, name);
-                assert!(m.contains(pointer), "{m}");
-            }
+            checked(Dialect::Postgres, name, value).unwrap();
         }
-        for (name, pointer) in [
-            ("defer_foreign_keys", "DEFERRABLE INITIALLY DEFERRED"),
-            ("read_uncommitted", "shared cache"),
-            ("empty_result_callbacks", "sqlite3_exec"),
-            ("full_column_names", "read rows by column name"),
-            ("schema_version", "corrupt"),
-            ("temp_store_directory", "SQLITE_TMPDIR"),
-            ("table_info", "only reports"),
-            ("integrity_check", "only reports"),
+        for (name, value) in [
+            ("pool_min", "1"),
+            ("pool_max", "20"),
+            ("inactive_connection_ttl", "1"),
+            ("ttl_check_interval", "1"),
+            ("conn_ttl", "1"),
+            ("abs_conn_ttl", "1"),
+            ("abs_conn_ttl_jitter", "1"),
+            ("reset_connection", "true"),
+            ("wait_timeout", "600"),
+            ("stmt_cache_size", "64"),
+            ("require_ssl", "true"),
+            ("verify_ca", "false"),
+            ("verify_identity", "false"),
+            ("built_in_roots", "false"),
         ] {
-            let m = refused(Dialect::Sqlite, name);
-            assert!(m.contains(pointer), "{m}");
+            checked(Dialect::MySql, name, value).unwrap();
+            checked(Dialect::MariaDb, name, value).unwrap();
         }
-        // Every PRAGMA refused is one SQLite knows: the refusal is not a typo of Ekbatan's.
-        let known = &crate::persistence::sqlite::pragmas().unwrap().names;
-        for name in SQLITE_REFUSED
-            .iter()
-            .map(|(name, _)| *name)
-            .chain(SQLITE_REPORTS.iter().copied())
+        let reports = [
+            "collation_list",
+            "compile_options",
+            "data_version",
+            "database_list",
+            "foreign_key_check",
+            "foreign_key_list",
+            "freelist_count",
+            "function_list",
+            "index_info",
+            "index_list",
+            "index_xinfo",
+            "integrity_check",
+            "module_list",
+            "page_count",
+            "pragma_list",
+            "quick_check",
+            "table_info",
+            "table_list",
+            "table_xinfo",
+        ];
+        for name in [
+            "defer_foreign_keys",
+            "read_uncommitted",
+            "empty_result_callbacks",
+            "full_column_names",
+            "schema_version",
+            "temp_store_directory",
+        ]
+        .into_iter()
+        .chain(reports)
         {
-            assert!(known.iter().any(|k| k == name), "{name}");
+            checked(Dialect::Sqlite, name, "1").unwrap();
         }
     }
 
-    /// A URL given to `DataSourceConfig::new` goes to the driver as it is: a name refused as a
-    /// property is refused there too. What only a property can't say (the server) is the URL's.
+    /// Only the login is refused, as in Java: `user` and `password` in any letter case, on every
+    /// database, never showing the value. No driver here reads another name as the login:
+    /// tokio-postgres reads `user` and `password`, mysql_async none among its settings.
     #[test]
-    fn a_refused_name_in_the_url_is_refused_too() {
-        let m = DataSourceConfig::new(Dialect::MySql, "mysql://db/app?pool_max=20", 5)
+    fn only_the_login_names_are_refused() {
+        for dialect in [
+            Dialect::Postgres,
+            Dialect::MySql,
+            Dialect::MariaDb,
+            Dialect::Sqlite,
+        ] {
+            for (name, pointer) in [
+                ("user", "set username instead"),
+                ("USER", "set username instead"),
+                ("password", "set password instead"),
+                ("PassWord", "set password instead"),
+            ] {
+                let m = checked(dialect, name, PASSWORD).unwrap_err();
+                assert!(
+                    m.contains("does not belong in dataSourceProperties") && m.contains(pointer),
+                    "{dialect:?}: {m}"
+                );
+                assert!(!m.contains(PASSWORD), "{m}");
+            }
+            let m = checked(dialect, " ", "x").unwrap_err();
+            assert!(m.contains("cannot be blank"), "{m}");
+        }
+        // Python's `passwd` (PyMySQL's name) is no setting of these drivers: each refuses it as a
+        // name it doesn't read, as it would refuse any.
+        for dialect in [Dialect::Postgres, Dialect::MySql] {
+            let m = checked(dialect, "passwd", PASSWORD).unwrap_err();
+            assert!(m.contains("'passwd' is not a setting read for"), "{m}");
+            assert!(!m.contains(PASSWORD), "{m}");
+        }
+    }
+
+    /// A setting in the URL's query (a URL given to `DataSourceConfig::new` goes to the driver as
+    /// it is) is the driver's too: only a login or a secret is refused there, as Java's
+    /// `JdbcUrlCredentials` refuses it.
+    #[test]
+    fn the_urls_own_settings_go_to_the_driver_too() {
+        for (dialect, url) in [
+            (Dialect::MySql, "mysql://db/app?pool_max=20"),
+            (
+                Dialect::Postgres,
+                "postgres://db/app?channel%5Fbinding=require&hostaddr=10.0.0.5",
+            ),
+        ] {
+            DataSourceConfig::new(dialect, url, 5).validate().unwrap();
+        }
+        DataSourceConfig::from_jdbc_url("jdbc:mariadb://db/app?stmt_cache_size=64", 5)
+            .unwrap()
+            .validate()
+            .unwrap();
+        // What mysql_async can't read in the URL is refused before connecting, naming the URL.
+        let m = DataSourceConfig::new(Dialect::MySql, "mysql://db/app?no_such=1", 5)
             .validate()
             .unwrap_err()
             .to_string();
         assert!(
-            m.contains("jdbcUrl's 'pool_max' setting is refused: ")
-                && m.contains("maximumPoolSize"),
+            m.contains("jdbcUrl's 'no_such' setting is not a setting read for MySQL"),
             "{m}"
         );
-        let m = DataSourceConfig::new(
-            Dialect::Postgres,
-            "postgres://db/app?channel%5Fbinding=require",
-            5,
+    }
+
+    /// mysql_async reads some of its settings against each other: its own pool's `pool_min`
+    /// may not be above its `pool_max` (10 and 100 unless set). It is asked about them all
+    /// together, as the connection hands them over: asked one at a time, a good pair was refused.
+    #[test]
+    fn mysql_async_is_asked_about_its_settings_together() {
+        let with = |url: &str, properties: &[(&str, &str)]| {
+            let mut config = DataSourceConfig::new(Dialect::MySql, url, 5);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            config.validate().map_err(|e| e.to_string())
+        };
+        with(
+            "mysql://db/app",
+            &[("pool_min", "200"), ("pool_max", "300")],
         )
-        .validate()
-        .unwrap_err()
-        .to_string();
-        assert!(m.contains("jdbcUrl's 'channel_binding' setting"), "{m}");
-        for url in [
-            "postgres://db/app?hostaddr=10.0.0.5&target_session_attrs=read-write",
-            "mysql://db/app?compression=true",
+        .unwrap();
+        with("mysql://db/app", &[("pool_min", "0"), ("pool_max", "1")]).unwrap();
+        for (url, properties) in [
+            ("mysql://db/app", &[("pool_max", "5")][..]),
+            ("mysql://db/app", &[("pool_min", "200")][..]),
+            ("mysql://db/app?pool_min=50", &[("pool_max", "20")][..]),
         ] {
-            let dialect = if url.starts_with("mysql") {
-                Dialect::MySql
-            } else {
-                Dialect::Postgres
-            };
-            DataSourceConfig::new(dialect, url, 5).validate().unwrap();
+            let m = with(url, properties).unwrap_err();
+            assert!(
+                m.contains("mysql_async (the driver) refuses its pool_min above its pool_max"),
+                "{m}"
+            );
+            for value in ["200", "50", "20"] {
+                assert!(!m.contains(value), "{m}");
+            }
         }
-        // From a JDBC URL, its settings are properties, checked as such.
-        let m = DataSourceConfig::from_jdbc_url("jdbc:mariadb://db/app?stmt_cache_size=64", 5)
-            .unwrap()
-            .validate()
-            .unwrap_err()
-            .to_string();
-        assert!(m.contains("'stmt_cache_size' is refused"), "{m}");
+    }
+
+    /// MySQL and MariaDB TLS is given by Ekbatan's `sslmode` or by mysql_async's own switches,
+    /// never both: each would replace the other. `built_in_roots`, `sslca`, `sslcert` and
+    /// `sslkey` go with either.
+    #[test]
+    fn mysql_tls_is_given_by_sslmode_or_by_mysql_async_not_both() {
+        let with = |url: &str, properties: &[(&str, &str)]| {
+            let mut config = DataSourceConfig::new(Dialect::MariaDb, url, 5);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            config.validate().map_err(|e| e.to_string())
+        };
+        for properties in [
+            &[("require_ssl", "true"), ("verify_identity", "false")][..],
+            &[
+                ("require_ssl", "true"),
+                ("sslca", "/ca.pem"),
+                ("built_in_roots", "false"),
+            ][..],
+            &[("sslmode", "verify_identity"), ("built_in_roots", "false")][..],
+            &[("sslmode", "required"), ("sslca", "/ca.pem")][..],
+        ] {
+            with("mysql://db/app", properties).unwrap();
+        }
+        let m = with(
+            "mysql://db/app",
+            &[("sslmode", "required"), ("require_ssl", "true")],
+        )
+        .unwrap_err();
+        assert!(
+            m.contains("give TLS twice: Ekbatan's 'sslmode' and mysql_async's 'require_ssl'"),
+            "{m}"
+        );
+        let m = with("mysql://db/app?verify_ca=false", &[("sslmode", "disabled")]).unwrap_err();
+        assert!(m.contains("mysql_async's 'verify_ca'"), "{m}");
     }
 
     /// The drivers' own messages for a bad value can repeat it (mysql_async's does, SQLite's
@@ -1552,8 +1605,13 @@ mod tests {
         for (dialect, name) in [
             (Dialect::Postgres, "target_session_attrs"),
             (Dialect::Postgres, "keepalives_idle"),
+            (Dialect::Postgres, "port"),
+            (Dialect::Postgres, "hostaddr"),
             (Dialect::MySql, "compression"),
             (Dialect::MariaDb, "tcp_keepalive"),
+            (Dialect::MySql, "wait_timeout"),
+            (Dialect::MariaDb, "pool_max"),
+            (Dialect::MySql, "require_ssl"),
         ] {
             let m = checked(dialect, name, PASSWORD).unwrap_err();
             assert!(!m.contains(PASSWORD), "{m}");
@@ -1576,14 +1634,16 @@ mod tests {
             ("page_size", "8192"),
             ("synchronous", "normal"),
             ("temp_store", PASSWORD),
-            ("mmap_size", "0"),
+            ("Mmap_Size", "0"),
+            ("Synchronous", "full"),
         ]
         .iter()
         .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
         .collect();
         config.validate().unwrap();
         let settings = config.sqlite_settings().unwrap();
-        assert_eq!(settings.synchronous.as_deref(), Some("NORMAL"));
+        // The last `synchronous` given, whatever its letter case.
+        assert_eq!(settings.synchronous.as_deref(), Some("FULL"));
         assert_eq!(
             settings.other_pragmas,
             [

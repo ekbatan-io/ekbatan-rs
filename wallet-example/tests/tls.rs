@@ -12,6 +12,9 @@
 //!   the chain; an `sslmode` in the URL counts. Without TLS, a URL asking for it is refused.
 //! - Migrations, which run on connections of their own, made by the app's own connection code
 //!   from the same config, with each of the above.
+//! - mysql_async's own TLS switches (`require_ssl`, `verify_ca`, `verify_identity`) instead of
+//!   `sslmode`, read as mysql_async reads them; both at once refused. PostgreSQL's
+//!   `channel_binding` with TLS on. (Both refused until 2026-12-13.)
 
 mod common;
 
@@ -23,6 +26,7 @@ use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::ImageExt;
+use testcontainers_modules::testcontainers::core::ExecCommand;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
 /// What the server reports about this session's encryption: the TLS version, or the
@@ -87,6 +91,15 @@ impl MigrationSessions {
             panic!("the migrations ran; reading back over the app's connection failed: {error}")
         }))
     }
+}
+
+/// The names of `properties`, never their values, for a message.
+fn names(properties: &[(&str, &str)]) -> String {
+    properties
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn config(dialect: Dialect, url: String, properties: &[(&str, &str)]) -> DataSourceConfig {
@@ -187,7 +200,11 @@ async fn mysql_password_login_over_tls() {
             .record(&migrator(properties), status)
             .await
             .unwrap();
-        assert!(version.starts_with("TLSv1."), "{properties:?}: {version:?}");
+        assert!(
+            version.starts_with("TLSv1."),
+            "{}: {version:?}",
+            names(properties)
+        );
     }
     let after_tls = sessions
         .record(&migrator(&[("sslmode", "disabled")]), status)
@@ -209,6 +226,149 @@ async fn mysql_password_login_over_tls() {
          default and with sslmode=required, a wrong password refused unprinted ({refused}), the \
          session's time zone"
     );
+
+    // The server's own CA (MySQL makes one at its first start), for a chain to check.
+    let mut cat = container
+        .exec(ExecCommand::new(["cat", "/var/lib/mysql/ca.pem"]))
+        .await
+        .unwrap();
+    let authority = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tls-mysql-server-ca.pem");
+    std::fs::write(&authority, cat.stdout_to_vec().await.unwrap()).unwrap();
+    mysql_async_tls_switches(Dialect::MySql, port, status, Some(&authority)).await;
+}
+
+/// mysql_async's own TLS switches instead of Ekbatan's `sslmode` (refused until 2026-12-13), for
+/// the app and the migrations, in a database of their own: TLS only with `require_ssl=true`, the
+/// certificate then checked against the roots built in unless `verify_ca=false`, `sslca` added to
+/// them. Given beside `sslmode`, refused before connecting.
+async fn mysql_async_tls_switches(
+    dialect: Dialect,
+    port: u16,
+    status: &'static str,
+    authority: Option<&Path>,
+) {
+    let mut admin = mysql_async::Conn::from_url(format!("mysql://root@127.0.0.1:{port}/test"))
+        .await
+        .unwrap();
+    mysql_async::prelude::Queryable::query_drop(
+        &mut admin,
+        "CREATE DATABASE switches; GRANT ALL ON switches.* TO 'wallet'@'%';",
+    )
+    .await
+    .unwrap();
+    let url = format!("mysql://127.0.0.1:{port}/switches");
+    let mut sessions = MigrationSessions::new(if dialect == Dialect::MySql {
+        "mysql-switches"
+    } else {
+        "mariadb-switches"
+    });
+    let with = |properties: &[(&str, &str)]| config(dialect, url.clone(), properties);
+
+    // `require_ssl=true` alone: the chain and the host name are checked, and the server's own
+    // certificate is no built-in root's.
+    let strict = with(&[("require_ssl", "true")]);
+    let app = session_tls(&strict, status).await.unwrap_err().to_string();
+    let migrations = sessions
+        .record(&strict, status)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(refused.contains("UnknownIssuer"), "{refused}");
+    }
+    // `verify_ca=false` beside it: nothing checked, TLS.
+    let unchecked = with(&[("require_ssl", "true"), ("verify_ca", "false")]);
+    let app = session_tls(&unchecked, status).await.unwrap();
+    let migrations = sessions.record(&unchecked, status).await.unwrap();
+    assert!(
+        app.starts_with("TLSv1.") && migrations.starts_with("TLSv1."),
+        "{app} {migrations}"
+    );
+    // `require_ssl=false`: no TLS, where Ekbatan's default (`preferred`) uses it; and
+    // `verify_ca` without `require_ssl`, which mysql_async reads only beside `require_ssl=true`:
+    // no TLS either.
+    for properties in [&[("require_ssl", "false")][..], &[("verify_ca", "false")]] {
+        let plain = with(properties);
+        let app = session_tls(&plain, status).await.unwrap();
+        let migrations = sessions.record(&plain, status).await.unwrap();
+        assert_eq!(
+            (app.as_str(), migrations.as_str()),
+            ("", ""),
+            "{}",
+            names(properties)
+        );
+    }
+    println!(
+        "{dialect:?}, mysql_async's switches, app and migrations: require_ssl on alone refuses \
+         the server's own certificate (UnknownIssuer); with verify_ca off, {app}; require_ssl \
+         off, and verify_ca off without require_ssl, connect without TLS"
+    );
+
+    if let Some(authority) = authority {
+        // `sslca` is added to the roots: with the server's CA the chain passes, and the host name
+        // fails - mysql_async 0.37 skips that check (`verify_identity=false`) only for an error
+        // rustls 0.23.46 no longer gives; with a CA that signed nothing, the chain fails. Ekbatan's
+        // own `sslmode=VERIFY_CA` goes through the same mysql_async check.
+        let unrelated = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/certs/unrelated-ca.pem");
+        let server_ca = authority.to_str().unwrap();
+        for (properties, expected) in [
+            (
+                vec![
+                    ("require_ssl", "true"),
+                    ("verify_identity", "false"),
+                    ("sslca", server_ca),
+                ],
+                "certificate not valid for name",
+            ),
+            (
+                vec![
+                    ("require_ssl", "true"),
+                    ("verify_identity", "false"),
+                    ("sslca", unrelated),
+                ],
+                "UnknownIssuer",
+            ),
+            (
+                vec![("sslmode", "verify_ca"), ("sslca", server_ca)],
+                "certificate not valid for name",
+            ),
+        ] {
+            let checked = with(&properties);
+            let app = session_tls(&checked, status).await.unwrap_err().to_string();
+            let migrations = sessions
+                .record(&checked, status)
+                .await
+                .unwrap_err()
+                .to_string();
+            for refused in [&app, &migrations] {
+                assert!(
+                    refused.contains(expected),
+                    "{}: {refused}",
+                    names(&properties)
+                );
+            }
+            println!(
+                "{dialect:?}, {}: app and migrations refused ({app})",
+                names(&properties)
+            );
+        }
+    }
+
+    // Both ways at once: refused before connecting, by the app and the migrations, naming them.
+    let both = with(&[("sslmode", "required"), ("require_ssl", "true")]);
+    let app = session_tls(&both, status).await.unwrap_err().to_string();
+    let migrations = sessions
+        .record(&both, status)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(
+            refused.contains("give TLS twice: Ekbatan's 'sslmode' and mysql_async's 'require_ssl'"),
+            "{refused}"
+        );
+    }
+    println!("{dialect:?}, sslmode and require_ssl: app and migrations refused ({app})");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -234,7 +394,7 @@ async fn mariadb_password_login_over_tls() {
 
     let migrated = MigrationSessions::new("mariadb")
         .record(
-            &config(Dialect::MariaDb, url, &[]),
+            &config(Dialect::MariaDb, url.clone(), &[]),
             "(SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS \
              WHERE VARIABLE_NAME = 'Ssl_version')",
         )
@@ -242,6 +402,15 @@ async fn mariadb_password_login_over_tls() {
         .unwrap();
     assert!(migrated.starts_with("TLSv1."), "{migrated:?}");
     println!("MariaDB 11.8, migrations: over {migrated} too");
+
+    mysql_async_tls_switches(
+        Dialect::MariaDb,
+        port,
+        "(SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS \
+         WHERE VARIABLE_NAME = 'Ssl_version')",
+        None,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -448,6 +617,51 @@ async fn postgres_tls_and_certificate_checks() {
     println!(
         "PostgreSQL, app and migrations: sslnegotiation=direct from a YAML and a TOML file \
          encrypts; with prefer, tokio-postgres refuses it ({refused})"
+    );
+
+    // channel_binding (tokio-postgres's; refused until 2026-12-13) over TLS: `require` is refused
+    // on every login, by the app and the migrations - tokio-postgres-rustls hands tokio-postgres
+    // no hash of the server's certificate, so it never binds - and Ekbatan says so after
+    // tokio-postgres's message, which blames the server. `prefer` and `disable` log in, encrypted.
+    for properties in [
+        &[("channel_binding", "require")][..],
+        &[("channel_binding", "require"), ("sslmode", "require")],
+    ] {
+        let bound = config(Dialect::Postgres, url.clone(), properties);
+        let app = session_tls(&bound, encrypted)
+            .await
+            .unwrap_err()
+            .to_string();
+        let migrations = sessions
+            .record(&bound, encrypted)
+            .await
+            .unwrap_err()
+            .to_string();
+        for refused in [&app, &migrations] {
+            assert!(
+                refused.contains("server did not use channel binding")
+                    && refused.contains("tokio-postgres binds no login"),
+                "{refused}"
+            );
+        }
+        println!(
+            "PostgreSQL with ssl=on, a binding demanded ({} given): app and migrations refused \
+             ({app})",
+            names(properties)
+        );
+    }
+    for value in ["prefer", "disable"] {
+        let bound = config(
+            Dialect::Postgres,
+            url.clone(),
+            &[("channel_binding", value)],
+        );
+        assert_eq!(session_tls(&bound, encrypted).await.unwrap(), "true");
+        assert_eq!(sessions.record(&bound, encrypted).await.unwrap(), "true");
+    }
+    println!(
+        "PostgreSQL with ssl=on, channel_binding preferring a binding and turning it off: app \
+         and migrations encrypted"
     );
 }
 
