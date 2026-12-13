@@ -582,9 +582,15 @@ impl Reader<'_> {
                          list (a dotted name split by mistake?)"
                     )));
                 }
-                config
-                    .data_source_properties
-                    .push((name.clone(), self.text(value, &value_path)?));
+                // As the driver writes the value: libpq's and tokio-postgres's switches are 1 and
+                // 0 (`keepalives`), mysql_async's and SQLite's read true and false.
+                let text = match value {
+                    Value::Bool(flag) if config.dialect == crate::Dialect::Postgres => {
+                        if *flag { "1" } else { "0" }.to_owned()
+                    }
+                    _ => self.text(value, &value_path)?,
+                };
+                config.data_source_properties.push((name.clone(), text));
             }
         }
         config

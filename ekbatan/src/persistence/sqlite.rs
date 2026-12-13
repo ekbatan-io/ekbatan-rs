@@ -10,6 +10,7 @@
 
 use std::cmp::Ordering;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
 
@@ -23,6 +24,43 @@ pub(crate) const EVENTLOG_TABLES: &[db_scheduler::jdbc::sqlite::Rename] = &[
     ("`eventlog`.`events`", "`events`"),
     ("`eventlog`.`event_notifications`", "`event_notifications`"),
 ];
+
+/// The PRAGMAs of the SQLite Ekbatan is built with, as `PRAGMA pragma_list` lists them, and its
+/// version.
+pub(crate) struct Pragmas {
+    pub(crate) version: String,
+    pub(crate) names: Vec<String>,
+}
+
+/// [`Pragmas`], read once, from a database in memory.
+pub(crate) fn pragmas() -> Result<&'static Pragmas, crate::Error> {
+    static PRAGMAS: OnceLock<Result<Pragmas, String>> = OnceLock::new();
+    PRAGMAS
+        .get_or_init(|| {
+            use diesel::{Connection, RunQueryDsl};
+            #[derive(diesel::QueryableByName)]
+            struct Name {
+                #[diesel(sql_type = diesel::sql_types::Text)]
+                name: String,
+            }
+            let unread = |e: &dyn std::fmt::Display| format!("SQLite's PRAGMAs can't be read: {e}");
+            let mut connection =
+                diesel::SqliteConnection::establish(":memory:").map_err(|e| unread(&e))?;
+            let names: Vec<Name> =
+                diesel::sql_query("SELECT name FROM pragma_pragma_list ORDER BY name")
+                    .load(&mut connection)
+                    .map_err(|e| unread(&e))?;
+            let version: Name = diesel::sql_query("SELECT sqlite_version() AS name")
+                .get_result(&mut connection)
+                .map_err(|e| unread(&e))?;
+            Ok(Pragmas {
+                version: version.name,
+                names: names.into_iter().map(|n| n.name).collect(),
+            })
+        })
+        .as_ref()
+        .map_err(|e| crate::Error::Config(e.clone()))
+}
 
 /// Opens a connection of Ekbatan's to the file at `path`.
 pub(crate) fn open(

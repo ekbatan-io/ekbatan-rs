@@ -666,8 +666,58 @@ impl Setup {
     }
 }
 
+/// The properties Ekbatan hands to the driver: every one it does not read itself, in the order
+/// written (`validate` has asked the driver about each).
+fn passed<'a>(config: &'a DataSourceConfig, own: &[&str]) -> Vec<(&'a str, &'a str)> {
+    config
+        .data_source_properties
+        .iter()
+        .filter(|(name, _)| !own.contains(&name.as_str()))
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect()
+}
+
+/// `url` with `settings` added after its own query, each `%XX`-escaped, so a property wins over
+/// the URL's setting of the same name (the driver reads the later one).
+fn with_query(url: &str, settings: &[(&str, &str)]) -> String {
+    let (url, fragment) = url
+        .split_once('#')
+        .map_or((url, None), |(u, f)| (u, Some(f)));
+    let mut out = url.to_owned();
+    for (name, value) in settings {
+        let separator = match out.split_once('?') {
+            None => Some('?'),
+            Some((_, query)) if query.is_empty() || query.ends_with('&') => None,
+            Some(_) => Some('&'),
+        };
+        out.extend(separator);
+        out.push_str(&crate::config::url_encoded(name));
+        out.push('=');
+        out.push_str(&crate::config::url_encoded(value));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
 fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
-    let mut pg: tokio_postgres::Config = config.url.parse().map_err(|_| {
+    let is_url = config.url.starts_with("postgres://") || config.url.starts_with("postgresql://");
+    // tokio-postgres reads the driver's settings as it reads the URL's: added to the URL, or to
+    // a `key=value` connection string as libpq writes one.
+    let passed = passed(config, crate::config::POSTGRES_PROPERTIES);
+    let url = if is_url {
+        with_query(&config.url, &passed)
+    } else {
+        let mut conninfo = config.url.clone();
+        for (name, value) in &passed {
+            let value = value.replace('\\', "\\\\").replace('\'', "\\'");
+            conninfo.push_str(&format!(" {name}='{value}'"));
+        }
+        conninfo
+    };
+    let mut pg: tokio_postgres::Config = url.parse().map_err(|_| {
         Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned())
     })?;
     // What neither the config nor the URL says comes from libpq's environment, as psql fills it
@@ -795,16 +845,21 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
             ));
         }
     };
+    // ALPN "postgresql", as libpq 17 sends it: a PostgreSQL 17 server takes TLS straight away
+    // (`sslnegotiation=direct`) only from a client that names the protocol, and ignores the name
+    // otherwise.
+    let tls = tls.map(|mut tls| {
+        tls.alpn_protocols = vec![b"postgresql".to_vec()];
+        tls
+    });
     Ok(Target::Postgres { config: pg, tls })
 }
 
 fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
-    let base = mysql_async::Opts::from_url(&config.url)
+    // mysql_async reads the driver's settings as URL parameters, added to the URL.
+    let passed = passed(config, crate::config::MYSQL_PROPERTIES);
+    let base = mysql_async::Opts::from_url(&with_query(&config.url, &passed))
         .map_err(|_| Error::Config("jdbcUrl is not a MySQL URL mysql_async can read".to_owned()))?;
-    // `client_found_rows`: an UPDATE reports the rows it matched, not only those it changed, as
-    // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
-    // own connections do. The scheduler's heartbeat relies on it (it can write the time already
-    // there), and every count then means the same on all three databases.
     // `stmt_cache_size(0)`: mysql_async's own statement cache off, as diesel-async's own
     // connections have it. Diesel keeps the statements it prepares in its own cache; mysql_async's,
     // full at 32, closed the oldest on the server while Diesel still held it, and running it
@@ -812,8 +867,17 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     let mut builder = mysql_async::OptsBuilder::from_opts(base)
         .user(Some(config.username.clone().unwrap_or_else(os_user)))
         .pass(config.password.clone())
-        .client_found_rows(true)
         .stmt_cache_size(0);
+    // `client_found_rows`: an UPDATE reports the rows it matched, not only those it changed, as
+    // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
+    // own connections do. The scheduler's heartbeat relies on it (it can write the time already
+    // there), and every count then means the same on all three databases. A
+    // `client_found_rows` the config gives wins, as Python's `client_flag` does.
+    let found_rows_given = passed.iter().any(|(name, _)| *name == "client_found_rows")
+        || url_setting(&config.url, "client_found_rows").is_some();
+    if !found_rows_given {
+        builder = builder.client_found_rows(true);
+    }
     let (mut mode, mut ca, mut cert, mut key) = ("preferred".to_owned(), None, None, None);
     let (mut charset, mut collation) = (None, None);
     let mut timezone = "+00:00".to_owned();
@@ -1177,5 +1241,67 @@ impl ServerCertVerifier for ChainOnly {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_verify_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The driver's settings go after the URL's own (the later wins in both drivers), each
+    /// escaped, before any `#`.
+    #[test]
+    fn settings_are_added_after_the_urls_own() {
+        let settings = [("compression", "true"), ("init", "a b&c")];
+        for (url, expected) in [
+            (
+                "mysql://db/app",
+                "mysql://db/app?compression=true&init=a%20b%26c",
+            ),
+            (
+                "mysql://db/app?tcp_nodelay=false",
+                "mysql://db/app?tcp_nodelay=false&compression=true&init=a%20b%26c",
+            ),
+            (
+                "mysql://db/app?",
+                "mysql://db/app?compression=true&init=a%20b%26c",
+            ),
+            (
+                "mysql://db/app?x=1&",
+                "mysql://db/app?x=1&compression=true&init=a%20b%26c",
+            ),
+            (
+                "postgres://db/app#part",
+                "postgres://db/app?compression=true&init=a%20b%26c#part",
+            ),
+        ] {
+            assert_eq!(with_query(url, &settings), expected);
+        }
+        assert_eq!(with_query("mysql://db/app", &[]), "mysql://db/app");
+    }
+
+    /// What the PostgreSQL driver is given: a URL's settings or a connection string's, with the
+    /// property after the URL's own.
+    #[test]
+    fn postgres_reads_the_drivers_settings_from_the_url_and_from_a_connection_string() {
+        use tokio_postgres::config::TargetSessionAttrs;
+        for url in [
+            "postgres://db:5432/app?target_session_attrs=read-only",
+            "host=db port=5432 dbname=app target_session_attrs=read-only",
+        ] {
+            let mut config = DataSourceConfig::new(Dialect::Postgres, url, 1);
+            config.data_source_properties = vec![
+                ("target_session_attrs".to_owned(), "read-write".to_owned()),
+                ("keepalives_idle".to_owned(), "45".to_owned()),
+                ("sslmode".to_owned(), "disable".to_owned()),
+            ];
+            let Target::Postgres { config: pg, tls } = postgres(&config).unwrap() else {
+                panic!("a PostgreSQL target");
+            };
+            assert_eq!(pg.get_target_session_attrs(), TargetSessionAttrs::ReadWrite);
+            assert_eq!(pg.get_keepalives_idle(), Duration::from_secs(45));
+            assert_eq!(pg.get_dbname(), Some("app"));
+            assert!(tls.is_none());
+        }
     }
 }

@@ -63,6 +63,34 @@ impl SqliteConnection {
                 settings.busy_timeout.as_millis()
             ))
             .map_err(setup)?;
+        // The other PRAGMAs before the journal mode: a new file's `page_size`, `encoding` and
+        // `auto_vacuum` take only before it turns to WAL. Those three first, in that order:
+        // `page_size` and `encoding` take only before the file is written, and `auto_vacuum`
+        // (full or incremental) writes it, as `user_version` or `application_id` would. A value
+        // goes as SQL text, which SQLite reads as a number or a keyword where the PRAGMA wants
+        // one. SQLite's own message can repeat the value, so it is not passed on.
+        let mut others: Vec<&(String, String)> = settings.other_pragmas.iter().collect();
+        others.sort_by_key(|(name, _)| {
+            FILE_SHAPING
+                .iter()
+                .position(|shaping| shaping == name)
+                .unwrap_or(FILE_SHAPING.len())
+        });
+        for (name, value) in others {
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                return Err(diesel::ConnectionError::BadConnection(format!(
+                    "'{name}' is not a PRAGMA name"
+                )));
+            }
+            inner
+                .batch_execute(&format!("PRAGMA {name} = '{}'", value.replace('\'', "''")))
+                .map_err(|_| {
+                    diesel::ConnectionError::BadConnection(format!(
+                        "SQLite refused the value given for PRAGMA {name} (the value is not \
+                         shown)"
+                    ))
+                })?;
+        }
         for pragma in settings.pragmas() {
             inner.batch_execute(&pragma).map_err(setup)?;
         }
@@ -75,15 +103,23 @@ impl SqliteConnection {
     }
 }
 
-/// How a SQLite connection is set up: the PRAGMAs it is opened with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// How a SQLite connection is set up: the PRAGMAs it is opened with. `Debug` names the other
+/// PRAGMAs but never shows their values, which may be secrets.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SqliteSettings {
     pub busy_timeout: Duration,
     pub journal_mode: String,
     pub foreign_keys: bool,
     pub synchronous: Option<String>,
     pub cache_size: Option<i64>,
+    /// More PRAGMAs, `(name, value)`, each run as `PRAGMA name = 'value'` after `busy_timeout`
+    /// and before the others above: `page_size`, `encoding` and `auto_vacuum` first, which shape
+    /// a new file, then the rest in this order. A name is lower case letters and `_`.
+    pub other_pragmas: Vec<(String, String)>,
 }
+
+/// The PRAGMAs that shape a new file, in the order they must run, before anything writes it.
+const FILE_SHAPING: [&str; 3] = ["page_size", "encoding", "auto_vacuum"];
 
 impl Default for SqliteSettings {
     fn default() -> Self {
@@ -93,7 +129,28 @@ impl Default for SqliteSettings {
             foreign_keys: true,
             synchronous: None,
             cache_size: None,
+            other_pragmas: Vec::new(),
         }
+    }
+}
+
+impl std::fmt::Debug for SqliteSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SqliteSettings")
+            .field("busy_timeout", &self.busy_timeout)
+            .field("journal_mode", &self.journal_mode)
+            .field("foreign_keys", &self.foreign_keys)
+            .field("synchronous", &self.synchronous)
+            .field("cache_size", &self.cache_size)
+            .field(
+                "other_pragmas",
+                &self
+                    .other_pragmas
+                    .iter()
+                    .map(|(name, _)| (name.as_str(), "<redacted>"))
+                    .collect::<Vec<_>>(),
+            )
+            .finish()
     }
 }
 

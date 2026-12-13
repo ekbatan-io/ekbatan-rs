@@ -9,7 +9,7 @@ mod files;
 mod sharding;
 
 pub use data_source::{DataSourceConfig, MYSQL_PROPERTIES, POSTGRES_PROPERTIES, SQLITE_PROPERTIES};
-pub(crate) use data_source::{POSTGRES_SSL_MODES, os_user};
+pub(crate) use data_source::{POSTGRES_SSL_MODES, os_user, url_encoded};
 pub use sharding::{
     EkbatanConfig, ShardGroupConfig, ShardMemberConfig, ShardingConfig, canonical_key,
 };

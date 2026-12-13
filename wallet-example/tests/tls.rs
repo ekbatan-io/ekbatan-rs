@@ -13,6 +13,8 @@
 //! - Migrations, which run on connections of their own, made by the app's own connection code
 //!   from the same config, with each of the above.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 use ekbatan::migration::Migrator;
@@ -390,6 +392,42 @@ async fn postgres_tls_and_certificate_checks() {
         "true"
     );
     println!("PostgreSQL, app and migrations: sslmode in the URL counts, a property wins");
+
+    // sslnegotiation=direct, from a YAML file and a TOML file: TLS from the first byte, which
+    // PostgreSQL 17 takes from a client that names the protocol (ALPN "postgresql", as libpq 17
+    // names it). tokio-postgres reads the setting: with `prefer`, it refuses it, as libpq does.
+    let base = config(Dialect::Postgres, url.clone(), &[]);
+    for (format, read) in common::read_from_files(
+        "tls-direct",
+        &base,
+        &[("sslmode", "\"require\""), ("sslnegotiation", "\"direct\"")],
+    ) {
+        let direct = read.unwrap();
+        assert_eq!(
+            session_tls(&direct, encrypted).await.unwrap(),
+            "true",
+            "{format}"
+        );
+        assert_eq!(
+            sessions.record(&direct, encrypted).await.unwrap(),
+            "true",
+            "{format}"
+        );
+    }
+    let weak = config(
+        Dialect::Postgres,
+        url.clone(),
+        &[("sslnegotiation", "direct")],
+    );
+    let refused = session_tls(&weak, encrypted).await.unwrap_err().to_string();
+    assert!(
+        refused.contains("may not be used with sslnegotiation=direct"),
+        "{refused}"
+    );
+    println!(
+        "PostgreSQL, app and migrations: sslnegotiation=direct from a YAML and a TOML file \
+         encrypts; with prefer, tokio-postgres refuses it ({refused})"
+    );
 }
 
 /// A server without TLS: a URL asking for it is refused by the app's connections and by the

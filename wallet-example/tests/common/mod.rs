@@ -499,3 +499,66 @@ impl Cluster {
         AsyncDatabaseRegistry::new(GLOBAL, transaction_managers).expect("a registry")
     }
 }
+
+/// `base` (its URL and login) with `properties` under `data-source-properties`, written as a YAML
+/// file and as a TOML file - each value as both formats write it: `"text"`, `10`, `true` - and
+/// read back by `EkbatanConfig::load`: per format, the datasource it holds, or why the file was
+/// refused.
+pub fn read_from_files(
+    tag: &str,
+    base: &DataSourceConfig,
+    properties: &[(&str, &str)],
+) -> Vec<(&'static str, Result<DataSourceConfig, ekbatan::Error>)> {
+    let url = match base.dialect {
+        Dialect::Postgres => base.url.replacen("postgres://", "jdbc:postgresql://", 1),
+        Dialect::MySql => base.url.replacen("mysql://", "jdbc:mysql://", 1),
+        Dialect::MariaDb => base.url.replacen("mysql://", "jdbc:mariadb://", 1),
+        Dialect::Sqlite => base.url.clone(),
+    };
+    let indent = " ".repeat(16);
+    let (mut yaml_login, mut toml_login) = (String::new(), String::new());
+    for (key, value) in [("username", &base.username), ("password", &base.password)] {
+        if let Some(value) = value {
+            yaml_login += &format!("{indent}{key}: \"{value}\"\n");
+            toml_login += &format!("{key} = \"{value}\"\n");
+        }
+    }
+    let (mut yaml_properties, mut toml_properties) = (String::new(), String::new());
+    if !properties.is_empty() {
+        yaml_properties = format!("{indent}data-source-properties:\n");
+        toml_properties =
+            "\n[ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]\n"
+                .to_owned();
+    }
+    for (name, value) in properties {
+        yaml_properties += &format!("{indent}  \"{name}\": {value}\n");
+        toml_properties += &format!("\"{name}\" = {value}\n");
+    }
+    let yaml = format!(
+        "ekbatan:\n  namespace: example.wallet\n  sharding:\n    default-shard:\n      group: 0\n      \
+         member: 0\n    groups:\n      - group: 0\n        name: global\n        members:\n          \
+         - member: 0\n            name: global\n            configs:\n              \
+         primary-config:\n{indent}jdbc-url: \"{url}\"\n{yaml_login}{yaml_properties}"
+    );
+    let toml = format!(
+        "[ekbatan]\nnamespace = \"example.wallet\"\n\n[ekbatan.sharding.default-shard]\ngroup = 0\n\
+         member = 0\n\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"global\"\n\n\
+         [[ekbatan.sharding.groups.members]]\nmember = 0\nname = \"global\"\n\n\
+         [ekbatan.sharding.groups.members.configs.primary-config]\njdbc-url = \"{url}\"\n\
+         {toml_login}{toml_properties}"
+    );
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    [("YAML", "yaml", yaml), ("TOML", "toml", toml)]
+        .into_iter()
+        .map(|(format, extension, text)| {
+            let path = dir.join(format!("{tag}-{:?}.{extension}", base.dialect));
+            std::fs::write(&path, text).unwrap();
+            let read = ekbatan::EkbatanConfig::load(&path).map(|config| {
+                config.sharding.expect("a sharding section").groups[0].members[0]
+                    .primary_config()
+                    .clone()
+            });
+            (format, read)
+        })
+        .collect()
+}
