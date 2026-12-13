@@ -58,12 +58,12 @@ included. Ekbatan reads the ones below itself and sets them on every connection 
 
 **Any other PRAGMA SQLite knows** goes to SQLite as it is: `PRAGMA name = 'value'` on every new
 connection, before the journal mode: `mmap_size`, `temp_store`, `query_only` for a read-only
-pool, `page_size` or `auto_vacuum` for a new file, and the rest of `PRAGMA pragma_list`. Names are
-in lower case. `page_size`, `encoding` and `auto_vacuum` run first, so a new file takes them. A
-few are refused, each saying why: `defer_foreign_keys` (it ends with each transaction),
-`full_column_names` (Ekbatan's jobs read columns by name), `temp_store_directory` (use
-`SQLITE_TMPDIR`), the PRAGMAs that only report (`table_info` ...) and a few more. See
-[Connecting](/reference/connecting/#driver-settings).
+pool, `page_size` or `auto_vacuum` for a new file, and the rest of `PRAGMA pragma_list`. A name
+is read in any letter case, as SQLite reads it (`Cache_Size` is `cache_size`); one SQLite doesn't
+know is refused, since SQLite would skip it in silence. `page_size`, `encoding` and `auto_vacuum`
+run first, so a new file takes them. A few do nothing here or can hurt - `defer_foreign_keys`
+ends with each transaction, `full_column_names` breaks rows read by column name, `schema_version`
+can corrupt the file - see [Settings to know about](/reference/connecting/#settings-to-know-about).
 
 ## Migration order
 

@@ -2009,11 +2009,14 @@ or refuses it. Code in EKB-0122 to EKB-0124, docs in EKB-0125.
    `sqlite3.connect`, whose arguments are not PRAGMAs. In Rust SQLite is the driver. Names are
    in lower case, as `pragma_list` gives them: SQLite takes any case, but a second spelling
    would slip past the refusals below. Today's six names are read by Ekbatan as before.
+   **Replaced by the user's decision the same day: any letter case ("Only Java's refusals").**
 4. **SQLite runs `page_size`, `encoding` and `auto_vacuum` first.** A config file gives its
    settings in name order (the reader's map is sorted), so `auto_vacuum`, which writes a new
    file, ran before `page_size` and the page size was lost (the test read 4096, not 8192). Now
    those three, then the others as given, then Ekbatan's `journal_mode` and the rest.
-5. **Refused because they would do nothing or work against Ekbatan**, each saying what to set:
+5. **Refused because they would do nothing or work against Ekbatan**, each saying what to set
+   (**replaced by the user's decision the same day: each goes to the driver, the docs warn -
+   "Only Java's refusals"**):
    - PostgreSQL `dbname`, `host`, `hostaddr`, `port`: the URL says where to connect. Two places
      saying it could disagree, and logs, `Debug` and the layout show the URL.
    - mysql_async's pool settings (`pool_min`, `pool_max`, `inactive_connection_ttl`,
@@ -2024,7 +2027,8 @@ or refuses it. Code in EKB-0122 to EKB-0124, docs in EKB-0125.
      (run: a read by column name failed), `read_uncommitted` (shared cache only),
      `empty_result_callbacks` (`sqlite3_exec` only), `schema_version` (hides schema changes),
      `temp_store_directory` (not thread-safe), and the 19 PRAGMAs that only report.
-6. **Overlaps: Ekbatan's own name wins, the driver's is refused.** `stmt_cache_size` for
+6. **Overlaps: Ekbatan's own name wins, the driver's is refused** (**replaced the same day: the
+   driver's goes to it and wins where it is given - "Only Java's refusals"**). `stmt_cache_size` for
    `statement-cache-capacity` (mysql_async's cache must stay off: EKB-0122), and mysql_async's
    TLS switches (`require_ssl`, `verify_ca`, `verify_identity`, `built_in_roots`) for `sslmode`,
    `sslca`, `sslcert`, `sslkey`. The refused names are refused in the URL's query too.
@@ -2035,7 +2039,9 @@ or refuses it. Code in EKB-0122 to EKB-0124, docs in EKB-0125.
    `count_changes` (run: migrations and the repository still work), `query_only`,
    `locking_mode`, `writable_schema`, `ignore_check_constraints`, and PostgreSQL's
    `target_session_attrs` (run: `read-only` refuses a primary).
-8. **`channel_binding` is refused, not built.** tokio-postgres-rustls gives tokio-postgres
+8. **`channel_binding` is refused, not built** (**replaced the same day: it goes to
+   tokio-postgres, whose refusal of every login with `require` Ekbatan explains - "Only Java's
+   refusals"**). tokio-postgres-rustls gives tokio-postgres
    nothing to bind the login to, so `require` failed every connection, while psql bound against
    the same server. Fixing it means depending on tokio-rustls directly: a new crate, for the user.
 9. **Every PostgreSQL TLS connection names its protocol (ALPN `postgresql`)**, as libpq 17
@@ -2060,6 +2066,93 @@ Bugs found on the way, each with a test that failed without its fix:
   from the URL, as libpq does, a property winning.
 - **`sslnegotiation=direct`** needed the ALPN name (item 9), in EKB-0123 with the setting.
 
+
+## Only Java's refusals (2026-12-13, the user's decision; DB-CONFIG-LEDGER.md C68, C72, C73, C76, C78-C81)
+
+The user, on the 27 names Rust refused on its own judgment (items 3, 5, 6 and 8 above): "i
+really don't like you to overstep your powers". Decided: Rust refuses only what Java refuses -
+`user` and `password` in any letter case, a blank name; a missing value stays refused by the file
+readers - and every other name goes to the driver, or runs as a PRAGMA on SQLite. Where a setting
+can hurt, the docs warn, from runs ("Settings to know about" in `connecting.md`). The checks that
+only repeat the driver's own refusal (a name or value it can't read) stay.
+
+What each formerly refused name was measured to do (`driver_properties.rs`, `tls.rs`; PostgreSQL
+17, MySQL 8.4, MariaDB 11.8, SQLite 3.54; app and migrator alike):
+
+- PostgreSQL `dbname`, `host`, `hostaddr`, `port`: reach the property's server and database, past
+  a URL host that doesn't exist and a wrong port; two hosts in `host` are tried in turn.
+- `channel_binding`: `require` refuses every login, with TLS on and without ("server did not use
+  channel binding"); `prefer` and `disable` log in.
+- mysql_async's pool settings and `reset_connection`: nothing - three connections held at once
+  with `pool_min` 0 and `pool_max` 1; a connection idle past every timer (1 s each) is the same
+  one, its session variable kept. `pool_max` 5 alone is refused, by mysql_async's own rule.
+- `wait_timeout`: nothing - the server's stays 28800 on both; `init_command` sets it.
+- `stmt_cache_size` 2: the first statement fails once a connection has run three ("Unknown
+  prepared statement handler").
+- `require_ssl` alone refuses the servers' own certificates; with `verify_ca=false`, TLS 1.3;
+  `require_ssl=false`, or `verify_ca` without it, connects without TLS.
+- SQLite `defer_foreign_keys`: off on every connection (SQLite ends it with each transaction,
+  the PRAGMA's own too); `read_uncommitted`, `empty_result_callbacks`: set, change nothing;
+  `full_column_names`: a column selected by name reads as `table.column`, so by-name reads fail -
+  db-scheduler's summary by task fails 3 of its 267 SQLite cases; `SELECT *` and `AS` are
+  untouched; `schema_version`: written into the header; `temp_store_directory`: a folder that
+  exists is taken, one that doesn't fails the connection; the report-only PRAGMAs run, unread.
+
+Judgement calls:
+
+1. **PostgreSQL: a property's `host`, `hostaddr` or `port` replaces the URL's**, as libpq reads
+   them and as every other property wins. tokio-postgres alone adds a second host after the
+   URL's (tried after it), and a second port fails every connection ("invalid number of ports").
+   So where a property gives `host` or `port`, the URL's address is moved into the query, less
+   what the property replaces. Not taken: refusing `host` and `port` beside a URL host (a
+   refusal of Ekbatan's own again), or tokio-postgres's adding (the URL's host would be tried
+   first, the property's only after it fails).
+2. **A `host` property lists hosts as libpq does, `db1,db2`.** tokio-postgres reads a URL's
+   `host=` as one host but splits a `key=value` string's on commas, as libpq; Ekbatan adds the
+   setting to the URL, so it gives each host a `host=` of its own. Not taken: one host named
+   `db1,db2`, which no DNS finds.
+3. **Several hosts: refused in the URL (C4), passed in the `host` setting.** The URL rule is
+   older and was left for you to lift ("Allowing it would be a new feature"); the setting is the
+   driver's, which tries each host when a connection is made (measured, app and migrator). The
+   two now disagree: lift C4, or refuse several hosts in the setting too. Not decided here.
+4. **MySQL, MariaDB TLS: `sslmode` or mysql_async's switches, never both.** Each replaces the
+   other; refused with a message naming both. With a switch given, TLS is as mysql_async reads
+   it - none unless `require_ssl=true`, so Ekbatan's `preferred` default no longer applies, and
+   `verify_ca` alone turns TLS off (documented) - with `sslca`, `sslcert`, `sslkey` added.
+   `built_in_roots` goes with either. Not taken: merging `sslmode` with the switches, refusing
+   only contradictions (many combinations, each a judgment), or keeping `preferred` when only
+   `verify_*` is given (mysql_async reads that as no TLS).
+5. **mysql_async is asked about all the settings at once**, URL's and properties', as the
+   connection hands them over: it reads `pool_min` against `pool_max`. One at a time,
+   `pool_min: 200` with `pool_max: 300` was refused. The message names the settings, never the
+   values (mysql_async's own repeats them).
+6. **SQLite names are lower-cased before they reach SQLite**: SQLite reads them alike, and
+   db-scheduler's connection setup takes lower-case names and runs `page_size`, `encoding` and
+   `auto_vacuum` first by name. Ekbatan's own names count in any case too (`Journal_Mode` is
+   `journal_mode`, so its value wins over the WAL default). `statement-cache-capacity`, not a
+   PRAGMA, is read as written, as on the other databases.
+7. **`channel_binding=require` is passed, and its refusal explained.** It never works here:
+   tokio-postgres-rustls 0.13 hands tokio-postgres no hash of the server's certificate (it
+   parses the certificate as its inner part and fails), so tokio-postgres binds nothing and says
+   the server did not use binding. Ekbatan adds, after that message, that no login binds over
+   its TLS. Not taken: refusing `require` when the config is checked (a refusal Java doesn't
+   make), or fixing binding (needs tokio-rustls directly, a new crate).
+8. **What Ekbatan sets itself gives way to a setting given, in a property or the URL**:
+   `stmt_cache_size` (Ekbatan's `0`), `client_found_rows` (Ekbatan's `true`), and `prefer_socket`
+   beside `socket` (Ekbatan forced `true`, which mysql_async doesn't read when a socket is set).
+9. **Test output names settings, never their values**, the `tls.rs` and `driver_properties.rs`
+   lines included; a few older lines that printed values read back were changed too.
+
+Found while measuring, not changed:
+
+- **On MySQL and MariaDB the host name is always checked.** mysql_async 0.37 skips the name check
+  (`verify_identity=false`, and Ekbatan's own `sslmode=verify_ca`) only when rustls's error text
+  contains "NotValidForName"; rustls 0.23.46 says "certificate not valid for name" instead. A
+  certificate without the host's name is refused even with its CA trusted (measured on MySQL
+  8.4). `sslmode=VERIFY_CA` has acted as `VERIFY_IDENTITY`. Fixing it needs a mysql_async
+  change, or a certificate check of Ekbatan's own. Documented in `connecting.md`, TLS.
+- **`integrity_check` reads a quoted value as a table's name**: every PRAGMA's value goes quoted,
+  so `integrity_check: 1` is refused by SQLite as a table that doesn't exist. Documented.
 
 ## SQLite: the switch to WAL waits `busy_timeout` (2026-12-13, SQLITE-LEDGER.md T7)
 

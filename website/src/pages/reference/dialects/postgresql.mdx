@@ -93,8 +93,11 @@ read. See [Connecting](/reference/connecting/#tls).
 **Driver settings**: Ekbatan reads `sslmode`, `sslrootcert`, `sslcert`, `sslkey`,
 `statement-cache-capacity`, `application_name`, `options`, `connect_timeout`; every other name
 goes to tokio-postgres, as libpq names it (`target_session_attrs`, `keepalives`,
-`tcp_user_timeout`, `sslnegotiation` ...). A Java driver's `ApplicationName` is refused by the
-driver; write `application_name`. See [Connecting](/reference/connecting/#driver-settings). What
+`tcp_user_timeout`, `sslnegotiation`, `host`, `port`, `dbname` ...), a property replacing the
+URL's setting of the same name. A Java driver's `ApplicationName` is refused by the driver; write
+`application_name`. `channel_binding=require` refuses every login (see
+[Settings to know about](/reference/connecting/#settings-to-know-about)). See
+[Connecting](/reference/connecting/#driver-settings). What
 the config leaves out - the user, the
 password, `sslmode` and the rest - is read from libpq's environment (`PGUSER`, `PGPASSWORD` ...)
 and `~/.pgpass`, as psql reads them; see

@@ -100,8 +100,9 @@ determine the database dialect"). A Java driver's other forms - `jdbc:mysql:auro
 `jdbc:mariadb:sequential://`, `jdbc:postgresql:database` with no host - are refused by name,
 with the form that is read.
 
-**One host.** A URL with several (`jdbc:postgresql://h1:5432,h2:5432/wallet`) is refused: there is
-no failover between hosts, and the migrator's driver reads only one.
+**One host in the URL.** A URL with several (`jdbc:postgresql://h1:5432,h2:5432/wallet`) is
+refused: Ekbatan builds no failover between hosts. The `host` driver setting is tokio-postgres's,
+and may list several (see [Driver settings](#driver-settings)).
 
 The URL's query settings become `data_source_properties`, in order, and are checked as such.
 `%XX` escapes are decoded (`application_name=wallet%20service` is `wallet service`); a `+` stays
@@ -173,8 +174,10 @@ shown. `tracing::info!("{layout:?}")` is safe to write. No error message repeats
 
 `data_source_properties` are extra settings for the connection, as `(name, value)` text pairs,
 by the drivers' own names: Java's `dataSourceProperties`. As in Java and Python, **every name
-goes to the driver**, which reads it or refuses it. Ekbatan reads a few names itself, and refuses
-a few that would do nothing or work against it, each with a message saying what to set instead.
+goes to the driver**, which reads it or refuses it. Ekbatan reads a few names itself. It refuses
+only what Java refuses: `user` and `password`, in any letter case, and a blank name. Some
+settings a driver reads do nothing here, or can hurt: [Settings to know about](#settings-to-know-about)
+says which, as measured.
 
 ```yaml
 data-source-properties:
@@ -187,22 +190,27 @@ data-source-properties:
 
 | database | read by | names it reads, besides Ekbatan's own below |
 | --- | --- | --- |
-| PostgreSQL | tokio-postgres, as libpq names them | `target_session_attrs`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_retries`, `tcp_user_timeout`, `sslnegotiation`, `load_balance_hosts` |
-| MySQL, MariaDB | mysql_async, its URL parameters | `compression`, `tcp_keepalive`, `tcp_nodelay`, `max_allowed_packet`, `prefer_socket`, `secure_auth`, `enable_cleartext_plugin`, `client_found_rows` |
-| SQLite | SQLite itself: its PRAGMAs | any PRAGMA it knows (`PRAGMA pragma_list` lists them): `mmap_size`, `temp_store`, `page_size`, `auto_vacuum`, `query_only`, `trusted_schema`, ... |
+| PostgreSQL | tokio-postgres, as libpq names them | `host`, `hostaddr`, `port`, `dbname`, `target_session_attrs`, `keepalives`, `keepalives_idle`, `keepalives_interval`, `keepalives_retries`, `tcp_user_timeout`, `sslnegotiation`, `load_balance_hosts`, `channel_binding` |
+| MySQL, MariaDB | mysql_async, its URL parameters | `compression`, `tcp_keepalive`, `tcp_nodelay`, `max_allowed_packet`, `prefer_socket`, `secure_auth`, `enable_cleartext_plugin`, `client_found_rows`, `stmt_cache_size`, `wait_timeout`, `require_ssl`, `verify_ca`, `verify_identity`, `built_in_roots`, and its own pool's: `pool_min`, `pool_max`, `inactive_connection_ttl`, `ttl_check_interval`, `conn_ttl`, `abs_conn_ttl`, `abs_conn_ttl_jitter`, `reset_connection` |
+| SQLite | SQLite itself: its PRAGMAs | any PRAGMA it knows (`PRAGMA pragma_list` lists them), in any letter case: `mmap_size`, `temp_store`, `page_size`, `auto_vacuum`, `query_only`, `trusted_schema`, ... |
 
 How each one gets there:
 
 - **PostgreSQL**: added to the URL's settings, so tokio-postgres reads them as libpq reads a URL's.
-  A property wins over the URL's setting of the same name.
+  A property replaces the URL's setting of the same name. That holds for `host`, `hostaddr` and
+  `port` too, where tokio-postgres alone would add a second host after the URL's: given one, the
+  URL's own is not used. `host` may list several hosts, `db1,db2`, as libpq's does: tokio-postgres
+  tries each in turn.
 - **MySQL and MariaDB**: added to the URL as mysql_async's parameters
-  (`mysql://host/db?compression=true`). A property wins over the URL's.
+  (`mysql://host/db?compression=true`). A property wins over the URL's. They are read together,
+  as mysql_async reads them.
 - **SQLite**: each runs as `PRAGMA name = 'value'` on every new connection, after `busy_timeout`
   and before Ekbatan's `journal_mode`, `foreign_keys`, `synchronous` and `cache_size`.
   `page_size`, `encoding` and `auto_vacuum` run first, in that order, so they shape a new file:
   SQLite takes them only before the file is first written. SQLite checks few values: most
   PRAGMAs quietly ignore one they can't use (`locking_mode=sometimes`); a value it refuses fails
-  the connection, naming the PRAGMA.
+  the connection, naming the PRAGMA. The value goes quoted, which SQLite reads as a number or a
+  keyword where the PRAGMA wants one.
 
 ### Ekbatan's own names
 
@@ -224,7 +232,7 @@ Ekbatan reads these itself, as it always has.
 
 | name | what it does |
 | --- | --- |
-| `sslmode` | `disabled`, `preferred` (the default), `required`, `verify_ca`, `verify_identity` - any letter case |
+| `sslmode` | `disabled`, `preferred` (the default), `required`, `verify_ca`, `verify_identity` - any letter case. Or mysql_async's own `require_ssl`, `verify_ca`, `verify_identity` instead - not both (see [TLS](#tls)) |
 | `sslca` | a CA certificate file to trust, beside the built-in ones |
 | `sslcert`, `sslkey` | a client certificate and its key |
 | `charset`, `collation` | the session's character set and collation |
@@ -234,7 +242,7 @@ Ekbatan reads these itself, as it always has.
 | `init_command` | one SQL statement run on every new connection, after the settings above: `SET SESSION wait_timeout = 600` |
 | `connect_timeout` | as above |
 
-**SQLite** (`SQLITE_PROPERTIES`), each set on every new connection:
+**SQLite** (`SQLITE_PROPERTIES`), each set on every new connection, its name in any letter case:
 
 | name | what it does |
 | --- | --- |
@@ -243,48 +251,57 @@ Ekbatan reads these itself, as it always has.
 | `synchronous` | `off`, `normal`, `full`, `extra`, or `0` to `3`. SQLite's own unless set |
 | `foreign_keys` | `true` or `false` (`on`/`off`, `1`/`0`, `yes`/`no`). **On** unless set, so SQLite checks your `FOREIGN KEY`s |
 | `cache_size` | SQLite's page cache: a number of pages, or of KiB when negative. SQLite's own unless set |
-| `statement-cache-capacity` | as above |
+| `statement-cache-capacity` | as above (not a PRAGMA: written as here) |
 
-### Refused names
+### Settings to know about
 
-| database | name | why | set instead |
-| --- | --- | --- | --- |
-| all | `user`, `password`, in any letter case | they would quietly win over the login | `username`, `password` |
-| PostgreSQL | `dbname`, `host`, `hostaddr`, `port` | they say which server and database to reach, which the URL says | put them in the URL |
-| PostgreSQL | `channel_binding` | the TLS library Ekbatan uses (tokio-postgres-rustls) gives tokio-postgres nothing to bind the login to: `require` fails every connection, the other values change nothing | `sslmode=verify-full` makes sure of the server |
-| MySQL, MariaDB | `pool_min`, `pool_max` | they size mysql_async's own pool, which Ekbatan does not use | `minimumIdle`, `maximumPoolSize` |
-| MySQL, MariaDB | `inactive_connection_ttl`, `ttl_check_interval`, `conn_ttl` | mysql_async's own pool | `idleTimeout` |
-| MySQL, MariaDB | `abs_conn_ttl`, `abs_conn_ttl_jitter` | mysql_async's own pool | Ekbatan's pool replaces a connection after 30 minutes |
-| MySQL, MariaDB | `reset_connection` | mysql_async resets a connection as it goes back into its own pool, which Ekbatan does not use | - |
-| MySQL, MariaDB | `wait_timeout` | only mysql_async's own pool reads it; the server's `wait_timeout` stays as it was | `init_command`: `SET SESSION wait_timeout = 600` |
-| MySQL, MariaDB | `stmt_cache_size` | mysql_async's statement cache would close statements Diesel's cache still holds | `statement-cache-capacity` |
-| MySQL, MariaDB | `require_ssl`, `verify_ca`, `verify_identity`, `built_in_roots` | TLS is set by Ekbatan's own names | `sslmode`, `sslca`, `sslcert`, `sslkey` |
-| SQLite | `defer_foreign_keys` | SQLite turns it off at each `COMMIT` and `ROLLBACK`: it would hold for a connection's first transaction only | `DEFERRABLE INITIALLY DEFERRED` on the foreign key |
-| SQLite | `read_uncommitted` | it works only on SQLite's shared cache, which Ekbatan never opens | - |
-| SQLite | `empty_result_callbacks` | it changes only `sqlite3_exec`'s callbacks, which Ekbatan never passes | - |
-| SQLite | `full_column_names` | it names result columns `table.column`, and Ekbatan's jobs read rows by column name | - |
-| SQLite | `schema_version` | SQLite uses it to notice a schema change; set on every connection, it hides the migrations' changes, and SQLite warns it can corrupt the file | - |
-| SQLite | `temp_store_directory` | it changes a setting the whole process shares, which must not change while other connections are open | the `SQLITE_TMPDIR` environment variable |
-| SQLite | a PRAGMA that only reports: `table_info`, `integrity_check`, `pragma_list`, ... | set on a connection it does nothing | - |
+Each goes to the driver; until 2026-12-13 Ekbatan refused them. What each does here was measured
+where it shows, on PostgreSQL 17, MySQL 8.4, MariaDB 11.8 and SQLite 3.54
+(`wallet-example/tests/driver_properties.rs` and `tls.rs`), for the app's connections and the
+migrator's alike; the rest is the driver's own word.
 
-A name refused for doing nothing or working against Ekbatan is refused in a URL's query too
-(`mysql://db/app?pool_max=20`).
+| database | name | what it does here |
+| --- | --- | --- |
+| PostgreSQL | `host`, `hostaddr`, `port`, `dbname` | the server and database to reach, each replacing the URL's. The URL a log shows is then not where the app connects |
+| PostgreSQL | `channel_binding` | **`require` refuses every login**: tokio-postgres binds no login over the TLS Ekbatan gives it (tokio-postgres-rustls) - psql binds on the same server - and Ekbatan's message says so. `prefer`, the default, and `disable` change nothing. To make sure of the server, use `sslmode=verify-full` |
+| MySQL, MariaDB | `pool_min`, `pool_max`, `inactive_connection_ttl`, `ttl_check_interval`, `conn_ttl`, `abs_conn_ttl`, `abs_conn_ttl_jitter`, `reset_connection` | **nothing**: they set mysql_async's own pool, and Ekbatan's pool is its own. With `pool_min: 0` and `pool_max: 1`, three connections were held at once; with every timer at 1 second and `reset_connection` on, a connection left idle past them all was the same connection, its session variables kept. mysql_async still checks them: it refuses a `pool_max` below its `pool_min` (10 unless set). Set `maximumPoolSize`, `minimumIdle` and `idleTimeout` |
+| MySQL, MariaDB | `wait_timeout` | **nothing**: only mysql_async's own pool reads it. The server's `wait_timeout` stays as it was (28800 on both). To change the server's: `init_command: SET SESSION wait_timeout = 600` |
+| MySQL, MariaDB | `stmt_cache_size` | **brings back "Unknown prepared statement handler"**: it wins over Ekbatan's `0`, and mysql_async then closes the statements past its cache while Diesel's own cache still holds them. With `2`, the first statement failed once a connection had run three. Leave it out; `statement-cache-capacity` sets Diesel's cache |
+| MySQL, MariaDB | `require_ssl`, `verify_ca`, `verify_identity` | **TLS as mysql_async reads it, instead of `sslmode`**: TLS only with `require_ssl=true`. Ekbatan's default, `preferred`, then no longer applies: `require_ssl=false`, or `verify_ca` without `require_ssl`, connects without TLS. See [TLS](#tls) |
+| MySQL, MariaDB | `built_in_roots` | `false`: only `sslca` is trusted, not the built-in CAs (mysql_async's word: no test server here has a certificate from a built-in CA). Goes with `sslmode` or with mysql_async's own switches |
+| SQLite | `defer_foreign_keys` | **nothing**: SQLite turns it off at the end of every transaction, the PRAGMA's own too, so a new connection has it off. Declare the foreign key `DEFERRABLE INITIALLY DEFERRED`, or run the PRAGMA inside your transaction |
+| SQLite | `read_uncommitted` | **nothing**: it works only on SQLite's shared cache, which Ekbatan never opens |
+| SQLite | `empty_result_callbacks` | **nothing**: it changes only `sqlite3_exec`'s callbacks, which Ekbatan never passes |
+| SQLite | `full_column_names` | **breaks rows read by column name**: a column selected by name comes back as `table.column` ("Column `seen` was not present in query"). The distributed jobs' summary by task fails so (3 of db-scheduler's 267 cases on SQLite). `SELECT *`, `AS` names and Diesel's typed queries are not affected. Leave it off |
+| SQLite | `schema_version` | **can corrupt the file**: it is written into the file's header on every new connection. SQLite uses it to notice a schema change: set back, it hides the migrations' changes from connections already open, and SQLite warns that this can corrupt the file. Leave it off |
+| SQLite | `temp_store_directory` | a setting the whole process shares, changed again by each new connection while others are open, which SQLite says is not safe; SQLite has deprecated it. A folder that doesn't exist fails the connection. The `SQLITE_TMPDIR` environment variable does the same safely |
+| SQLite | a PRAGMA that only reports: `table_info`, `integrity_check`, `pragma_list`, ... | runs on every new connection, its report unread. `integrity_check` reads the whole file each time, and reads the quoted value as a table's name: `1` is refused |
 
 ### The rules
 
-- **Names are exactly as the driver reads them**, letter case included. A Java driver's name is
-  refused by the driver: Java's `ApplicationName` is `application_name` here, Connector/J's
+- **Names are exactly as the driver reads them**, letter case included, except SQLite's: SQLite
+  reads a PRAGMA's name in any letter case (`Cache_Size`), so Ekbatan does. A Java driver's name
+  is refused by the driver: Java's `ApplicationName` is `application_name` here, Connector/J's
   `sessionVariables` is `init_command`.
-- **A value the driver can't read** is refused when the config is checked - on PostgreSQL, MySQL
-  and MariaDB the driver itself is asked - naming the setting, never the value. On SQLite, SQLite
-  reads the value as each connection opens.
+- **Refused, as in Java**: `user` and `password`, in any letter case - they would quietly win over
+  the login; set `username` and `password` - and a blank name. No other name is read as the login:
+  tokio-postgres reads `user` and `password`, mysql_async no login among its settings.
+- **A name or a value the driver can't read** is refused when the config is checked - on
+  PostgreSQL, MySQL and MariaDB the driver itself is asked, with all the settings at once, as it
+  will read them - naming the setting, never the value. On SQLite, a name SQLite doesn't know is
+  refused, since SQLite would skip it in silence; SQLite reads the value as each connection
+  opens.
 - **A config file's `true` and `false`** are written as the driver reads them: `1` and `0` on
   PostgreSQL, as libpq writes them (`keepalives: false`), `true` and `false` on the others.
-- **`client_found_rows`** (MySQL, MariaDB): Ekbatan counts the rows an `UPDATE` finds, not only
-  those it changes, as PostgreSQL does; its distributed jobs need that. `client_found_rows=false`
-  wins over it for the pool it is set on, as Python's `client_flag` does.
-- **The migrator's connection reads them too**: it is opened by the same code from the same
-  config, so `target_session_attrs`, `compression` or a PRAGMA apply to it as to the app's.
+- **Where Ekbatan sets something itself, a setting given wins**: `client_found_rows=false` over
+  Ekbatan's `true` (MySQL, MariaDB: Ekbatan counts the rows an `UPDATE` finds, not only those it
+  changes, as PostgreSQL does, for its distributed jobs), `stmt_cache_size` over Ekbatan's `0`,
+  `prefer_socket` beside `socket`, and on PostgreSQL `host`, `hostaddr`, `port` and `dbname` over
+  the URL's. Two settings that would replace each other are refused: `sslmode` with mysql_async's
+  `require_ssl`, `verify_ca` or `verify_identity`.
+- **The migrator's connection and the distributed jobs' read them too**: they are opened by the
+  same code from the same config, so `target_session_attrs`, `compression` or a PRAGMA apply to
+  them as to the app's.
 - **Every value is treated as a secret** and never printed: not in `Debug`, not in an error, not
   even where the driver's own message would repeat it (mysql_async's and SQLite's do). Ekbatan's
   message names the setting only.
@@ -361,19 +378,35 @@ server for it. It needs `sslmode` `require` or stricter; tokio-postgres refuses 
 Ekbatan names the protocol in the TLS handshake (ALPN `postgresql`), as libpq 17 does, which
 PostgreSQL 17 asks of a direct connection.
 
-**Channel binding is not available**: `channel_binding` is refused (see
-[Refused names](#refused-names)).
+**Channel binding is not available**: with `channel_binding=require`, every login is refused, as
+tokio-postgres binds none over the TLS Ekbatan gives it (see
+[Settings to know about](#settings-to-know-about)).
+
+**MySQL and MariaDB: `sslmode`, or mysql_async's own switches.** Instead of `sslmode`, TLS can be
+set by mysql_async's `require_ssl`, `verify_ca` and `verify_identity`, read as mysql_async reads
+them: TLS only with `require_ssl=true`; the chain and the host name are then checked, against the
+built-in CAs and `sslca`, unless `verify_ca=false` or `verify_identity=false`. Ekbatan's
+`preferred` default does not apply then: `require_ssl=false`, or `verify_ca` alone, connects
+without TLS. `sslca`, `sslcert`, `sslkey` and `built_in_roots` go with either way; `sslmode` with
+one of the three switches is refused, since each would replace the other.
+
+**On MySQL and MariaDB, the host name is always checked** when the certificate is:
+`verify_identity=false` and `sslmode=verify_ca` mean to check the chain alone, but mysql_async
+0.37 skips the name check only for an error rustls 0.23.46 no longer gives. A certificate without
+the host's name is refused, even with its CA trusted (measured on MySQL 8.4, whose own certificate
+names no host).
 
 **Migrations use the same settings.** They run on a connection of their own, made from the same
 `DataSourceConfig`, and each setting means the same there. There is one difference, on MySQL 8.4
 with TLS off; see below.
 
 Tested on the three databases (`wallet-example/tests/tls.rs`), for the app's connections and the
-migrations' alike: password logins over TLS 1.3 on MySQL 8.4 and MariaDB 11.8. On PostgreSQL with
-TLS on, `require`, `prefer` and `allow` encrypt; `verify-full` refuses a self-signed certificate;
-`require` with an `sslrootcert` checks the chain; an `sslmode` in the URL counts, `verify-full`
-too; and `sslnegotiation=direct` encrypts from the first byte. Without TLS,
-`require` is refused. No password appears in any error.
+migrations' alike: password logins over TLS 1.3 on MySQL 8.4 and MariaDB 11.8, and mysql_async's
+own switches. On PostgreSQL with TLS on, `require`, `prefer` and `allow` encrypt; `verify-full`
+refuses a self-signed certificate; `require` with an `sslrootcert` checks the chain; an `sslmode`
+in the URL counts, `verify-full` too; `sslnegotiation=direct` encrypts from the first byte; and
+`channel_binding=require` is refused. Without TLS, `require` is refused. No password appears in
+any error.
 
 ### MySQL 8.4 and logins without TLS
 

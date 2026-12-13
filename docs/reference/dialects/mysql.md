@@ -104,9 +104,10 @@ key and read the password. Tested (`wallet-example/tests/tls.rs`).
 **Driver settings**: Ekbatan reads `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`,
 `collation`, `statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`;
 every other name goes to mysql_async as a URL parameter (`compression`, `tcp_keepalive`,
-`max_allowed_packet`, `client_found_rows` ...). Its pool settings (`pool_max`, `wait_timeout` ...)
-are refused, since Ekbatan has its own pool: each refusal says what to set instead. See
-[Connecting](/reference/connecting/#driver-settings). With no `username`, the login is the
+`max_allowed_packet`, `client_found_rows` ...). Its own pool's settings (`pool_max`,
+`wait_timeout` ...) do nothing, since Ekbatan has its own pool, and `stmt_cache_size` brings back
+"Unknown prepared statement handler": see
+[Settings to know about](/reference/connecting/#settings-to-know-about). With no `username`, the login is the
 operating-system user's, as with the `mysql` client.
 
 ## See also

@@ -71,8 +71,8 @@ parse the file into a `serde_json::Value` yourself and hand it to
   no quotes.
 - **Driver settings are named as the Rust drivers name them**: `application_name`, where a Java
   file has pgJDBC's `ApplicationName`. Every name goes to the driver, which reads it or refuses
-  it; a few that would do nothing or work against Ekbatan are refused, saying what to set
-  instead. See [Driver settings](/reference/connecting/#driver-settings).
+  it; only `user` and `password` are refused, as in Java. Some do nothing here or can hurt: see
+  [Settings to know about](/reference/connecting/#settings-to-know-about).
 
 ### TOML
 
