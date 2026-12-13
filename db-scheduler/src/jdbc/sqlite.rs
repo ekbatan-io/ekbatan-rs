@@ -16,7 +16,7 @@
 use std::error::Error as StdError;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use diesel::QueryResult;
 use diesel::connection::{
@@ -56,7 +56,8 @@ impl SqliteConnection {
         let mut inner = diesel::SqliteConnection::establish(path)?;
         let setup =
             |e: diesel::result::Error| diesel::ConnectionError::CouldntSetupConfiguration(e);
-        // The wait first, so the PRAGMAs after it wait for a busy file too.
+        // The wait first, so the PRAGMAs after it wait for a busy file too. Where SQLite skips
+        // that wait, each PRAGMA tries again for as long (`busy_retried`).
         inner
             .batch_execute(&format!(
                 "PRAGMA busy_timeout = {}",
@@ -82,17 +83,18 @@ impl SqliteConnection {
                     "'{name}' is not a PRAGMA name"
                 )));
             }
-            inner
-                .batch_execute(&format!("PRAGMA {name} = '{}'", value.replace('\'', "''")))
-                .map_err(|_| {
-                    diesel::ConnectionError::BadConnection(format!(
-                        "SQLite refused the value given for PRAGMA {name} (the value is not \
-                         shown)"
-                    ))
-                })?;
+            let sql = format!("PRAGMA {name} = '{}'", value.replace('\'', "''"));
+            busy_retried(settings.busy_timeout, || inner.batch_execute(&sql)).map_err(|e| {
+                if is_busy(&e) {
+                    return setup(e);
+                }
+                diesel::ConnectionError::BadConnection(format!(
+                    "SQLite refused the value given for PRAGMA {name} (the value is not shown)"
+                ))
+            })?;
         }
         for pragma in settings.pragmas() {
-            inner.batch_execute(&pragma).map_err(setup)?;
+            busy_retried(settings.busy_timeout, || inner.batch_execute(&pragma)).map_err(setup)?;
         }
         Ok(SqliteConnection { inner, renames })
     }
@@ -408,5 +410,70 @@ impl<R> Drop for WaitOnDrop<R> {
         } else {
             self.finished.wait();
         }
+    }
+}
+
+/// Runs `step`, again while SQLite answers "database is locked", until `limit` has passed.
+/// SQLite skips `busy_timeout`'s wait where waiting could deadlock: when several connections
+/// turn a new file to WAL at once, each holds a read lock and wants the file to itself, and all
+/// but one are refused at once. This gives them the wait the setting asks for.
+fn busy_retried<T>(limit: Duration, mut step: impl FnMut() -> QueryResult<T>) -> QueryResult<T> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match step() {
+            Err(e) if is_busy(&e) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// SQLite's "database is locked" (`SQLITE_BUSY`), as Diesel reports it.
+fn is_busy(error: &diesel::result::Error) -> bool {
+    matches!(
+        error,
+        diesel::result::Error::DatabaseError(_, info) if info.message().contains("database is locked")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eight connections opening one new file at the same moment all get set up. As they turn
+    /// it to WAL, SQLite refuses all but one of them at once, without `busy_timeout`'s wait (it
+    /// skips the wait where waiting could deadlock); each must try again within that time.
+    #[test]
+    fn connections_opening_a_new_file_at_once_all_get_set_up() {
+        let dir = std::env::temp_dir().join(format!("ekbatan-wal-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut failures = Vec::new();
+        for trial in 0..200 {
+            let path = dir
+                .join(format!("t{trial}.db"))
+                .to_string_lossy()
+                .into_owned();
+            let gate = Arc::new(std::sync::Barrier::new(8));
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    let (gate, path) = (Arc::clone(&gate), path.clone());
+                    std::thread::spawn(move || {
+                        gate.wait();
+                        SqliteConnection::open(&path, &SqliteSettings::default(), &[])
+                            .err()
+                            .map(|e| e.to_string())
+                    })
+                })
+                .collect();
+            failures.extend(threads.into_iter().filter_map(|t| t.join().unwrap()));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            failures.is_empty(),
+            "{} connections of 1600 failed, the first: {:?}",
+            failures.len(),
+            failures.first()
+        );
     }
 }

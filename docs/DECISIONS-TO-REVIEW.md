@@ -2060,3 +2060,20 @@ Bugs found on the way, each with a test that failed without its fix:
   from the URL, as libpq does, a property winning.
 - **`sslnegotiation=direct`** needed the ALPN name (item 9), in EKB-0123 with the setting.
 
+
+## SQLite: the switch to WAL waits `busy_timeout` (2026-12-13, SQLITE-LEDGER.md T7)
+
+CI's `migration_rules` `on_sqlite` failed once, in `several_at_once` (eight migrators starting on
+new files at the same moment): one connection got "database is locked" while being set up.
+SQLite refuses the switch of a new file to WAL at once, without `busy_timeout`'s wait, when
+waiting could deadlock: each connection holds a read lock and wants the file to itself. Eight
+connections opening one new file at once, 200 times: 39 of 1,600 failed, all within 2 seconds.
+
+Setting a connection up now tries each PRAGMA again while SQLite answers "database is locked",
+for up to `busy_timeout`, then fails as before. This reverses T7, where the connection failed at
+once "as SQLite does" when another program was writing a file not yet in WAL: that connection now
+waits up to `busy_timeout` too, and goes on if the other program is done by then. The other way
+was to keep failing at once and change only the test, so that it switched the files to WAL
+before starting the eight; it was not taken, because several app processes starting on a new
+file would then still fail now and then. Transactions are untouched: nothing retries a writer
+that waited `busy_timeout`.

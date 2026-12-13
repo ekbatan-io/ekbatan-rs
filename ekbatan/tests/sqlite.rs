@@ -752,9 +752,10 @@ async fn a_writer_waits_busy_timeout_then_fails_with_database_is_locked() {
 }
 
 /// A file another program made in rollback-journal mode (SQLite's default), while it writes:
-/// a connection can't switch it to WAL then, and SQLite fails that at once, without the
-/// `busy_timeout` wait. Once the other program is done, the switch goes through, and WAL stays
-/// set in the file for every connection after.
+/// a connection can't switch it to WAL then. SQLite refuses the switch at once, without the
+/// `busy_timeout` wait, so the connection tries again for that long: the other program still
+/// writing then, it fails with "database is locked"; done by then, the switch goes through, and
+/// WAL stays set in the file for every connection after.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_another_program_is_writing_can_t_be_switched_to_wal_until_it_s_done() {
     let db = TempDb::new("not-wal-yet");
@@ -766,6 +767,7 @@ async fn a_file_another_program_is_writing_can_t_be_switched_to_wal_until_it_s_d
     .unwrap();
     let ours = db.provider(1, &[("busy_timeout", "1000")]);
 
+    // Still writing once busy_timeout has passed: refused, after that wait.
     let began = Instant::now();
     let error = ours
         .db()
@@ -773,13 +775,28 @@ async fn a_file_another_program_is_writing_can_t_be_switched_to_wal_until_it_s_d
         .await
         .unwrap_err();
     assert!(error.to_string().contains("database is locked"), "{error}");
+    let waited = began.elapsed();
     assert!(
-        began.elapsed() < Duration::from_millis(500),
+        waited >= Duration::from_millis(1000) && waited < Duration::from_secs(5),
+        "{waited:?}"
+    );
+
+    // Done within busy_timeout: the switch goes through.
+    let done = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        diesel::connection::SimpleConnection::batch_execute(&mut other, "COMMIT").unwrap();
+    });
+    let began = Instant::now();
+    ours.db()
+        .execute(diesel::sql_query("SELECT 1"))
+        .await
+        .unwrap();
+    assert!(
+        began.elapsed() >= Duration::from_millis(250),
         "{:?}",
         began.elapsed()
     );
-
-    diesel::connection::SimpleConnection::batch_execute(&mut other, "COMMIT").unwrap();
+    done.join().unwrap();
     assert_eq!(
         word(
             &ours,
