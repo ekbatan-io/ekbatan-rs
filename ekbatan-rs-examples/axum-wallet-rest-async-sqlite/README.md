@@ -55,7 +55,7 @@ cargo run -p axum-wallet-rest-async-sqlite
 
 The app runs its migrations at startup; the API is at `http://localhost:8080/wallets`. The
 database file comes from `ekbatan.toml`, where `DATABASE_URL` overrides the default
-(`jdbc:sqlite:wallet.db`); `PORT` changes the port.
+(`sqlite://wallet.db`); `PORT` changes the port.
 
 ```bash
 # Open

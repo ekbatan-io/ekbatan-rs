@@ -76,7 +76,7 @@ services:
     "sqlite": {
         "name": "SQLite",
         "dialect": "Sqlite",
-        "url": "jdbc:sqlite:wallet.db",
+        "url": "sqlite://wallet.db",
     },
 }
 
@@ -197,7 +197,7 @@ use testcontainers_modules::testcontainers::runners::AsyncRunner;
     };""",
             """    // The shipped config file, read as `main` reads it, with a file in a temporary folder in its
     // placeholder.
-    let url = format!("jdbc:sqlite:{}", folder.0.join("wallet.db").display());
+    let url = format!("sqlite://{}", folder.0.join("wallet.db").display());
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         _ => None,
@@ -281,7 +281,7 @@ own, `wallet.db`, in the working directory.""",
             """database address comes from `ekbatan.toml`, where `DATABASE_URL`, `DATABASE_USER` and
 `DATABASE_PASSWORD` override the defaults; `PORT` changes the port.""",
             """database file comes from `ekbatan.toml`, where `DATABASE_URL` overrides the default
-(`jdbc:sqlite:wallet.db`); `PORT` changes the port.""",
+(`sqlite://wallet.db`); `PORT` changes the port.""",
         )
         text = replace(
             text,

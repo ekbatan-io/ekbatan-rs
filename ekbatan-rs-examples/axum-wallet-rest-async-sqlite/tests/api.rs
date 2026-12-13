@@ -85,7 +85,7 @@ async fn the_wallet_api_end_to_end() {
 
     // The shipped config file, read as `main` reads it, with a file in a temporary folder in its
     // placeholder.
-    let url = format!("jdbc:sqlite:{}", folder.0.join("wallet.db").display());
+    let url = format!("sqlite://{}", folder.0.join("wallet.db").display());
     let env = move |name: &str| match name {
         "DATABASE_URL" => Some(url.clone()),
         _ => None,
