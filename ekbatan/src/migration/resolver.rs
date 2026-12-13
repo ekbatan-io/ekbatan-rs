@@ -18,6 +18,9 @@ pub(crate) struct Resource {
     /// `script`.
     pub relative_path: String,
     pub file_name: String,
+    /// The file's path as its location gives it (Flyway's `getAbsolutePath`): the folder joined
+    /// with the path inside it; for embedded files, the path inside the binary.
+    pub absolute_path: String,
     /// Where the file is: its absolute path, or its path inside the binary for embedded files.
     pub physical_location: String,
     pub text: String,
@@ -25,40 +28,59 @@ pub(crate) struct Resource {
     pub conf: Option<String>,
 }
 
-/// Flyway's `MigrationType` names, as the history's `type` column holds them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// The migration types Flyway 13.10.3 knows, as the history's `type` column holds them: its
+/// `CoreMigrationType` and the baseline-migration plugin's `BaselineMigrationType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum MigrationType {
     Schema,
     Baseline,
     Delete,
     Sql,
+    Jdbc,
+    Script,
+    UndoScript,
+    Custom,
     SqlBaseline,
-    /// A type this port never resolves (`JDBC`, Flyway Teams' kinds): kept as written.
-    Other(String),
+    JdbcBaseline,
 }
 
 impl MigrationType {
-    pub(crate) fn from_column(text: &str) -> MigrationType {
-        match text {
+    /// A history row's type, as Flyway's `handlesType` and `fromString` read it: `SPRING_JDBC`
+    /// is `JDBC`; any other name is refused with Flyway's words (it reads none of Flyway
+    /// Teams' types).
+    pub(crate) fn from_column(text: &str) -> Result<MigrationType, String> {
+        Ok(match text {
             "SCHEMA" => MigrationType::Schema,
             "BASELINE" => MigrationType::Baseline,
             "DELETE" => MigrationType::Delete,
             "SQL" => MigrationType::Sql,
-            // Flyway reads the name it used before 10 as today's.
-            "SQL_BASELINE" | "SQL_STATE_SCRIPT" => MigrationType::SqlBaseline,
-            "SPRING_JDBC" => MigrationType::Other("JDBC".to_owned()),
-            other => MigrationType::Other(other.to_owned()),
-        }
+            "JDBC" | "SPRING_JDBC" => MigrationType::Jdbc,
+            "SCRIPT" => MigrationType::Script,
+            "UNDO_SCRIPT" => MigrationType::UndoScript,
+            "CUSTOM" => MigrationType::Custom,
+            "SQL_BASELINE" => MigrationType::SqlBaseline,
+            "JDBC_BASELINE" => MigrationType::JdbcBaseline,
+            other => {
+                return Err(format!(
+                    "Unknown migration type '{other}' found in schema history.\nYou might be \
+                     missing a required extension JAR on the classpath."
+                ));
+            }
+        })
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub(crate) fn as_str(&self) -> &'static str {
         match self {
             MigrationType::Schema => "SCHEMA",
             MigrationType::Baseline => "BASELINE",
             MigrationType::Delete => "DELETE",
             MigrationType::Sql => "SQL",
+            MigrationType::Jdbc => "JDBC",
+            MigrationType::Script => "SCRIPT",
+            MigrationType::UndoScript => "UNDO_SCRIPT",
+            MigrationType::Custom => "CUSTOM",
             MigrationType::SqlBaseline => "SQL_BASELINE",
-            MigrationType::Other(name) => name,
+            MigrationType::JdbcBaseline => "JDBC_BASELINE",
         }
     }
 
@@ -70,13 +92,30 @@ impl MigrationType {
         )
     }
 
-    /// Flyway's `isBaseline`.
+    /// Flyway's `isBaseline`: the baseline marker and the baseline migrations.
     pub(crate) fn is_baseline(&self) -> bool {
-        matches!(self, MigrationType::Baseline | MigrationType::SqlBaseline)
+        matches!(
+            self,
+            MigrationType::Baseline | MigrationType::SqlBaseline | MigrationType::JdbcBaseline
+        )
+    }
+
+    /// A baseline migration's row (Flyway's `BaselineAppliedMigration`), not the marker.
+    pub(crate) fn is_baseline_migration(&self) -> bool {
+        matches!(
+            self,
+            MigrationType::SqlBaseline | MigrationType::JdbcBaseline
+        )
     }
 
     pub(crate) fn is_undo(&self) -> bool {
-        matches!(self, MigrationType::Other(name) if name == "UNDO_SQL" || name == "UNDO_JDBC" || name == "UNDO_SCRIPT")
+        matches!(self, MigrationType::UndoScript)
+    }
+}
+
+impl std::fmt::Display for MigrationType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -92,6 +131,8 @@ pub(crate) struct ResolvedMigration {
     /// A repeatable's checksum as written, also accepted.
     pub equivalent_checksum: Option<i32>,
     pub kind: MigrationType,
+    /// Flyway's `getAbsolutePath` of its file, for error messages.
+    pub absolute_path: String,
     pub physical_location: String,
     pub file_name: String,
     /// The text as written.
@@ -154,6 +195,7 @@ pub(crate) fn scan(
                     .map(|(path, text)| Resource {
                         relative_path: (*path).to_owned(),
                         file_name: file_name(path),
+                        absolute_path: (*path).to_owned(),
                         physical_location: (*path).to_owned(),
                         text: (*text).to_owned(),
                         conf: files
@@ -253,6 +295,7 @@ fn scan_dir(
         };
         let absolute = std::path::absolute(&path).unwrap_or(path.clone());
         resources.push(Resource {
+            absolute_path: path.display().to_string(),
             file_name: file_name(&relative),
             relative_path: relative,
             physical_location: absolute.display().to_string(),
@@ -370,7 +413,8 @@ pub(crate) fn resolve(
                 script: resource.relative_path.clone(),
                 checksum: checksum_value,
                 equivalent_checksum: equivalent,
-                kind: kind.clone(),
+                kind,
+                absolute_path: resource.absolute_path.clone(),
                 physical_location: resource.physical_location.clone(),
                 file_name: resource.file_name.clone(),
                 text: resource.text.clone(),

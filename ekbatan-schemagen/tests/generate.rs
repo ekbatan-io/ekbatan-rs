@@ -72,7 +72,7 @@ async fn a_mysql_only_type_stops_the_build_naming_the_column() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_migrators_own_tables_are_left_out() {
-    // A repeatable migration: the migrator records its run in `_ekbatan_migrations`.
+    // A repeatable migration too: the migrator records every run in `flyway_schema_history`.
     let folder = format!("{}/tests/repeatable", env!("CARGO_MANIFEST_DIR"));
     let code = Schemagen::new(Dialect::Postgres)
         .migrations(folder)
@@ -81,6 +81,6 @@ async fn the_migrators_own_tables_are_left_out() {
         .unwrap();
     println!("{code}");
     assert!(code.contains("pub struct NotesRecord"));
-    assert!(!code.contains("_ekbatan_migrations"), "{code}");
-    assert!(!code.contains("_sqlx_migrations"), "{code}");
+    assert!(!code.contains("flyway_schema_history"), "{code}");
+    assert!(!code.contains("FlywaySchemaHistory"), "{code}");
 }

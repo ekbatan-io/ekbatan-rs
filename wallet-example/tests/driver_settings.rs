@@ -1,7 +1,9 @@
 //! The driver settings that make Rust's configs match Java's and Python's, on each database:
 //! `options` (PostgreSQL) and `init_command` (MySQL, MariaDB) reach the app's sessions and the
-//! migrator's alike; `connect_timeout` gives up on a server that never answers, for both; and with
-//! no username both log in as the same user, the operating system's.
+//! migrator's alike; `connect_timeout` gives up on a server that never answers, for both; with
+//! no username both log in as the same user, the operating system's; and the session a
+//! migration runs in is the app's own (time zone, character sets, SQL mode), since the migrator
+//! connects with the app's connection code.
 
 mod common;
 
@@ -177,5 +179,36 @@ async fn run(dialect: Dialect) {
     assert!(app.starts_with(&os_user), "{app}");
     say(&format!(
         "3. no username: the app and the migrator both logged in as {app}"
+    ));
+
+    // 4. The session a migration runs in is the app's: what diesel-async sets up (UTC, UTF-8),
+    //    and on MySQL and MariaDB the session settings ekbatan adds (SQL mode, names).
+    let shard = cluster.shard(GLOBAL);
+    shard
+        .server
+        .run_sql(&shard.database, "CREATE DATABASE session_probe")
+        .await;
+    let probe_config = shard.server.config("session_probe");
+    let (probe, zone) = match dialect {
+        Dialect::Postgres => (
+            "current_setting('TimeZone') || ' ' || current_setting('client_encoding') || ' ' || \
+             current_setting('DateStyle') || ' ' || current_setting('IntervalStyle') || ' ' || \
+             current_setting('standard_conforming_strings') || ' ' || \
+             current_setting('application_name') || ' ' || current_setting('extra_float_digits')",
+            "UTC ",
+        ),
+        Dialect::MySql | Dialect::MariaDb => (
+            "CONCAT_WS(' ', @@session.time_zone, @@session.character_set_client, \
+             @@session.character_set_connection, @@session.character_set_results, \
+             @@session.collation_connection, @@session.sql_mode)",
+            "+00:00 ",
+        ),
+    };
+    let app = app_sees(&probe_config, probe).await.unwrap();
+    let migrator = migrator_saw(&probe_config, probe, &format!("{dialect:?}-session")).await;
+    assert_eq!(app, migrator);
+    assert!(app.starts_with(zone), "{app}");
+    say(&format!(
+        "4. the session a migration runs in is the app's: {migrator}"
     ));
 }

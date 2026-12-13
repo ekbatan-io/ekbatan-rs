@@ -45,11 +45,6 @@ impl Placeholders {
         self.insert(&name, value);
     }
 
-    pub(crate) fn remove_builtin(&mut self, name: &str) {
-        let name = format!("flyway{}{name}", self.separator).to_lowercase();
-        self.values.remove(&name);
-    }
-
     /// The text with every placeholder filled in, or the first one that has no value.
     ///
     /// As Flyway's reader: the text is read ahead only as far as it matches the prefix, and what

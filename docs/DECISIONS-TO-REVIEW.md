@@ -1710,11 +1710,79 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
    one piece.** Each database's SQL and behaviour sits in one file
    (`ekbatan/src/migration/database/postgres.rs`, `.../mysql.rs`, MySQL and MariaDB together as
    in Flyway's `flyway-mysql`): creating the history table, the lock and unlock, whether DDL runs
-   inside a transaction, how a failed migration is recorded, type names, the parser's rules and
-   reading the catalog for schemagen. Shared code reaches them through one small internal trait.
-   No layer for a database that isn't there, and nothing of it is public.
+   inside a transaction, how a failed migration is recorded, type names, which statements can't
+   run in a transaction, and reading the catalog for schemagen. Shared code reaches them through
+   one small internal trait. No layer for a database that isn't there, and nothing of it is
+   public.
 2. **Flyway's tests come from Flyway 4.2.0.** Flyway's public repository has had no tests since
    4.2.0 (2017): every tag from 5.0.0 to 13.10.3 was checked with `gh api`, and none has a
    `src/test`. The cases ported are 4.2.0's where 13.10.3's code still behaves the same (read in
    its sources); where 13.10.3 changed (a message, a pattern setting replacing four booleans)
    the test follows 13.10.3 and says so. Each ported test names the test it came from.
+3. **Flyway's outside, not its inside (the user's limit, 2026-12-13).** What a Flyway user sees
+   is matched: file names and versions, every value written to `flyway_schema_history`
+   (checksums included), what runs and in which order, what is refused and repaired, the lock,
+   the commands and their results, the messages. Flyway's own machinery is not copied: no SQL
+   parser, no JDBC layer, no config or plugin system. The parser ported in EKB-0104 was taken
+   out again and replaced by a simple splitter (semicolons outside quotes, comments and `$tag$`
+   bodies; MySQL's `DELIMITER`). Where Flyway's result came from its parser, the simple way
+   gives the same result for ordinary files, and the ledger marks the row "differs by design":
+   - PostgreSQL's `BEGIN ATOMIC ... END` bodies, and MySQL's `BEGIN ... END` bodies written
+     without `DELIMITER`, are cut at their semicolons (Flyway's parser keeps them whole). Write
+     them in `$$` (PostgreSQL) or with `DELIMITER` (MySQL), as most such files already are.
+   - Statements PostgreSQL can't run in a transaction are found by their first words, from
+     Flyway's own list (`CREATE INDEX CONCURRENTLY`, `VACUUM`, `ALTER SYSTEM`, ...).
+   - A placeholder error names the placeholder's own line and column; Flyway's names where the
+     statement starts.
+   - A MySQL or MariaDB warning has no SQL state in its line (`(SQL State:  - Error Code:
+     1050)`): the server sends none with a warning, and Connector/J's state comes from a table of
+     its own. MariaDB's driver puts `(conn=N) ` before server messages; that isn't copied.
+   - Database errors are written as PostgreSQL's JDBC driver writes them (`ERROR: ...` with
+     `Detail:`, `Hint:`, `Position:`, `Where:` lines) so the `Message` line reads the same.
+   - A transaction on MySQL and MariaDB is `SET autocommit=0` ... `COMMIT`, which is what
+     Connector/J does under Flyway's `setAutoCommit(false)`.
+4. **Flyway's messages word for word, even where they name Flyway's settings**
+   (`baselineOnMigrate`, `'lockRetryCount'`, `'validateMigrationNaming'`, `'createSchemas'`,
+   `-ignoreMigrationPatterns`, `-outOfOrder`): each has a builder method of the same meaning
+   (`baseline_on_migrate`, ...), and a search for the message finds Flyway's help. Changed only
+   where a message points at something ekbatan-rs doesn't have: "specify one using the
+   'defaultSchema' property" became "Set a default schema for the connection (the database in
+   the URL)."; PostgreSQL's empty search path names the connection's `search_path` instead of
+   JDBC's `currentSchema`; "Run Flyway with -X option to see the actual statement" became
+   "Enable DEBUG logging for ekbatan::migration to see the actual statement" (the statement is
+   shown when DEBUG is on, as Flyway shows it with `-X`).
+5. **The log is Flyway's lines at Flyway's levels**, under `ekbatan::migration`, inside Java
+   Ekbatan's span (`ekbatanShard`, `ekbatanTarget`) and between its "Migrating X" and "X is at
+   version V (n applied)" lines. Left out: Flyway's banner, the "Database: <url> (PostgreSQL 17)"
+   line (a URL can hold a password) and the database-version support lines. Nothing at INFO
+   while waiting for the lock, as in Flyway.
+6. **`outputQueryResults` is built** (on by default, as in Flyway): a query in a migration logs
+   Flyway's ASCII table at INFO. Flyway users see those tables; it is a few lines.
+7. **The session a migration runs in is the app's** (A2's first point): the time zone is UTC
+   and the character set UTF-8, and on MySQL and MariaDB the app's `sql_mode` additions
+   (`PIPES_AS_CONCAT`, `NO_ENGINE_SUBSTITUTION`) apply, as they did under sqlx. Two things a
+   Flyway user could see: PostgreSQL's `installed_on` is written in UTC (Flyway writes the JVM's
+   local time; the column has no zone), and `||` joins text in a MySQL migration. Both were so
+   before A2.
+8. **`createSchemas` creates the one schema the history lives in** (Flyway creates every schema
+   in `schemas`; ekbatan-rs has only the connection's), with Flyway's marker row.
+9. **Creating the history table, tried 10 times as Flyway does, gives the lock back between
+   tries.** Flyway retries inside its lock, but on PostgreSQL a failed statement has already
+   ended that transaction's use; the outcome is the same.
+10. **Left out as rare and large**: the lock fallback for Galera and Percona XtraDB clusters
+    (`wsrep_on`, needs such a cluster to test), Flyway's callbacks, Java migrations, undo, clean,
+    and every Teams-only feature. Each is a ledger row with its reason.
+11. **The results are Flyway's**: `MigrationResult` has Flyway's `initialSchemaVersion`,
+    `targetSchemaVersion` and `migrations` (versions as written, `1.1`), and `repair`,
+    `baseline`, `validate` and `info` return Flyway's results. There is no `warnings` list on a
+    migrate result: Flyway's open-source edition never fills it.
+12. **The rules test runs with DEBUG on**, so a failed statement's text is checked in its
+    error; the hint shown without DEBUG is checked by a unit test.
+13. **`COPY ... FROM STDIN` with its data in the file runs, as in Flyway**: the lines after it,
+    up to `\.`, are the data (Flyway's rule), sent with tokio-postgres's COPY. It worked under
+    sqlx too, so refusing it would have broken files that ran before.
+14. **sqlx's `-- no-transaction` first line still takes a file out of its transaction**, as the
+    releases before read it (a setting that only existed for sqlx is kept). Flyway reads the
+    line as a comment and would run the file in a transaction; a `.sql.conf` setting wins over
+    the line. A file with `CREATE INDEX CONCURRENTLY` no longer needs it: that statement is
+    found on its own, as Flyway finds it.

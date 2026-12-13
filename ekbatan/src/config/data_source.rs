@@ -1,9 +1,6 @@
 use std::fmt;
 use std::time::Duration;
 
-use sqlx::mysql::{MySqlConnectOptions, MySqlSslMode};
-use sqlx::postgres::{PgConnectOptions, PgSslMode};
-
 use crate::{Dialect, Error};
 
 /// The `data_source_properties` read for PostgreSQL, by libpq's names.
@@ -250,104 +247,6 @@ impl DataSourceConfig {
             }
         }
     }
-
-    /// The PostgreSQL connect options (sqlx's, for the migrator): URL, login, then the
-    /// properties.
-    ///
-    /// `sslmode` means what it means for the app's own connections (`persistence/connect.rs`),
-    /// where sqlx's own meaning differs: `allow` tries TLS first, as `prefer` (sqlx's `allow`
-    /// never uses TLS), and `require` checks the certificate chain when a root certificate is
-    /// given, as libpq does (sqlx's `require` never checks it). sqlx fills what the config leaves
-    /// out from libpq's environment (`PGUSER`, `PGPASSWORD`, `PGSSLMODE` ...) and `~/.pgpass`; the
-    /// app's connections read the same.
-    pub(crate) fn postgres_options(&self) -> Result<PgConnectOptions, Error> {
-        let mut url = self.url.clone();
-        // sqlx looks a `.pgpass` password up by the URL's user, so the configured one goes there.
-        if let Some(username) = &self.username
-            && let Some(at) = url.find("://").map(|at| at + 3)
-        {
-            url.insert_str(at, &format!("{}@", encoded(username)));
-        }
-        // sqlx takes the startup options as libpq writes them only from the URL.
-        if let Some(startup) = self.property("options") {
-            url.push(if url.contains('?') { '&' } else { '?' });
-            url.push_str(&format!("options={}", encoded(startup)));
-        }
-        let mut options: PgConnectOptions = url.parse()?;
-        if let Some(username) = &self.username {
-            options = options.username(username);
-        }
-        if let Some(password) = &self.password {
-            options = options.password(password);
-        }
-        let root_cert =
-            self.property("sslrootcert").is_some() || std::env::var_os("PGSSLROOTCERT").is_some();
-        for (name, value) in &self.data_source_properties {
-            options = match name.as_str() {
-                "sslmode" => {
-                    options.ssl_mode(parse::<PgSslMode>(name, &value.to_ascii_lowercase())?)
-                }
-                "sslrootcert" => options.ssl_root_cert(value.as_str()),
-                "sslcert" => options.ssl_client_cert(value.as_str()),
-                "sslkey" => options.ssl_client_key(value.as_str()),
-                "statement-cache-capacity" => {
-                    options.statement_cache_capacity(parse::<usize>(name, value)?)
-                }
-                "application_name" => options.application_name(value),
-                // In the URL above; the migrator times its own connect.
-                "options" | "connect_timeout" => options,
-                _ => {
-                    return Err(Error::Config(format!(
-                        "dataSourceProperties '{name}' is not a setting read for PostgreSQL"
-                    )));
-                }
-            };
-        }
-        let mode = match options.get_ssl_mode() {
-            PgSslMode::Allow => PgSslMode::Prefer,
-            PgSslMode::Require if root_cert => PgSslMode::VerifyCa,
-            mode => mode,
-        };
-        Ok(options.ssl_mode(mode))
-    }
-
-    /// The MySQL / MariaDB connect options (sqlx's, for the migrator): URL, login, then the
-    /// properties. With no username, the operating-system user, as the app's driver does (sqlx
-    /// alone would log in as `root`).
-    pub(crate) fn mysql_options(&self) -> Result<MySqlConnectOptions, Error> {
-        let mut options: MySqlConnectOptions = self.url.parse()?;
-        options = match &self.username {
-            Some(username) => options.username(username),
-            None => options.username(&os_user()),
-        };
-        if let Some(password) = &self.password {
-            options = options.password(password);
-        }
-        for (name, value) in &self.data_source_properties {
-            options = match name.as_str() {
-                "sslmode" => options.ssl_mode(parse::<MySqlSslMode>(name, value)?),
-                "sslca" => options.ssl_ca(value.as_str()),
-                "sslcert" => options.ssl_client_cert(value.as_str()),
-                "sslkey" => options.ssl_client_key(value.as_str()),
-                "charset" => options.charset(value),
-                "collation" => options.collation(value),
-                "statement-cache-capacity" => {
-                    options.statement_cache_capacity(parse::<usize>(name, value)?)
-                }
-                "socket" => options.socket(value),
-                "timezone" => options.timezone(Some(value.clone())),
-                // Run by the migrator once connected; it times its own connect.
-                "init_command" | "connect_timeout" => options,
-                _ => {
-                    return Err(Error::Config(format!(
-                        "dataSourceProperties '{name}' is not a setting read for MySQL and \
-                         MariaDB"
-                    )));
-                }
-            };
-        }
-        Ok(options)
-    }
 }
 
 /// The operating-system user: who libpq, PyMySQL and the `mysql` client log in as when no user
@@ -567,19 +466,7 @@ fn decoded(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
 }
 
-/// Text made safe for a URL: every byte but letters, digits and `-._~` as `%XX`.
-fn encoded(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
-/// A property's value as the type sqlx wants; the error names the property, not the value.
+/// A property's value read as a number; the error names the property, not the value.
 fn parse<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Error> {
     value.parse().map_err(|_| {
         Error::Config(format!(

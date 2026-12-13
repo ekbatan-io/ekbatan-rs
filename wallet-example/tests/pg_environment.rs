@@ -1,5 +1,5 @@
 //! libpq's environment and `.pgpass` on PostgreSQL: what the config leaves out, the app's
-//! connections fill in as the migrator's do (sqlx reads them there), as libpq does for psql and
+//! connections and the migrator's (made by the same code) fill in as libpq does for psql and
 //! Python, and as Java's driver does with `.pgpass`.
 //!
 //! One test in this binary: it sets environment variables, which every thread of the process

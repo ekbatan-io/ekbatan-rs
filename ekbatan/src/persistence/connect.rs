@@ -295,6 +295,78 @@ impl bb8::ErrorSink<diesel_async::pooled_connection::PoolError> for ConnectError
     }
 }
 
+/// A connection of the drivers themselves, for the migrator: Flyway runs a file's statements as
+/// they are written, and logs the notices and warnings the database sends, which Diesel's
+/// connections keep to themselves. Opened by the same code from the same `DataSourceConfig` as
+/// the app's connections, and set up as diesel-async sets up each of them.
+pub(crate) enum DriverConnection {
+    Postgres {
+        client: tokio_postgres::Client,
+        /// The notices the server sends (`RAISE NOTICE`, "already exists, skipping").
+        notices: tokio::sync::mpsc::UnboundedReceiver<tokio_postgres::error::DbError>,
+    },
+    MySql(mysql_async::Conn),
+}
+
+/// What diesel-async runs on each new PostgreSQL connection (`set_config_options`): the app's
+/// connections are in this state, so the migrator's are too.
+const POSTGRES_SETUP: [&str; 2] = ["SET TIME ZONE 'UTC'", "SET CLIENT_ENCODING TO 'UTF8'"];
+
+/// What diesel-async runs on each new MySQL / MariaDB connection (`CONNECTION_SETUP_QUERIES`),
+/// before the session settings ours add.
+const MYSQL_SETUP: [&str; 4] = [
+    "SET time_zone = '+00:00';",
+    "SET character_set_client = 'utf8mb4'",
+    "SET character_set_connection = 'utf8mb4'",
+    "SET character_set_results = 'utf8mb4'",
+];
+
+/// One `DriverConnection` for `config`. A connect that fails is `Error::Pool`, with no login
+/// detail in its message.
+pub(crate) async fn driver_connection(
+    config: &DataSourceConfig,
+) -> Result<DriverConnection, Error> {
+    let setup = Setup::from_config(config)?;
+    config.warn_without_username();
+    let connect = setup.connect_driver();
+    let connected = match setup.connect_timeout {
+        None => connect.await,
+        Some(limit) => tokio::time::timeout(limit, connect)
+            .await
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "connecting timed out after {}s (connect_timeout)",
+                    limit.as_secs()
+                ))
+            }),
+    };
+    connected.map_err(Error::Pool)
+}
+
+/// Runs a tokio-postgres connection, handing its notices over; it ends when the client is
+/// dropped or the connection fails (the client then sees the failure).
+fn drive_postgres<S, T>(
+    mut connection: tokio_postgres::Connection<S, T>,
+) -> tokio::sync::mpsc::UnboundedReceiver<tokio_postgres::error::DbError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (sender, notices) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            match std::future::poll_fn(|cx| connection.poll_message(cx)).await {
+                Some(Ok(tokio_postgres::AsyncMessage::Notice(notice))) => {
+                    let _ = sender.send(notice);
+                }
+                Some(Ok(_)) => {}
+                Some(Err(_)) | None => break,
+            }
+        }
+    });
+    notices
+}
+
 /// The pool for `config`. Opens no connection yet; the first use does (as sqlx's
 /// `connect_lazy` and Java's Hikari with `initializationFailTimeout = -1`).
 pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
@@ -402,6 +474,77 @@ impl Setup {
                         limit.as_secs()
                     )))
                 }),
+        }
+    }
+
+    /// A `DriverConnection`: the steps of `connect_now`, without Diesel's wrapper and with
+    /// diesel-async's own set-up run here.
+    async fn connect_driver(&self) -> Result<DriverConnection, String> {
+        let chain = |error: &dyn std::error::Error| {
+            let mut message = error.to_string();
+            let mut source = error.source();
+            while let Some(cause) = source {
+                let text = cause.to_string();
+                if !message.contains(&text) {
+                    message.push_str(": ");
+                    message.push_str(&text);
+                }
+                source = cause.source();
+            }
+            message
+        };
+        match &self.target {
+            Target::Postgres { config, tls } => {
+                let (client, notices) = match tls {
+                    None => {
+                        let (client, connection) = config
+                            .connect(tokio_postgres::NoTls)
+                            .await
+                            .map_err(|e| chain(&e))?;
+                        (client, drive_postgres(connection))
+                    }
+                    Some(tls) => {
+                        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
+                        let (client, connection) =
+                            config.connect(connector).await.map_err(|e| chain(&e))?;
+                        (client, drive_postgres(connection))
+                    }
+                };
+                for statement in POSTGRES_SETUP {
+                    client
+                        .batch_execute(statement)
+                        .await
+                        .map_err(|e| chain(&e))?;
+                }
+                Ok(DriverConnection::Postgres { client, notices })
+            }
+            Target::MySql {
+                options,
+                plain,
+                session,
+                init,
+                ..
+            } => {
+                use mysql_async::prelude::Queryable;
+                let mut conn = match mysql_async::Conn::new(options.clone()).await {
+                    Err(mysql_async::Error::Driver(
+                        mysql_async::DriverError::NoClientSslFlagFromServer,
+                    )) if plain.is_some() => {
+                        let plain = plain.clone().expect("checked above");
+                        mysql_async::Conn::new(plain).await.map_err(|e| chain(&e))?
+                    }
+                    other => other.map_err(|e| chain(&e))?,
+                };
+                for statement in MYSQL_SETUP.iter().copied().chain([session.as_str()]) {
+                    conn.query_drop(statement).await.map_err(|e| chain(&e))?;
+                }
+                if let Some(init) = init {
+                    conn.query_drop(init.as_str())
+                        .await
+                        .map_err(|e| chain(&e))?;
+                }
+                Ok(DriverConnection::MySql(conn))
+            }
         }
     }
 

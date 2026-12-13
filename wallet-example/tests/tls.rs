@@ -10,7 +10,8 @@
 //! - PostgreSQL with TLS on (the image's self-signed certificate): `sslmode=require` encrypts;
 //!   `verify-full` refuses the self-signed certificate; `require` with an `sslrootcert` checks
 //!   the chain; an `sslmode` in the URL counts. Without TLS, a URL asking for it is refused.
-//! - Migrations, which run on a connection of their own (sqlx's), with each of the above.
+//! - Migrations, which run on connections of their own, made by the app's own connection code
+//!   from the same config, with each of the above.
 
 use std::path::{Path, PathBuf};
 
@@ -39,9 +40,9 @@ async fn session_tls(
     value
 }
 
-/// Migrations run on a connection of their own, made from the same config as the app's pool:
-/// each run here applies one more migration, whose own session records `sql` in a table, read
-/// back over the app's connection.
+/// Migrations run on connections of their own, made by the app's connection code from the same
+/// config as the app's pool: each run here applies one more migration, whose own session records
+/// `sql` in a table, read back over the app's connection.
 struct MigrationSessions {
     name: &'static str,
     files: Vec<(String, String)>,
@@ -147,15 +148,13 @@ async fn mysql_password_login_over_tls() {
 
     // The migrations' connection, as a user the server hasn't seen log in yet: the same.
     let root = format!("mysql://root@127.0.0.1:{port}/test");
-    let mut admin = <sqlx::MySqlConnection as sqlx::Connection>::connect(&root)
-        .await
-        .unwrap();
-    sqlx::raw_sql(
+    let mut admin = mysql_async::Conn::from_url(root).await.unwrap();
+    mysql_async::prelude::Queryable::query_drop(
+        &mut admin,
         "CREATE USER 'migrator'@'%' IDENTIFIED BY 'migrator-secret'; \
          GRANT ALL ON test.* TO 'migrator'@'%'; \
          GRANT SELECT ON performance_schema.session_status TO 'migrator'@'%';",
     )
-    .execute(&mut admin)
     .await
     .unwrap();
     let migrator = |properties: &[(&str, &str)]| {
@@ -165,15 +164,13 @@ async fn mysql_password_login_over_tls() {
         config
     };
     let mut sessions = MigrationSessions::new("mysql");
-    // Unlike the app's connections: sqlx, without its `mysql-rsa` feature, doesn't encrypt the
-    // password with the server's key, so a login without TLS waits until the server has seen
-    // the password over TLS (and again after each restart, which forgets it).
+    // As the app's: a first login without TLS gets in, the password encrypted with the
+    // server's key.
     let first = sessions
         .record(&migrator(&[("sslmode", "disabled")]), status)
         .await
-        .unwrap_err()
-        .to_string();
-    assert!(first.contains("RSA auth backend disabled"), "{first}");
+        .unwrap();
+    assert_eq!(first, "");
     let mut wrong = migrator(&[("sslmode", "required")]);
     wrong.password = Some("Not-The-Secret-92".to_owned());
     let refused = sessions
@@ -182,7 +179,7 @@ async fn mysql_password_login_over_tls() {
         .unwrap_err()
         .to_string();
     assert!(!refused.contains("Not-The-Secret-92"), "{refused}");
-    assert!(refused.contains("connecting failed"), "{refused}");
+    assert!(refused.contains("Access denied"), "{refused}");
     for properties in [&[][..], &[("sslmode", "required")]] {
         let version = sessions
             .record(&migrator(properties), status)
@@ -206,9 +203,9 @@ async fn mysql_password_login_over_tls() {
         .unwrap();
     assert_eq!(chosen, "+03:30");
     println!(
-        "MySQL 8.4, migrations: TLS by default and with sslmode=required, a wrong password \
-         refused unprinted, the session's time zone as the app's; without TLS only once the \
-         server has seen the password over TLS ({first})"
+        "MySQL 8.4, migrations: as the app's - in without TLS at the first login, TLS by \
+         default and with sslmode=required, a wrong password refused unprinted ({refused}), the \
+         session's time zone"
     );
 }
 
@@ -345,15 +342,14 @@ async fn postgres_tls_and_certificate_checks() {
         .unwrap_err()
         .to_string();
     assert!(!refused.contains("wallet-secret"), "{refused}");
-    assert!(refused.contains("connecting failed"), "{refused}");
+    assert!(refused.contains("UnknownIssuer"), "{refused}");
     println!(
         "PostgreSQL, migrations: encrypted with require and by default, not with disable, \
          application_name set, verify-full refusing the self-signed certificate ({refused})"
     );
 
-    // Where sqlx's own meanings differ from the app's connections, the migrations' follow the
-    // app's: `allow` tries TLS first, and `require` with `sslrootcert` checks the chain - here
-    // against a CA that signed nothing, so both refuse.
+    // libpq's meanings, for both: `allow` tries TLS first, and `require` with `sslrootcert`
+    // checks the chain - here against a CA that signed nothing, so both refuse.
     let unrelated_ca = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/certs/unrelated-ca.pem");
     let allow = config(Dialect::Postgres, url.clone(), &[("sslmode", "allow")]);
     assert_eq!(session_tls(&allow, encrypted).await.unwrap(), "true");
@@ -373,7 +369,6 @@ async fn postgres_tls_and_certificate_checks() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(migrations.contains("connecting failed"), "{migrations}");
     assert!(migrations.contains("UnknownIssuer"), "{migrations}");
     println!(
         "PostgreSQL, app and migrations: allow encrypts; require with sslrootcert checks the \
@@ -435,7 +430,7 @@ async fn postgres_without_tls_refuses_a_url_that_asks_for_it() {
             .unwrap_err()
             .to_string();
         assert!(!app.contains("wallet-secret"), "{app}");
-        assert!(migrations.contains("connecting failed"), "{migrations}");
+        assert!(!migrations.contains("wallet-secret"), "{migrations}");
         assert!(migrations.contains("does not support TLS"), "{migrations}");
         println!("PostgreSQL without TLS, sslmode=require: refused ({app}) ({migrations})");
     }

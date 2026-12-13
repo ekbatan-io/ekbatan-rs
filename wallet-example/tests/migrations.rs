@@ -4,7 +4,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use ekbatan::migration::{MigrationError, MigrationLocation, Migrator, ValidateError};
+use ekbatan::migration::{MigrationError, MigrationLocation, Migrator};
 use ekbatan::{Dialect, Error, embed_migrations};
 
 use common::{Cluster, MEXICO, start};
@@ -66,8 +66,8 @@ async fn run(dialect: Dialect) {
     assert_eq!(results.len(), 2);
     for result in &results {
         assert_eq!(result.migrations_executed, files);
-        assert_eq!(result.initial_version, None);
-        assert_eq!(result.target_version, Some(4));
+        assert_eq!(result.initial_schema_version, None);
+        assert_eq!(result.target_schema_version.as_deref(), Some("0004"));
     }
     assert_eq!(results[1].target.name, "shard-1-0");
     say("first run: Java's files applied on both shards");
@@ -84,9 +84,10 @@ async fn run(dialect: Dialect) {
             .migrate()
             .await
             .unwrap();
-        assert!(again.iter().all(|r| r.migrations_executed == 0
-            && r.initial_version == Some(4)
-            && r.target_version == Some(4)));
+        assert!(
+            again.iter().all(|r| r.migrations_executed == 0
+                && r.initial_schema_version.as_deref() == Some("0004"))
+        );
     }
     say("second run, from the folder and from the binary: nothing applied");
 
@@ -114,16 +115,17 @@ async fn run(dialect: Dialect) {
         matches!(
             &changed,
             Err(Error::Migration {
-                source: MigrationError::Validate(problems),
+                source: MigrationError::Validate { problems, .. },
                 ..
-            }) if matches!(&problems[..], [ValidateError::ChecksumMismatch { version: 3, .. }])
+            }) if matches!(&problems[..], [problem]
+                if problem.starts_with("Migration checksum mismatch for migration version 0003\n"))
         ),
         "{changed:?}"
     );
     say("a file changed after it was applied: refused");
 
-    // Outside a transaction. On PostgreSQL, CREATE INDEX CONCURRENTLY fails inside one, so
-    // first prove that, then run it marked both ways.
+    // Outside a transaction: PostgreSQL's CREATE INDEX CONCURRENTLY is found on its own, as
+    // Flyway finds it; Flyway's executeInTransaction=false takes any file out.
     let (concurrent_a, concurrent_b) = match dialect {
         Dialect::Postgres => (
             "CREATE INDEX CONCURRENTLY idx_wallets_currency ON wallets (currency);",
@@ -134,69 +136,19 @@ async fn run(dialect: Dialect) {
             "CREATE INDEX idx_wallets_state ON wallets (state);",
         ),
     };
-    if dialect == Dialect::Postgres {
-        let in_transaction = Migrator::builder()
-            .with_target(Migrator::target(
-                common::GLOBAL,
-                cluster.config(common::GLOBAL),
-            ))
-            .locations([
-                MigrationLocation::from(cluster.migrations()),
-                folder("in-tx", dialect, &[("V0005__concurrent.sql", concurrent_a)]).into(),
-            ])
-            .migrate()
-            .await;
-        let failure = in_transaction.unwrap_err();
-        assert!(
-            matches!(
-                &failure,
-                Error::Migration {
-                    source: MigrationError::Failed {
-                        kept_as_failed: false,
-                        ..
-                    },
-                    ..
-                }
-            ),
-            "{failure:?}"
-        );
-        let message = failure.to_string();
-        assert!(
-            message.contains("version 5 (concurrent) failed")
-                && message.contains("cannot run inside a transaction block"),
-            "{message}"
-        );
-        // Rolled back with its transaction: no row, so the next run starts it afresh.
-        let shard = cluster.shard(common::GLOBAL);
-        assert_eq!(
-            shard
-                .server
-                .numbers(
-                    &shard.database,
-                    "SELECT COUNT(*) FROM _sqlx_migrations WHERE version = 5"
-                )
-                .await,
-            [0]
-        );
-    }
-    let marked = format!("-- no-transaction\n{concurrent_a}");
+    let outside_files = [
+        ("V0005__concurrent_index.sql", concurrent_a),
+        ("V0006__concurrent_index_flyway_conf.sql", concurrent_b),
+        (
+            "V0006__concurrent_index_flyway_conf.sql.conf",
+            "executeInTransaction=false\n",
+        ),
+    ];
     let outside = Migrator::builder()
         .with_targets(targets(&cluster))
         .locations([
             MigrationLocation::from(cluster.migrations()),
-            folder(
-                "no-tx",
-                dialect,
-                &[
-                    ("V0005__concurrent_index.sql", &marked),
-                    ("V0006__concurrent_index_flyway_conf.sql", concurrent_b),
-                    (
-                        "V0006__concurrent_index_flyway_conf.sql.conf",
-                        "executeInTransaction=false\n",
-                    ),
-                ],
-            )
-            .into(),
+            folder("no-tx", dialect, &outside_files).into(),
         ])
         .migrate()
         .await
@@ -204,67 +156,61 @@ async fn run(dialect: Dialect) {
     assert!(
         outside
             .iter()
-            .all(|r| r.migrations_executed == 2 && r.target_version == Some(6))
+            .all(|r| r.migrations_executed == 2
+                && r.target_schema_version.as_deref() == Some("0006"))
     );
-    say("-- no-transaction and Flyway's executeInTransaction=false: run outside a transaction");
+    say("CREATE INDEX CONCURRENTLY and executeInTransaction=false: run outside a transaction");
 
     // A failure on the second shard: the first stays migrated, the error names the shard.
     cluster
         .run_sql(MEXICO, "CREATE TABLE in_the_way (x INT)")
         .await;
+    let mut failing_files = outside_files.to_vec();
+    failing_files.push(("V0007__in_the_way.sql", "CREATE TABLE in_the_way (x INT);"));
     let failed = Migrator::builder()
         .with_targets(targets(&cluster))
         .locations([
             MigrationLocation::from(cluster.migrations()),
-            folder("no-tx", dialect, &[]).into(),
-            folder(
-                "fails",
-                dialect,
-                &[
-                    ("V0005__concurrent_index.sql", &marked),
-                    ("V0006__concurrent_index_flyway_conf.sql", concurrent_b),
-                    (
-                        "V0006__concurrent_index_flyway_conf.sql.conf",
-                        "executeInTransaction=false\n",
-                    ),
-                    ("V0007__in_the_way.sql", "CREATE TABLE in_the_way (x INT);"),
-                ],
-            )
-            .into(),
+            folder("fails", dialect, &failing_files).into(),
         ])
         .migrate()
         .await;
-    // MySQL and MariaDB commit what came before the CREATE TABLE, sqlx's failed row included.
-    let kept = dialect != Dialect::Postgres;
+    // PostgreSQL rolls the file back; MySQL and MariaDB keep a failed row.
+    let rolled_back = dialect == Dialect::Postgres;
     assert!(
         matches!(
             &failed,
             Err(Error::Migration {
                 target,
-                source: MigrationError::Failed { migration, kept_as_failed, .. },
+                source: MigrationError::Failed { version, description, rolled_back: r, .. },
             }) if target == "shard-1-0 (1:0)"
-                && migration == "version 7 (in the way)"
-                && *kept_as_failed == kept
+                && version.as_deref() == Some("0007")
+                && description == "in the way"
+                && *r == rolled_back
         ),
         "{failed:?}"
     );
     say("a failure on the second shard: stops there and names it");
 
-    // Names Flyway would read differently, and one version twice, are refused.
+    // Names Flyway can't read are refused with validate_migration_naming; one version twice
+    // is refused always.
     for bad in [
-        "V1_1__x.sql",
         "V2_x.sql",
         "v3__lower_case.sql",
         "R4__numbered_repeatable.sql",
-        "U5__undo.sql",
     ] {
         let refused = Migrator::builder()
             .with_targets(targets(&cluster))
             .locations([folder("bad", dialect, &[(bad, "SELECT 1;")])])
+            .validate_migration_naming(true)
             .migrate()
             .await;
         assert!(
-            matches!(refused, Err(Error::Config(_))),
+            matches!(
+                &refused,
+                Err(Error::Migration { source: MigrationError::Other(m), .. })
+                    if m.starts_with("Invalid SQL filenames found:\r\n")
+            ),
             "{bad}: {refused:?}"
         );
     }
@@ -277,8 +223,12 @@ async fn run(dialect: Dialect) {
         .migrate()
         .await;
     assert!(
-        matches!(&twice, Err(Error::Config(m)) if m.contains("more than one migration with version 9")),
+        matches!(
+            &twice,
+            Err(Error::Migration { source: MigrationError::Other(m), .. })
+                if m.starts_with("Found more than one migration with version 9\nOffenders:\n")
+        ),
         "{twice:?}"
     );
-    say("bad names and a version twice: refused before touching a database");
+    say("bad names and a version twice: refused");
 }

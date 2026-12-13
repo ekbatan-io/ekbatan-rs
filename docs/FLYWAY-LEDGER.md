@@ -20,6 +20,9 @@ Every row is decided:
 - **same**: ekbatan-rs already did what Flyway does.
 - **n/a**: does not apply here (the reason is given).
 - **left out**: not built (the reason is given).
+- **differs by design**: Flyway's own machinery (its SQL parser, its JDBC layer) is not copied,
+  by the user's rule of 2026-12-13 ("the same on the outside, not inside"); the simple way gives
+  Flyway's result for ordinary files, and the row says where it doesn't.
 
 Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and each decision with
 `grep -E '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md | awk -F'|' '{print $6}' | sort | uniq -c`.
@@ -67,24 +70,25 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 
 | ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
 | --- | --- | --- | --- | --- | --- | --- |
-| P1 | a file is split into statements at `;` outside strings, comments, quoted names and blocks, and each runs alone | the whole file sent at once | Flyway's parser, ported | built | | `SqlScriptSmallTest`, `MigrationTestCase.semicolonWithinStringLiteral`, `.comment`, `.quote` |
-| P2 | PostgreSQL: `$$ ... $$` and `$tag$ ... $tag$` strings | sent whole | as Flyway | built | | `PostgreSQLSqlScriptSmallTest`, `PostgreSQLMigrationMediumTest.dollarQuote`, `.function`, `.trigger`, `.multiLine` |
-| P3 | PostgreSQL: `E'...'` (backslash escapes), `U&'...'`, `B'...'`, `X'...'` | sent whole | as Flyway | built | | `PostgreSQLSqlStatementBuilderSmallTest` |
-| P4 | PostgreSQL: `BEGIN ATOMIC ... END` bodies, with `CASE ... END` inside | sent whole | as Flyway | built | | - |
-| P5 | PostgreSQL: `COPY ... FROM STDIN` with the data in the file | sent whole (worked through sqlx) | refused, naming the line: needs the COPY protocol, which diesel-async doesn't offer | left out | | `PostgreSQLSqlStatementBuilderSmallTest.copy` (skipped), `PostgreSQLMigrationMediumTest.copy` (skipped) |
-| P6 | MySQL / MariaDB: `DELIMITER $$` changes the delimiter until the next `DELIMITER` | sent whole | as Flyway | built | | `MySQLMigrationTestCase.delimiter` |
+| P1 | a file is split into statements at `;` outside strings, comments, quoted names and blocks, and each runs alone | the whole file sent at once | a simple splitter, not Flyway's parser: `;` outside strings, quoted names, comments, brackets and `$tag$` bodies; the same statements for ordinary files (P4, P9, P10, P14 differ) | built | | `SqlScriptSmallTest`, `MigrationTestCase.semicolonWithinStringLiteral`, `.comment`, `.quote` |
+| P2 | PostgreSQL: `$$ ... $$` and `$tag$ ... $tag$` strings | sent whole | as Flyway: the splitter skips `$$` and `$tag$` bodies | built | | `PostgreSQLSqlScriptSmallTest`, `PostgreSQLMigrationMediumTest.dollarQuote`, `.function`, `.trigger`, `.multiLine` |
+| P3 | PostgreSQL: `E'...'` (backslash escapes), `U&'...'`, `B'...'`, `X'...'` | sent whole | `E'...'` read with its backslash escapes; the others are plain strings to the splitter, as to Flyway | built | | `PostgreSQLSqlStatementBuilderSmallTest` |
+| P4 | PostgreSQL: `BEGIN ATOMIC ... END` bodies, with `CASE ... END` inside | sent whole | cut at the body's semicolons (no parser), so the database refuses it: write the body in `$$` | differs by design | | - |
+| P5 | PostgreSQL: `COPY ... FROM STDIN` with the data in the file | sent whole (sqlx) | as Flyway: the lines up to `\.` are the data, sent with tokio-postgres's COPY | built | | `PostgreSQLSqlStatementBuilderSmallTest.copy` (skipped), `PostgreSQLMigrationMediumTest.copy` (skipped) |
+| P6 | MySQL / MariaDB: `DELIMITER $$` changes the delimiter until the next `DELIMITER` | sent whole | as Flyway, as the `mysql` client reads it | built | | `MySQLMigrationTestCase.delimiter` |
 | P7 | MySQL / MariaDB: `#` comments; `'...'` and `"..."` strings with backslash escapes; `` `name` `` | sent whole | as Flyway | built | | `MySQLSqlStatementBuilderSmallTest`, `MySQLMigrationTestCase.hashComment`, `.doubleQuote`, `.escapeSingleQuote` |
 | P8 | MySQL / MariaDB: `/*!50001 ... */` runs as part of its statement | sent whole | as Flyway | built | | `MySQLSqlScriptSmallTest`, `MySQLSqlStatementBuilderSmallTest.isCommentDirective*` |
-| P9 | MySQL / MariaDB: `CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT` with `BEGIN ... END` | sent whole | as Flyway | built | | `MySQLMigrationTestCase.storedProcedure`, `.trigger`, `.event` |
-| P10 | MariaDB: `BEGIN NOT ATOMIC ... END` | sent whole | as Flyway | built | | - |
+| P9 | MySQL / MariaDB: `CREATE PROCEDURE / FUNCTION / TRIGGER / EVENT` with `BEGIN ... END` | sent whole | with `DELIMITER`, as Flyway; without it, cut at the body's semicolons (Flyway's parser keeps the body whole), so the database refuses it | differs by design | | `MySQLMigrationTestCase.storedProcedure`, `.trigger`, `.event` |
+| P10 | MariaDB: `BEGIN NOT ATOMIC ... END` | sent whole | the same as P9 | differs by design | | - |
 | P11 | a statement of only comments or blanks is not run | sent whole | as Flyway | built | | `SqlScriptSmallTest` |
-| P12 | PostgreSQL statements that can't run in a transaction make the file run outside one: `CREATE/DROP DATABASE / TABLESPACE / SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE/DROP [UNIQUE] INDEX CONCURRENTLY`, `REINDEX ... SCHEMA/DATABASE/SYSTEM`, `VACUUM`, `DISCARD ALL` | needed `-- no-transaction` or the `.conf` | as Flyway | built | | `PostgreSQLMigrationMediumTest.index`, `.vacuum` |
+| P12 | PostgreSQL statements that can't run in a transaction make the file run outside one: `CREATE/DROP DATABASE / TABLESPACE / SUBSCRIPTION`, `ALTER SYSTEM`, `CREATE/DROP [UNIQUE] INDEX CONCURRENTLY`, `REINDEX ... SCHEMA/DATABASE/SYSTEM`, `VACUUM`, `DISCARD ALL` | needed `-- no-transaction` or the `.conf` | as Flyway, found by the statement's first words, from Flyway's list (before PostgreSQL 12 also `ALTER TYPE ... ADD VALUE`) | built | | `PostgreSQLMigrationMediumTest.index`, `.vacuum` |
 | P13 | both kinds in one file (with `mixed` off): "Detected both transactional and non-transactional statements within the same migration (even though mixed is false). Offending statement found at line N: SQL [non-transactional]" | - | as Flyway; `mixed(true)` allows it | built | | - |
-| P14 | a statement left open at the end: "Unable to parse statement in PATH at line L col C. See ... for more information. Incomplete statement at line L col C: SQL" | the database's error | as Flyway | built | | - |
+| P14 | a statement left open at the end: "Unable to parse statement in PATH at line L col C. See ... for more information. Incomplete statement at line L col C: SQL" | the database's error | the database's own error when that statement runs (the splitter doesn't parse SQL); the statements before it have run | differs by design | | - |
 | P15 | placeholders `${name}` filled in (names in any case); one with no value refused: "No value provided for placeholder: ${x}.  Check your configuration!"; built in: `${flyway:defaultSchema}`, `:user`, `:database`, `:timestamp`, `:filename`, `:workingDirectory`, `:table`, `:environment` | none (`${x}` sent as written) | as Flyway, on by default | built | | `PlaceholderReplacerSmallTest` |
 | P16 | `placeholderReplacement=false`, for all files or in one file's `.conf` | - | as Flyway | built | | - |
 | P17 | each statement keeps its line number, for errors | - | as Flyway | built | | - |
-| P18 | sqlx's `-- no-transaction` first line | ran the file outside a transaction | still does (a setting that only existed for sqlx is kept; Flyway would run the file in one) | n/a | | - |
+| P18 | sqlx's `-- no-transaction` first line | ran the file outside a transaction | still does: files written for the releases before keep running as they did (Flyway reads the line as a comment and runs the file in a transaction); a `.sql.conf` setting wins | differs by design | | - |
+| P19 | a placeholder with no value: the error names where its statement starts | - | names the placeholder's own line and column (there is no parser to know where the statement starts) | differs by design | | - |
 
 ## Running a file (X)
 
@@ -92,17 +96,23 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | --- | --- | --- | --- | --- | --- | --- |
 | X1 | PostgreSQL: two connections, one holding the lock and writing the history, one running the files | one sqlx connection | as Flyway, both from the app's own connection code | built | | - |
 | X2 | MySQL / MariaDB: one connection | one sqlx connection | one connection from the app's own connection code | built | | - |
-| X3 | each file in its own transaction (PostgreSQL `BEGIN`/`COMMIT`; MySQL / MariaDB autocommit off, then `COMMIT`) | sqlx's transaction | as Flyway | built | | - |
+| X3 | each file in its own transaction (PostgreSQL `BEGIN`/`COMMIT`; MySQL / MariaDB autocommit off, then `COMMIT`) | sqlx's transaction | as Flyway: PostgreSQL `BEGIN` ... `COMMIT`; MySQL / MariaDB `SET autocommit=0` ... `COMMIT`, which is what Connector/J sends for `setAutoCommit(false)` | built | | - |
 | X4 | a file outside a transaction: each statement commits on its own | the same (sqlx) | the same | same | | - |
 | X5 | PostgreSQL, a file in a transaction fails: rolled back, no history row, "Migration of ... failed! Changes successfully rolled back." | rolled back, no row | as Flyway | built | | - |
 | X6 | MySQL / MariaDB (DDL commits on its own), or a file outside a transaction, fails: a failed row (`success` false), "Migration of ... failed! Please restore backups and roll back database and code!" | a failed sqlx row | as Flyway | built | | `MigrationTestCase.failedMigration` |
 | X7 | the error names the file, SQL state, error code, message, location and line: "Failed to execute script F\n..." | the database's error | as Flyway | built | | - |
-| X8 | what the database warns of is logged: "DB: message" | sqlx logged PostgreSQL notices | as Flyway where the driver hands them over | built | | - |
+| X8 | what the database warns of is logged: "DB: message" | sqlx logged PostgreSQL notices | as Flyway: PostgreSQL's notices at INFO (state `00000`), MySQL / MariaDB `SHOW WARNINGS` at WARN | built | | - |
 | X9 | before each file and each history write: PostgreSQL `SET ROLE` back to the login; MySQL / MariaDB user variables cleared, `foreign_key_checks` and `sql_safe_updates` put back | nothing | as Flyway | built | | - |
 | X10 | statements run as plain text, not prepared | sqlx's simple query | the same | same | | - |
 | X11 | DEBUG "Executing SQL: ..." for each statement | - | as Flyway | built | | - |
 | X12 | `execution_time` in milliseconds | nanoseconds (sqlx) | as Flyway | built | | - |
 | X13 | the app's connection settings (TLS, `connect_timeout`, `init_command`, MySQL session settings) | sqlx's copy of them | the app's own connection code, so the two can't drift | built | | - |
+| X14 | a MySQL / MariaDB warning's line carries the SQL state Connector/J gives it from its own table of codes | - | the state is empty (the server sends none with a warning; the table is the JDBC driver's): `(SQL State:  - Error Code: 1050)` | differs by design | | - |
+| X15 | MariaDB Connector/J puts `(conn=N) ` before a server's message | - | not added (the JDBC driver's) | differs by design | | - |
+| X16 | a PostgreSQL error's `Message` line as PgJDBC writes it: `ERROR: message`, then `Detail:`, `Hint:`, `Position:`, `Where:` lines | - | the same layout, from tokio-postgres's fields | built | | - |
+| X17 | `outputQueryResults` (on): a query's rows logged at INFO as Flyway's ASCII table ("No rows returned" when empty; NULL as empty); MySQL / MariaDB column headers as JDBC's `getColumnName` (the column's own name, else its alias) | - | as Flyway; `output_query_results(false)` turns it off | built | | - |
+| X18 | the session a file runs in is the JDBC driver's (the JVM's time zone; MySQL's own `sql_mode`) | sqlx's (UTC; `PIPES_AS_CONCAT` and `NO_ENGINE_SUBSTITUTION` added to `sql_mode`) | the app's session (UTC, UTF-8; on MySQL / MariaDB the same `sql_mode` additions): PostgreSQL's `installed_on` is written in UTC | differs by design | | - |
+| X19 | a failed statement's error shows the statement only with `-X` ("Run Flyway with -X option to see the actual statement causing the problem") | - | shown when DEBUG is on for `ekbatan::migration`, else "Enable DEBUG logging for ekbatan::migration to see the actual statement causing the problem" | built | | - |
 
 ## The history table (H)
 
@@ -115,7 +125,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | H5 | `installed_rank` is the last one plus 1, from 1 | - | as Flyway | built | | - |
 | H6 | `version` as written (display text); empty for repeatables | a 64-bit number | as Flyway | built | | - |
 | H7 | `description` cut to 200 characters (197 and `...`), `script` to 1000 | not cut | as Flyway | built | | - |
-| H8 | `type` `SQL`, `BASELINE`, `DELETE`; `SCHEMA` is read | - | as Flyway (`SCHEMA` read, never written: schemas aren't created) | built | | - |
+| H8 | `type` `SQL`, `BASELINE`, `DELETE`; `SCHEMA` is read | - | as Flyway (`SCHEMA` written when `createSchemas` creates the history's schema, S4) | built | | - |
 | H9 | `checksum` signed 32-bit; empty for a baseline row | SHA-384 bytes | as Flyway | built | | - |
 | H10 | `installed_by`: PostgreSQL `current_user`, MySQL / MariaDB the user part of `USER()`; `installedBy` overrides | - | as Flyway; `installed_by(...)` overrides | built | | - |
 | H11 | `installed_on` by the database's default | the same | the same | same | | - |
@@ -134,8 +144,9 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | L4 | MySQL / MariaDB: `GET_LOCK('Flyway-<Java hash of `db`.`table`>', 10)` until taken, 100 ms apart; `RELEASE_LOCK` after | `GET_LOCK` on sqlx's name | as Flyway, the same name | built | | - |
 | L5 | the lock is taken for each file, and the history read again each time | once for the whole run | as Flyway | built | | `ConcurrentMigrationTestCase` |
 | L6 | `validate` and `info` take no lock | - | as Flyway | built | | - |
-| L7 | `repair` and `baseline` take no lock | `repair` took it | they take it: a repair racing a migration could remove a row the migration is writing | left out | | - |
-| L8 | nothing logged while waiting | INFO "waiting for the migration lock" | the INFO line kept: a start that waits says why | left out | | - |
+| L7 | `repair` and `baseline` take no lock | `repair` took it | they take it: a repair racing a migration could remove a row the migration is writing; `baseline` takes it to create the table, as Flyway | differs by design | | - |
+| L8 | nothing logged while waiting | INFO "waiting for the migration lock" | as Flyway: nothing at INFO while waiting | built | | - |
+| L9 | MySQL / MariaDB on a Galera or Percona XtraDB cluster (`wsrep_on`): a lock table instead of `GET_LOCK` | - | not built: needs such a cluster to test, and is rare | left out | | - |
 
 ## migrate (M)
 
@@ -155,7 +166,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | M12 | INFO "Migrating schema S to version \"V - D\"" (" [out of order]", " [non-transactional]"); "Migrating schema S with repeatable migration \"D\"" | own words | as Flyway | built | | - |
 | M13 | INFO "Successfully applied N migration(s) to schema S, now at version vV (execution time MM:SS.mmms)"; "Schema S is up to date. No migration necessary." | own words | as Flyway | built | | `TimeFormatSmallTest.format` |
 | M14 | `target` (default latest): later files are not run (above target) | - | as Flyway; `target(...)` | built | | `MigrationTestCase.target` |
-| M15 | the result: initial and final version, files run, warnings | whole-number versions | versions as written | built | | - |
+| M15 | the result: initial and final version, files run, warnings | whole-number versions | versions as written; no warnings list (Flyway's open-source edition never fills it) | built | | - |
 | M16 | `baselineOnMigrate`: a non-empty schema without history gets a baseline row first | - | as Flyway | built | | `MigrationTestCase.nonEmptySchemaWithInitOnMigrate` |
 | M17 | files at or below the baseline are not run (below baseline) | - | as Flyway | built | | `MigrationInfoServiceImplSmallTest.belowBaseline`, `MigrationTestCase.nonEmptySchemaWithInitOnMigrateHighVersion` |
 | M18 | a file with no statements is recorded as run | refused by sqlx? | as Flyway | built | | - |
@@ -164,6 +175,8 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | M21 | `group` (all pending files in one transaction) | - | not built: rarely used, and MySQL / MariaDB commit DDL anyway | left out | | - |
 | M22 | `skipExecutingMigrations` (record without running) | - | not built: rarely used, and easy to misuse | left out | | - |
 | M23 | baseline migrations: on a database with nothing applied, the newest `B` file at or below `target` runs (recorded as `SQL_BASELINE`) instead of the versioned files up to it ("Below Baseline", its own version "Ignored (Baseline)"); once anything is applied, `B` files are skipped ("Ignored", no validation error) | - | as Flyway | built | | - |
+| M24 | no migration on disk: INFO "No migrations found on disk.\nHere are some relevant configuration settings." and a table of the settings | - | as Flyway | built | | - |
+| M25 | INFO "Database: <url> (PostgreSQL 17.6)", the banner ("Flyway OSS Edition ...") and the version-support lines | - | not logged: a URL can hold a password, and the banner names a product that isn't running | left out | | - |
 
 ## validate (V)
 
@@ -209,7 +222,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | B4 | migrations already run: "Unable to baseline schema history table T with (V,D) as it already contains migrations\n..." | - | as Flyway | built | | `DbBaselineTest.newBaselineWithMigrations` |
 | B5 | an empty table: "... as it already exists, and is empty.\nDelete the schema history table, and run baseline again." | - | as Flyway | built | | - |
 | B6 | `baselineVersion`, `baselineDescription` | - | `baseline_version(...)`, `baseline_description(...)` | built | | - |
-| B7 | baseline at version 0 with a schema marker refused | - | no schema markers are written (schemas aren't created) | n/a | | `DbBaselineTest.schemaMarkerPresentAndBaselineVersionZero` |
+| B7 | baseline at version 0 with a schema marker refused | - | as Flyway: schema markers are written by `createSchemas` (S4) | built | | `DbBaselineTest.schemaMarkerPresentAndBaselineVersionZero` |
 
 ## info (I)
 
@@ -231,7 +244,7 @@ ekbatan-rs unless told otherwise on `Migrator::builder()`.
 | S1 | `locations` (default `db/migration` on the classpath) | folders and embedded files, default `migrations` | the same default: a Rust crate has no classpath | same | | - |
 | S2 | `table` | - | `table(...)` | built | | `MigrationTestCase.customTableName`, `.tableExists`, `.columnExists` |
 | S3 | `tablespace` | - | not built: rarely used | left out | | - |
-| S4 | `schemas`, `defaultSchema`, `createSchemas` | - | not built: the history lives where the connection points, as in every Ekbatan app | left out | | - |
+| S4 | `schemas`, `defaultSchema`, `createSchemas` | - | `createSchemas` built for the one schema the history lives in (`create_schemas(false)` turns it off, with Flyway's warning); `schemas` and `defaultSchema` not built: the history lives where the connection points, as in every Ekbatan app | built | | - |
 | S5 | `sqlMigrationPrefix` (`V`) | - | `sql_migration_prefix(...)` | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionWithVUnderscorePrefix` |
 | S6 | `repeatableSqlMigrationPrefix` (`R`) | - | `repeatable_sql_migration_prefix(...)` | built | | - |
 | S7 | `sqlMigrationSeparator` (`__`) | - | `sql_migration_separator(...)` | built | | `MigrationInfoHelperSmallTest.extractSchemaVersionCustomSeparator` |
@@ -243,7 +256,7 @@ ekbatan-rs unless told otherwise on `Migrator::builder()`.
 | S13 | `placeholderPrefix` (`${`), `placeholderSuffix` (`}`), `placeholderSeparator` (`:`) | - | `placeholder_prefix`, `placeholder_suffix`, `placeholder_separator` | built | | `PlaceholderReplacerSmallTest.exoticPlaceholders` |
 | S14 | `scriptPlaceholderPrefix`, `scriptPlaceholderSuffix` | - | for script migrations (Flyway Teams) | n/a | | - |
 | S15 | `target` (latest; `current`, `next`, a version) | - | `target(...)` | built | | `MigrationInfoServiceImplSmallTest.oneAppliedOneSkippedCurrent` |
-| S16 | `failOnMissingTarget` (false) | - | `fail_on_missing_target(...)` | built | | - |
+| S16 | `failOnMissingTarget`: a target version with no file fails, unless written `5?` | - | Flyway 13.10.3 writes it as a `?` after the target: `target("5?")` doesn't fail on a missing version 5 | built | | - |
 | S17 | `outOfOrder` (false) | refused | `out_of_order(...)` | built | | `MigrationInfoServiceImplSmallTest.twoAppliedOnePending` |
 | S18 | `ignoreMigrationPatterns` (`*:future`) | - | `ignore_migration_patterns(...)` | built | | - |
 | S19 | `validateOnMigrate` (true) | - | `validate_on_migrate(...)` | built | | - |
@@ -261,10 +274,11 @@ ekbatan-rs unless told otherwise on `Migrator::builder()`.
 | S31 | `callbacks`, `callbackLocations`, `skipDefaultCallbacks` | - | see R13 | left out | | - |
 | S32 | `resolvers`, `skipDefaultResolvers`, Java migrations | - | migrations in code are not built (as before) | left out | | - |
 | S33 | `batch`, `stream` | - | JDBC batching; each statement runs alone | n/a | | - |
-| S34 | `outputQueryResults`, `errorOverrides`, `dryRunOutput`, `cherryPick`, `undo` | - | Flyway Teams only | n/a | | - |
+| S34 | `errorOverrides`, `dryRunOutput`, `cherryPick`, `undo` | - | Flyway Teams only | n/a | | - |
 | S35 | `connectRetries`, `connectRetriesInterval`, `initSql`, `jdbcProperties`, `url`, `user`, `password` | - | the app's `DataSourceConfig` (`connect_timeout`, `init_command`, `dataSourceProperties`) | n/a | | - |
 | S36 | `environment`, `provisionMode`, `reportEnabled`, `loggers`, `outputType`, `color`, `kerberosConfigFile`, `jarDirs`, `powershellExecutable`, `communityDBSupportEnabled`, `pluginConfigurations`, `propertyResolvers` | - | Flyway's command line and plugins | n/a | | - |
 | S37 | `baselineMigrationPrefix` (`B`) | - | `baseline_migration_prefix(...)` | built | | - |
+| S38 | `outputQueryResults` (true) | - | `output_query_results(...)`, see X17 | built | | - |
 
 ## Java's Ekbatan around Flyway (J)
 

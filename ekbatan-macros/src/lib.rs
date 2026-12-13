@@ -873,8 +873,9 @@ fn camel_case(field: &str) -> String {
 }
 
 /// `embed_migrations!("migrations/postgres")`: the folder's migration files (`*.sql`, and
-/// Flyway's `*.sql.conf`) built into the binary, as a `MigrationLocation`. The path is relative
-/// to the crate's `Cargo.toml`.
+/// Flyway's `*.sql.conf`, in any case) built into the binary, as a `MigrationLocation`, with its
+/// subfolders as Flyway reads them (hidden ones, `.name`, skipped), each file under its path
+/// inside the folder (`sub/V2__x.sql`). The path is relative to the crate's `Cargo.toml`.
 ///
 /// A file changed is picked up on the next build; a file **added** only if the crate's build
 /// script tells Cargo to watch the folder - a macro can't - or the binary is built without it,
@@ -893,26 +894,15 @@ pub fn embed_migrations(input: TokenStream) -> TokenStream {
     let path = parse_macro_input!(input as syn::LitStr);
     let root = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_owned());
     let dir = std::path::Path::new(&root).join(path.value());
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) => {
-            return syn::Error::new_spanned(
-                &path,
-                format!("can't read the migration folder {}: {error}", dir.display()),
-            )
-            .into_compile_error()
-            .into();
-        }
-    };
-    let mut files: Vec<(String, String)> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter_map(|file| {
-            let name = file.file_name()?.to_str()?.to_owned();
-            (name.ends_with(".sql") || name.ends_with(".sql.conf"))
-                .then(|| (name, file.display().to_string()))
-        })
-        .collect();
+    let mut files: Vec<(String, String)> = Vec::new();
+    if let Err(error) = migration_files(&dir, "", &mut files) {
+        return syn::Error::new_spanned(
+            &path,
+            format!("can't read the migration folder {}: {error}", dir.display()),
+        )
+        .into_compile_error()
+        .into();
+    }
     files.sort();
     let names = files.iter().map(|(name, _)| name);
     let paths = files.iter().map(|(_, path)| path);
@@ -922,6 +912,34 @@ pub fn embed_migrations(input: TokenStream) -> TokenStream {
         ])
     }
     .into()
+}
+
+/// The migration files under `dir`, each as (its path inside the top folder with `/`, its path
+/// on disk); hidden subfolders skipped, as Flyway's scanner skips them.
+fn migration_files(
+    dir: &std::path::Path,
+    prefix: &str,
+    into: &mut Vec<(String, String)>,
+) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+            continue;
+        };
+        let inside = format!("{prefix}{name}");
+        if path.is_dir() {
+            if !name.starts_with('.') {
+                migration_files(&path, &format!("{inside}/"), into)?;
+            }
+            continue;
+        }
+        let lower = name.to_lowercase();
+        if lower.ends_with(".sql") || lower.ends_with(".sql.conf") {
+            into.push((inside, path.display().to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// `#[repository]` / `#[repository(sharding = EmbeddedBits)]` on a repository struct: the

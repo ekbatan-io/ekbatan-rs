@@ -12,9 +12,7 @@ use std::sync::Arc;
 use ekbatan::aio::{AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::migration::Migrator;
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, ShardIdentifier};
-use sqlx::Connection;
-use sqlx::mysql::MySqlConnection;
-use sqlx::postgres::PgConnection;
+use mysql_async::prelude::Queryable;
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
 use testcontainers_modules::postgres::Postgres;
@@ -164,7 +162,7 @@ impl Server {
         }
     }
 
-    /// A URL with the login in it, for plain sqlx.
+    /// A URL with the login in it, for the drivers on their own.
     pub fn url(&self, database: &str) -> String {
         let login = match self.password {
             Some(password) => format!("{}:{password}@", self.username),
@@ -174,67 +172,108 @@ impl Server {
         format!("{host}/{database}")
     }
 
-    /// The first column of each row a query returns, as whole numbers, read with plain sqlx.
+    /// A connection of the test's own, outside ekbatan: to hold a lock while ekbatan runs, say.
+    pub async fn session(&self, database: &str) -> Session {
+        let url = self.url(database);
+        match self.dialect {
+            Dialect::Postgres => {
+                let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+                    .await
+                    .expect("connects");
+                tokio::spawn(connection);
+                Session::Postgres(client)
+            }
+            Dialect::MySql | Dialect::MariaDb => Session::MySql(tokio::sync::Mutex::new(
+                mysql_async::Conn::from_url(url).await.expect("connects"),
+            )),
+        }
+    }
+
+    /// Every column of every row a query returns, as text (`None` for NULL), on a connection
+    /// of its own.
+    pub async fn rows(&self, database: &str, sql: &str) -> Vec<Vec<Option<String>>> {
+        self.session(database).await.rows(sql).await
+    }
+
+    /// The first column of each row a query returns, as whole numbers.
     pub async fn numbers(&self, database: &str, sql: &str) -> Vec<i64> {
-        let url = self.url(database);
-        let sql = sqlx::AssertSqlSafe(sql.to_owned());
-        match self.dialect {
-            Dialect::Postgres => {
-                let mut connection = PgConnection::connect(&url).await.expect("connects");
-                sqlx::query_scalar::<_, i64>(sql)
-                    .fetch_all(&mut connection)
-                    .await
-                    .expect("the query runs")
-            }
-            Dialect::MySql | Dialect::MariaDb => {
-                let mut connection = MySqlConnection::connect(&url).await.expect("connects");
-                sqlx::query_scalar::<_, i64>(sql)
-                    .fetch_all(&mut connection)
-                    .await
-                    .expect("the query runs")
-            }
-        }
+        self.texts(database, sql)
+            .await
+            .iter()
+            .map(|text| text.parse().expect("a whole number"))
+            .collect()
     }
 
-    /// The first column of each row a query returns, as text, read with plain sqlx.
+    /// The first column of each row a query returns, as text.
     pub async fn texts(&self, database: &str, sql: &str) -> Vec<String> {
-        let url = self.url(database);
-        let sql = sqlx::AssertSqlSafe(sql.to_owned());
-        match self.dialect {
-            Dialect::Postgres => {
-                let mut connection = PgConnection::connect(&url).await.expect("connects");
-                sqlx::query_scalar::<_, String>(sql)
-                    .fetch_all(&mut connection)
-                    .await
-                    .expect("the query runs")
-            }
-            Dialect::MySql | Dialect::MariaDb => {
-                let mut connection = MySqlConnection::connect(&url).await.expect("connects");
-                sqlx::query_scalar::<_, String>(sql)
-                    .fetch_all(&mut connection)
-                    .await
-                    .expect("the query runs")
-            }
+        self.session(database).await.texts(sql).await
+    }
+
+    /// SQL outside ekbatan: one statement or several.
+    pub async fn run_sql(&self, database: &str, sql: &str) {
+        self.session(database).await.run(sql).await;
+    }
+}
+
+/// A connection of a test's own, outside ekbatan, on the database's own driver. Closed when
+/// dropped, which gives back what it held.
+pub enum Session {
+    Postgres(tokio_postgres::Client),
+    MySql(tokio::sync::Mutex<mysql_async::Conn>),
+}
+
+impl Session {
+    /// Runs SQL: one statement or several.
+    pub async fn run(&self, sql: &str) {
+        match self {
+            Session::Postgres(client) => client.batch_execute(sql).await.expect("SQL runs"),
+            Session::MySql(conn) => conn.lock().await.query_drop(sql).await.expect("SQL runs"),
         }
     }
 
-    /// SQL outside ekbatan, run with plain sqlx.
-    pub async fn run_sql(&self, database: &str, sql: &str) {
-        let url = self.url(database);
-        match self.dialect {
-            Dialect::Postgres => {
-                let mut connection = PgConnection::connect(&url).await.expect("connects");
-                sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-                    .execute(&mut connection)
-                    .await
-                    .expect("SQL runs");
-            }
-            Dialect::MySql | Dialect::MariaDb => {
-                let mut connection = MySqlConnection::connect(&url).await.expect("connects");
-                sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-                    .execute(&mut connection)
-                    .await
-                    .expect("SQL runs");
+    /// The first column of each row a query returns, as text.
+    pub async fn texts(&self, sql: &str) -> Vec<String> {
+        self.rows(sql)
+            .await
+            .into_iter()
+            .map(|row| row.into_iter().next().flatten().expect("a value"))
+            .collect()
+    }
+
+    /// Every column of every row a query returns, as text (`None` for NULL).
+    pub async fn rows(&self, sql: &str) -> Vec<Vec<Option<String>>> {
+        match self {
+            Session::Postgres(client) => client
+                .simple_query(sql)
+                .await
+                .expect("the query runs")
+                .into_iter()
+                .filter_map(|message| match message {
+                    tokio_postgres::SimpleQueryMessage::Row(row) => Some(
+                        (0..row.len())
+                            .map(|i| row.get(i).map(str::to_owned))
+                            .collect(),
+                    ),
+                    _ => None,
+                })
+                .collect(),
+            Session::MySql(conn) => {
+                let rows: Vec<mysql_async::Row> =
+                    conn.lock().await.query(sql).await.expect("the query runs");
+                rows.into_iter()
+                    .map(|row| {
+                        row.unwrap()
+                            .into_iter()
+                            .map(|value| match value {
+                                mysql_async::Value::NULL => None,
+                                mysql_async::Value::Bytes(bytes) => {
+                                    Some(String::from_utf8(bytes).expect("text"))
+                                }
+                                other => Some(format!("{other:?}")),
+                            })
+                            .collect()
+                    })
+                    .collect()
             }
         }
     }
