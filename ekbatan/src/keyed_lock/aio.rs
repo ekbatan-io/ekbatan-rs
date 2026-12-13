@@ -44,10 +44,13 @@ pub(crate) enum Held {
 
 impl Held {
     /// Whether dropping it frees the lock: a mutex guard does, and so does a lock connection,
-    /// which closes. A Redis lock is a key with an expiry: before that, only a release frees it.
+    /// which closes. A Redis lock is a key with an expiry, and a SQLite lock a row with one:
+    /// before that, only a release frees it.
     fn freed_by_drop(&self) -> bool {
         match self {
-            Held::InProcess(_) | Held::Sql(_) => true,
+            Held::InProcess(_) => true,
+            // Not on SQLite, whose lock is a row.
+            Held::Sql(hold) => hold.freed_by_drop(),
             #[cfg(feature = "redis")]
             Held::Redis(_) => false,
         }

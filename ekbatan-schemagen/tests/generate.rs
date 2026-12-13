@@ -108,11 +108,12 @@ async fn sqlite_leaves_ekbatan_s_tables_in_the_app_s_file_out() {
     // SQLite has no schema to keep the event log and the lock table apart from the app's
     let folder = folder_with(
         "mixed",
-        "CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL);\n\
-         CREATE TABLE keyed_locks (lock_key INTEGER NOT NULL PRIMARY KEY, \
-         owner INTEGER NOT NULL, locked_until INTEGER NOT NULL);\n\
-         CREATE TABLE events (id CHAR(36) PRIMARY KEY);\n\
-         CREATE TABLE event_notifications (id CHAR(36) PRIMARY KEY);",
+        &format!(
+            "CREATE TABLE notes (id BIGINT PRIMARY KEY, body TEXT NOT NULL);\n{};\n\
+             CREATE TABLE events (id CHAR(36) PRIMARY KEY);\n\
+             CREATE TABLE event_notifications (id CHAR(36) PRIMARY KEY);",
+            ekbatan::keyed_lock::SQLITE_KEYED_LOCKS_TABLE
+        ),
     );
     let code = generate_sqlite(&folder).await.unwrap();
     assert!(code.contains("pub struct NotesRecord"), "{code}");

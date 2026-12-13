@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use ekbatan::aio::AsyncKeyedLockProvider;
-use ekbatan::keyed_lock::{SqlKeyedLockProvider, lock_key_hash};
+use ekbatan::keyed_lock::{SQLITE_KEYED_LOCKS_TABLE, SqlKeyedLockProvider, lock_key_hash};
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect};
 use futures_util::FutureExt;
 use testcontainers_modules::testcontainers::core::{IntoContainerPort, WaitFor};
@@ -31,11 +31,19 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 const LONG: Duration = Duration::from_secs(60);
 
 async fn run(dialect: Dialect) {
     logs();
     let cluster = start(dialect).await;
+    if dialect == Dialect::Sqlite {
+        sqlite_table(&cluster).await;
+    }
     let instance = || {
         let mut config = cluster.config(GLOBAL);
         config.maximum_pool_size = 12;
@@ -118,6 +126,12 @@ async fn run(dialect: Dialect) {
         "{:?}",
         started.elapsed()
     );
+    // SQLite's row runs out by the clock, as a Redis key does, a moment before the lease's own
+    // watchdog lets go; elsewhere the watchdog's release is what lets the waiter in.
+    let watchdog = Instant::now() + Duration::from_secs(1);
+    while forgotten.is_held().await && Instant::now() < watchdog {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(!forgotten.is_held().await);
     next.release().await;
     say("never released: freed by max_hold, the waiter gets it");
@@ -207,6 +221,7 @@ async fn run(dialect: Dialect) {
     say("Duration::MAX as the wait: no limit");
 
     // The holder's session killed: others get in, the lease can't know, its release logs it.
+    // (SQLite has no session: its row is deleted instead, and the release finds it gone.)
     let lease = a.acquire("wallet:10", LONG).await.unwrap();
     kill_holder(&cluster, "wallet:10").await;
     assert!(
@@ -218,13 +233,80 @@ async fn run(dialect: Dialect) {
     assert!(lease.is_held().await);
     lease.release().await;
     let logged = logged_about("wallet:10");
+    let (level, says) = match dialect {
+        Dialect::Sqlite => ("WARN", "was no longer held by its connection"),
+        _ => ("ERROR", "could not be released"),
+    };
     assert!(
         logged
             .iter()
-            .any(|l| l.starts_with("ERROR") && l.contains("could not be released")),
+            .any(|l| l.starts_with(level) && l.contains(says)),
         "{logged:?}"
     );
-    say("holder's session killed: the others get in, and its release logs an ERROR");
+    say("holder's session killed: the others get in, and its release logs it");
+}
+
+/// SQLite's lock rows need the app's table: without it a lock says so, with the statement
+/// that makes it; then the test makes it.
+async fn sqlite_table(cluster: &Cluster) {
+    let provider = SqlKeyedLockProvider::new(
+        ConnectionProvider::from_config(&cluster.config(GLOBAL)).unwrap(),
+    );
+    let refused = provider.acquire("wallet:0", LONG).await;
+    let Err(ekbatan::Error::Lock { source, .. }) = refused else {
+        panic!("a lock without its table: {:?}", refused.map(|_| ()));
+    };
+    assert!(
+        matches!(
+            source.downcast_ref::<ekbatan::Error>(),
+            Some(ekbatan::Error::Invalid(m)) if m.contains(SQLITE_KEYED_LOCKS_TABLE)
+        ),
+        "{source}"
+    );
+    cluster.run_sql(GLOBAL, SQLITE_KEYED_LOCKS_TABLE).await;
+}
+
+/// SQLite's lock is a row a wait inserts: a wait given up while its INSERT runs may have taken
+/// the row without ever hearing so. Such a row is deleted in the background, so the key is free
+/// again at once, not only when its max hold runs out.
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_waits_given_up_mid_insert_leave_no_row() {
+    let cluster = start(Dialect::Sqlite).await;
+    cluster.run_sql(GLOBAL, SQLITE_KEYED_LOCKS_TABLE).await;
+    let locks = SqlKeyedLockProvider::new(
+        ConnectionProvider::from_config(&cluster.config(GLOBAL)).unwrap(),
+    );
+    let mut taken_unheard = 0;
+    for round in 0..300u64 {
+        let key = format!("wallet:given-up-{round}");
+        // Given up somewhere in the first milliseconds: before, during or after the INSERT.
+        let pause = Duration::from_micros(100 * (round % 20));
+        if tokio::time::timeout(pause, locks.acquire(&key, LONG))
+            .await
+            .is_err()
+        {
+            let rows = number(
+                &cluster,
+                &format!(
+                    "SELECT count(*) FROM keyed_locks WHERE lock_key = {}",
+                    lock_key_hash(&key)
+                ),
+            )
+            .await;
+            taken_unheard += rows;
+            // Free again soon: well before the minute the lock would hold.
+            let free = locks
+                .try_acquire(&key, Duration::from_secs(2), LONG)
+                .await
+                .unwrap();
+            assert!(
+                free.is_some(),
+                "round {round}: the given-up wait kept the lock"
+            );
+            free.unwrap().release().await;
+        }
+    }
+    println!("waits whose INSERT took the row unheard: {taken_unheard}");
 }
 
 /// A PostgreSQL answering in German (the stock image, with the German locale built inside it
@@ -352,14 +434,26 @@ async fn kill_holder(cluster: &Cluster, key: &str) {
             .await;
             cluster.run_sql(GLOBAL, &format!("KILL {id}")).await;
         }
-        Dialect::Sqlite => unreachable!("no SQLite run here yet"),
+        // No session to end: the lock's row goes, as when its time has run out and another
+        // took it over.
+        Dialect::Sqlite => {
+            cluster
+                .run_sql(
+                    GLOBAL,
+                    &format!(
+                        "DELETE FROM keyed_locks WHERE lock_key = {}",
+                        lock_key_hash(key)
+                    ),
+                )
+                .await;
+        }
     }
 }
 
 /// How many statements the server has run so far (MySQL and MariaDB), to see what a wait sends.
 async fn statements(cluster: &Cluster) -> Option<i64> {
     let sql = match cluster.dialect {
-        Dialect::Postgres => return None,
+        Dialect::Postgres | Dialect::Sqlite => return None,
         Dialect::MySql => {
             "SELECT CAST(VARIABLE_VALUE AS SIGNED) FROM performance_schema.global_status \
              WHERE VARIABLE_NAME = 'Questions'"
@@ -368,7 +462,6 @@ async fn statements(cluster: &Cluster) -> Option<i64> {
             "SELECT CAST(VARIABLE_VALUE AS SIGNED) FROM information_schema.GLOBAL_STATUS \
              WHERE VARIABLE_NAME = 'QUESTIONS'"
         }
-        Dialect::Sqlite => return None,
     };
     Some(number(cluster, sql).await)
 }

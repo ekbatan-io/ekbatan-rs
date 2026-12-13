@@ -19,7 +19,7 @@ use ekbatan::blocking::{
     block_on,
 };
 use ekbatan::distributed_jobs::{ExecutionContext, IntoSchedule, JobRegistry, Schedules};
-use ekbatan::keyed_lock::SqlKeyedLockProvider;
+use ekbatan::keyed_lock::{SQLITE_KEYED_LOCKS_TABLE, SqlKeyedLockProvider};
 use ekbatan::local_event_handler::{
     EventEnvelope, EventFanoutJob, EventHandlerRegistry, EventHandlingJob,
 };
@@ -50,6 +50,11 @@ fn on_mysql() {
 #[test]
 fn on_mariadb() {
     run(Dialect::MariaDb);
+}
+
+#[test]
+fn on_sqlite() {
+    run(Dialect::Sqlite);
 }
 
 /// A deposit whose `perform` is a plain `fn`, its `impl Action` written by hand: the trait stays
@@ -294,7 +299,10 @@ fn run(dialect: Dialect) {
         .unwrap();
     assert_eq!(opened.iter().sum::<i64>(), 3);
     // A statement that differs by database, through the sync Db: adding an existing wallet
-    // again is skipped (ON CONFLICT DO NOTHING on PostgreSQL, INSERT IGNORE on the others).
+    // again is skipped (ON CONFLICT DO NOTHING on PostgreSQL, INSERT IGNORE on MySQL and
+    // MariaDB, INSERT OR IGNORE on SQLite, written out there so the balance is bound as SQLite's
+    // decimal text).
+    let record = <WalletRepository as ekbatan::AbstractRepository>::to_record(&wallet);
     let values =
         <WalletRepository as ekbatan::AbstractRepository>::to_record(&wallet).insert_values();
     let added = wallets
@@ -322,7 +330,23 @@ fn run(dialect: Dialect) {
                         .execute(connection)
                         .await?
                 }
-                ekbatan::AnyConnection::Sqlite(_) => unreachable!("no SQLite run here yet"),
+                ekbatan::AnyConnection::Sqlite(connection) => {
+                    use diesel::sql_types::{BigInt, Text, Timestamp};
+                    diesel::sql_query(
+                        "INSERT OR IGNORE INTO wallets (id, version, state, owner_id, currency, \
+                         balance, created_date, updated_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    )
+                    .bind::<ekbatan::DbUuidSql, _>(record.id)
+                    .bind::<BigInt, _>(record.version)
+                    .bind::<Text, _>(record.state)
+                    .bind::<ekbatan::DbUuidSql, _>(record.owner_id)
+                    .bind::<Text, _>(record.currency)
+                    .bind::<ekbatan::DbDecimalSql, _>(ekbatan::DbDecimal(record.balance))
+                    .bind::<Timestamp, _>(record.created_date)
+                    .bind::<Timestamp, _>(record.updated_date)
+                    .execute(connection)
+                    .await?
+                }
             })
         })
         .unwrap();
@@ -370,7 +394,11 @@ fn run(dialect: Dialect) {
     assert_eq!(wallets.count().unwrap(), 4);
     say("transactions: rollback keeps nothing, commit keeps both writes, a dropped one rolls back");
 
-    // Keyed locks: two instances, four threads each; no two ever inside together.
+    // Keyed locks: two instances, four threads each; no two ever inside together. On SQLite a
+    // lock is a row of a table the app's migrations make; this test makes it here.
+    if dialect == Dialect::Sqlite {
+        block_on(cluster.run_sql(GLOBAL, SQLITE_KEYED_LOCKS_TABLE));
+    }
     let instance = || {
         let mut config = cluster.config(GLOBAL);
         config.maximum_pool_size = 6;

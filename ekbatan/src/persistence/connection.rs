@@ -138,6 +138,11 @@ impl Connection {
         Ok(())
     }
 
+    /// How many rows SQL the framework wrote itself (no user input in it) changed.
+    pub(crate) async fn count_generated(&mut self, sql: String) -> Result<usize, Error> {
+        Ok(diesel::sql_query(sql).execute(&mut *self.inner).await?)
+    }
+
     /// One whole number (or NULL) from SQL the framework wrote itself, which names its one
     /// column `value`.
     pub(crate) async fn scalar_generated(&mut self, sql: String) -> Result<Option<i64>, Error> {

@@ -3,6 +3,8 @@
 //!
 //! - `PostgresKeyedLockProvider`: `pg_advisory_lock`, across instances.
 //! - `MySqlKeyedLockProvider` / `MariaDbKeyedLockProvider`: `GET_LOCK`, across instances.
+//! - `SqliteKeyedLockProvider`: a row of the `keyed_locks` table, with a time it runs out, across
+//!   the processes using the file (the table is the app's: [`SQLITE_KEYED_LOCKS_TABLE`]).
 //! - `RedisKeyedLockProvider` (the `redis` feature): a key with an expiry in Redis, across
 //!   instances.
 //! - `InProcessKeyedLockProvider`: within one process, the stand-in for tests (an app can't
@@ -40,7 +42,7 @@ pub use in_process::InProcessKeyedLockProvider;
 pub use redis::RedisKeyedLockProvider;
 pub use sql::{
     MariaDbKeyedLockProvider, MySqlKeyedLockProvider, PostgresKeyedLockProvider,
-    SqlKeyedLockProvider,
+    SQLITE_KEYED_LOCKS_TABLE, SqlKeyedLockProvider, SqliteKeyedLockProvider,
 };
 
 /// Java's `LockKeyHash`: the first 8 bytes of the key's SHA-256, as a signed 64-bit number.
