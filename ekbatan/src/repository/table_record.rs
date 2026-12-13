@@ -79,7 +79,8 @@ pub trait TableRecord: Sized + Send + Sync + 'static {
         current_version: i64,
     ) -> impl Future<Output = Result<usize, Error>> + Send;
 
-    /// The UPDATE with `RETURNING`: PostgreSQL only (MySQL's and MariaDB's UPDATE have none).
+    /// The UPDATE with `RETURNING`: PostgreSQL only (MySQL's and MariaDB's UPDATE have none, and
+    /// SQLite's row is the model as bound).
     fn update_returning(
         db: &mut AsyncDb<'_>,
         record: &Self,
@@ -137,17 +138,70 @@ pub trait TableRecord: Sized + Send + Sync + 'static {
     ) -> impl Future<Output = Result<bool, Error>> + Send;
 }
 
-/// The most values one statement can carry on the three databases: PostgreSQL's wire protocol
-/// counts them in 16 bits, and MySQL and MariaDB refuse more placeholders than that.
+/// The most values one statement can carry on PostgreSQL, MySQL and MariaDB: PostgreSQL's wire
+/// protocol counts them in 16 bits, and MySQL and MariaDB refuse more placeholders than that.
 pub const MAX_VALUES_PER_STATEMENT: usize = u16::MAX as usize;
 
-/// How many rows of `values_per_row` values one statement can carry (at least one). The
-/// ready-made batch writes split a larger batch into statements of this many rows, run one after
-/// another on the db they were given: no transaction is opened for them, so outside one a failed
-/// statement leaves the ones before it saved. Java's jOOQ writes such a batch as one statement
-/// with its values inlined.
-pub fn rows_per_statement(values_per_row: usize) -> usize {
-    (MAX_VALUES_PER_STATEMENT / values_per_row.max(1)).max(1)
+/// The most values one statement can carry on SQLite: its `SQLITE_MAX_VARIABLE_NUMBER`, as the
+/// SQLite Ekbatan is built with has it (SQLite's default since 3.32).
+pub const SQLITE_MAX_VALUES_PER_STATEMENT: usize = 32_766;
+
+/// The most values one statement can carry on `dialect`'s database.
+pub fn max_values_per_statement(dialect: crate::Dialect) -> usize {
+    match dialect {
+        crate::Dialect::Sqlite => SQLITE_MAX_VALUES_PER_STATEMENT,
+        crate::Dialect::Postgres | crate::Dialect::MySql | crate::Dialect::MariaDb => {
+            MAX_VALUES_PER_STATEMENT
+        }
+    }
+}
+
+/// How many rows of `values_per_row` values one statement can carry on `dialect`'s database (at
+/// least one). The ready-made batch writes split a larger batch into statements of this many
+/// rows, run one after another on the db they were given: no transaction is opened for them, so
+/// outside one a failed statement leaves the ones before it saved. Java's jOOQ writes such a
+/// batch as one statement with its values inlined.
+pub fn rows_per_statement(dialect: crate::Dialect, values_per_row: usize) -> usize {
+    (max_values_per_statement(dialect) / values_per_row.max(1)).max(1)
+}
+
+/// The SQL of a multi-row INSERT of `rows` rows of `columns`, with a placeholder for every value,
+/// row after row, in `columns`' order: `INSERT INTO t (c, ...) VALUES (?, ...), ...`. For the
+/// code schemagen generates, which writes SQLite's INSERT so (its values bound through the
+/// multi-connection, which binds a decimal as SQLite's text).
+#[doc(hidden)]
+pub fn insert_all_sql(
+    dialect: crate::Dialect,
+    table: &str,
+    columns: &[&str],
+    rows: usize,
+) -> String {
+    use crate::Dialect;
+    let quote = |name: &str| match dialect {
+        Dialect::Postgres | Dialect::Sqlite => format!("\"{name}\""),
+        Dialect::MySql | Dialect::MariaDb => format!("`{name}`"),
+    };
+    let mut next = 0;
+    let mut placeholder = || {
+        next += 1;
+        match dialect {
+            Dialect::Postgres => format!("${next}"),
+            Dialect::MySql | Dialect::MariaDb | Dialect::Sqlite => "?".to_owned(),
+        }
+    };
+    let names: Vec<String> = columns.iter().map(|c| quote(c)).collect();
+    let tuples: Vec<String> = (0..rows)
+        .map(|_| {
+            let values: Vec<String> = columns.iter().map(|_| placeholder()).collect();
+            format!("({})", values.join(", "))
+        })
+        .collect();
+    format!(
+        "INSERT INTO {} ({}) VALUES {}",
+        quote(table),
+        names.join(", "),
+        tuples.join(", ")
+    )
 }
 
 /// The SQL of the bulk UPDATE (`TableRecord::update_all`) for `rows` rows of `columns` (the
@@ -265,13 +319,54 @@ pub fn update_all_sql(
 mod tests {
     use super::*;
 
+    use crate::Dialect;
+
     #[test]
     fn a_statement_holds_as_many_rows_as_its_values_allow_and_at_least_one() {
-        assert_eq!(rows_per_statement(8), 8191);
-        assert_eq!(rows_per_statement(13), 5041);
-        assert_eq!(rows_per_statement(19), 3449);
-        assert_eq!(rows_per_statement(65535), 1);
-        assert_eq!(rows_per_statement(100_000), 1);
-        assert_eq!(rows_per_statement(0), 65535);
+        for dialect in [Dialect::Postgres, Dialect::MySql, Dialect::MariaDb] {
+            assert_eq!(rows_per_statement(dialect, 8), 8191);
+            assert_eq!(rows_per_statement(dialect, 13), 5041);
+            assert_eq!(rows_per_statement(dialect, 19), 3449);
+            assert_eq!(rows_per_statement(dialect, 65535), 1);
+            assert_eq!(rows_per_statement(dialect, 100_000), 1);
+            assert_eq!(rows_per_statement(dialect, 0), 65535);
+        }
+        assert_eq!(rows_per_statement(Dialect::Sqlite, 8), 4095);
+        assert_eq!(rows_per_statement(Dialect::Sqlite, 13), 2520);
+        assert_eq!(rows_per_statement(Dialect::Sqlite, 32766), 1);
+        assert_eq!(rows_per_statement(Dialect::Sqlite, 100_000), 1);
+        assert_eq!(rows_per_statement(Dialect::Sqlite, 0), 32766);
+    }
+
+    #[test]
+    fn a_multi_row_insert_has_a_placeholder_per_value() {
+        assert_eq!(
+            insert_all_sql(Dialect::Sqlite, "w", &["id", "version"], 2),
+            "INSERT INTO \"w\" (\"id\", \"version\") VALUES (?, ?), (?, ?)"
+        );
+        assert_eq!(
+            insert_all_sql(Dialect::Postgres, "w", &["id"], 2),
+            "INSERT INTO \"w\" (\"id\") VALUES ($1), ($2)"
+        );
+        assert_eq!(
+            insert_all_sql(Dialect::MariaDb, "w", &["id"], 1),
+            "INSERT INTO `w` (`id`) VALUES (?)"
+        );
+    }
+
+    #[test]
+    fn sqlite_s_bulk_update_names_its_values_in_a_with() {
+        assert_eq!(
+            update_all_sql(Dialect::Sqlite, "w", &["id", "version", "c"], 2, true),
+            "WITH \"v\" (\"id\", \"version\", \"c\") AS (VALUES (?, ?, ?), (?, ?, ?)) UPDATE \"w\" \
+             SET \"version\" = \"v\".\"version\" + 1, \"c\" = \"v\".\"c\" FROM \"v\" WHERE \
+             \"w\".\"id\" = \"v\".\"id\" AND \"w\".\"version\" = \"v\".\"version\" RETURNING *"
+        );
+        assert_eq!(
+            update_all_sql(Dialect::Sqlite, "w", &["id", "version"], 1, false),
+            "WITH \"v\" (\"id\", \"version\") AS (VALUES (?, ?)) UPDATE \"w\" SET \"version\" = \
+             \"v\".\"version\" + 1 FROM \"v\" WHERE \"w\".\"id\" = \"v\".\"id\" AND \
+             \"w\".\"version\" = \"v\".\"version\""
+        );
     }
 }

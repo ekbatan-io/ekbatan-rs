@@ -13,7 +13,8 @@ mod table_record;
 
 pub use registry::{AnyRepository, RepositoryRegistry, RepositoryRegistryBuilder};
 pub use table_record::{
-    Condition, MAX_VALUES_PER_STATEMENT, TableRecord, rows_per_statement, update_all_sql,
+    Condition, MAX_VALUES_PER_STATEMENT, SQLITE_MAX_VALUES_PER_STATEMENT, TableRecord,
+    insert_all_sql, max_values_per_statement, rows_per_statement, update_all_sql,
 };
 
 use crate::aio::AsyncDatabaseRegistry;

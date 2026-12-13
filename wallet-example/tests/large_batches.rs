@@ -140,7 +140,7 @@ async fn count(registry: &AsyncDatabaseRegistry, sql: String) -> i64 {
 
 async fn run(dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
-    assert!(MANY > rows_per_statement(8) && MANY > rows_per_statement(13));
+    assert!(MANY > rows_per_statement(dialect, 8) && MANY > rows_per_statement(dialect, 13));
     let cluster = start(dialect).await;
     let registry = cluster.registry().await;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
@@ -232,7 +232,7 @@ async fn run(dialect: Dialect) {
     assert!(matches!(failed, Err(Error::Database(_))), "{failed:?}");
     assert_eq!(
         count(&registry, owned(owner)).await,
-        rows_per_statement(8) as i64
+        rows_per_statement(dialect, 8) as i64
     );
     say("outside a transaction, a batch insert failing in its second statement kept its first");
 

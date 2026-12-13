@@ -98,7 +98,9 @@ pub trait AsyncRepository: AbstractRepository {
     // ---- Writes. Each joins `tx` when given one, as Java's do through `txDbElseDb`.
 
     /// INSERT, giving back the row as the database wrote it (`RETURNING`); on MySQL, which has
-    /// no `RETURNING`, the model as given. Java's `add`.
+    /// no `RETURNING`, the model as given, and on SQLite too, which stores every value as bound
+    /// (a decimal's digits and a time's text as written), so the row it wrote is the model.
+    /// Java's `add`.
     fn add(
         &self,
         tx: Option<&mut AsyncTransaction>,
@@ -107,7 +109,7 @@ pub trait AsyncRepository: AbstractRepository {
         async move {
             let records = [Self::to_record(model)];
             let mut db = self.tx_db_else_db(tx, model.id())?;
-            if db.dialect() == Dialect::MySql {
+            if matches!(db.dialect(), Dialect::MySql | Dialect::Sqlite) {
                 Self::Record::insert(&mut db, &records).await?;
                 return Ok(model.clone());
             }
@@ -152,7 +154,7 @@ pub trait AsyncRepository: AbstractRepository {
             let records: Vec<Self::Record> = models.iter().map(Self::to_record).collect();
             let shard = self.shard_of_all(models)?;
             let mut db = self.tx_db_else_db(tx, shard)?;
-            if db.dialect() == Dialect::MySql {
+            if matches!(db.dialect(), Dialect::MySql | Dialect::Sqlite) {
                 insert_records(&mut db, &records).await?;
                 return Ok(models.to_vec());
             }
@@ -194,7 +196,8 @@ pub trait AsyncRepository: AbstractRepository {
 
     /// UPDATE of every column, raising the version, only if the row is still at the model's
     /// version (Java's optimistic lock). Gives back the row as the database wrote it
-    /// (`RETURNING`); where UPDATE has no `RETURNING` (MySQL, MariaDB), the model's next version.
+    /// (`RETURNING`) on PostgreSQL; elsewhere the model's next version: MySQL's and MariaDB's
+    /// UPDATE has no `RETURNING`, and SQLite stores every value as bound.
     /// Java's `update`.
     fn update(
         &self,
@@ -495,8 +498,8 @@ fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usi
     )
 }
 
-// ---- A batch past one statement's limit on values (`MAX_VALUES_PER_STATEMENT`) is written in
-// ---- statements of `rows_per_statement(R::COLUMNS)` rows, one after another in the rows' order,
+// ---- A batch past one statement's limit on values (`max_values_per_statement`) is written in
+// ---- statements of `rows_per_statement(dialect, R::COLUMNS)` rows, one after another in the rows' order,
 // ---- on the db it was given. No transaction or savepoint is opened for them: inside the
 // ---- caller's transaction they join it; with none open each statement is saved as it runs, so a
 // ---- failed one leaves the ones before it saved.
@@ -507,7 +510,7 @@ async fn insert_records<R: TableRecord>(
     records: &[R],
 ) -> Result<usize, Error> {
     let mut written = 0;
-    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+    for chunk in records.chunks(rows_per_statement(db.dialect(), R::COLUMNS)) {
         written += R::insert(db, chunk).await?;
     }
     Ok(written)
@@ -519,7 +522,7 @@ async fn insert_records_returning<R: TableRecord>(
     records: &[R],
 ) -> Result<Vec<R>, Error> {
     let mut returned = Vec::with_capacity(records.len());
-    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+    for chunk in records.chunks(rows_per_statement(db.dialect(), R::COLUMNS)) {
         returned.extend(R::insert_returning(db, chunk).await?);
     }
     Ok(returned)
@@ -531,7 +534,7 @@ async fn update_records<R: TableRecord>(
     records: &[R],
 ) -> Result<usize, Error> {
     let mut changed = 0;
-    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+    for chunk in records.chunks(rows_per_statement(db.dialect(), R::COLUMNS)) {
         changed += R::update_all(db, chunk).await?;
     }
     Ok(changed)
@@ -543,7 +546,7 @@ async fn update_records_returning<R: TableRecord>(
     records: &[R],
 ) -> Result<Vec<R>, Error> {
     let mut returned = Vec::with_capacity(records.len());
-    for chunk in records.chunks(rows_per_statement(R::COLUMNS)) {
+    for chunk in records.chunks(rows_per_statement(db.dialect(), R::COLUMNS)) {
         returned.extend(R::update_all_returning(db, chunk).await?);
     }
     Ok(returned)

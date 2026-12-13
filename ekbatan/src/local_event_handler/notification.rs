@@ -195,7 +195,7 @@ impl EventNotificationRepository {
         db: &mut AsyncDb<'_>,
         notifications: &[EventNotification],
     ) -> Result<(), Error> {
-        for chunk in notifications.chunks(rows_per_statement(NOTIFICATION_COLUMNS)) {
+        for chunk in notifications.chunks(rows_per_statement(db.dialect(), NOTIFICATION_COLUMNS)) {
             insert_notifications(db, chunk).await?;
         }
         Ok(())

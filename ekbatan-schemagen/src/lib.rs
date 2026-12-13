@@ -1104,6 +1104,22 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         records: &[Self],
     ) -> ::core::result::Result<usize, ::ekbatan::Error> {
         use ::diesel_async::RunQueryDsl;
+        if db.dialect() == ::ekbatan::Dialect::Sqlite {
+            // SQLite's as text, its values bound through the multi-connection, which binds a
+            // decimal as SQLite's text (Diesel's own would bind a float).
+            let sql = ::ekbatan::repository::insert_all_sql(
+                db.dialect(),
+                "@TABLE@",
+                &[@ALL_COLUMNS@],
+                records.len(),
+            );
+            let mut query = ::diesel::sql_query(sql).into_boxed::<::ekbatan::MultiBackend>();
+            for record in records {
+                query = query
+@BINDS@;
+            }
+            return db.execute(query).await;
+        }
         // A multi-row INSERT runs on each database's own connection: the multi-connection
         // can't write one.
         let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::insert_values).collect();

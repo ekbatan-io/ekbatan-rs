@@ -31,6 +31,11 @@ async fn on_mariadb() {
     run_scenario(&start(Dialect::MariaDb).await).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run_scenario(&start(Dialect::Sqlite).await).await;
+}
+
 /// The same statement, written for each database by Diesel.
 #[test]
 fn one_statement_two_sql_flavours() {

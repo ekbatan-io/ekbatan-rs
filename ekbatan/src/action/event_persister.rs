@@ -324,7 +324,7 @@ impl EventEntityRepository {
         db: &mut AsyncDb<'_>,
         entities: &[EventEntity],
     ) -> Result<(), Error> {
-        for chunk in entities.chunks(rows_per_statement(EVENT_COLUMNS)) {
+        for chunk in entities.chunks(rows_per_statement(db.dialect(), EVENT_COLUMNS)) {
             insert_events(db, chunk).await?;
         }
         Ok(())

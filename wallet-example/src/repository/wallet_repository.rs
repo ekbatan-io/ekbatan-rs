@@ -14,11 +14,12 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text, Timestamp};
 use diesel_async::RunQueryDsl;
 use ekbatan::aio::{AsyncRepository, AsyncTransaction};
 use ekbatan::{
-    AbstractRepository, AnyConnection, DbUuid, Error, Model, Persistable, ShardIdentifier,
-    ShardedId, repository,
+    AbstractRepository, AnyConnection, DbDecimal, DbDecimalSql, DbUuid, DbUuidSql, Dialect, Error,
+    Model, Persistable, ShardIdentifier, ShardedId, repository,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -133,45 +134,80 @@ impl WalletRepository {
         tx: Option<&mut AsyncTransaction>,
         wallet: &Wallet,
     ) -> Result<bool, Error> {
-        let values = Self::to_record(wallet).insert_values();
-        let added = self
-            .tx_db_else_db(tx, wallet.id())?
-            .with_connection(async move |connection| {
-                Ok(match connection {
-                    AnyConnection::Postgresql(connection) => {
-                        diesel::insert_into(wallets::table)
-                            .values(values)
-                            .on_conflict(wallets::id)
-                            .do_nothing()
-                            .execute(connection)
-                            .await?
-                    }
-                    AnyConnection::Mysql(connection) => {
-                        diesel::insert_or_ignore_into(wallets::table)
-                            .values(values)
-                            .execute(connection)
-                            .await?
-                    }
-                    AnyConnection::Mariadb(connection) => {
-                        diesel::insert_or_ignore_into(wallets::table)
-                            .values(values)
-                            .execute(connection)
-                            .await?
-                    }
-                    AnyConnection::Sqlite(_) => {
-                        return Err(Error::Invalid("not on SQLite yet".to_owned()));
-                    }
+        let record = Self::to_record(wallet);
+        let values = record.insert_values();
+        let added =
+            self.tx_db_else_db(tx, wallet.id())?
+                .with_connection(async move |connection| {
+                    Ok(match connection {
+                        AnyConnection::Postgresql(connection) => {
+                            diesel::insert_into(wallets::table)
+                                .values(values)
+                                .on_conflict(wallets::id)
+                                .do_nothing()
+                                .execute(connection)
+                                .await?
+                        }
+                        AnyConnection::Mysql(connection) => {
+                            diesel::insert_or_ignore_into(wallets::table)
+                                .values(values)
+                                .execute(connection)
+                                .await?
+                        }
+                        AnyConnection::Mariadb(connection) => {
+                            diesel::insert_or_ignore_into(wallets::table)
+                                .values(values)
+                                .execute(connection)
+                                .await?
+                        }
+                        // SQLite's upsert is PostgreSQL's. Written out, so the balance is bound as
+                        // SQLite's decimal text (`DbDecimalSql`); Diesel's `Numeric` is a float there.
+                        AnyConnection::Sqlite(connection) => diesel::sql_query(
+                            "INSERT INTO wallets (id, version, state, owner_id, currency, balance, \
+                             created_date, updated_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
+                             ON CONFLICT (id) DO NOTHING",
+                        )
+                        .bind::<DbUuidSql, _>(record.id)
+                        .bind::<BigInt, _>(record.version)
+                        .bind::<Text, _>(record.state)
+                        .bind::<DbUuidSql, _>(record.owner_id)
+                        .bind::<Text, _>(record.currency)
+                        .bind::<DbDecimalSql, _>(DbDecimal(record.balance))
+                        .bind::<Timestamp, _>(record.created_date)
+                        .bind::<Timestamp, _>(record.updated_date)
+                        .execute(connection)
+                        .await?,
+                    })
                 })
-            })
-            .await?;
+                .await?;
         Ok(added > 0)
     }
 
     /// The money in each currency, from every shard's replica: each shard sums its own wallets
     /// (GROUP BY), and the shards' sums are added up here.
     pub async fn total_balance_by_currency(&self) -> Result<BTreeMap<String, Decimal>, Error> {
-        let rows: Vec<(String, Option<Decimal>)> = self
-            .readonly_dbs()
+        let dbs = self.readonly_dbs();
+        // SQLite adds up in floats, which would lose cents: there each wallet's balance is read
+        // and they are added up here, exactly.
+        if dbs
+            .0
+            .first()
+            .is_some_and(|db| db.dialect() == Dialect::Sqlite)
+        {
+            let rows: Vec<(String, Decimal)> = dbs
+                .load(
+                    wallets::table
+                        .filter(wallets::state.ne(state(WalletState::Deleted)))
+                        .select((wallets::currency, wallets::balance)),
+                )
+                .await?;
+            let mut totals = BTreeMap::new();
+            for (currency, balance) in rows {
+                *totals.entry(currency).or_insert(Decimal::ZERO) += balance;
+            }
+            return Ok(totals);
+        }
+        let rows: Vec<(String, Option<Decimal>)> = dbs
             .load(
                 wallets::table
                     .filter(wallets::state.ne(state(WalletState::Deleted)))
