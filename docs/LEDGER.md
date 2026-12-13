@@ -49,7 +49,9 @@
   `repair()`, and the lock on MariaDB (docs/MIGRATOR-LEDGER.md). Since A2 (EKB-0103..,
   2026-12-13) it is Flyway 13.10.3 on the app's own drivers: Flyway's history table, checks,
   commands, lock and messages, the old history moved over on first start, sqlx gone
-  (docs/FLYWAY-LEDGER.md).
+  (docs/FLYWAY-LEDGER.md). The messages keep Flyway's words only where they are true here: the
+  builder's setting names, `Database: postgres://********`, no "Environment" line (the user's
+  direction, 2026-12-13; EKB-0144..0145).
 - Code generation (item 6): `ekbatan-schemagen` from `build.rs` (Docker, migrations, reflect,
   write `$OUT_DIR/schema.rs`), `ekbatan::include_schema!()`, `ForcedType`. The example's schema
   is generated now.

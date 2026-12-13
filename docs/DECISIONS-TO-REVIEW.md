@@ -1761,13 +1761,17 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
    the URL)."; PostgreSQL's empty search path names the connection's `search_path` instead of
    JDBC's `currentSchema`; "Run Flyway with -X option to see the actual statement" became
    "Enable DEBUG logging for ekbatan::migration to see the actual statement" (the statement is
-   shown when DEBUG is on, as Flyway shows it with `-X`).
+   shown when DEBUG is on, as Flyway shows it with `-X`). *(Overturned on 2026-12-13: a message
+   names the builder's setting, `set 'baseline_on_migrate' to true`; see "The migrator's
+   messages say what is true here".)*
 5. **The log is Flyway's lines at Flyway's levels**, under `ekbatan::migration`, inside Java
    Ekbatan's span (`ekbatanShard`, `ekbatanTarget`) and between its "Migrating X" and "X is at
    version V (n applied)" lines, starting with Flyway's "Environment: default" and "Database:
    jdbc:postgresql:******** (PostgreSQL 17.12)" (corrected, see 21). Left out: the
    database-version support lines (see 22). Flyway prints no banner through its API. Nothing at
-   INFO while waiting for the lock, as in Flyway.
+   INFO while waiting for the lock, as in Flyway. *(Overturned on 2026-12-13 for those two
+   lines: no "Environment" line, and "Database: postgres://********"; see "The migrator's
+   messages say what is true here".)*
 6. **`outputQueryResults` is built** (on by default, as in Flyway): a query in a migration logs
    Flyway's ASCII table at INFO. Flyway users see those tables; it is a few lines.
 7. **The session a migration runs in is the app's** (A2's first point): the time zone is UTC
@@ -1842,7 +1846,9 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     the line names no host, login or password. Both lines now start every command once
     connected, as in Flyway. ekbatan-rs writes the line from the scheme and the server's
     version, never from the URL; `password_never_shown` runs the migrator with a real password
-    and checks every line.
+    and checks every line. *(Overturned on 2026-12-13: the "Environment" line is gone and the
+    "Database:" line shows Rust's scheme, `postgres://********`; see "The migrator's messages
+    say what is true here".)*
 22. **Flyway's database-version support lines are left out** (ledger M26): the refusal of very
     old servers (below PostgreSQL 9.0, MySQL 5.1, MariaDB 5.1), INFO "... is outside of Redgate
     community support" (below PostgreSQL 10, MySQL 8.0, MariaDB 10.3) and WARN "Using ... which
@@ -1857,10 +1863,11 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     each command reads each one (`refused_settings`, 21 steps), and ekbatan-rs now does the
     same: Flyway's error, after the "Environment" and "Database" lines. A missing schema (an
     empty `search_path`, a MySQL URL naming no database) is refused the same way, after those
-    two lines (`no_schema_at_all`). Visible to an app: these come back as `Error::Migration`
-    (Flyway's error for that target) where they were `Error::Config`. The two refusals Java's
-    `FlywayMigrator` makes itself (no target, a blank location) stay `Error::Config`, before
-    anything connects.
+    two lines (`no_schema_at_all`). *(Since 2026-12-13 after the "Database" line alone; see
+    "The migrator's messages say what is true here".)* Visible to an app: these come back as
+    `Error::Migration` (Flyway's error for that target) where they were `Error::Config`. The two
+    refusals Java's `FlywayMigrator` makes itself (no target, a blank location) stay
+    `Error::Config`, before anything connects.
 24. **Two differences kept on purpose** (ledger R24, L10). R24: Flyway names a duplicate
     version's two files in the order of a hash set, which changes from one start of Java to the
     next; ekbatan-rs names them in one fixed order. L10: real Flyway never finishes a `CREATE
@@ -2377,9 +2384,10 @@ point 5 for `driverClassName`; point 2 of "SQLite as the fourth database" ("The 
 `from_jdbc_url`. Each has a pointer here. Java's sharded fixtures stay Java's files: the test
 reads each as it is and expects it refused, then shows that its URL key, its JDBC URLs and its
 `driverClassName` are each refused on their own, and reads it once all three are changed. Kept
-on purpose: the migrator's Flyway log line (`Database: jdbc:postgresql:********`), the Flyway
-twin harness's JDBC URLs (real Flyway is a Java program), and db-scheduler's `jdbc` module, the
-name of Java's package.
+on purpose: the migrator's Flyway log line (`Database: jdbc:postgresql:********`; *changed later
+that day to `Database: postgres://********`, see "The migrator's messages say what is true
+here"*), the Flyway twin harness's JDBC URLs (real Flyway is a Java program), and
+db-scheduler's `jdbc` module, the name of Java's package.
 
 Judgement calls:
 
@@ -2428,3 +2436,85 @@ Judgement calls:
     step 1): the app's and the migrator's connections go through the new mapping on a real
     server. Not taken: every MariaDB test's server URL in `mariadb://`, which would break
     `old_history.rs`: it runs the release before, which can't read `mariadb://` in code.
+
+## The migrator's messages say what is true here (2026-12-13, the user's direction; FLYWAY-LEDGER.md W)
+
+The user: "the migrator should not be similar to Flyway at all cost, okey? it should reflect
+correct things, not blindly following my previous commands when it doesn't fit". Then, on the
+plan, "go ahead". Only text changed, and only where it was wrong for ekbatan-rs; what runs, what
+is refused and what is written to the history table are as before. Where Flyway's wording is
+true here it stays, so a search still finds Flyway's help.
+
+What changed (ledger W1-W9, each with Flyway's text and ours):
+
+1. The `Database:` line shows the scheme of Rust's URL form, from the dialect and never from the
+   URL: `Database: postgres://******** (PostgreSQL 17.12)` (`mysql://`, `mariadb://`,
+   `sqlite://`). Nothing after the scheme is printed.
+2. Flyway's `Environment: default` line is gone: ekbatan-rs has no environments.
+   `${flyway:environment}` still holds `default`.
+3. Messages that named Flyway's settings or command-line flags name the builder's:
+   `'validate_migration_naming'`, `'create_schemas'`, `'baseline_on_migrate'`,
+   `'out_of_order'`, `'ignore_migration_patterns'`, `'lock_retry_count'`; "Even though Flyway is
+   configured not to create any schemas" says "the migrator".
+4. "All configured schemas are empty ... Check the Schemas parameter" names the one schema and
+   the connection: `Schema "public" is empty; ... Check the connection's schema ...`.
+5. The settings table logged when no migration is found uses the builder's names.
+6. A placeholder error no longer links Flyway's page on its parser's limits.
+7. An unknown history type no longer suggests "a required extension JAR on the classpath".
+8. `shouldExecute` no longer says "Upgrade required ... by OSS".
+9. SQLite's DEBUG lock line says the write lock is taken, where Flyway's says no lock is.
+
+What it overturns: A2 point 4 (Flyway's messages word for word, even where they name Flyway's
+settings), point 5 (the log starting with Flyway's "Environment" and "Database:
+jdbc:postgresql:" lines) and point 21 (both lines as Flyway's); also the `Database:` line "kept on
+purpose" in "Only Rust's URL forms". Each has a pointer. A2 point 23 only loses the
+"Environment" line from its wording.
+
+The twin runs allow each change by name (W1-W6 in `flyway_twins.rs`, each taking Flyway's text
+to ours); everything else is still compared word for word. Run from the local jars: all 108
+scenario runs on the four databases the same, alone and handed over both ways, each of W1-W6
+seen, and no difference outside the allowed ones.
+
+Judgement calls:
+
+1. **A setting is named by its builder method in single quotes, Flyway's sentence kept around
+   it**: `set 'out_of_order' to true` for `set -outOfOrder=true`, `set 'baseline_on_migrate' to
+   true` for `set baselineOnMigrate to true`. Flyway quotes its own names the same way
+   (`'createSchemas'`), so one form fits every message, and the words around stay Flyway's for
+   anyone searching its help. Not taken: the call form `.out_of_order(true)`, which reads as code
+   in a log line and changes more words.
+2. **The settings table drops `callbackLocations` and calls Flyway's `workingDirectory` "working
+   directory"**; a folder shows as given, without Flyway's `filesystem:`. ekbatan-rs runs no
+   callbacks, so the row was always empty; the working directory is what a relative folder is
+   read against, which is what the table is for, but it is the process's, not a setting. Not
+   taken: keeping an empty `callbackLocations` row, or dropping the working directory row.
+3. **"All configured schemas are empty" names the schema**: `Schema "public" is empty`, quoted as
+   "Found non-empty schema(s) "public"" quotes it, and "Check the connection's schema". There is
+   no `schemas` setting; the name shows which schema the connection points at. Not taken: "The
+   schema is empty", without the name.
+4. **"Flyway's schema history table" stays in that line**, as do `<< Flyway Baseline >>`, the
+   MySQL lock's `Flyway-<hash>` and the `${flyway:...}` placeholders: the table is Flyway's,
+   written for Flyway to read, and these are values in the database, not Flyway speaking. Not
+   taken: "the schema history table".
+5. **The placeholder error loses its link to Flyway's parser limitations, and nothing replaces
+   it**: the page lists limits of a parser ekbatan-rs doesn't run (A2 point 3), and the error
+   says what is wrong without it. Not taken: keeping the link.
+6. **The unknown-type error loses its second sentence, and nothing replaces it**: ekbatan-rs has
+   no extensions to be missing, and naming another cause would be a guess Flyway doesn't make.
+   Not taken: a hint of our own, such as the row having been written by another tool.
+7. **`shouldExecute` keeps "a Flyway Teams feature"**: "shouldExecute is not supported: a Flyway
+   Teams feature, not built in ekbatan-rs." The edition is where the key comes from, which says
+   why it is refused; only "Upgrade required" and "by OSS", which offer an upgrade that doesn't
+   exist here, went. Not taken: dropping the edition too.
+8. **SQLite's DEBUG lock line is replaced by one saying what happens, at the same place and
+   level**: `Locked "main"."flyway_schema_history" with SQLite's write lock on the file (BEGIN
+   IMMEDIATE): a concurrent migration waits for it.` Someone reading DEBUG sees the lock taken
+   where Flyway's line would tell them there is none. Not taken: removing the line.
+9. **Flyway's help links stay** (validation rules and ignore patterns, an invalid pattern,
+   baseline on migrate, the lock's retries, rebaselining, the history's schema): each page
+   explains a rule or setting ekbatan-rs follows, and the docs' Settings table gives each Flyway
+   name's builder method. Not taken: dropping them as Redgate's pages.
+10. **"Unable to commit transaction" stays the title when a transaction can't even begin**
+    (Flyway's own template does the same), and SQLite keeps "Unable to rollback transaction"
+    with "database in auto-commit mode": they name nothing ekbatan-rs lacks, and only a broken
+    connection reaches the first. Not taken: "Unable to begin transaction".

@@ -488,7 +488,7 @@ files of the release that should win, from an admin command or a one-off deploy 
 A database that already has tables but no history is refused by `migrate()`, as by Flyway:
 
 ```
-Found non-empty schema(s) "public" but no schema history table. Use baseline() or set baselineOnMigrate to true to initialize the schema history table.
+Found non-empty schema(s) "public" but no schema history table. Use baseline() or set 'baseline_on_migrate' to true to initialize the schema history table.
 ```
 
 `baseline()` writes the history table with one `BASELINE` row at version 1 (`<< Flyway
@@ -513,7 +513,8 @@ Neither writes anything, and neither takes the lock.
 
 ## Settings
 
-Each is Flyway's setting of the same name:
+Each is Flyway's setting of the same name. The migrator's messages name them by the builder's
+name, in quotes (`'baseline_on_migrate'`).
 
 | builder | Flyway | default |
 | --- | --- | --- |
@@ -564,13 +565,13 @@ Flyway's lock, so one process migrates and the others wait, then find nothing le
   `.postgresql_transactional_lock(false)` it is a session lock instead.
 - **MySQL and MariaDB**: `GET_LOCK('Flyway-<number>', 10)`, the name made from the history table's
   name as Flyway makes it, asked again until it is taken.
-- **SQLite**: Flyway takes no lock there, and logs so at `DEBUG` (`Unable to lock
-  "main"."flyway_schema_history" as SQLite does not support locking. No concurrent migration
-  supported.`). This migrator logs the same line, but takes the file's write lock
+- **SQLite**: Flyway takes no lock there. This migrator takes the file's write lock
   (`BEGIN IMMEDIATE`) for each migration, and waits for it as long as it takes: each try waits
   `busy_timeout`, then 100 ms more. So a second process waits, then finds nothing left to do. A
   file that runs outside a transaction gives the lock up while it runs, and takes it again to
-  write its history row.
+  write its history row. Where Flyway logs at `DEBUG` that SQLite can't be locked, this
+  migrator logs `Locked "main"."flyway_schema_history" with SQLite's write lock on the file
+  (BEGIN IMMEDIATE): a concurrent migration waits for it.`
 
 The lock is Flyway's own, so a Flyway process (Ekbatan for Java's, say) migrating the same
 database waits too, and the other way round. Not on SQLite: Flyway takes none there. A process
@@ -592,8 +593,7 @@ the span (`ekbatanShard`, `ekbatanTarget`):
 
 ```
 Migrating default (0:0)
-Environment: default
-Database: jdbc:postgresql:******** (PostgreSQL 17.12)
+Database: postgres://******** (PostgreSQL 17.12)
 Schema history table "public"."flyway_schema_history" does not exist yet
 Successfully validated 3 migrations (execution time 00:00.001s)
 Creating Schema History table "public"."flyway_schema_history" ...
@@ -605,14 +605,21 @@ Successfully applied 3 migrations to schema "public", now at version v1.1 (execu
 default (0:0) is at version 1.1 (3 applied)
 ```
 
-Every command starts, once connected, with Flyway's two opening lines: `Environment: default`,
-then `Database:` with the URL hidden after its scheme, as Flyway hides it (`jdbc:mysql:`,
-`jdbc:mariadb:` and `jdbc:sqlite:` on those databases), and the database's version. A run with
-nothing to do says `Schema "public" is up to date. No migration necessary.` Locations with no
-migration files in them give a `WARN`: `No migrations found. Are your locations set up
-correctly?`. Flyway's lines about the database versions Redgate supports or has tested Flyway
-with are left out, and so is its advert when it finds a MySQL option file or a `.pgpass` file
-(only Redgate's paid editions read them): they say nothing about this migrator.
+Every command starts, once connected, with the `Database:` line: the URL's scheme in Rust's
+form, from the dialect (`postgres://`, `mysql://`, `mariadb://` or `sqlite://`), nothing of the
+URL after it, then the database's version. Flyway's `Environment: default` line before it is
+left out: this migrator has no environments. A run with nothing to do says `Schema "public" is
+up to date. No migration necessary.` Locations with no migration files in them give a `WARN`:
+`No migrations found. Are your locations set up correctly?`, and `migrate()` then shows a table
+of the settings that decide which files are found, under the builder's names. Flyway's lines
+about the database versions Redgate supports or has tested Flyway with are left out, and so is
+its advert when it finds a MySQL option file or a `.pgpass` file (only Redgate's paid editions
+read them): they say nothing about this migrator.
+
+The rest is Flyway's wording, so Flyway's help still explains it, except where it would be
+wrong here: a message that names a setting gives the builder's name in quotes, where Flyway
+gives its own (`set 'out_of_order' to true` for `set -outOfOrder=true`), and none points at
+Flyway's parser, which this migrator doesn't run.
 
 ## Writing the first migration
 
