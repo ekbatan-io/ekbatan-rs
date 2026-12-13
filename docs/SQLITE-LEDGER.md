@@ -6,11 +6,11 @@ SQLite becomes a fully supported database in every part of the framework, not a 
 
 One row per framework feature or behaviour that touches the database. Status:
 
-- **done**: built, and a test that ran proves it (the Tests column names it).
-- **twin pending the driver download**: built and tested here, and the claim is "as Flyway does";
-  the twin run that compares it with real Flyway 13.10.3 is written but waits for
-  `org.xerial:sqlite-jdbc` 3.55.0.0, whose download is not approved yet
-  (`scripts/flyway-twins/classpath.sh` leaves it out and the SQLite twins say so).
+- **done**: built, and a test that ran proves it (the Tests column names it). Where the claim is
+  "as Flyway does", the twin runs prove it too: real Flyway 13.10.3 on the SQLite JDBC driver
+  (`org.xerial:sqlite-jdbc` 3.55.0.0, pinned in `scripts/flyway-twins/classpath.sh`) beside the
+  migrator, every scenario that applies to SQLite (26) the same, each tool alone and each
+  carrying on the other's file (`flyway_twins.rs`, the scenario named).
 - **left out**: not built; the row says why.
 
 Judgement calls are in `DECISIONS-TO-REVIEW.md`, "SQLite as the fourth database". Count the rows by
@@ -131,23 +131,23 @@ test that runs on all four), in `wallet-example/tests/` unless another place is 
 
 | ID | Feature | PostgreSQL, MySQL, MariaDB | SQLite (Flyway) | Decision | Tests | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| M1 | the history table | Flyway's DDL per database | Flyway's SQLite DDL (`installed_on TEXT ... DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now'))`, `success BOOLEAN`, index `"main"."flyway_schema_history_s_idx"`) | Flyway's text, word for word | `migration_rules.rs`, `flyway_ported.rs` | twin pending the driver download |
-| M2 | `installed_by` | the login | `""` (no user) | `""` | `migration_rules.rs` | twin pending the driver download |
+| M1 | the history table | Flyway's DDL per database | Flyway's SQLite DDL (`installed_on TEXT ... DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now'))`, `success BOOLEAN`, index `"main"."flyway_schema_history_s_idx"`) | Flyway's text, word for word | `migration_rules.rs`, `flyway_ported.rs`; `flyway_twins.rs` (every scenario: the table's and its index's SQL as SQLite keeps them) | done |
+| M2 | `installed_by` | the login | `""` (no user) | `""` | `migration_rules.rs`; `flyway_twins.rs` (every scenario: the history rows), `installed_by_and_table` | done |
 | M3 | the lock | advisory / named lock | none: "No concurrent migration supported" (DEBUG) | SQLite's write lock (`BEGIN IMMEDIATE`) for each migration, asked for again every 100 ms until it comes, as Flyway's MySQL lock waits; the history is read again under it, so two migrators on one file don't run a file twice. Between a non-transactional file's statements and its history row another migrator could still get in, as with Flyway on SQLite | `migration_rules.rs` `lock`, `several_at_once`; `driver_settings.rs` (a migrator waits out another writer) | done |
-| M4 | DDL in a transaction | PostgreSQL yes, MySQL no | yes | a failed file is rolled back, no failed row | `migration_rules.rs` `failure_and_repair`, `killed_halfway` | twin pending the driver download |
-| M5 | connections | PostgreSQL two, MySQL one | one | one; what a file sets on the session carries to the next file | `migration_rules.rs` `connections_and_session` | twin pending the driver download |
-| M6 | the schema | current schema / database | `main` | `main`; never created | `migration_rules.rs`, `flyway_ported.rs` | twin pending the driver download |
-| M7 | is the schema empty | no objects | every table but `sqlite_sequence` and `android_metadata` | same | `flyway_ported.rs` `sqlite_migration_medium_test::system_tables`; `old_history.rs` | twin pending the driver download |
-| M8 | statements that can't run in a transaction | `CREATE INDEX CONCURRENTLY` ... | `PRAGMA foreign_keys` | same; a file mixing it with others is refused unless `mixed` | `migration_rules.rs` `outside_a_transaction`; `migration::statements` tests | twin pending the driver download |
-| M9 | cutting a file | quotes, comments, `$$`, `DELIMITER` | `BEGIN ... END` (trigger bodies) and `CASE ... END` kept whole | same | `migration::statements::tests::flyway_s_sqlite_statement_builder_cases`; `flyway_ported.rs` (Flyway 4.2.0's SQLite tests); `migration_rules.rs` `statements` | twin pending the driver download |
-| M10 | a failed statement's message | the driver's | the SQLite JDBC driver's: `[SQLITE_ERROR] SQL error or missing database (no such table: nope)`, SQL State `null`, Error Code the primary code | the same shape, read from the driver's source | `migration_rules.rs` `failure_and_repair` | twin pending the driver download |
-| M11 | the `Database:` line | `jdbc:postgresql:******** (PostgreSQL 17.12)` | `jdbc:sqlite:******** (SQLite 3.x)` | same; the version is each one's own SQLite library | `migration_rules.rs` | twin pending the driver download |
-| M12 | placeholders | `defaultSchema`, `user`, `database` | `main`, `""`, the driver's catalog | `main`, `""`; `${flyway:database}` has no value | `migration_rules.rs` | twin pending the driver download |
-| M13 | query results logged (`outputQueryResults`) | ASCII table | same | same | `migration_rules.rs` `statements` | twin pending the driver download |
-| M14 | migrate, info, validate, repair, baseline | yes | same | same | `migration_rules.rs`, `flyway_ported.rs` (75 cases), `migrations.rs` | twin pending the driver download |
+| M4 | DDL in a transaction | PostgreSQL yes, MySQL no | yes | a failed file is rolled back, no failed row | `migration_rules.rs` `failure_and_repair`, `killed_halfway`; `flyway_twins.rs` `failure_halfway`, `repeatable_failure` | done |
+| M5 | connections | PostgreSQL two, MySQL one | one | one; what a file sets on the session carries to the next file | `migration_rules.rs` `connections_and_session`; `flyway_twins.rs` `sqlite_foreign_keys_pragma` (a file's `PRAGMA foreign_keys = OFF` holds for the next file) | done |
+| M6 | the schema | current schema / database | `main` | `main`; never created | `migration_rules.rs`, `flyway_ported.rs`; `flyway_twins.rs` (every scenario) | done |
+| M7 | is the schema empty | no objects | every table but `sqlite_sequence` and `android_metadata` | same | `flyway_ported.rs` `sqlite_migration_medium_test::system_tables`; `old_history.rs`; `flyway_twins.rs` `sqlite_system_tables` | done |
+| M8 | statements that can't run in a transaction | `CREATE INDEX CONCURRENTLY` ... | `PRAGMA foreign_keys` | same; a file mixing it with others is refused unless `mixed` | `migration_rules.rs` `outside_a_transaction`; `migration::statements` tests; `flyway_twins.rs` `sqlite_foreign_keys_pragma` | done |
+| M9 | cutting a file | quotes, comments, `$$`, `DELIMITER` | `BEGIN ... END` (trigger bodies) and `CASE ... END` kept whole | same | `migration::statements::tests::flyway_s_sqlite_statement_builder_cases`; `flyway_ported.rs` (Flyway 4.2.0's SQLite tests); `migration_rules.rs` `statements`; `flyway_twins.rs` `sqlite_bodies` | done |
+| M10 | a failed statement's message | the driver's | the SQLite JDBC driver's: `[SQLITE_ERROR] SQL error or missing database (no such table: nope)`, SQL State `null`, Error Code the primary code | the same shape, read from the driver's source | `migration_rules.rs` `failure_and_repair`; `flyway_twins.rs` `failure_halfway`, `sql_conf` | done |
+| M11 | the `Database:` line | `jdbc:postgresql:******** (PostgreSQL 17.12)` | `jdbc:sqlite:******** (SQLite 3.x)` | same; the version is each one's own SQLite library | `migration_rules.rs`; `flyway_twins.rs` (every scenario; the version read as `<version>`, Q7) | done |
+| M12 | placeholders | `defaultSchema`, `user`, `database` | `main`, `""`, the driver's catalog | `main`, `""`; `${flyway:database}` has no value, so a file using it fails with Flyway's "Failed to populate value for default placeholder: ${flyway:database}" (placed at the placeholder, not at its statement's start: P19 in `FLYWAY-LEDGER.md`) | `migration_rules.rs`; `flyway_twins.rs` `placeholders` | done |
+| M13 | query results logged (`outputQueryResults`) | ASCII table | same | same | `migration_rules.rs` `statements`; `flyway_twins.rs` `query_results` | done |
+| M14 | migrate, info, validate, repair, baseline | yes | same | same | `migration_rules.rs`, `flyway_ported.rs` (75 cases), `migrations.rs`; `flyway_twins.rs` (every scenario: the five commands, the `baseline*` scenarios, `sql_conf`'s repair) | done |
 | M15 | the history before A2 (`_sqlx_migrations`) | converted | never existed on SQLite | nothing to convert: a `_sqlx_migrations` table is an ordinary table (baseline over it) | `old_history.rs` | done |
-| M16 | a file outside a transaction (`executeInTransaction=false`) | yes | same | same | `migration_rules.rs` `outside_a_transaction` | twin pending the driver download |
-| M17 | twin runs beside real Flyway | each scenario on each database | needs `org.xerial:sqlite-jdbc` | the scenarios run on SQLite too (views made with `DROP VIEW` and `CREATE VIEW`, and three of SQLite's own: trigger bodies, `PRAGMA foreign_keys`, SQLite's own tables); until the driver may be downloaded the run says SQLite is pending | `flyway_twins.rs` (ran: SQLite reported pending; three PostgreSQL scenarios still the same) | twin pending the driver download |
+| M16 | a file outside a transaction (`executeInTransaction=false`) | yes | same; when it fails, Flyway (no lock on SQLite) rolls back a connection in auto-commit mode and logs ERROR "Unable to rollback transaction", the driver's error beside the line | same: the line alone, the error as its fields (the line carried the error's details until the twin runs showed Flyway's; Q13 in `FLYWAY-LEDGER.md`) | `migration_rules.rs` `outside_a_transaction`; `flyway_twins.rs` `sql_conf` | done |
+| M17 | twin runs beside real Flyway | each scenario on each database | needs `org.xerial:sqlite-jdbc` | the scenarios run on SQLite too (views made with `DROP VIEW` and `CREATE VIEW`, and three of SQLite's own: trigger bodies, `PRAGMA foreign_keys`, SQLite's own tables), with Flyway on `org.xerial:sqlite-jdbc` 3.55.0.0 (pinned in `classpath.sh`, fetched in CI) | `flyway_twins.rs` (ran: all 26 SQLite scenarios the same as Flyway, alone and handed over both ways; the first run found the rollback line of M16 and the second wording of P19 for M12) | done |
 | M18 | Flyway's parse errors for a stray `END` or a body never closed | Flyway's parser refuses the file | | SQLite's own error comes instead ("incomplete input"), and the file is rolled back | `migration_rules.rs` `statements_by_design` | left out |
 | M19 | `jdbc:sqlite::memory:` (Flyway's `noDriverCrashIssue746`) | n/a | Flyway opens it | refused, by C2 | `sqlite_refuses_what_it_can_t_open_as_one_file_and_any_login` | left out |
 

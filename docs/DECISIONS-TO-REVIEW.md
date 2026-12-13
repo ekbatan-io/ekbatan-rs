@@ -1945,11 +1945,20 @@ now supported in every part of the framework, as PostgreSQL, MySQL and MariaDB a
     Flyway's `noDriverCrashIssue746` test (`:memory:` with a login, refused by item 2); a
     db-scheduler table in another schema (another schema is an attached file, one connection's
     own).
-14. **The Flyway twins for SQLite are written and wait for `org.xerial:sqlite-jdbc` 3.55.0.0**,
-    whose download is not approved yet. `classpath.sh` leaves it out until its SHA-256 is
-    written there; the run then says SQLite is pending. One difference is already allowed:
-    each tool reports its own SQLite library's version on the `Database:` line (Q7 in the twin
-    code).
+14. **The Flyway twins run on SQLite**, Flyway on `org.xerial:sqlite-jdbc` 3.55.0.0 (approved by
+    the user on 2026-12-13; `classpath.sh` pins its SHA-256, and CI fetches it). All 26
+    scenarios that apply to SQLite are the same as Flyway's, alone and handed over both ways.
+    The first run found two differences, settled by the user's rule (what a Flyway user would
+    notice is matched; what only Flyway's own code would notice is not copied):
+    - "Unable to rollback transaction", which Flyway logs on SQLite after a file outside a
+      transaction fails, carried the error's details in the line; Flyway logs the line alone,
+      the error beside it. Matched: the line alone, the error as the event's fields, and the
+      same for Flyway's other lines logged with an error (FLYWAY-LEDGER Q13).
+    - Flyway words a placeholder with no value a second way for its own `${flyway:database}`,
+      which has no value on SQLite; where the error is placed was already allowed (P19), and
+      the twin now reads both wordings.
+    The difference allowed on SQLite alone: each tool reports its own SQLite library's version
+    on the `Database:` line (Q7).
 15. **The work is committed in nine layers, EKB-0113 to EKB-0121, with three groupings (open).**
     Each layer builds and passes its own tests at its commit. The order and the groupings:
     - **Connections, column types and the migrator are one commit (EKB-0113).** Once Diesel's

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The twin runs: real Flyway 13.10.3 beside ekbatan-rs's migrator on PostgreSQL, MySQL, MariaDB
-# and SQLite (wallet-example/tests/flyway_twins.rs). Needs a JDK (17 or newer) and Docker. SQLite
-# runs once its JDBC driver's download is approved (classpath.sh); until then it is pending.
+# and SQLite (wallet-example/tests/flyway_twins.rs). Needs a JDK (17 or newer) and Docker for the
+# three servers; SQLite runs on a file, with Flyway on the SQLite JDBC driver (classpath.sh).
 #
 #   scripts/flyway-twins/run.sh              jars from ~/.m2 or Gradle's cache only
 #   scripts/flyway-twins/run.sh --download   jars missing there fetched from Maven Central (CI)

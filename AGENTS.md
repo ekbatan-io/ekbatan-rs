@@ -92,10 +92,9 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   SQLite's differences: `docs/reference/dialects/sqlite.md`; each SQLite behaviour and its
   test: `docs/SQLITE-LEDGER.md`.
 - The migrator is Flyway 13.10.3 as a user sees it (`docs/FLYWAY-LEDGER.md`). A change to it is
-  also run beside real Flyway on the three server databases: `scripts/flyway-twins/run.sh` (needs
-  a JDK and Docker; CI's `flyway-twins.yml` runs it when the migrator changes). A difference the
-  ledger doesn't allow fails the run. SQLite's twin runs wait for the SQLite JDBC driver's
-  download to be approved; until then they say they are pending.
+  also run beside real Flyway on all four databases: `scripts/flyway-twins/run.sh` (needs a JDK
+  and Docker; SQLite runs on a file, Flyway on the SQLite JDBC driver; CI's `flyway-twins.yml`
+  runs it when the migrator changes). A difference the ledger doesn't allow fails the run.
 - 2-week rule: a crate release is adopted only once it is at least 14 days old, transitive ones
   included. Stable cargo has no date cutoff, so young transitive crates are pinned in `age-pins/`.
 - The toolchain is pinned in `rust-toolchain.toml`.

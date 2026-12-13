@@ -1,6 +1,6 @@
 name: Flyway twins
 
-# Real Flyway 13.10.3 beside the migrator on PostgreSQL, MySQL and MariaDB
+# Real Flyway 13.10.3 beside the migrator on PostgreSQL, MySQL, MariaDB and SQLite
 # (wallet-example/tests/flyway_twins.rs): every scenario run by both, and any difference
 # docs/FLYWAY-LEDGER.md doesn't allow fails the run. It runs when the migrator, the connection
 # code it shares with the app, the twin runs or the locked dependencies change, and on demand.
@@ -11,6 +11,7 @@ on:
       - "ekbatan/src/migration.rs"
       - "ekbatan/src/migration/**"
       - "ekbatan/src/persistence/**"
+      - "db-scheduler/src/jdbc/sqlite.rs"
       - "wallet-example/tests/flyway_twins.rs"
       - "scripts/flyway-twins/**"
       - "Cargo.lock"
@@ -21,6 +22,7 @@ on:
       - "ekbatan/src/migration.rs"
       - "ekbatan/src/migration/**"
       - "ekbatan/src/persistence/**"
+      - "db-scheduler/src/jdbc/sqlite.rs"
       - "wallet-example/tests/flyway_twins.rs"
       - "scripts/flyway-twins/**"
       - "Cargo.lock"
@@ -42,13 +44,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      # The JDK runs Flyway; the databases run in Docker, as for the tests.
+      # The JDK runs Flyway; the server databases run in Docker, as for the tests, and SQLite
+      # on a file.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "25"
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: workspace }
-      # Flyway's jars and the JDBC drivers come from Maven Central, each checked against the
-      # SHA-256 the script pins. The report is printed at the end of the log.
+      # Flyway's jars and the JDBC drivers (SQLite's too) come from Maven Central, each checked
+      # against the SHA-256 the script pins. The report is printed at the end of the log.
       - run: scripts/flyway-twins/run.sh --download

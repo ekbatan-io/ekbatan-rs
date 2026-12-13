@@ -21,12 +21,9 @@ JARS=(
   "org.postgresql:postgresql:42.7.14 73914527305a40cce504b0d3d90b23caf565136912d607ae8ae7c5895512332c"
   "com.mysql:mysql-connector-j:26.10.0 cef70caf532833c9ab8f41f74773ce22c08bf503fad215c9c2ee1e9db87e759e"
   "org.mariadb.jdbc:mariadb-java-client:4.0.0 bb1211dac59ef4c54b7a8ad4755a913d36d2e81b34ca1d4cb9ffa9d5633df01f"
+  # The SQLite JDBC driver Flyway runs on for the SQLite twins (SQLite 3.55 inside).
+  "org.xerial:sqlite-jdbc:3.55.0.0 e3c658125a6faf6399baa84bb4418c739f4eab8266be9648c0c1a0df97ec2c0f"
 )
-
-# The SQLite JDBC driver, for the SQLite twins. Its download is not approved yet: until its
-# SHA-256 is written here in place of "pending", it is left out, and the SQLite twins say they
-# are pending the driver download.
-SQLITE_DRIVER="org.xerial:sqlite-jdbc:3.55.0.0 pending"
 
 download=false
 if [[ "${1:-}" == "--download" ]]; then
@@ -45,13 +42,7 @@ sha256() {
 }
 
 classpath=""
-entries=("${JARS[@]}")
-if [[ "${SQLITE_DRIVER#* }" == pending ]]; then
-  echo "classpath.sh: ${SQLITE_DRIVER% *} is not approved yet; the SQLite twins are pending the driver download" >&2
-else
-  entries+=("$SQLITE_DRIVER")
-fi
-for entry in "${entries[@]}"; do
+for entry in "${JARS[@]}"; do
   coordinates="${entry% *}"
   want="${entry#* }"
   IFS=: read -r group artifact version <<<"$coordinates"

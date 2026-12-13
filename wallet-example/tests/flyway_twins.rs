@@ -18,8 +18,7 @@
 //! `EKBATAN_FLYWAY_TWINS_SCENARIOS=name,...` narrow the run.
 //!
 //! SQLite runs on a file in a temporary folder (no Docker), with Flyway on the SQLite JDBC driver
-//! (xerial's `sqlite-jdbc`). That driver's download is not approved yet, so `classpath.sh` leaves
-//! it out and the SQLite twins say they are pending it and run nothing.
+//! (xerial's `sqlite-jdbc` 3.55.0.0, which `classpath.sh` pins).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -63,7 +62,6 @@ async fn flyway_twins() {
             .map(|list| list.split(',').any(|w| w.trim() == name))
             .unwrap_or(true)
     }
-    let sqlite_driver = classpath.contains("sqlite-jdbc");
     let dialects: Vec<Dialect> = [
         Dialect::Postgres,
         Dialect::MySql,
@@ -72,17 +70,12 @@ async fn flyway_twins() {
     ]
     .into_iter()
     .filter(|d| wanted(dialect_name(*d), "EKBATAN_FLYWAY_TWINS_DATABASES"))
-    .filter(|d| {
-        let pending = *d == Dialect::Sqlite && !sqlite_driver;
-        if pending {
-            println!(
-                "[sqlite] twin pending the driver download: org.xerial:sqlite-jdbc is not on \
-                 the classpath (scripts/flyway-twins/classpath.sh)"
-            );
-        }
-        !pending
-    })
     .collect();
+    assert!(
+        !dialects.contains(&Dialect::Sqlite) || classpath.contains("sqlite-jdbc"),
+        "the SQLite twins need org.xerial:sqlite-jdbc on the classpath \
+         (scripts/flyway-twins/classpath.sh puts it there)"
+    );
     // A task per database: each blocks on its own JVM's answers.
     let runs: Vec<_> = dialects
         .iter()
@@ -1957,7 +1950,11 @@ fn flyway_text(dialect: Dialect, text: &str, rules: &mut Rules) -> String {
 /// P19: a placeholder with no value; Flyway names where its statement starts, ekbatan-rs the
 /// placeholder itself: "at line L col C" read as "at line <L> col <C>".
 fn placeholder_position(message: &str, rules: &mut Rules) -> String {
-    if !message.contains("No value provided for placeholder: ") {
+    // Flyway's two wordings: a placeholder of the user's, and one of its own that has no value
+    // (`${flyway:database}` on SQLite).
+    if !message.contains("No value provided for placeholder: ")
+        && !message.contains("Failed to populate value for default placeholder: ")
+    {
         return message.to_owned();
     }
     let Some(at) = message.find(" at line ") else {

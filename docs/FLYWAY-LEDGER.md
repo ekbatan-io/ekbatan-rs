@@ -7,7 +7,8 @@ Ekbatan pins, `flywayVersion` in its `gradle.properties`).
 
 Flyway's behaviour was read from its 13.10.3 sources (`flyway-core`, `flyway-database-postgresql`,
 `flyway-mysql`) and checked by running real Flyway 13.10.3 beside ekbatan-rs on PostgreSQL 17,
-MySQL 8.4 and MariaDB 11.8 (the twin runs: `wallet-example/tests/flyway_twins.rs`, run by
+MySQL 8.4, MariaDB 11.8 and SQLite (a file; Flyway on the SQLite JDBC driver, `sqlite-jdbc`
+3.55.0.0) (the twin runs: `wallet-example/tests/flyway_twins.rs`, run by
 `scripts/flyway-twins/run.sh`). A twin run compares, after every step, each tool's result or
 error, its log lines at INFO and up, and the database (the history rows, the history table's
 columns and indexes, the schema's tables and indexes), with each tool alone and with each tool
@@ -96,7 +97,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | P16 | `placeholderReplacement=false`, for all files or in one file's `.conf` | - | as Flyway | built | `flyway_ported.rs`, `script_config::tests::execute_in_transaction`, `migration_rules.rs` `history_rules` | `FlywayMediumTest.noPlaceholderReplacement`, `FlywayMediumTest.placeholderDisabled` |
 | P17 | each statement keeps its line number, for errors | - | as Flyway | built | `flyway_ported.rs`, `statements::tests::statements_are_cut_at_semicolons`, `statements::tests::a_delimiter_line_changes_the_delimiter_on_mysql`, `statements::tests::blank_statements_line_endings_and_a_byte_order_mark`, `statements::tests::copy_data_runs_to_its_end_line`, `migration_rules.rs` `failure_and_repair` | `MigrationTestCase.failedMigration` |
 | P18 | sqlx's `-- no-transaction` first line | ran the file outside a transaction | still does: files written for the releases before keep running as they did (Flyway reads the line as a comment and runs the file in a transaction); a `.sql.conf` setting wins | differs by design | `runner::tests::sqlxs_no_transaction_line_still_counts`, `migration_rules.rs` `outside_a_transaction` | - |
-| P19 | a placeholder with no value: the error names where its statement starts | - | names the placeholder's own line and column (there is no parser to know where the statement starts) | differs by design | `flyway_ported.rs`, `runner::tests::a_placeholder_error_is_placed_by_line_and_column`, `placeholders::tests::unmatched_placeholders_with_multiple_occurrences` | `FlywayMediumTest.failed` |
+| P19 | a placeholder with no value: the error names where its statement starts ("No value provided for placeholder: ${x}"; for one of Flyway's own with no value, `${flyway:database}` on SQLite, "Failed to populate value for default placeholder: ${flyway:database}") | - | names the placeholder's own line and column (there is no parser to know where the statement starts) | differs by design | `flyway_ported.rs`, `runner::tests::a_placeholder_error_is_placed_by_line_and_column`, `placeholders::tests::unmatched_placeholders_with_multiple_occurrences`, `flyway_twins.rs` `placeholders` (both wordings read as "at line <L> col <C>") | `FlywayMediumTest.failed` |
 
 ## Running a file (X)
 
@@ -330,22 +331,24 @@ one.
 
 Flyway 13.10.3's SQLite support (`flyway-core`'s `database/sqlite`), for the fourth database the
 user asked for on 2026-12-13. The full SQLite plan, with every row's tests, is
-`docs/SQLITE-LEDGER.md` (rows M1-M19). The twin runs for SQLite are written and wait for
-`org.xerial:sqlite-jdbc` 3.55.0.0, the JDBC driver Flyway needs on SQLite, whose download is not
-approved yet: until then the rows below are proven by the tests named, and Flyway's own SQLite
-code, read; none by a twin.
+`docs/SQLITE-LEDGER.md` (rows M1-M19). The twin runs for SQLite run Flyway on
+`org.xerial:sqlite-jdbc` 3.55.0.0, the JDBC driver Flyway needs on SQLite (approved by the user on
+2026-12-13, its SHA-256 pinned in `scripts/flyway-twins/classpath.sh`): every scenario that
+applies to SQLite (26) is the same as Flyway's, alone and handed over both ways, with the
+differences the rows allow (Q7, and P19, R24, X19, J2/J3 as on the other databases).
 
 | ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
 | --- | --- | --- | --- | --- | --- | --- |
-| Q1 | the history table: `SQLiteDatabase.getRawCreateScript`, its index `"main"."flyway_schema_history_s_idx"` | - | the same text | built | `migration_rules.rs`, `flyway_ported.rs` | - |
+| Q1 | the history table: `SQLiteDatabase.getRawCreateScript`, its index `"main"."flyway_schema_history_s_idx"` | - | the same text | built | `migration_rules.rs`, `flyway_ported.rs`, `flyway_twins.rs` (every scenario) | - |
 | Q2 | no lock: DEBUG "Unable to lock ... as SQLite does not support locking. No concurrent migration supported." | - | SQLite's write lock (`BEGIN IMMEDIATE`) for each migration, waited for as Flyway's MySQL lock waits; the history read again under it | differs by design: two app instances starting on one file must not run a file twice (DECISIONS, SQLite item 10) | `migration_rules.rs` `lock`, `several_at_once`; `driver_settings.rs` | - |
-| Q3 | one connection; the session a file changes is not restored (`SQLiteConnection` only sets the schema `main`) | - | the same | built | `migration_rules.rs` `connections_and_session` | `SQLiteMigrationMediumTest.singleConnectionExternalDataSource`, `.singleConnectionInternalDataSource` |
-| Q4 | `PRAGMA foreign_keys` can't run in a transaction: such a file runs outside one; mixed with other statements it is refused unless `mixed` | - | the same | built | `migration_rules.rs` `outside_a_transaction`, `migration::statements` tests | `SQLiteMigrationMediumTest.foreignKey` |
-| Q5 | `sqlite_sequence` and `android_metadata` don't make the schema non-empty | - | the same | built | `flyway_ported.rs` `sqlite_migration_medium_test::system_tables` | `SQLiteMigrationMediumTest.cleanWithSystemTables` (without `clean`) |
-| Q6 | a failed statement's text is the SQLite JDBC driver's: `[SQLITE_ERROR] SQL error or missing database (message)`, SQL State `null`, Error Code the primary code | - | the same shape | built | `migration_rules.rs` `failure_and_repair` | - |
+| Q3 | one connection; the session a file changes is not restored (`SQLiteConnection` only sets the schema `main`) | - | the same | built | `migration_rules.rs` `connections_and_session`, `flyway_twins.rs` `sqlite_foreign_keys_pragma` | `SQLiteMigrationMediumTest.singleConnectionExternalDataSource`, `.singleConnectionInternalDataSource` |
+| Q4 | `PRAGMA foreign_keys` can't run in a transaction: such a file runs outside one; mixed with other statements it is refused unless `mixed` | - | the same | built | `migration_rules.rs` `outside_a_transaction`, `migration::statements` tests, `flyway_twins.rs` `sqlite_foreign_keys_pragma` | `SQLiteMigrationMediumTest.foreignKey` |
+| Q5 | `sqlite_sequence` and `android_metadata` don't make the schema non-empty | - | the same | built | `flyway_ported.rs` `sqlite_migration_medium_test::system_tables`, `flyway_twins.rs` `sqlite_system_tables` | `SQLiteMigrationMediumTest.cleanWithSystemTables` (without `clean`) |
+| Q6 | a failed statement's text is the SQLite JDBC driver's: `[SQLITE_ERROR] SQL error or missing database (message)`, SQL State `null`, Error Code the primary code | - | the same shape | built | `migration_rules.rs` `failure_and_repair`, `flyway_twins.rs` `failure_halfway`, `sql_conf` | - |
 | Q7 | the `Database:` line names the JDBC driver's own SQLite (`SQLite 3.55` with sqlite-jdbc 3.55.0.0) | - | ekbatan-rs's own (`SQLite 3.54`) | differs by design: each tool has its own SQLite library; the twin compares the line with the version read as `<version>` | `flyway_twins.rs` (`sqlite_version`) | - |
-| Q8 | `BEGIN ... END` blocks (trigger bodies) and `CASE ... END` inside them are one statement | - | the same | built | `migration::statements::tests::flyway_s_sqlite_statement_builder_cases`, `flyway_ported.rs` | `SQLiteSqlStatementBuilderSmallTest`, `SQLiteMigrationMediumTest.trigger` |
+| Q8 | `BEGIN ... END` blocks (trigger bodies) and `CASE ... END` inside them are one statement | - | the same | built | `migration::statements::tests::flyway_s_sqlite_statement_builder_cases`, `flyway_ported.rs`, `flyway_twins.rs` `sqlite_bodies` | `SQLiteSqlStatementBuilderSmallTest`, `SQLiteMigrationMediumTest.trigger` |
 | Q9 | the parser's errors for a stray `END` or a body never closed | - | SQLite's own error ("incomplete input"); the file is rolled back | left out: Flyway's parser is not copied (the user's rule of 2026-12-13, "the same on the outside, not inside") | `migration_rules.rs` `statements_by_design` | - |
 | Q10 | `jdbc:sqlite::memory:` opens | - | refused before connecting | differs by design: each of Ekbatan's connections would get an empty database of its own (SQLITE-LEDGER C2) | `config::data_source::tests::sqlite_refuses_what_it_can_t_open_as_one_file_and_any_login` | `SQLiteMigrationMediumTest.noDriverCrashIssue746` |
-| Q11 | `installed_by` is `""` and `${flyway:user}` empty: SQLite has no user | - | the same | built | `migration_rules.rs` | - |
-| Q12 | twin runs on SQLite | - | the scenarios written for SQLite (views dropped and made again; trigger bodies, `PRAGMA foreign_keys`, SQLite's own tables); reported pending until the driver may be downloaded | built, not yet run beside Flyway | `flyway_twins.rs` | - |
+| Q11 | `installed_by` is `""` and `${flyway:user}` empty: SQLite has no user | - | the same | built | `migration_rules.rs`, `flyway_twins.rs` (every scenario), `installed_by_and_table` | - |
+| Q12 | twin runs on SQLite | - | the scenarios written for SQLite (views dropped and made again; trigger bodies, `PRAGMA foreign_keys`, SQLite's own tables), Flyway on `sqlite-jdbc` 3.55.0.0 | built: all 26 the same as Flyway, alone and handed over both ways; the first run found Q13 and P19's second wording | `flyway_twins.rs` | - |
+| Q13 | after a file outside a transaction fails, the migration's execution template (SQLite has no lock template) rolls back a connection in auto-commit mode; the driver refuses ("database in auto-commit mode") and Flyway logs ERROR "Unable to rollback transaction", the line alone, with the driver's exception passed beside it | the line, with the error's details (SQL State, Error Code, Message) written into it | the line alone, word for word; the error goes with it as the event's fields `sql_state`, `error_code` and `error`, as Flyway's exception goes with its line. Flyway's other lines logged with an exception get the same: "Unable to rollback transaction" on every database, "Unable to release MySQL named lock: NAME" | built | `migration_rules.rs` `outside_a_transaction` (failed without the change), `flyway_twins.rs` `sql_conf` (differed on its first SQLite run) | - |
