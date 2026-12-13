@@ -324,3 +324,27 @@ one.
 | D2 | sqlx gone from the workspace (`cargo tree` shows none) | in 4 crates | gone | built | `ekbatan/tests/one_driver.rs` | - |
 | D3 | schemagen reads the catalog with the app's driver | sqlx | the app's driver | built | `ekbatan-schemagen` tests; wallet-example's `build.rs` on the three databases | - |
 | D4 | no password in any log, error or `Debug` output | - | proved with a real password | built | `migration_rules.rs` `password_never_shown`, `connection_provider.rs`, `tls.rs`, `pg_environment.rs`, `config_file.rs` | - |
+
+## SQLite (Q, 2026-12-13)
+
+Flyway 13.10.3's SQLite support (`flyway-core`'s `database/sqlite`), for the fourth database the
+user asked for on 2026-12-13. The full SQLite plan, with every row's tests, is
+`docs/SQLITE-LEDGER.md` (rows M1-M19). The twin runs for SQLite are written and wait for
+`org.xerial:sqlite-jdbc` 3.55.0.0, the JDBC driver Flyway needs on SQLite, whose download is not
+approved yet: until then the rows below are proven by the tests named, and Flyway's own SQLite
+code, read; none by a twin.
+
+| ID | Flyway 13.10.3 | ekbatan-rs before | after | decision | tests | Flyway test |
+| --- | --- | --- | --- | --- | --- | --- |
+| Q1 | the history table: `SQLiteDatabase.getRawCreateScript`, its index `"main"."flyway_schema_history_s_idx"` | - | the same text | built | `migration_rules.rs`, `flyway_ported.rs` | - |
+| Q2 | no lock: DEBUG "Unable to lock ... as SQLite does not support locking. No concurrent migration supported." | - | SQLite's write lock (`BEGIN IMMEDIATE`) for each migration, waited for as Flyway's MySQL lock waits; the history read again under it | differs by design: two app instances starting on one file must not run a file twice (DECISIONS, SQLite item 10) | `migration_rules.rs` `lock`, `several_at_once`; `driver_settings.rs` | - |
+| Q3 | one connection; the session a file changes is not restored (`SQLiteConnection` only sets the schema `main`) | - | the same | built | `migration_rules.rs` `connections_and_session` | `SQLiteMigrationMediumTest.singleConnectionExternalDataSource`, `.singleConnectionInternalDataSource` |
+| Q4 | `PRAGMA foreign_keys` can't run in a transaction: such a file runs outside one; mixed with other statements it is refused unless `mixed` | - | the same | built | `migration_rules.rs` `outside_a_transaction`, `migration::statements` tests | `SQLiteMigrationMediumTest.foreignKey` |
+| Q5 | `sqlite_sequence` and `android_metadata` don't make the schema non-empty | - | the same | built | `flyway_ported.rs` `sqlite_migration_medium_test::system_tables` | `SQLiteMigrationMediumTest.cleanWithSystemTables` (without `clean`) |
+| Q6 | a failed statement's text is the SQLite JDBC driver's: `[SQLITE_ERROR] SQL error or missing database (message)`, SQL State `null`, Error Code the primary code | - | the same shape | built | `migration_rules.rs` `failure_and_repair` | - |
+| Q7 | the `Database:` line names the JDBC driver's own SQLite (`SQLite 3.55` with sqlite-jdbc 3.55.0.0) | - | ekbatan-rs's own (`SQLite 3.54`) | differs by design: each tool has its own SQLite library; the twin compares the line with the version read as `<version>` | `flyway_twins.rs` (`sqlite_version`) | - |
+| Q8 | `BEGIN ... END` blocks (trigger bodies) and `CASE ... END` inside them are one statement | - | the same | built | `migration::statements::tests::flyway_s_sqlite_statement_builder_cases`, `flyway_ported.rs` | `SQLiteSqlStatementBuilderSmallTest`, `SQLiteMigrationMediumTest.trigger` |
+| Q9 | the parser's errors for a stray `END` or a body never closed | - | SQLite's own error ("incomplete input"); the file is rolled back | left out: Flyway's parser is not copied (the user's rule of 2026-12-13, "the same on the outside, not inside") | `migration_rules.rs` `statements_by_design` | - |
+| Q10 | `jdbc:sqlite::memory:` opens | - | refused before connecting | differs by design: each of Ekbatan's connections would get an empty database of its own (SQLITE-LEDGER C2) | `config::data_source::tests::sqlite_refuses_what_it_can_t_open_as_one_file_and_any_login` | `SQLiteMigrationMediumTest.noDriverCrashIssue746` |
+| Q11 | `installed_by` is `""` and `${flyway:user}` empty: SQLite has no user | - | the same | built | `migration_rules.rs` | - |
+| Q12 | twin runs on SQLite | - | the scenarios written for SQLite (views dropped and made again; trigger bodies, `PRAGMA foreign_keys`, SQLite's own tables); reported pending until the driver may be downloaded | built, not yet run beside Flyway | `flyway_twins.rs` | - |

@@ -1866,3 +1866,107 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     serves the same jars from the local caches (the URLs, the checksum check and the reuse of
     fetched jars all ran; a changed jar was refused). Its first real run is the next push that
     touches those files.
+
+## SQLite as the fourth database (2026-12-13, the user's request; plan in SQLITE-LEDGER.md)
+
+The user: "diesel is the baseline ... just the dbs that diesel support are important". SQLite is
+now supported in every part of the framework, as PostgreSQL, MySQL and MariaDB are. Items marked
+**(open)** are the ones worth a look; the rest follow from SQLite itself or from Java.
+
+1. **SQLite is compiled in** (`libsqlite3-sys` through Diesel's `sqlite` feature, `bundled`,
+   SQLite 3.54.1; the user approved the crate). One known version everywhere, nothing to install.
+   Ubuntu 24.04's own SQLite (3.45.1) is older than `libsqlite3-sys` accepts, so CI could not use
+   the system one anyway.
+2. **The URL is `jdbc:sqlite:<path>` and nothing else (open).** `:memory:`, `file:` URIs, the
+   `sqlite:` scheme and any username or password are refused, each with its reason. An
+   in-memory database belongs to one connection, and Ekbatan opens several to one database (its
+   pools, the migrator): each would get an empty database of its own, so `:memory:` could only
+   ever half-work. Tests use a file in a temporary folder instead. ekbatan-py refuses a login on
+   SQLite the same way.
+3. **SQLite's `dataSourceProperties`**: `busy_timeout` (5000 ms unless set), `journal_mode` (WAL
+   unless set), `synchronous`, `foreign_keys` (on unless set), `cache_size`, and Ekbatan's
+   `statement-cache-capacity`; names as the SQLite JDBC driver spells them. Any other name is
+   refused. The PostgreSQL and MySQL lists are unchanged. WAL lets readers read while one
+   writes; foreign keys on is what most apps expect (SQLite's own default is off).
+4. **Every transaction starts `BEGIN IMMEDIATE`.** SQLite's plain `BEGIN` waits for nothing: a
+   transaction that reads first and writes later fails at once with "database is locked" when
+   another writer got in between, whatever `busy_timeout` says. `BEGIN IMMEDIATE` takes the write
+   lock up front and waits for it. A write that still waits too long fails with "database is
+   locked"; it is not retried behind the app's back.
+   How (open): Ekbatan's SQLite connection wraps Diesel's own and implements Diesel's
+   `Connection` trait, which needs Diesel's feature
+   `i-implement-a-third-party-backend-and-opt-into-breaking-changes`. That is where `BEGIN`
+   becomes `BEGIN IMMEDIATE` and the event log's names lose their `eventlog.` (item 7). The cost:
+   Diesel may change that trait in a minor release, so a Diesel upgrade can mean changes there.
+   Diesel stays pinned (`=2.4.1`); the SQLite tests fail if the wrapper stops doing either.
+5. **Money is text (open).** A `DECIMAL` column on SQLite turns the value into a float past 15
+   digits, so money would lose cents. Money goes in a column declared
+   `DECIMAL_TEXT(19,4) COLLATE decimal`: SQLite keeps it as text, every digit as written, and the
+   `decimal` collation (registered on every Ekbatan connection) compares it by value
+   (`'9.5' < '10'`). A float found in such a column is refused, never rounded; `SUM` is done in
+   Rust. schemagen refuses a plain `DECIMAL` and says what to write. A tool opening the file
+   without the collation can't use the money columns' indexes; `register_decimal_collation` is
+   public for that.
+6. **Times are UTC text** (`2026-12-13 10:15:30.123456`), as Diesel writes a time on SQLite:
+   never shifted, and it sorts and compares as time (the fraction is left-aligned).
+7. **The event log lives in the app's own file**, as `events` and `event_notifications`.
+   SQLite has no schema to hold it, and an attached file would not commit together with the
+   app's rows in WAL mode. Ekbatan's SQL still names `eventlog.events`; the SQLite connection
+   drops the prefix.
+8. **Keyed locks are rows (open).** SQLite has no lock a session holds, so a lock is a row in
+   `keyed_locks` (the key's hash, its owner, when it runs out), as the Redis provider keeps a key.
+   The table is the app's: it adds `SQLITE_KEYED_LOCKS_TABLE` to its migrations, as the jobs
+   table is added. A holder that dies keeps the key until `max_hold` runs out. Found while
+   testing: a wait given up in the middle of taking the row could leave the row behind until
+   `max_hold`; such a wait now deletes its row in the background (regression test failed 3 of 3
+   runs without the fix).
+9. **Jobs run as Java's `SqliteJdbcCustomization`**: fetch, then pick each by its version (no
+   lock-and-fetch, SQLite has no `SELECT ... FOR UPDATE`), on Java's `sqlite_tables.sql`.
+10. **The migrator takes SQLite's write lock for each migration and waits for it as long as it
+    takes (open).** Flyway takes no lock on SQLite at all ("No concurrent migration supported").
+    Here two app instances starting at once on one file is ordinary, so each migration runs
+    under `BEGIN IMMEDIATE`, asked for again every 100 ms, as Flyway's MySQL lock waits; the
+    history is read again under the lock, so no file runs twice. What is left, as with Flyway:
+    between a non-transactional file's statements (`PRAGMA foreign_keys`) and its history row
+    another migrator could get in and run that file again. The same history rows result either
+    way.
+11. **No old-history conversion on SQLite**: no release before this one ran on SQLite, so there
+    is no `_sqlx_migrations` of Ekbatan's to convert; such a table is an ordinary table.
+12. **An error never evicts a SQLite connection** from the pool, as HikariCP with xerial (whose
+    errors carry no SQL state) never does. Tested: after a failed query and after a query cut
+    off, the same connection answers.
+13. **Left out**, with reasons in the ledger: Flyway's own parse errors for a stray `END` or a
+    body never closed (SQLite's "incomplete input" comes instead, and the file is rolled back);
+    Flyway's `noDriverCrashIssue746` test (`:memory:` with a login, refused by item 2); a
+    db-scheduler table in another schema (another schema is an attached file, one connection's
+    own).
+14. **The Flyway twins for SQLite are written and wait for `org.xerial:sqlite-jdbc` 3.55.0.0**,
+    whose download is not approved yet. `classpath.sh` leaves it out until its SHA-256 is
+    written there; the run then says SQLite is pending. One difference is already allowed:
+    each tool reports its own SQLite library's version on the `Database:` line (Q7 in the twin
+    code).
+15. **The work is committed in nine layers, EKB-0113 to EKB-0121, with three groupings (open).**
+    Each layer builds and passes its own tests at its commit. The order and the groupings:
+    - **Connections, column types and the migrator are one commit (EKB-0113).** Once Diesel's
+      multi-connection (`AnyConnection`) has a SQLite variant, every column type has to read and
+      write SQLite, or nothing compiles. The migrator is there too, with the wallet example's
+      test harness: every SQLite test in `wallet-example` starts by migrating, and the harness
+      and the migrator's tests hold 55 SQLite arms in matches on the dialect, which a separate
+      migrator commit would have needed as 55 throwaway arms.
+    - **The code schemagen generates gets its two SQLite arms in EKB-0113**, for the same reason
+      as the column types, and so does the bulk UPDATE's SQL builder its SQLite form (it
+      matches on the dialect); schemagen reading SQLite is its own commit (EKB-0114), the rest
+      of the repositories theirs (EKB-0115).
+    - **The scheduler (EKB-0116) comes before the event log and outbox (EKB-0117)**: the local
+      event handler runs on the distributed jobs.
+
+    Where a later layer's code matches on the new variant, the commits before it hold a
+    temporary arm that refuses SQLite with an error ("... doesn't run on SQLite yet"), or
+    `unreachable!` behind such a refusal: the event log's two INSERTs, the job registry, the
+    keyed locks, the wallet example's INSERT that skips a duplicate, schemagen's three matches
+    before it reads SQLite, and four test matches. The layer that adds the real code replaces
+    its arm. Three tests take an earlier form the same way: `large_batches` passes the dialect
+    to the batch size from EKB-0115 on; schemagen's test of the tables it leaves out writes the
+    lock table's SQL out until EKB-0118 gives it as a constant; and in EKB-0116 the distributed
+    jobs' SQLite run skips its one scenario that runs an action, whose events SQLite's event log
+    takes only from EKB-0117 (the other 17 scenarios run).
