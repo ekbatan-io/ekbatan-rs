@@ -13,6 +13,7 @@ use tokio_postgres::{Client, SimpleQueryMessage};
 use super::{
     Conn, Database, Executed, HistoryRow, SqlError, StatementResult, Warning, java_hash, pg_literal,
 };
+use crate::migration::convert::{EKBATAN_TABLE, MOVED_VERSION, OldSql, SQLX_TABLE, old_lock_key};
 use crate::migration::history::NewRow;
 use crate::migration::info::help_link;
 use crate::migration::statements::{self, Script, leading_words};
@@ -445,6 +446,56 @@ impl Database for Postgres {
         self.main.run(&sql).await
     }
 
+    async fn insert_row(&mut self, table: &str, row: &HistoryRow) -> Result<(), SqlError> {
+        let sql = format!(
+            "INSERT INTO {} (\"installed_rank\", \"version\", \"description\", \"type\", \
+             \"script\", \"checksum\", \"installed_on\", \"installed_by\", \
+             \"execution_time\", \"success\") VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+            self.table(table),
+            row.installed_rank,
+            row.version.as_deref().map_or("NULL".to_owned(), pg_literal),
+            pg_literal(&row.description),
+            pg_literal(&row.kind),
+            pg_literal(&row.script),
+            row.checksum.map_or("NULL".to_owned(), |c| c.to_string()),
+            row.installed_on.map_or("now()".to_owned(), |t| {
+                pg_literal(&t.format("%Y-%m-%d %H:%M:%S%.6f").to_string())
+            }),
+            pg_literal(&row.installed_by),
+            row.execution_time,
+            if row.success { "TRUE" } else { "FALSE" }
+        );
+        self.main.run(&sql).await
+    }
+
+    fn old_sql(&self, moved: &str) -> OldSql {
+        let sqlx = self.quote(&[&self.schema, SQLX_TABLE]);
+        let ekbatan = self.quote(&[&self.schema, EKBATAN_TABLE]);
+        // sqlx took its lock on the database's name, as `current_database()` gives it.
+        let key = old_lock_key(&self.catalog);
+        OldSql {
+            count_moved: format!("SELECT COUNT(*) FROM {sqlx} WHERE version = {MOVED_VERSION}"),
+            select_sqlx: format!(
+                "SELECT version, description, to_char(installed_on AT TIME ZONE 'UTC', \
+                 'YYYY-MM-DD HH24:MI:SS.US'), CASE WHEN success THEN 1 ELSE 0 END, \
+                 encode(checksum, 'hex'), execution_time FROM {sqlx} ORDER BY version"
+            ),
+            select_ekbatan: format!(
+                "SELECT installed_rank, type, version, description, encode(checksum, 'hex'), \
+                 to_char(installed_on, 'YYYY-MM-DD HH24:MI:SS.US'), \
+                 CASE WHEN success THEN 1 ELSE 0 END, execution_time FROM {ekbatan} \
+                 ORDER BY installed_rank"
+            ),
+            lock: format!("SELECT pg_advisory_lock({key})"),
+            unlock: format!("SELECT pg_advisory_unlock({key})"),
+            mark: format!(
+                "INSERT INTO {sqlx} (version, description, success, checksum, execution_time) \
+                 VALUES ({MOVED_VERSION}, {}, TRUE, decode('', 'hex'), 0)",
+                pg_literal(moved)
+            ),
+        }
+    }
+
     async fn update_history(
         &mut self,
         table: &str,
@@ -653,10 +704,7 @@ impl Database for Postgres {
         use futures_util::SinkExt;
         let c = self.conn(conn);
         let copied = async {
-            let sink = c
-                .client
-                .copy_in::<_, std::io::Cursor<Vec<u8>>>(sql)
-                .await?;
+            let sink = c.client.copy_in::<_, std::io::Cursor<Vec<u8>>>(sql).await?;
             futures_util::pin_mut!(sink);
             sink.send(std::io::Cursor::new(data.as_bytes().to_vec()))
                 .await?;

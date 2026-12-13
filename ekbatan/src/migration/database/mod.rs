@@ -10,6 +10,7 @@ use std::future::Future;
 
 use chrono::NaiveDateTime;
 
+use super::convert::OldSql;
 use super::history::NewRow;
 use super::names::java_length;
 use super::statements::Script;
@@ -178,6 +179,18 @@ pub(crate) trait Database: Send + Sized {
         row: &NewRow,
         installed_by: &str,
     ) -> impl Future<Output = Result<(), SqlError>> + Send;
+
+    /// Writes a whole row as given, its time included: a row moved from the history the
+    /// releases before this one kept.
+    fn insert_row(
+        &mut self,
+        table: &str,
+        row: &HistoryRow,
+    ) -> impl Future<Output = Result<(), SqlError>> + Send;
+
+    /// The SQL that reads the history the releases before this one kept, takes their lock and
+    /// marks the history moved (`convert`); `moved` is the mark's description.
+    fn old_sql(&self, moved: &str) -> OldSql;
 
     /// Sets a row's description, type and checksum.
     fn update_history(

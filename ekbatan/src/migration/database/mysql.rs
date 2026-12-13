@@ -10,6 +10,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Params, Row, Value};
 
 use super::{Conn, Database, Executed, HistoryRow, SqlError, StatementResult, Warning, java_hash};
+use crate::migration::convert::{EKBATAN_TABLE, MOVED_VERSION, OldSql, SQLX_TABLE, old_lock_key};
 use crate::migration::history::NewRow;
 use crate::migration::statements::{self, Script};
 use crate::persistence::{DriverConnection, driver_connection};
@@ -373,6 +374,60 @@ impl Database for MySql {
         self.conn.exec_drop(sql, params).await.map_err(sql_error)
     }
 
+    async fn insert_row(&mut self, table: &str, row: &HistoryRow) -> Result<(), SqlError> {
+        let sql = format!(
+            "INSERT INTO {} (`installed_rank`, `version`, `description`, `type`, `script`, \
+             `checksum`, `installed_on`, `installed_by`, `execution_time`, `success`) VALUES \
+             (?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?, ?, ?)",
+            self.table(table)
+        );
+        let params: Params = vec![
+            Value::from(row.installed_rank),
+            Value::from(row.version.clone()),
+            Value::from(row.description.clone()),
+            Value::from(row.kind.clone()),
+            Value::from(row.script.clone()),
+            Value::from(row.checksum),
+            Value::from(
+                row.installed_on
+                    .map(|t| t.format("%Y-%m-%d %H:%M:%S%.6f").to_string()),
+            ),
+            Value::from(row.installed_by.clone()),
+            Value::from(row.execution_time),
+            Value::from(row.success),
+        ]
+        .into();
+        self.conn.exec_drop(sql, params).await.map_err(sql_error)
+    }
+
+    fn old_sql(&self, moved: &str) -> OldSql {
+        let sqlx = self.quote(&[&self.schema, SQLX_TABLE]);
+        let ekbatan = self.quote(&[&self.schema, EKBATAN_TABLE]);
+        // sqlx's lock name: its number for the database's name, in hex.
+        let name = format!("{:x}", old_lock_key(&self.schema));
+        OldSql {
+            count_moved: format!("SELECT COUNT(*) FROM {sqlx} WHERE version = {MOVED_VERSION}"),
+            select_sqlx: format!(
+                "SELECT version, description, DATE_FORMAT(installed_on, '%Y-%m-%d %H:%i:%s.%f'), \
+                 CASE WHEN success THEN 1 ELSE 0 END, HEX(checksum), execution_time FROM {sqlx} \
+                 ORDER BY version"
+            ),
+            select_ekbatan: format!(
+                "SELECT installed_rank, type, version, description, HEX(checksum), \
+                 DATE_FORMAT(installed_on, '%Y-%m-%d %H:%i:%s.%f'), \
+                 CASE WHEN success THEN 1 ELSE 0 END, execution_time FROM {ekbatan} \
+                 ORDER BY installed_rank"
+            ),
+            lock: format!("SELECT GET_LOCK('{name}', 10)"),
+            unlock: format!("SELECT RELEASE_LOCK('{name}')"),
+            mark: format!(
+                "INSERT INTO {sqlx} (version, description, success, checksum, execution_time) \
+                 VALUES ({MOVED_VERSION}, '{}', TRUE, X'', 0)",
+                moved.replace('\\', "\\\\").replace('\'', "''")
+            ),
+        }
+    }
+
     async fn update_history(
         &mut self,
         table: &str,
@@ -495,7 +550,12 @@ impl Database for MySql {
         self.run("SET autocommit=1").await
     }
 
-    async fn copy_in(&mut self, _conn: Conn, _sql: &str, _data: &str) -> Result<Executed, SqlError> {
+    async fn copy_in(
+        &mut self,
+        _conn: Conn,
+        _sql: &str,
+        _data: &str,
+    ) -> Result<Executed, SqlError> {
         // The splitter finds COPY data only in PostgreSQL's files.
         Err(SqlError::other("COPY ... FROM STDIN is PostgreSQL's"))
     }

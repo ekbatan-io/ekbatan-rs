@@ -296,13 +296,14 @@ one.
 
 | ID | What | before | after | decision | tests | Flyway test |
 | --- | --- | --- | --- | --- | --- | --- |
-| K1 | `_sqlx_migrations` and `_ekbatan_migrations` become `flyway_schema_history` rows, once, on the first `migrate`, `repair` or `baseline` | - | every row kept, in the order applied | built | | - |
-| K2 | a version is written as its file writes it (`V0001` gives `0001`, as Flyway would) | - | from the file; from the number when the file is gone | built | | - |
-| K3 | a checksum: the file's CRC-32 when the file is unchanged since it ran; empty when it changed or is gone (validation then asks for `repair`, as before) | - | as said | built | | - |
-| K4 | failed rows, repeatable runs, and `repair`'s deletions (a deleted version gets its applied row back, then the `DELETE` row) | - | as Flyway would have them | built | | - |
-| K5 | done under the new lock and sqlx's old one, so a process of either release waits | - | as said | built | | - |
-| K6 | the old tables are kept, with one added row (version -1, failed) that stops a release before this one from migrating again | - | as said | built | | - |
-| K7 | `validate` and `info` read the old tables without writing | - | as said | built | | - |
+| K1 | `_sqlx_migrations` and `_ekbatan_migrations` become `flyway_schema_history` rows, once, on the first `migrate`, `repair` or `baseline` | - | every row kept: numbered rows by version, repeatable runs and deleted marks by rank, merged by when they were written (a numbered row first at the same time); `installed_by` is the login moving them, times and execution times (nanoseconds to milliseconds) copied | built | | - |
+| K2 | a version is written as its file writes it (`V0001` gives `0001`, as Flyway would) | - | from the file; from the number when the file is gone (`V3__gone.sql` as the script) | built | | - |
+| K3 | a checksum: the file's CRC-32 when the file is the one that ran (the SHA-384 matches, line endings and a byte-order mark aside, as the releases before compared) | - | a numbered migration changed after it was applied stops the move, as it stopped those releases (Flyway's validate accepts an empty checksum, so leaving it empty would hide the edit); `repair` moves the history recording the file as it is now, reported as aligned; empty for a gone file, a repeatable's earlier text (it runs again, as before) and a failed row's edited file | built | | - |
+| K4 | failed rows, repeatable runs, and `repair`'s deletions (a deleted version gets its applied row back, then the `DELETE` row) | - | as Flyway would have them; a deleted version's applied row carries the time of the repair, the history before kept no other | built | | - |
+| K5 | done under the new lock and sqlx's old one, so a process of either release waits | - | the new lock, then sqlx's (PostgreSQL `pg_advisory_lock`, MySQL / MariaDB `GET_LOCK` on sqlx's name); written in one transaction on PostgreSQL; on MySQL / MariaDB the table is created, then the rows and the mark in one transaction, and a table left empty by a crash between is moved into | built | | - |
+| K6 | the old tables are kept, with one added row that stops a release before this one from migrating again | - | a successful row at version 9223372036854775807 ("moved to flyway_schema_history by a newer release: migrations are recorded there now"): a release before this one starts when it has nothing to apply (a rolling deploy), with a warning naming the row, and refuses a numbered migration it would apply | built | | - |
+| K7 | `validate` and `info` read the old tables without writing | - | they show the history as it will be moved; `validate` refuses what would stop the move | built | | - |
+| K8 | a history both in the old tables and in Flyway's | - | refused, naming both and what to drop | built | | - |
 
 ## One driver (D, ekbatan-rs only)
 

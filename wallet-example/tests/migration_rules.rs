@@ -1424,10 +1424,7 @@ async fn statements(server: &Server) {
         )])
         .await
         .unwrap();
-        assert_eq!(
-            copy.numbers("SELECT a FROM c ORDER BY a").await,
-            [1, 2, 3]
-        );
+        assert_eq!(copy.numbers("SELECT a FROM c ORDER BY a").await, [1, 2, 3]);
         assert_line(&copy.lines(), Level::DEBUG, "2 rows affected");
     }
     // outputQueryResults off: no table.

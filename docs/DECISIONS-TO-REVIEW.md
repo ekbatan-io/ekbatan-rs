@@ -1786,3 +1786,21 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     line as a comment and would run the file in a transaction; a `.sql.conf` setting wins over
     the line. A file with `CREATE INDEX CONCURRENTLY` no longer needs it: that statement is
     found on its own, as Flyway finds it.
+15. **The old history is moved by the first `migrate`, `repair` or `baseline`, and kept.** The
+    rows go to `flyway_schema_history` as Flyway would have written them; the old tables stay,
+    with one row added to `_sqlx_migrations`, a successful migration at version
+    9223372036854775807. The release before reads it as applied by a newer release: an
+    instance of it still starts when it has nothing to apply (as during a rolling deploy), with
+    a warning naming the row, and refuses a numbered migration it would apply. Checked by
+    running that release (EKB-0102) itself after the move. A failed row at version -1 was the
+    first idea, but it would stop every instance of the release before from starting during a
+    rolling deploy. Left open: a release before this one with a repeatable migration whose text
+    this database never ran would still run it; it can only be a build never deployed here.
+16. **A numbered migration whose file changed after it was applied stops the move**, as it
+    stopped the releases before; `repair` moves the history recording the file as it is now.
+    Flyway's `validate` accepts an empty checksum, so moving such a row without a checksum
+    would hide the edit for good. A gone file, a repeatable migration's earlier text and a
+    failed row's edited file are moved without a checksum: Flyway reports the missing file,
+    runs the repeatable again and `repair` removes the failed row, as before.
+17. **A deleted version's applied row carries the time of the repair that marked it**: the
+    history before kept no other; it shows in `info`'s order, which is by rank.

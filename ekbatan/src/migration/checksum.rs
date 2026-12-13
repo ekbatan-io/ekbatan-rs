@@ -1,7 +1,6 @@
 //! Flyway's `ChecksumCalculator`: CRC-32 over a file's lines.
 
 /// CRC-32 (ISO-HDLC: zlib's and Java's `java.util.zip.CRC32`), table-driven.
-#[cfg(test)]
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     crc32_update(0, bytes)
 }

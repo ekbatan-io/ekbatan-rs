@@ -91,7 +91,11 @@ pub(crate) fn split(text: &str, mysql: bool) -> Vec<Statement> {
         if brackets == 0 && chars[i..].starts_with(&delimiter) {
             i += delimiter.len();
             if let Some((from, first_line)) = start.take() {
-                push(&mut statements, &chars[from..i - delimiter.len()], first_line);
+                push(
+                    &mut statements,
+                    &chars[from..i - delimiter.len()],
+                    first_line,
+                );
                 if !mysql
                     && let Some(last) = statements.last_mut()
                     && is_copy_from_stdin(&last.sql)
@@ -208,7 +212,10 @@ fn push(statements: &mut Vec<Statement>, chars: &[char], line: usize) {
 
 /// Flyway's `COPY` statement: `COPY ...` with `FROM STDIN` in it, in any case.
 fn is_copy_from_stdin(sql: &str) -> bool {
-    let words = sql.split_whitespace().map(str::to_uppercase).collect::<Vec<_>>();
+    let words = sql
+        .split_whitespace()
+        .map(str::to_uppercase)
+        .collect::<Vec<_>>();
     words.first().is_some_and(|w| w == "COPY")
         && words.windows(2).any(|pair| pair == ["FROM", "STDIN"])
 }

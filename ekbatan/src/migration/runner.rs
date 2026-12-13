@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use tracing::{debug, error, info, warn};
 
+use super::convert::{self, Changed, EKBATAN_TABLE, Moved, SQLX_TABLE};
 use super::database::mysql::MySql;
 use super::database::postgres::Postgres;
 use super::database::{Conn, Database, HistoryRow, SqlError, StatementResult, Warning};
@@ -182,6 +183,11 @@ struct Runner<'s, D: Database> {
     resolved: Arc<Vec<ResolvedMigration>>,
     /// The rows read so far (Flyway's cache), by rank.
     cache: Vec<AppliedMigration>,
+    /// `validate` and `info` are looking at a history the releases before this one kept, as it
+    /// will be moved: the cache holds it, and nothing is read from the table.
+    shown_old: bool,
+    /// What `repair` recorded as it is now while it moved such a history.
+    moved_aligned: Vec<MigrationOutput>,
 }
 
 impl<'s, D: Database> Runner<'s, D> {
@@ -233,6 +239,8 @@ impl<'s, D: Database> Runner<'s, D> {
             placeholders,
             resolved: Arc::new(Vec::new()),
             cache: Vec::new(),
+            shown_old: false,
+            moved_aligned: Vec::new(),
         };
         let outcome = runner.command(command).await;
         runner.db.close().await;
@@ -240,9 +248,21 @@ impl<'s, D: Database> Runner<'s, D> {
     }
 
     async fn command(&mut self, command: Command) -> Result<Outcome> {
-        // Baseline reads no files, as Flyway's doesn't.
-        if command != Command::Baseline {
+        let old = self.old_history_waiting().await?;
+        // Baseline reads no files, as Flyway's doesn't, unless a history the releases before
+        // this one kept is moved first: the move finds each row's file.
+        if command != Command::Baseline || old {
             self.read_files()?;
+        }
+        if old {
+            match command {
+                Command::Validate | Command::Info => {
+                    self.show_old_history(command == Command::Validate).await?;
+                }
+                Command::Migrate | Command::Repair | Command::Baseline => {
+                    self.move_old_history(command == Command::Repair).await?;
+                }
+            }
         }
         match command {
             Command::Migrate => self.migrate().await,
@@ -317,6 +337,9 @@ impl<'s, D: Database> Runner<'s, D> {
     }
 
     async fn exists(&mut self) -> Result<bool> {
+        if self.shown_old {
+            return Ok(true);
+        }
         self.restore(Conn::Main).await?;
         let title = format!("Unable to check whether table {} exists", self.quoted_table);
         let table = self.table.clone();
@@ -354,6 +377,9 @@ impl<'s, D: Database> Runner<'s, D> {
 
     /// Flyway's `allAppliedMigrations`: the cache, with the rows added since it was read.
     async fn all_applied(&mut self) -> Result<Vec<AppliedMigration>> {
+        if self.shown_old {
+            return Ok(self.cache.clone());
+        }
         if !self.exists().await? {
             info!(
                 "Schema history table {} does not exist yet",
@@ -563,6 +589,263 @@ impl<'s, D: Database> Runner<'s, D> {
             "Schema History table {} successfully updated to reflect changes",
             self.quoted_table
         );
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The history the releases before this one kept (`convert`)
+
+    /// What the move leaves in `_sqlx_migrations`, as a migration's description.
+    fn moved_description(&self) -> String {
+        format!(
+            "moved to {} by a newer release: migrations are recorded there now",
+            self.table
+        )
+    }
+
+    /// A query's rows on the main connection, as text.
+    async fn query_text(&mut self, sql: &str) -> Result<Vec<Vec<Option<String>>>, SqlError> {
+        let executed = self.db.execute(Conn::Main, sql).await?;
+        Ok(executed
+            .results
+            .into_iter()
+            .find_map(|result| match result {
+                StatementResult::Rows { rows, .. } => Some(rows),
+                StatementResult::Count(_) => None,
+            })
+            .unwrap_or_default())
+    }
+
+    /// Whether the releases before this one kept a history here that isn't moved yet:
+    /// `_sqlx_migrations`, without the row the move leaves.
+    async fn old_history_waiting(&mut self) -> Result<bool> {
+        let title = format!("Unable to check whether table {SQLX_TABLE} exists");
+        let found = self
+            .db
+            .table_exists(SQLX_TABLE)
+            .await
+            .map_err(|e| other(e.titled(&title)))?;
+        if !found {
+            return Ok(false);
+        }
+        let sql = self.db.old_sql(&self.moved_description());
+        let rows = self
+            .query_text(&sql.count_moved)
+            .await
+            .map_err(|e| other(e.titled(&format!("Unable to read table {SQLX_TABLE}"))))?;
+        let marks = rows
+            .first()
+            .and_then(|row| row.first())
+            .and_then(|cell| cell.as_deref())
+            .and_then(|count| count.trim().parse::<i64>().ok());
+        Ok(marks == Some(0))
+    }
+
+    /// The rows Flyway would have written for the history the releases before kept;
+    /// `repairing`, with changed files recorded as they are now.
+    async fn read_old_history(&mut self, repairing: bool) -> Result<Moved> {
+        let sql = self.db.old_sql(&self.moved_description());
+        let read = |table: &str| {
+            let title = format!("Unable to read table {table}");
+            move |e: SqlError| other(e.titled(&title))
+        };
+        let rows = self
+            .query_text(&sql.select_sqlx)
+            .await
+            .map_err(read(SQLX_TABLE))?;
+        let sqlx = convert::sqlx_rows(&rows).map_err(other)?;
+        let title = format!("Unable to check whether table {EKBATAN_TABLE} exists");
+        let ekbatan = if self
+            .db
+            .table_exists(EKBATAN_TABLE)
+            .await
+            .map_err(|e| other(e.titled(&title)))?
+        {
+            let rows = self
+                .query_text(&sql.select_ekbatan)
+                .await
+                .map_err(read(EKBATAN_TABLE))?;
+            convert::ekbatan_rows(&rows).map_err(other)?
+        } else {
+            Vec::new()
+        };
+        convert::convert(
+            &sqlx,
+            &ekbatan,
+            &self.resolved,
+            &self.installed_by,
+            repairing,
+        )
+        .map_err(other)
+    }
+
+    /// Numbered migrations changed after they were applied stop the move, as they stopped the
+    /// releases before; `repair` moves it, recording them as they are now.
+    fn refuse_changed(&self, changed: &[Changed]) -> Result<()> {
+        if changed.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<String> = changed
+            .iter()
+            .map(|c| format!("-> version {} ({})", c.version, c.script))
+            .collect();
+        Err(other(format!(
+            "Unable to move the migration history kept by the releases before this one to \
+             Schema History table {}: these migrations changed after they were applied\n{}\n\
+             Either revert the changes to the migrations, or run repair to move the history and \
+             record them as they are now.",
+            self.quoted_table,
+            list.join("\n")
+        )))
+    }
+
+    /// Refuses when Flyway's table holds rows too: which history is right can't be told.
+    async fn refuse_two_histories(&mut self) -> Result<()> {
+        if self.exists().await? && !self.all_applied().await?.is_empty() {
+            return Err(other(format!(
+                "Found a migration history both in {SQLX_TABLE}, kept by the releases before \
+                 this one, and in Schema History table {table}: only one of them can be right. \
+                 If {table} is, drop {SQLX_TABLE} and {EKBATAN_TABLE}; if they are, drop {table}.",
+                table = self.quoted_table
+            )));
+        }
+        Ok(())
+    }
+
+    /// For `validate` and `info`: the history the releases before kept, as it will be moved.
+    /// `validate` refuses what would stop the move.
+    async fn show_old_history(&mut self, validating: bool) -> Result<()> {
+        self.refuse_two_histories().await?;
+        let moved = self.read_old_history(false).await?;
+        if validating {
+            self.refuse_changed(&moved.changed)?;
+        }
+        info!(
+            "The migration history is still in {SQLX_TABLE}, kept by the releases before this \
+             one: shown as the next migrate or repair moves it to Schema History table {}",
+            self.quoted_table
+        );
+        self.clear_cache();
+        for row in moved.rows {
+            self.cache.push(applied_from(row)?);
+        }
+        self.shown_old = true;
+        Ok(())
+    }
+
+    /// Moves the history the releases before kept to Flyway's table, under this release's
+    /// lock and theirs, so neither migrates while it moves.
+    async fn move_old_history(&mut self, repairing: bool) -> Result<()> {
+        self.lock().await?;
+        let sql = self.db.old_sql(&self.moved_description());
+        let locked = self.old_lock(&sql.lock).await;
+        let moved = match &locked {
+            Ok(()) => self.move_old_history_locked(repairing).await,
+            Err(failure) => Err(other(failure.to_string())),
+        };
+        // Committed (PostgreSQL's transactional lock commits as it is given back) before the
+        // releases before may go on.
+        let moved = self.release(moved).await;
+        if locked.is_ok()
+            && let Err(e) = self.db.execute(Conn::Main, &sql.unlock).await
+        {
+            error!(
+                "{}",
+                e.titled("Unable to release the migration lock of the releases before this one")
+            );
+        }
+        moved
+    }
+
+    /// sqlx's lock, which the releases before took to migrate: PostgreSQL's waits until it is
+    /// taken; MySQL's and MariaDB's is asked for again every 10 seconds.
+    async fn old_lock(&mut self, lock: &str) -> Result<()> {
+        let title = "Unable to take the migration lock of the releases before this one";
+        loop {
+            let rows = self
+                .query_text(lock)
+                .await
+                .map_err(|e| other(e.titled(title)))?;
+            match rows.first().and_then(|row| row.first()) {
+                Some(Some(taken)) if taken.trim() == "0" => {
+                    debug!("Waiting for the migration lock of the releases before this one ...");
+                }
+                Some(Some(_)) => return Ok(()),
+                _ => return Err(other(format!("{title}: the database refused it"))),
+            }
+        }
+    }
+
+    async fn move_old_history_locked(&mut self, repairing: bool) -> Result<()> {
+        // Another instance may have moved it while this one waited for the locks.
+        if !self.old_history_waiting().await? {
+            return Ok(());
+        }
+        self.refuse_two_histories().await?;
+        let moved = self.read_old_history(repairing).await?;
+        if !repairing {
+            self.refuse_changed(&moved.changed)?;
+        }
+        info!(
+            "Moving the migration history in {SQLX_TABLE} and {EKBATAN_TABLE}, kept by the \
+             releases before this one, to Schema History table {} ...",
+            self.quoted_table
+        );
+        // What Flyway's repair logs for a checksum it aligns.
+        for changed in &moved.changed {
+            info!(
+                "Repairing Schema History table for version {} (Description: {}, Type: SQL, \
+                 Checksum: {})  ...",
+                changed.version, changed.description, changed.checksum
+            );
+        }
+        let exists = self.exists().await?;
+        let opened = self.begin_main().await?;
+        let wrote = self.write_moved(exists, &moved).await;
+        self.end_main(opened, wrote).await?;
+        self.clear_cache();
+        self.moved_aligned = moved
+            .changed
+            .iter()
+            .map(|c| MigrationOutput {
+                version: c.version.clone(),
+                description: c.description.clone(),
+                script: c.script.clone(),
+                execution_time: 0,
+            })
+            .collect();
+        info!(
+            "Moved {} rows to Schema History table {}. {SQLX_TABLE} and {EKBATAN_TABLE} are \
+             kept; a row added to {SQLX_TABLE} stops the releases before this one from applying \
+             migrations to this database.",
+            moved.rows.len(),
+            self.quoted_table
+        );
+        Ok(())
+    }
+
+    async fn write_moved(&mut self, exists: bool, moved: &Moved) -> Result<()> {
+        if !exists {
+            info!("Creating Schema History table {} ...", self.quoted_table);
+            self.create_table(false).await?;
+        }
+        let table = self.table.clone();
+        for row in &moved.rows {
+            let title = format!(
+                "Unable to insert row for version '{}' in Schema History table {}",
+                row.version.as_deref().unwrap_or("null"),
+                self.quoted_table
+            );
+            self.db
+                .insert_row(&table, row)
+                .await
+                .map_err(|e| other(e.titled(&title)))?;
+        }
+        let sql = self.db.old_sql(&self.moved_description());
+        self.db
+            .execute(Conn::Main, &sql.mark)
+            .await
+            .map_err(|e| other(e.titled(&format!("Unable to insert a row in {SQLX_TABLE}"))))?;
         Ok(())
     }
 
@@ -1193,7 +1476,10 @@ impl<'s, D: Database> Runner<'s, D> {
             self.quoted_table,
             time_format::format(started.elapsed().as_millis())
         );
-        let (removed, deleted, aligned) = repaired;
+        let (removed, deleted, mut aligned) = repaired;
+        // Checksums the move recorded as the files are now come first, as they were aligned
+        // first.
+        aligned.splice(0..0, std::mem::take(&mut self.moved_aligned));
         if !deleted.is_empty() {
             info!(
                 "Please ensure the previous contents of the deleted migrations are removed from \
@@ -1877,7 +2163,9 @@ mod tests {
     #[test]
     fn sqlxs_no_transaction_line_still_counts() {
         assert!(no_transaction_marker("-- no-transaction\nVACUUM;"));
-        assert!(no_transaction_marker("\u{feff}-- no-transaction\nSELECT 1;"));
+        assert!(no_transaction_marker(
+            "\u{feff}-- no-transaction\nSELECT 1;"
+        ));
         assert!(!no_transaction_marker("SELECT 1;\n-- no-transaction\n"));
         assert!(!no_transaction_marker(" -- no-transaction\nSELECT 1;"));
     }

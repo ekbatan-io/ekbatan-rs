@@ -27,6 +27,7 @@
 //! ```
 
 mod checksum;
+mod convert;
 mod database;
 mod history;
 mod info;
