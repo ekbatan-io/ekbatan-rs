@@ -393,6 +393,27 @@ async fn postgres_tls_and_certificate_checks() {
     );
     println!("PostgreSQL, app and migrations: sslmode in the URL counts, a property wins");
 
+    // Every sslmode in the URL counts, not only the three tokio-postgres reads itself:
+    // verify-full checks the certificate, for both (such a URL was "not a PostgreSQL URL
+    // tokio-postgres can read").
+    let verified = config(Dialect::Postgres, format!("{url}?sslmode=verify-full"), &[]);
+    let app = session_tls(&verified, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    let migrations = sessions
+        .record(&verified, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(refused.contains("UnknownIssuer"), "{refused}");
+    }
+    println!(
+        "PostgreSQL, app and migrations: sslmode=verify-full in the URL checks the certificate \
+         ({app})"
+    );
+
     // sslnegotiation=direct, from a YAML file and a TOML file: TLS from the first byte, which
     // PostgreSQL 17 takes from a client that names the protocol (ALPN "postgresql", as libpq 17
     // names it). tokio-postgres reads the setting: with `prefer`, it refuses it, as libpq does.

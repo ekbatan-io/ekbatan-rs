@@ -702,13 +702,61 @@ fn with_query(url: &str, settings: &[(&str, &str)]) -> String {
     out
 }
 
+/// `url` without the settings of its query named in `names`, and those settings, decoded, in the
+/// order written.
+fn take_from_query(url: &str, names: &[&str]) -> (String, Vec<(String, String)>) {
+    let (rest, fragment) = url
+        .split_once('#')
+        .map_or((url, None), |(u, f)| (u, Some(f)));
+    let Some((base, query)) = rest.split_once('?') else {
+        return (url.to_owned(), Vec::new());
+    };
+    let (mut kept, mut taken) = (Vec::new(), Vec::new());
+    for piece in query.split('&').filter(|piece| !piece.is_empty()) {
+        let (name, value) = piece.split_once('=').unwrap_or((piece, ""));
+        let name = crate::config::decoded(name);
+        if names.contains(&name.as_str()) {
+            taken.push((name, crate::config::decoded(value)));
+        } else {
+            kept.push(piece);
+        }
+    }
+    let mut out = base.to_owned();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    (out, taken)
+}
+
 fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     let is_url = config.url.starts_with("postgres://") || config.url.starts_with("postgresql://");
+    // Ekbatan's TLS settings in the URL's query: libpq reads them there, so Ekbatan does (a
+    // property wins). tokio-postgres reads three of `sslmode`'s six values and none of the
+    // files, so it is given the URL without them.
+    let (url, url_tls) = if is_url {
+        take_from_query(
+            &config.url,
+            &["sslmode", "sslrootcert", "sslcert", "sslkey"],
+        )
+    } else {
+        (config.url.clone(), Vec::new())
+    };
+    let from_url = |name: &str| {
+        url_tls
+            .iter()
+            .rfind(|(n, _)| n == name)
+            .map(|(_, value)| value.clone())
+    };
     // tokio-postgres reads the driver's settings as it reads the URL's: added to the URL, or to
     // a `key=value` connection string as libpq writes one.
     let passed = passed(config, crate::config::POSTGRES_PROPERTIES);
     let url = if is_url {
-        with_query(&config.url, &passed)
+        with_query(&url, &passed)
     } else {
         let mut conninfo = config.url.clone();
         for (name, value) in &passed {
@@ -765,9 +813,9 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     }
     use tokio_postgres::config::SslMode;
     // `sslmode`: a property, else the URL's (as with libpq and Java's driver), else
-    // PGSSLMODE, else `prefer`. tokio-postgres has read the URL's already; the mode set below
-    // replaces it.
-    let mut mode = url_setting(&config.url, "sslmode")
+    // PGSSLMODE, else `prefer`. The files likewise: a property, else the URL's, else libpq's
+    // variable.
+    let mut mode = from_url("sslmode")
         .or_else(|| {
             env("PGSSLMODE").filter(|m| {
                 crate::config::POSTGRES_SSL_MODES.contains(&m.to_ascii_lowercase().as_str())
@@ -775,9 +823,15 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         })
         .unwrap_or_else(|| "prefer".to_owned())
         .to_ascii_lowercase();
-    let mut root = env("PGSSLROOTCERT").map(PathBuf::from);
-    let mut cert = env("PGSSLCERT").map(PathBuf::from);
-    let mut key = env("PGSSLKEY").map(PathBuf::from);
+    let mut root = from_url("sslrootcert")
+        .or_else(|| env("PGSSLROOTCERT"))
+        .map(PathBuf::from);
+    let mut cert = from_url("sslcert")
+        .or_else(|| env("PGSSLCERT"))
+        .map(PathBuf::from);
+    let mut key = from_url("sslkey")
+        .or_else(|| env("PGSSLKEY"))
+        .map(PathBuf::from);
     let mut application_name = None;
     let mut startup = None;
     for (name, value) in &config.data_source_properties {
@@ -1303,5 +1357,46 @@ mod tests {
             assert_eq!(pg.get_dbname(), Some("app"));
             assert!(tls.is_none());
         }
+    }
+
+    /// A URL's TLS settings count, as libpq reads them there: each of Ekbatan's six `sslmode`s
+    /// and the files, a property winning. tokio-postgres reads three of the modes and no file:
+    /// a URL saying `sslmode=verify-full` was "not a PostgreSQL URL tokio-postgres can read".
+    #[test]
+    fn a_urls_tls_settings_count_for_every_mode() {
+        for mode in crate::config::POSTGRES_SSL_MODES {
+            let config = DataSourceConfig::new(
+                Dialect::Postgres,
+                format!("postgres://db/app?sslmode={mode}&application_name=x"),
+                1,
+            );
+            let Target::Postgres { config: pg, tls } = postgres(&config).unwrap() else {
+                panic!("a PostgreSQL target");
+            };
+            assert_eq!(tls.is_none(), *mode == "disable", "{mode}");
+            assert_eq!(pg.get_application_name(), Some("x"));
+        }
+        // A file the URL names is read: one that isn't there is refused by name.
+        let config = DataSourceConfig::new(
+            Dialect::Postgres,
+            "postgres://db/app?sslmode=verify-ca&sslrootcert=%2Fno%2Fsuch%2Fca.pem",
+            1,
+        );
+        let refused = postgres(&config).err().expect("refused").to_string();
+        assert!(
+            refused.contains("'sslrootcert' can't be read as PEM"),
+            "{refused}"
+        );
+        // A property wins over the URL's.
+        let mut config = DataSourceConfig::new(
+            Dialect::Postgres,
+            "postgres://db/app?sslmode=verify-full",
+            1,
+        );
+        config.data_source_properties = vec![("sslmode".to_owned(), "disable".to_owned())];
+        let Target::Postgres { tls, .. } = postgres(&config).unwrap() else {
+            panic!("a PostgreSQL target");
+        };
+        assert!(tls.is_none());
     }
 }
