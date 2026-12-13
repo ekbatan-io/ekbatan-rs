@@ -3,13 +3,13 @@
 Standalone apps, each its own crate: it imports only `ekbatan` and what its `Cargo.toml` names,
 and nothing imports it. Each has a README, its migrations, its config (`ekbatan.toml`, or
 `ekbatan.yaml` in `axum-wallet-rest-sharded-pg`), a generated schema (in `build.rs`, from a
-throwaway database with its migrations applied, so Docker is needed to build), and a test against
-a real database.
+throwaway database with its migrations applied, so Docker is needed to build; on SQLite the
+throwaway database is a file, and no Docker is needed), and a test against a real database.
 
 Each app reads its config file with `EkbatanConfig::load`, and its test reads the same file,
-with the containers' addresses in its placeholders, then checks on a live connection that the
-file's driver setting took effect. The settings match the Java and Python twins', and the file's
-comments say what each is for.
+with the containers' addresses in its placeholders (on SQLite, a file in a temporary folder),
+then checks on a live connection that the file's driver setting took effect. The settings match
+the Java and Python twins', and the file's comments say what each is for.
 
 They are members of the repository's workspace, so they share its lock file. They are not
 default members: `cargo test` at the root is the framework's. Build or test one with `-p`:
@@ -22,7 +22,7 @@ cargo test -p axum-wallet-rest-async-mariadb
 The framework's own tests have their own domain, in `wallet-example/`, which exists to exercise
 every shape worth exercising. The examples only show what an app of their kind needs.
 
-## Fourteen examples: every one in a blocking and an async twin
+## Sixteen examples: every one in a blocking and an async twin
 
 A reader picks a mode before anything else, so every example comes twice, with the same domain
 and the same test:
@@ -42,6 +42,7 @@ same. Each example's README has a "Blocking or async" section saying what differ
 | PostgreSQL | [`axum-wallet-rest-pg`](axum-wallet-rest-pg/) | [`axum-wallet-rest-async-pg`](axum-wallet-rest-async-pg/) |
 | MySQL | [`axum-wallet-rest-mysql`](axum-wallet-rest-mysql/) | [`axum-wallet-rest-async-mysql`](axum-wallet-rest-async-mysql/) |
 | MariaDB | [`axum-wallet-rest-mariadb`](axum-wallet-rest-mariadb/) | [`axum-wallet-rest-async-mariadb`](axum-wallet-rest-async-mariadb/) |
+| SQLite | [`axum-wallet-rest-sqlite`](axum-wallet-rest-sqlite/) | [`axum-wallet-rest-async-sqlite`](axum-wallet-rest-async-sqlite/) |
 
 Java's `*-wallet-rest-*` grid, on [axum](https://github.com/tokio-rs/axum): four endpoints,
 migrations run at startup, three pools per database (requests, jobs, locks), the deposit under
@@ -54,15 +55,19 @@ a driver setting from `ekbatan.toml` that its test reads back from a live connec
 The domain is byte-identical across the databases. Four things differ, each a real difference
 rather than a setting:
 
-- the **URL** scheme (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`);
-- the **migrations**: native `UUID` and `JSONB` against `CHAR(36)` and `JSON`;
+- the **URL** scheme (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`,
+  `jdbc:sqlite:wallet.db`);
+- the **migrations**: native `UUID` and `JSONB` against `CHAR(36)` and `JSON`; on SQLite,
+  `CHAR(36)`, `TEXT`, money as `DECIMAL_TEXT(19, 4) COLLATE decimal` (exact text), and one more
+  file, `V0005__keyed_locks.sql`, the table SQLite's keyed locks are rows of;
 - the **database the schema is generated from**;
 - the **test database**. The MySQL and MariaDB ones log in with a password over TLS, and their
-  `init.sql` lets the app's user create the `eventlog` database the first migration makes.
+  `init.sql` lets the app's user create the `eventlog` database the first migration makes. The
+  SQLite one is a file in a temporary folder, with no login and no container.
 
 **Each PostgreSQL project is the source of its copies.** Change `axum-wallet-rest-pg` or
 `axum-wallet-rest-async-pg`, then run `python3 ekbatan-rs-examples/sync-examples.py`: it writes
-the MySQL and MariaDB copies. `--check` fails if a copy is out of date.
+the MySQL, MariaDB and SQLite copies. `--check` fails if a copy is out of date.
 
 ## Outside the database matrix
 
@@ -81,10 +86,12 @@ nothing the REST service doesn't. Each has its twin.
 |---|---|---|
 | [`wallet-service-pg`](wallet-service-pg/) | [`wallet-service-async-pg`](wallet-service-async-pg/) | one wallet's life in a single function: open, deposit, read, its events, close, a refused change. Needs only Docker: it starts a throwaway database itself |
 
-## Why fourteen
+## Why sixteen
 
 Java's grid is three DI frameworks x two build tools x three databases, each JVM and native;
 Python's is one web framework x three build tools x sync / async x three databases. Here there is
 one build tool (cargo) and one web framework (axum), so those axes collapse. The **database** axis
-stays, for the four reasons above, and so does **blocking / async**: Python's fourteen, built once.
-Only PostgreSQL, MySQL and MariaDB are supported, so there is no other database to add.
+stays, for the four reasons above, and so does **blocking / async**: Python's fourteen, built once,
+and the REST service on SQLite too, which Java's grid doesn't have (Java's Ekbatan has no SQLite).
+PostgreSQL, MySQL, MariaDB and SQLite are the four supported, and each has its REST service here,
+so there is no other database to add.

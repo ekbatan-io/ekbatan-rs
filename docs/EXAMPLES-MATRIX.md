@@ -18,7 +18,8 @@ Java's and Python's are. Aspects named: sync / async, the database, and any othe
 
 ## The matrix here
 
-One build tool (cargo) and one web framework (axum), so those axes collapse: Python's 14, built once.
+One build tool (cargo) and one web framework (axum), so those axes collapse: Python's 14, built once,
+and since 2026-12-13 the REST service on SQLite too: 16.
 A plain name is the blocking API (`ekbatan::blocking`), `-async-` the async one (`ekbatan::aio`), as in Python.
 
 | | blocking | async |
@@ -26,6 +27,7 @@ A plain name is the blocking API (`ekbatan::blocking`), `-async-` the async one 
 | REST, PostgreSQL | `axum-wallet-rest-pg` | `axum-wallet-rest-async-pg` |
 | REST, MySQL | `axum-wallet-rest-mysql` | `axum-wallet-rest-async-mysql` |
 | REST, MariaDB | `axum-wallet-rest-mariadb` | `axum-wallet-rest-async-mariadb` |
+| REST, SQLite | `axum-wallet-rest-sqlite` | `axum-wallet-rest-async-sqlite` |
 | sharded, PostgreSQL | `axum-wallet-rest-sharded-pg` | `axum-wallet-rest-async-sharded-pg` |
 | saga, PostgreSQL | `axum-wallet-saga-pg` | `axum-wallet-saga-async-pg` |
 | job worker, PostgreSQL | `job-worker-pg` | `job-worker-async-pg` |
@@ -62,3 +64,7 @@ Each step ends with its examples building and their tests passing.
 
 - 2026-12-05, step 9: the whole workspace (framework and all 14 examples) passed: 108 test groups, 179 tests;
   clippy, fmt, sync `--check`, site build and checks clean. EKB-0047.
+- 2026-12-13: SQLite became the fourth database. `axum-wallet-rest-sqlite` and
+  `axum-wallet-rest-async-sqlite` are written by `sync-examples.py` from the `-pg` sources, as the MySQL and
+  MariaDB copies are: no Docker, no login, the database a file (`wallet.db`), and their own migrations
+  (money as exact text, and `V0005__keyed_locks.sql`). Both joined the CI matrix.

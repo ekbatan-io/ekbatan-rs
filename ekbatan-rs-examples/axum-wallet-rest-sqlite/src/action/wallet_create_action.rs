@@ -1,0 +1,47 @@
+use std::sync::Arc;
+
+use ekbatan::action::ActionPlan;
+use ekbatan::{Clock, Error, ShardIdentifier, action, action_params};
+use rust_decimal::Decimal;
+use uuid::Uuid;
+
+use crate::model::Wallet;
+
+pub const GLOBAL_SHARD: ShardIdentifier = ShardIdentifier::new(0, 0);
+pub const MEXICO_SHARD: ShardIdentifier = ShardIdentifier::new(1, 0);
+
+/// Java's `WalletCreateAction.Params`.
+#[action_params]
+pub struct Params {
+    pub country_code: Option<String>,
+    pub owner_id: Uuid,
+    pub currency: String,
+    pub initial_balance: Decimal,
+}
+
+/// Opens a wallet: on the Mexico shard for country `MX`, on the global shard otherwise.
+pub struct WalletCreateAction {
+    pub clock: Arc<dyn Clock>,
+}
+
+#[action]
+impl WalletCreateAction {
+    fn perform(&self, plan: &mut ActionPlan, params: &Params) -> Result<Wallet, Error> {
+        let wallet = Wallet::create_wallet(
+            Self::resolve_shard(params.country_code.as_deref()),
+            params.owner_id,
+            &params.currency,
+            params.initial_balance,
+            self.clock.instant(),
+        )
+        .build()?;
+        plan.add(wallet)
+    }
+
+    fn resolve_shard(country_code: Option<&str>) -> ShardIdentifier {
+        match country_code {
+            Some(code) if code.eq_ignore_ascii_case("MX") => MEXICO_SHARD,
+            _ => GLOBAL_SHARD,
+        }
+    }
+}

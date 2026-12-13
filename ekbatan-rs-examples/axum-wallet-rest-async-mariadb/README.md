@@ -6,7 +6,7 @@ A wallet service over HTTP on MariaDB, built with Ekbatan's async API (`ekbatan:
 
 ## Blocking or async
 
-This is the async twin of [`axum-wallet-rest-pg`](../axum-wallet-rest-pg): the same service, endpoints and test, with the
+This is the async twin of [`axum-wallet-rest-mariadb`](../axum-wallet-rest-mariadb): the same service, endpoints and test, with the
 actions, repositories and event handler on `ekbatan::aio`, awaited from axum's handlers down, on
 the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan::blocking`: plain
 `fn`s, with each request's work in `spawn_blocking`.

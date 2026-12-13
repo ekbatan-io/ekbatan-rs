@@ -14,6 +14,8 @@ members = [
     "ekbatan-rs-examples/axum-wallet-rest-async-pg",
     "ekbatan-rs-examples/axum-wallet-rest-async-mysql",
     "ekbatan-rs-examples/axum-wallet-rest-async-mariadb",
+    "ekbatan-rs-examples/axum-wallet-rest-sqlite",
+    "ekbatan-rs-examples/axum-wallet-rest-async-sqlite",
     "ekbatan-rs-examples/axum-wallet-rest-sharded-pg",
     "ekbatan-rs-examples/axum-wallet-rest-async-sharded-pg",
     "ekbatan-rs-examples/axum-wallet-saga-pg",

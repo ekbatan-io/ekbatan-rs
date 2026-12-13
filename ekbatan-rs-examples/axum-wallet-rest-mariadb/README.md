@@ -6,7 +6,7 @@ under [axum](https://github.com/tokio-rs/axum). It is the Rust counterpart of Ja
 
 ## Blocking or async
 
-This is the blocking twin of [`axum-wallet-rest-async-pg`](../axum-wallet-rest-async-pg): the same service, endpoints and test. Here
+This is the blocking twin of [`axum-wallet-rest-async-mariadb`](../axum-wallet-rest-async-mariadb): the same service, endpoints and test. Here
 the actions, repositories and event handler are plain `fn`s on `ekbatan::blocking`, the app is
 built from a plain `fn main`, and axum, which is async, runs each request's work in
 `spawn_blocking` so the waiting happens off its threads. The async twin uses `ekbatan::aio`, with

@@ -33,13 +33,13 @@ jobs:
       # Every crate, examples included. Building one runs its build.rs, which generates the
       # schema from a throwaway database in Docker (the runner has Docker).
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # The MySQL and MariaDB examples are written from the PostgreSQL one.
+      # The MySQL, MariaDB and SQLite examples are written from the PostgreSQL one.
       - run: python3 ekbatan-rs-examples/sync-examples.py --check
 
   tests:
     # The framework's own tests: each one that touches the database runs on PostgreSQL, MySQL
-    # and MariaDB, in Docker.
-    name: tests (PostgreSQL, MySQL, MariaDB)
+    # and MariaDB, in Docker, and on SQLite, a file in a temporary folder.
+    name: tests (PostgreSQL, MySQL, MariaDB, SQLite)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -65,6 +65,8 @@ jobs:
           - axum-wallet-rest-async-pg
           - axum-wallet-rest-async-mysql
           - axum-wallet-rest-async-mariadb
+          - axum-wallet-rest-sqlite
+          - axum-wallet-rest-async-sqlite
           - axum-wallet-rest-sharded-pg
           - axum-wallet-rest-async-sharded-pg
           - axum-wallet-saga-pg

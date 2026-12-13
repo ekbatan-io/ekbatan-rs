@@ -316,6 +316,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "axum-wallet-rest-async-sqlite"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "axum-wallet-rest-mariadb"
 version = "0.0.0"
 dependencies = [
@@ -396,6 +417,27 @@ dependencies = [
  "serde",
  "serde_json",
  "testcontainers-modules",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "axum-wallet-rest-sqlite"
+version = "0.0.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "http-body-util",
+ "rust_decimal",
+ "serde",
+ "serde_json",
  "tokio",
  "tower",
  "tracing",

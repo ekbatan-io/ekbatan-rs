@@ -8,7 +8,7 @@ fn main() {
     Schemagen::new(ekbatan::Dialect::MariaDb)
         .migrations("migrations")
         // A forced type: every CHAR(3) column becomes the app's `Currency` (`src/currency.rs`).
-        // MariaDB names the type `character`, MySQL and MariaDB `char(3)`.
+        // MySQL and MariaDB name the type `char(3)`.
         .forced_type(
             ForcedType::new("crate::currency::Currency")
                 .include_types(r"character|char\(3\)")

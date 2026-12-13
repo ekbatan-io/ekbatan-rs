@@ -1,2 +1,4 @@
 /target
 /.idea
+# The database file a SQLite example makes when run (`cargo run`), and its journal files.
+ekbatan-rs-examples/*/wallet.db*
