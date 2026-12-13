@@ -21,6 +21,8 @@ db-scheduler = { path = "../db-scheduler" }
 futures-util = { workspace = true, features = ["std"] }
 opentelemetry.workspace = true
 rust_decimal = { workspace = true, features = ["db-diesel-postgres", "db-diesel-mysql"] }
+# Flyway's statement patterns, as `java.util.regex` matches them.
+regex = "1.13.1"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"
@@ -31,6 +33,8 @@ whoami.workspace = true
 serde-saphyr.workspace = true
 toml.workspace = true
 uuid.workspace = true
+# Java's `Character.isLetter` and `isDigit`, which Flyway's parser reads identifiers with.
+unicode-properties = "0.1.4"
 redis = { workspace = true, optional = true }
 
 [features]

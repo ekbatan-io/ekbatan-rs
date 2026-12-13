@@ -50,6 +50,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | R20 | reads UTF-8 by default (`encoding`); a byte that isn't UTF-8 becomes U+FFFD | refused | refused, naming the file: only UTF-8 | left out | | - |
 | R21 | `V1__.sql`: description empty | refused | read, description "" | built | | - |
 | R22 | files built into the binary (`embed_migrations!`): Flyway's classpath | a folder's top level | the folder and its subfolders, as R1 | built | | - |
+| R23 | baseline migrations, `B5__name.sql` (Flyway calls them baseline migrations; open source since Flyway 9): a version that stands for every version up to it | - | as Flyway: read, checksummed, sorted with the versioned files (a `B` file and a `V` file may share a version) | built | | - |
 
 ## Checksums (C)
 
@@ -162,6 +163,7 @@ Count the rows with `grep -cE '^\| [A-Z]+[0-9]+ \|' docs/FLYWAY-LEDGER.md`, and 
 | M20 | a process killed in the middle of a file: PostgreSQL rolls it back; MySQL / MariaDB keep what was done, no row | the same | the same, proved | same | | - |
 | M21 | `group` (all pending files in one transaction) | - | not built: rarely used, and MySQL / MariaDB commit DDL anyway | left out | | - |
 | M22 | `skipExecutingMigrations` (record without running) | - | not built: rarely used, and easy to misuse | left out | | - |
+| M23 | baseline migrations: on a database with nothing applied, the newest `B` file at or below `target` runs (recorded as `SQL_BASELINE`) instead of the versioned files up to it ("Below Baseline", its own version "Ignored (Baseline)"); once anything is applied, `B` files are skipped ("Ignored", no validation error) | - | as Flyway | built | | - |
 
 ## validate (V)
 
@@ -262,6 +264,7 @@ ekbatan-rs unless told otherwise on `Migrator::builder()`.
 | S34 | `outputQueryResults`, `errorOverrides`, `dryRunOutput`, `cherryPick`, `undo` | - | Flyway Teams only | n/a | | - |
 | S35 | `connectRetries`, `connectRetriesInterval`, `initSql`, `jdbcProperties`, `url`, `user`, `password` | - | the app's `DataSourceConfig` (`connect_timeout`, `init_command`, `dataSourceProperties`) | n/a | | - |
 | S36 | `environment`, `provisionMode`, `reportEnabled`, `loggers`, `outputType`, `color`, `kerberosConfigFile`, `jarDirs`, `powershellExecutable`, `communityDBSupportEnabled`, `pluginConfigurations`, `propertyResolvers` | - | Flyway's command line and plugins | n/a | | - |
+| S37 | `baselineMigrationPrefix` (`B`) | - | `baseline_migration_prefix(...)` | built | | - |
 
 ## Java's Ekbatan around Flyway (J)
 

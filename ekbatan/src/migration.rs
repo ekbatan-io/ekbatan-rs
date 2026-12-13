@@ -25,8 +25,27 @@
 //!     .await?;
 //! ```
 
+// Flyway 13.10.3's pieces, ported one by one; the runner moves onto them next.
+#[allow(dead_code)]
+mod checksum;
+#[allow(dead_code)]
+mod database;
 mod files;
+#[allow(dead_code)]
+mod names;
+#[allow(dead_code)]
+mod parser;
+#[allow(dead_code)]
+mod placeholders;
 mod plan;
+#[allow(dead_code)]
+mod resolver;
+#[allow(dead_code)]
+mod script_config;
+#[allow(dead_code)]
+mod time_format;
+#[allow(dead_code)]
+mod version;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
