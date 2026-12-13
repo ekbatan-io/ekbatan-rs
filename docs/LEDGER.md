@@ -55,7 +55,7 @@
   is generated now.
 - Configs (item 7): `ShardingConfig` / `ShardGroupConfig` / `ShardMemberConfig`,
   `EkbatanConfig` (Java's `ekbatan:` section from a YAML, TOML or JSON file or a parsed tree,
-  `${VAR}`), `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (named as sqlx named them, kept since A2), Java's
+  `${VAR}`), `DataSourceConfig::from_url` (`from_jdbc_url` before EKB-0141), `dataSourceProperties` (named as sqlx named them, kept since A2), Java's
   checks, `DatabaseRegistry::from_sharding_config`, `Migrator::targets`.
 - Distributed jobs and keyed locks (item 9): `distributed_jobs` (`JobRegistry` on the
   `db-scheduler` crate, as Java's on db-scheduler: each job a recurring task on
@@ -87,7 +87,7 @@ the database), linted, and committed before the next starts.
 | 4 | Events: event log tables, `EventPersister` (single-table JSON), event serialization byte-compatible with Java's | `action/persister/event`, `ekbatan-action-event-json`; py `events/`, `_json.py` | done (EKB-0007) |
 | 5 | Migrations: framework tables per database, the app's own migrations | Flyway; py `migrations.py` (yoyo) | done (EKB-0008; as Flyway decides, EKB-0069) |
 | 6 | Code generation: schemagen from a test database with the migrations applied | jOOQ codegen; py `schemagen/` | done (EKB-0009) |
-| 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); as good as Java's and Python's (EKB-0095, EKB-0096; `docs/DB-CONFIG-LEDGER.md`); YAML and TOML files (EKB-0097, EKB-0098); the URL under `url`, as Python's (EKB-0138..0140) |
+| 7 | Configs: config files, data-source properties, sharding config, credentials redaction | `config/`; py `config.py`, `config_files.py` | done (EKB-0011); as good as Java's and Python's (EKB-0095, EKB-0096; `docs/DB-CONFIG-LEDGER.md`); YAML and TOML files (EKB-0097, EKB-0098); the URL under `url`, as Python's (EKB-0138..0140); Rust's URL forms alone, `sqlite://` for SQLite, `from_url`, no `driverClassName` (EKB-0141..0143) |
 | 8 | Local event handler: listen to our own events | `ekbatan-events/local-event-handler`; py `events/` | done (EKB-0014) |
 | 9 | Distributed jobs and keyed locks (locks on a held `Connection`, own pool) | `ekbatan-distributed-jobs`, `concurrent/`; py `distributedjobs/`, `locks/` | done (EKB-0012, EKB-0013; on the db-scheduler crate since EKB-0066; locks as Java's and Python's, EKB-0074; Redis lock, EKB-0076, sharing Java's and Python's lock since EKB-0077) |
 | 9b | Blocking and async APIs side by side: `ekbatan::blocking` (`Action`, `ActionExecutor`, `Repository`, `Db`, `Transaction`, locks, jobs, handlers, `ActionSpec`) and `ekbatan::aio` (`Async*`) | py sync API and `ekbatan.aio` | done (EKB-0015..0017) |
@@ -104,8 +104,13 @@ the database), linted, and committed before the next starts.
 - `#[repository]` (EKB-0036) gives a repository its databases, as Java's `super(...)` call does;
   the row mapping (`from_record` / `to_record`) stays hand-written, as in Java's subclasses.
 - A config file gives a datasource's URL under `url`, as Python's does, not Java's `jdbcUrl`,
-  which is refused: a Java `ekbatan:` section loads once that key is renamed (the user's
-  decision, 2026-12-13; EKB-0138..0140). The URLs themselves are read as before.
+  which is refused (the user's decision, 2026-12-13; EKB-0138..0140).
+- Only Rust's URL forms are read, in code and in files: `postgres://` (or `postgresql://`),
+  `mysql://`, `mariadb://`, `sqlite://<path>`, and in code PostgreSQL's `key=value` string. A JDBC
+  URL is refused as the Java port's form, as Python refuses it, and Java's `driverClassName` as
+  an unknown key. A Java `ekbatan:` section loads once its datasources are Rust's: `url` for
+  `jdbcUrl`, `postgres://` for `jdbc:postgresql://`, no `driverClassName` (the user's decisions,
+  2026-12-13; EKB-0141..0143).
 - Judgement calls for the user are in `docs/DECISIONS-TO-REVIEW.md`.
 
 ## Item 11: examples (ledger)

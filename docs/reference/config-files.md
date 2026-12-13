@@ -22,11 +22,14 @@ The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.toml`
 laid out as Java's `application.yml`. `EkbatanConfig::load_json(path)` is the JSON reader,
 whatever the file's name.
 
-The section's layout and key names are Ekbatan for Java's `ekbatan:` section, with two
-differences. A datasource's URL is under `url`, as in Ekbatan for Python: Java's `jdbcUrl` is
-refused, so rename it `url` in a Java service's `application.yml` (its `jdbc:` URLs load as they
-are). And the driver settings in `dataSourceProperties` are named as the Rust drivers name them
-(see [YAML](#yaml)). Anything outside `ekbatan` is left alone, so the file can hold your own
+The section's layout and key names are Ekbatan for Java's `ekbatan:` section, with three
+differences. A datasource's URL is under `url`, in Rust's forms (`postgres://`, `mysql://`,
+`mariadb://`, `sqlite://`), as in Ekbatan for Python, which reads its own forms: Java's
+`jdbcUrl`, its JDBC URLs and its `driverClassName` are refused. So in a Java service's
+`application.yml`, rename `jdbcUrl` to `url`, write each URL in Rust's form
+(`jdbc:postgresql://db:5432/wallet` is `postgres://db:5432/wallet`), and drop
+`driverClassName`. And the driver settings in `dataSourceProperties` are named as the Rust
+drivers name them (see [YAML](#yaml)). Anything outside `ekbatan` is left alone, so the file can hold your own
 settings too.
 
 A file gets the same checks as code. A URL with a login or a secret in it, a blank username, or a
@@ -301,7 +304,7 @@ under Ekbatan for Java's key names, but `url` for the URL:
 
 | key | required | becomes |
 | --- | --- | --- |
-| `url` | yes | the dialect and the URL, read by `DataSourceConfig::from_jdbc_url`: `postgres://` (or `postgresql://`), `mysql://`, `mariadb://` or `jdbc:sqlite:<path>`, and Java's `jdbc:postgresql://`, `jdbc:mysql://` and `jdbc:mariadb://` too. Its query parameters become `dataSourceProperties`. No login in it |
+| `url` | yes | the dialect and the URL, read by `DataSourceConfig::from_url`: `postgres://` (or `postgresql://`), `mysql://`, `mariadb://` or `sqlite://<path>`, and no other form - a JDBC URL is refused, naming the form for its database. Its query parameters become `dataSourceProperties`. No login in it |
 | `username` | no | `username`. Refused on SQLite, which has no login |
 | `password` | no | `password`. Refused on SQLite |
 | `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
@@ -310,7 +313,9 @@ under Ekbatan for Java's key names, but `url` for the URL:
 | `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
 | `dataSourceProperties` | no | `data_source_properties`: a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
 | `leakDetectionThreshold` | no | `leak_detection_threshold`, **in milliseconds**: 0 (off) or at least 2000. See [Leak detection](/reference/connecting/#leak-detection) |
-| `driverClassName` | no | accepted and ignored: the dialect picks the driver. It is there so a Java service's file needs no change for it |
+
+Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as any unknown key is.
+The URL picks the driver.
 
 A number may be written as a number or as text: `"maximumPoolSize": 20` and
 `"maximumPoolSize": "${POOL:20}"` both work. A map or a list inside `dataSourceProperties` is

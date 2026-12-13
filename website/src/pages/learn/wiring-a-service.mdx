@@ -78,8 +78,8 @@ impl App {
 ## One config file
 
 Everything starts from `ekbatan.toml`. It holds an `ekbatan` section, with the keys of the
-`ekbatan:` section of a Java service's `application.yml`, but `url` for the URL, as in Ekbatan
-for Python:
+`ekbatan:` section of a Java service's `application.yml`, but `url` for the URL, in Rust's
+forms, as in Ekbatan for Python:
 
 ```toml
 [ekbatan]
@@ -138,15 +138,16 @@ enabled = true
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
   the variable is missing. In TOML a placeholder is always quoted, a number's too:
   `maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20.
-- `url` is `postgres://`, `mysql://` or `mariadb://`, and `jdbc:sqlite:<path>` for a SQLite file,
-  which has no login. Java's forms, such as `jdbc:postgresql://`, are read too. The database type
-  comes from it. The login goes in `username` and `password`, never in the URL: a URL with a
+- `url` is `postgres://`, `mysql://` or `mariadb://`, and `sqlite://<path>` for a SQLite file,
+  which has no login. No other form is read: Java's JDBC URLs, such as `jdbc:postgresql://`, are
+  refused. The database type comes from it. The login goes in `username` and `password`, never in the URL: a URL with a
   login or a secret in it is refused, because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
 - The file may be YAML or JSON instead: `EkbatanConfig::load` picks the format by the
   extension (`.toml`, `.yaml`, `.yml` or `.json`), so a Java service's `application.yml` can be
-  read once its URL key is renamed `url`.
+  read once its datasources are in Rust's form: `url` for `jdbcUrl`, `postgres://` for
+  `jdbc:postgresql://`, and no `driverClassName`.
 
 Reading it is one call:
 

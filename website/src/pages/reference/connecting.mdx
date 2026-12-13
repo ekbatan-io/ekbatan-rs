@@ -35,7 +35,7 @@ start empty and keep the pool's defaults.
 | field | default | what it is |
 | --- | --- | --- |
 | `dialect` | - | `Dialect::Postgres`, `Dialect::MySql`, `Dialect::MariaDb` or `Dialect::Sqlite` |
-| `url` | - | `postgres://host:port/database`, or `mysql://host:port/database` for MySQL **and** MariaDB. No login and no secret in it. PostgreSQL's may name [several hosts](#several-hosts), MySQL's and MariaDB's one. For SQLite, `jdbc:sqlite:<path>` - see [A SQLite file](#a-sqlite-file) |
+| `url` | - | `postgres://host:port/database` (or `postgresql://`), `mysql://host:port/database` for MySQL, `mariadb://host:port/database` (or `mysql://`) for MariaDB. No login and no secret in it. PostgreSQL's may name [several hosts](#several-hosts), MySQL's and MariaDB's one. For SQLite, `sqlite://<path>` - see [A SQLite file](#a-sqlite-file). No other form is read - see [From a URL](#from-a-url) |
 | `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username). SQLite has no login: refused there |
 | `password` | `None` | the login password. Leave it out for a login that has none, and on SQLite |
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
@@ -72,14 +72,14 @@ HikariCP over the SQLite JDBC driver.
 can start while its database is still coming up, and a wrong password shows up on the first
 query, not at startup.
 
-### From a JDBC URL
+### From a URL
 
-A config file's `url` is read by `from_jdbc_url`, which takes Java's JDBC URLs as well as Rust's
-own forms. It works in code too:
+A config file's `url` is read by `from_url`, which tells the database by how the URL starts. It
+works in code too:
 
 ```rust
-let config = DataSourceConfig::from_jdbc_url(
-    "jdbc:mariadb://db:3306/wallet?charset=utf8mb4",
+let config = DataSourceConfig::from_url(
+    "mariadb://db:3306/wallet?charset=utf8mb4",
     20, // maximum_pool_size
 )?;
 // config.dialect == Dialect::MariaDb
@@ -89,17 +89,33 @@ let config = DataSourceConfig::from_jdbc_url(
 
 | URL starts with | dialect |
 | --- | --- |
-| `jdbc:postgresql://`, `postgres://`, `postgresql://` | `Postgres` |
-| `jdbc:mysql://`, `mysql://` | `MySql` |
-| `jdbc:mariadb://`, `mariadb://` | `MariaDb` |
-| `jdbc:sqlite:` | `Sqlite` |
+| `postgres://`, `postgresql://` | `Postgres` |
+| `mysql://` | `MySql` |
+| `mariadb://` | `MariaDb` |
+| `sqlite://` | `Sqlite` |
 
-Anything else is refused: PostgreSQL, MySQL, MariaDB and SQLite are the only databases. The
-message tells two mistakes apart, as Java's does: a URL that names another database ("The URL
-names 'oracle', which Ekbatan does not support"), and one nothing can be read from ("Cannot
-determine the database dialect"). A Java driver's other forms - `jdbc:mysql:aurora://`,
-`jdbc:mariadb:sequential://`, `jdbc:postgresql:database` with no host - are refused by name,
-with the form that is read.
+No other form is read, in code or in a config file. Anything else is refused, and the message
+lists the forms that are. It shows how the URL starts and nothing after:
+
+```
+The URL starts 'oracle://', which is not read here. A URL is written postgres://host:5432/db
+(or postgresql://), mysql://host:3306/db, mariadb://host:3306/db or sqlite://<path to the file>,
+with the login in username and password.
+```
+
+Java's JDBC URLs - `jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, `jdbc:sqlite:`,
+and the drivers' other forms such as `jdbc:mysql:aurora://` - get a message of their own, which
+names the form for that database:
+
+```
+The URL is a JDBC URL (jdbc:mysql://...), which is the Java port's form. Here a MySQL URL is
+written mysql://host:3306/db, with the login in username and password.
+```
+
+`DataSourceConfig::new` is given the dialect, and its checks refuse the same forms, and a URL of
+another database than its dialect. There, MariaDB takes `mysql://` too, its driver's scheme, and
+PostgreSQL takes a libpq `key=value` string (`host=db dbname=wallet`). A config file has only the
+URL to tell the database by: there `mysql://` is MySQL, and a `key=value` string is refused.
 
 The URL's query settings become `data_source_properties`, in order, and are checked as such.
 `%XX` escapes are decoded (`application_name=wallet%20service` is `wallet service`); a `+` stays
@@ -110,9 +126,8 @@ a `+`. The URL kept is the address alone, and an empty login (`//@host`) is drop
 On PostgreSQL the URL may name several hosts, as Java's driver and libpq read them. Each is tried
 in turn until one connects:
 
-- `postgres://db1:5432,db2:5433/wallet`, in code or in a config file, and Java's
-  `jdbc:postgresql://db1:5432,db2:5433/wallet` in a config file or `from_jdbc_url`. A host
-  written without a port is on 5432.
+- `postgres://db1:5432,db2:5433/wallet` (or `postgresql://`), in code or in a config file. A
+  host written without a port is on 5432.
 - a libpq `key=value` string as the URL, in code: `host=db1,db2 port=5432,5433 dbname=wallet`,
   with one port for every host or one for each.
 - the `host` and `port` driver settings, `db1,db2`, in place of the URL's (see
@@ -148,20 +163,20 @@ URL naming several is refused, with that reason. (Java's MySQL and MariaDB drive
 
 ### A SQLite file
 
-A SQLite URL names a file, as the SQLite JDBC driver and Flyway write it, in code and in a
-config file alike: `jdbc:sqlite:wallet.db` is `wallet.db` in the working directory, and
-`jdbc:sqlite:/var/lib/wallet/wallet.db` names it in full. The file is made the first time it is
-opened; its folder has to exist (`unable to open database file` otherwise). Refused, each with
-the reason:
+A SQLite URL names a file, as sqlx and Diesel write it, in code and in a config file alike:
+`sqlite://` and the file's path. `sqlite://wallet.db` is `wallet.db` in the working directory, and
+`sqlite:///var/lib/wallet/wallet.db` - three slashes, the third the path's own - names it in full.
+The file is made the first time it is opened; its folder has to exist (`unable to open database
+file` otherwise). Refused, each with the reason:
 
-- `jdbc:sqlite::memory:`: an in-memory database lives inside one connection, and Ekbatan opens
+- `sqlite://:memory:`: an in-memory database lives inside one connection, and Ekbatan opens
   several to one database (its pools' and the migrator's), so each would get an empty one. In
   tests, use a file in a temporary folder;
-- a `file:` URI (`jdbc:sqlite:file:wallet.db?mode=ro`): name the path, and put the settings in
+- a `file:` URI (`sqlite://file:wallet.db?mode=ro`): name the path, and put the settings in
   `data_source_properties`;
-- `sqlite://...`, without `jdbc:`;
+- `sqlite:wallet.db`, without `//`, and Java's `jdbc:sqlite:wallet.db`;
 - settings after the path in `DataSourceConfig::new`: they go in `data_source_properties`.
-  `from_jdbc_url` and config files read them from the URL, as on the other databases;
+  `from_url` and config files read them from the URL, as on the other databases;
 - a `username` or `password`: SQLite has no login.
 
 See [SQLite](/reference/dialects/sqlite/).
@@ -169,8 +184,8 @@ See [SQLite](/reference/dialects/sqlite/).
 ## The login
 
 **The login goes in `username` and `password`, never in the URL.** A URL gets logged and passed
-around, so a URL with a login or a secret in it is refused - in a config file, by
-`from_jdbc_url`, and by the checks every pool and the migrator run, so a URL built in code with
+around, so a URL with a login or a secret in it is refused - in a config file, by `from_url`,
+and by the checks every pool and the migrator run, so a URL built in code with
 `DataSourceConfig::new` too. Refused, in Java's words:
 
 - a user, a password or both before an `@` (`app:secret@db`). An empty one (`//@db`) is no login;

@@ -8,7 +8,7 @@ One file, no server: no Docker, no login, one writer at a time. SQLite is fully 
 | --- | --- |
 | dialect | `Dialect::Sqlite` |
 | driver | SQLite 3.54.1, built into the binary (Diesel's `libsqlite3-sys`); each call runs on tokio's blocking threads |
-| url | `jdbc:sqlite:<path to the file>`, in code and in a config file alike |
+| url | `sqlite://<path to the file>`, in code and in a config file alike |
 | login | none: a `username` or `password` is refused |
 | uuid | `CHAR(36)`, the hyphenated text |
 | json | `TEXT` |
@@ -22,24 +22,24 @@ One file, no server: no Docker, no login, one writer at a time. SQLite is fully 
 
 ## The file
 
-`jdbc:sqlite:wallet.db` is `wallet.db` in the working directory;
-`jdbc:sqlite:/var/lib/wallet/wallet.db` names it in full. The file is made the first time it is
+`sqlite://wallet.db` is `wallet.db` in the working directory;
+`sqlite:///var/lib/wallet/wallet.db` (three slashes: the third is the path's own) names it in
+full. The URL is written as sqlx and Diesel write it. The file is made the first time it is
 opened. Its folder has to exist: a missing one fails the first connection with SQLite's reason,
 `unable to open database file`.
 
 Refused, each with the reason:
 
-- `jdbc:sqlite::memory:`. An in-memory database lives inside one connection, and Ekbatan opens
+- `sqlite://:memory:`. An in-memory database lives inside one connection, and Ekbatan opens
   several to one database (its pools' and the migrator's): each would get an empty one of its
   own. In tests, use a file in a temporary folder.
-- a `file:` URI (`jdbc:sqlite:file:wallet.db?mode=ro`): name the path, and put the settings in
+- a `file:` URI (`sqlite://file:wallet.db?mode=ro`): name the path, and put the settings in
   `dataSourceProperties`.
-- `sqlite://...`, without `jdbc:`: the URL is written as the SQLite JDBC driver and Flyway write
-  it.
+- `sqlite:wallet.db`, without `//`, and Java's `jdbc:sqlite:wallet.db`.
 - a `username` or `password`: SQLite has no login.
 
-Settings may come in the URL (`jdbc:sqlite:wallet.db?busy_timeout=10000`): a config file and
-`DataSourceConfig::from_jdbc_url` read them as `dataSourceProperties`. `DataSourceConfig::new`
+Settings may come in the URL (`sqlite://wallet.db?busy_timeout=10000`): a config file and
+`DataSourceConfig::from_url` read them as `dataSourceProperties`. `DataSourceConfig::new`
 takes the path alone.
 
 ## Settings

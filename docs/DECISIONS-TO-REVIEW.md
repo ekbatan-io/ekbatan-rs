@@ -98,7 +98,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    members and named `configs`, `jdbcUrl`, `maximumPoolSize`, ...), kebab-case, snake_case or
    camelCase, with Spring's `${VAR}` / `${VAR:default}` / `$${`. Java's sharded example config
    reads as is (`ekbatan/tests/config.rs`). *(Overturned for the URL's key on 2026-12-13: it is
-   `url`, and Java's file loads once its `jdbcUrl` is renamed; see "The URL's key is `url`".)*
+   `url`, and Java's file loads once its `jdbcUrl` is renamed; see "The URL's key is `url`".
+   Later that day for its URLs and `driverClassName` too; see "Only Rust's URL forms".)*
 2. **Which file formats: settled 2026-12-12, YAML and TOML beside JSON** (the user's choice; see
    "Config files in YAML and TOML" below). Before that: No YAML or TOML reader is in the build, and
    picking one is a new dependency. Today: a JSON file (`EkbatanConfig::load_json`), or any
@@ -109,7 +110,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    `postgres://` / `mysql://` too); the dialect comes from it, its query parameters become
    `dataSourceProperties`, and a login in it is refused, as Java's `JdbcUrlCredentials`.
    *(The key is `url` since 2026-12-13, the values read as before; see "The URL's key is
-   `url`".)*
+   `url`". Overturned later that day: only Rust's forms are read, and a JDBC URL is refused as
+   the Java port's form; see "Only Rust's URL forms".)*
 4. **`dataSourceProperties` are sqlx's names**, not the JDBC drivers': only names sqlx reads
    are accepted (`POSTGRES_PROPERTIES`, `MYSQL_PROPERTIES`), anything else refused by name.
    sqlx's PostgreSQL driver logs the value of a URL parameter it doesn't know, and Java treats
@@ -119,7 +121,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
 5. **Accepted and unused**: `driverClassName` (sqlx picks the driver from the URL) and
    `leakDetectionThreshold` (checked as Java checks it; sqlx has no leak detection), so Java's
    config files load unchanged. *(Since 2026-12-12 leak detection works: see "Database configs
-   like Java's and Python's" below.)*
+   like Java's and Python's" below. Since 2026-12-13 `driverClassName` is refused as any unknown
+   key is, as in Python; see "Only Rust's URL forms".)*
 6. **Checks added beyond Java's**: the default shard must be a configured one; a group or a
    member twice is refused. `DataSourceConfig::validate` now runs when a pool is built.
 7. `jobs` and `local-event-handler` are kept as read; items 8 and 9 read them. *(Since
@@ -1892,7 +1895,9 @@ now supported in every part of the framework, as PostgreSQL, MySQL and MariaDB a
    in-memory database belongs to one connection, and Ekbatan opens several to one database (its
    pools, the migrator): each would get an empty database of its own, so `:memory:` could only
    ever half-work. Tests use a file in a temporary folder instead. ekbatan-py refuses a login on
-   SQLite the same way.
+   SQLite the same way. *(Overturned for the form on 2026-12-13: the URL is `sqlite://<path>`,
+   sqlx's and Diesel's form, and `jdbc:sqlite:` is refused; the other refusals stay. See "Only
+   Rust's URL forms".)*
 3. **SQLite's `dataSourceProperties`**: `busy_timeout` (5000 ms unless set), `journal_mode` (WAL
    unless set), `synchronous`, `foreign_keys` (on unless set), `cache_size`, and Ekbatan's
    `statement-cache-capacity`; names as the SQLite JDBC driver spells them. Any other name is
@@ -2305,7 +2310,8 @@ keys, with no hint of its own. A datasource with no URL is refused with `...url 
 The URLs are read as before: `postgres://`, `postgresql://`, `mysql://`, `mariadb://`, Java's
 `jdbc:postgresql://`, `jdbc:mysql://` and `jdbc:mariadb://`, and `jdbc:sqlite:`. The code API is
 unchanged (`DataSourceConfig { url, .. }`, `DataSourceConfig::from_jdbc_url`), and so are the
-other keys and their spellings. The messages that named `jdbcUrl` (`validate`'s "is required",
+other keys and their spellings. *(Later that day the URLs became Rust's forms alone and
+`from_jdbc_url` became `from_url`; see "Only Rust's URL forms".)* The messages that named `jdbcUrl` (`validate`'s "is required",
 the driver's refusals of a URL or its settings) name `url` now.
 
 This overturns "Item 7: configs" points 1 and 3 for this one key: a Java `ekbatan:` section no
@@ -2313,7 +2319,8 @@ longer loads as it is; its URL key must be renamed `url`. For the same reason, p
 Java's config files load unchanged" and point 1 of "The examples read `ekbatan.toml`" ("a setting
 can be carried between the ports as it is") no longer hold for this key. `driverClassName` is
 left as it was, accepted and unused: the user will be asked about it. The tests are in
-DB-CONFIG-LEDGER.md C85.
+DB-CONFIG-LEDGER.md C85. *(The user decided later that day: `driverClassName` is refused as any
+unknown key; see "Only Rust's URL forms".)*
 
 Judgement calls:
 
@@ -2325,13 +2332,99 @@ Judgement calls:
    reads for it. The examples' tests fill their placeholders (`DATABASE_URL`,
    `GLOBAL_DATABASE_URL`, `MEXICO_DATABASE_URL`) in the same forms, `sync-examples.py` writes
    them, and the dialect pages say what a config file takes in the same way. Not taken: keeping
-   Java's `jdbc:` forms in what the docs and examples show.
+   Java's `jdbc:` forms in what the docs and examples show. *(Overturned for SQLite on
+   2026-12-13: its form is `sqlite://<path>`, and a `jdbc:` value no longer loads; see "Only
+   Rust's URL forms".)*
 2. **The framework's own file tests keep writing Java's `jdbc:` URLs, now under `url`**
    (`wallet-example/tests/common/mod.rs` `read_from_files`, `config_file.rs`): a JDBC value from
    a file stays tested against the real databases, while the examples test Rust's forms. Not
    taken: moving them to Rust's forms too, which would leave the JDBC values tested by unit tests
-   only.
+   only. *(Overturned on 2026-12-13: a JDBC value is refused now, so the file tests write Rust's
+   forms and the refusals have tests of their own; see "Only Rust's URL forms".)*
 3. **The Java fixtures stay Java's files as they are** (`ekbatan/tests/fixtures/java_sharded.yml`
    and `.toml`): the test reads each as it is and expects the refusal, then renames the key in
    its text and reads that. Not taken: renaming the key in the fixtures, which would stop testing
    Java's file as it is.
+
+## Only Rust's URL forms (2026-12-13, the user's decisions; DB-CONFIG-LEDGER.md C9, C86)
+
+The user rejected copying Java's config forms: "we are in rust". Until then Rust read Java's forms
+so that a Java service's config would load unchanged; that was our call, never the user's.
+Python's port is the model: it reads its own URL forms and refuses a JDBC URL as "the Java
+port's form". The user's four decisions:
+
+1. **Only Rust's URL forms are read, an allow-list**, in code and in config files: `postgres://`,
+   `postgresql://`, PostgreSQL's `key=value` string where it was read before
+   (`DataSourceConfig::new`), `mysql://`, `mariadb://` and `sqlite://`. Anything else is refused
+   with a message that lists the forms read and shows nothing of the URL past its scheme. A JDBC
+   URL (`jdbc:postgresql://`, `jdbc:mysql://`, `jdbc:mariadb://`, `jdbc:sqlite:`,
+   `jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://` or any other) gets a message of its own,
+   as in Python, naming the form for its database: "The URL is a JDBC URL (jdbc:mysql://...),
+   which is the Java port's form. Here a MySQL URL is written mysql://host:3306/db, with the
+   login in username and password."
+2. **SQLite's form is `sqlite://<path>`**, what sqlx and Diesel read: `sqlite://wallet.db` is
+   `wallet.db` in the working directory, `sqlite:///var/data/wallet.db` the full path. The other
+   rules about what may follow it stay.
+3. **`DataSourceConfig::from_jdbc_url` is renamed `from_url`**, with no alias (the crate is
+   unpublished).
+4. **`driverClassName` is no longer a key**: a file that sets it is refused by the message any
+   unknown key gets, as in Python.
+
+What they overturn: Item 7 point 3 ("`jdbcUrl` stays Java's", and the JDBC forms read) and
+point 5 for `driverClassName`; point 2 of "SQLite as the fourth database" ("The URL is
+`jdbc:sqlite:<path>` and nothing else"); judgement calls 1 (SQLite staying `jdbc:sqlite:`) and 2
+(the file tests keeping `jdbc:` values) of "The URL's key is `url`"; and keeping
+`from_jdbc_url`. Each has a pointer here. Java's sharded fixtures stay Java's files: the test
+reads each as it is and expects it refused, then shows that its URL key, its JDBC URLs and its
+`driverClassName` are each refused on their own, and reads it once all three are changed. Kept
+on purpose: the migrator's Flyway log line (`Database: jdbc:postgresql:********`), the Flyway
+twin harness's JDBC URLs (real Flyway is a Java program), and db-scheduler's `jdbc` module, the
+name of Java's package.
+
+Judgement calls:
+
+1. **`validate` checks the URL's form before the login in it.** A URL of a form not read is
+   refused for that, whatever else it holds, the order `from_url` reads in; the JDBC message
+   says where the login goes anyway. Not taken: the login first, which would name a login inside
+   a URL that is refused either way.
+2. **PostgreSQL's `key=value` string is read where it was: `DataSourceConfig::new` with
+   `Dialect::Postgres`.** `validate` takes text with no `scheme://` as one when it holds a
+   `keyword=value` word; one tokio-postgres can't read in full still goes to it, which refuses it
+   with its own reason when connecting, as before. `from_url` and files don't read it: nothing in
+   it names the database. Not taken: a full parse in `validate`, which would refuse strings
+   tokio-postgres reads (the driver decides what it reads).
+3. **`DataSourceConfig::new` refuses a URL of another database than its dialect**
+   (`Dialect::Postgres` with `mysql://`, `Dialect::MySql` with `mariadb://`), saying both. The
+   allow-list names a database for each form, and Java and Python take the database from the URL
+   alone, so the two can't disagree there. MariaDB takes `mysql://` too: its driver's scheme, and
+   what `from_url` keeps. Not taken: any of the forms for any dialect, which would leave the
+   mistake to the first connection, or let `Dialect::MySql` run on a `mariadb://` URL.
+4. **`from_url` keeps the URL it kept before**: `postgresql://` as `postgres://`, `mariadb://` as
+   `mysql://` (the dialect says MariaDB), the query moved to `data_source_properties`. Code that
+   reads `config.url` sees what it saw. For `DataSourceConfig::new(Dialect::MariaDb,
+   "mariadb://...")`, the connection code hands mysql_async `mysql://`, the one scheme it reads.
+   Not taken: keeping `mariadb://` in the URL kept.
+5. **A form's scheme is matched exactly, in lowercase, as the docs and the drivers write it**
+   (`POSTGRES://` is refused, naming its scheme); `jdbc:` is spotted in any letter case, so
+   `JDBC:PostgreSQL://` gets the Java port's message. Not taken: any letter case for the five
+   forms, which tokio-postgres and Diesel's SQLite would not read.
+6. **A JDBC URL names the one form a file reads for its database**: `postgres://host:5432/db`
+   for PostgreSQL (not the `key=value` string), `mariadb://host:3306/db` for MariaDB (not
+   `mysql://`). A JDBC URL nearly always comes from a Java file, where neither of the others
+   applies. One of a database not read here (`jdbc:oracle:`, `jdbc:sqlserver:`) lists every
+   form. Not taken: listing every form for every JDBC URL.
+7. **`sqlite:` without `//` has a message of its own**: "The URL starts 'sqlite:' without '//'",
+   with SQLite's form. It is sqlx's other spelling and an easy slip. Not taken: the message for
+   a URL with no scheme.
+8. **Only a plain word is shown as a scheme.** Text before `://` holding a space, `@`, `:` or
+   `=` counts as no scheme, so none of it is shown: a password could be there. A JDBC URL shows
+   `jdbc:<words>://...` or `jdbc:<word>:...` only when made of plain words. Not taken: showing
+   whatever comes before `://`.
+9. **The login check still reads a URL held inside another's setting from its `jdbc:`**
+   (`?tunnel=jdbc:mysql://app:secret@...`): Java's `JdbcUrlCredentials` rule, a refusal of a
+   login where a value could carry one. Not taken: dropping it with the JDBC forms, which would
+   let that login through and into the logs.
+10. **The changed wallet-example step runs on MariaDB in `mariadb://`** (`driver_settings.rs`
+    step 1): the app's and the migrator's connections go through the new mapping on a real
+    server. Not taken: every MariaDB test's server URL in `mariadb://`, which would break
+    `old_history.rs`: it runs the release before, which can't read `mariadb://` in code.
