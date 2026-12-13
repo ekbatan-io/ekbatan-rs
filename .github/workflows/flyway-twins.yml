@@ -1,0 +1,54 @@
+name: Flyway twins
+
+# Real Flyway 13.10.3 beside the migrator on PostgreSQL, MySQL and MariaDB
+# (wallet-example/tests/flyway_twins.rs): every scenario run by both, and any difference
+# docs/FLYWAY-LEDGER.md doesn't allow fails the run. It runs when the migrator, the connection
+# code it shares with the app, the twin runs or the locked dependencies change, and on demand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ekbatan/src/migration.rs"
+      - "ekbatan/src/migration/**"
+      - "ekbatan/src/persistence/**"
+      - "wallet-example/tests/flyway_twins.rs"
+      - "scripts/flyway-twins/**"
+      - "Cargo.lock"
+      - ".github/workflows/flyway-twins.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "ekbatan/src/migration.rs"
+      - "ekbatan/src/migration/**"
+      - "ekbatan/src/persistence/**"
+      - "wallet-example/tests/flyway_twins.rs"
+      - "scripts/flyway-twins/**"
+      - "Cargo.lock"
+      - ".github/workflows/flyway-twins.yml"
+  workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the run in progress.
+concurrency:
+  group: flyway-twins-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  twins:
+    name: the migrator beside real Flyway
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # The JDK runs Flyway; the databases run in Docker, as for the tests.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: workspace }
+      # Flyway's jars and the JDBC drivers come from Maven Central, each checked against the
+      # SHA-256 the script pins. The report is printed at the end of the log.
+      - run: scripts/flyway-twins/run.sh --download
