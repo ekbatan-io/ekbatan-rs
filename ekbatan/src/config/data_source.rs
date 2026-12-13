@@ -176,7 +176,7 @@ impl DataSourceConfig {
     /// and when a config file is read. No message repeats a value.
     pub fn validate(&self) -> Result<(), Error> {
         if self.url.trim().is_empty() {
-            return Err(Error::Config("jdbcUrl is required".to_owned()));
+            return Err(Error::Config("url is required".to_owned()));
         }
         check_url(&self.url, self.dialect)?;
         if self.dialect == Dialect::Sqlite {
@@ -1004,7 +1004,7 @@ fn mysql_properties(url: &str, passed: &[(&str, &str)]) -> Result<(), Error> {
         if passed.iter().any(|(name, _)| *name == param) {
             format!("dataSourceProperties '{param}'")
         } else {
-            format!("jdbcUrl's '{param}' setting")
+            format!("url's '{param}' setting")
         }
     };
     match mysql_async::Opts::from_url(&probe) {
@@ -1030,7 +1030,7 @@ fn mysql_properties(url: &str, passed: &[(&str, &str)]) -> Result<(), Error> {
             named(&param)
         ))),
         Err(_) => Err(Error::Config(
-            "jdbcUrl's settings are not ones mysql_async (the driver) can read".to_owned(),
+            "url's settings are not ones mysql_async (the driver) can read".to_owned(),
         )),
     }
 }
@@ -2155,7 +2155,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            m.contains("jdbcUrl's 'no_such' setting is not a setting read for MySQL"),
+            m.contains("url's 'no_such' setting is not a setting read for MySQL"),
             "{m}"
         );
     }

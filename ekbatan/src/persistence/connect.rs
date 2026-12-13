@@ -930,7 +930,7 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         postgres_conninfo(&config.url, &passed)
     };
     let unreadable =
-        || Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned());
+        || Error::Config("url is not a PostgreSQL URL tokio-postgres can read".to_owned());
     // The hosts, ports and addresses as tokio-postgres reads them from the whole URL; every other
     // setting from the URL without them. Each host gets a copy of the latter with its own
     // (`per_host`).
@@ -1230,7 +1230,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     // two of one name wins).
     let passed = passed(config, crate::config::MYSQL_PROPERTIES);
     let base = mysql_async::Opts::from_url(&crate::config::with_query(&config.url, &passed))
-        .map_err(|_| Error::Config("jdbcUrl is not a MySQL URL mysql_async can read".to_owned()))?;
+        .map_err(|_| Error::Config("url is not a MySQL URL mysql_async can read".to_owned()))?;
     // What the config says to mysql_async itself, in a property or else in the URL's query.
     // Ekbatan's own choices below give way to it: the property wins, never a later builder call.
     let in_url = crate::config::url_settings(&config.url);

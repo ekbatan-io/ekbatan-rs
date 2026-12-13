@@ -1,5 +1,7 @@
-//! The `ekbatan:` section, read as Java reads it: Java's sharded example config (as JSON), key
-//! spellings, environment variables, and errors that never show a value.
+//! The `ekbatan:` section, read as Java reads it but for a datasource's URL, which is under `url`,
+//! as in Python (the user's decision of 2026-12-13: "only url, like python"): Java's sharded
+//! example config (as JSON), refused as it is and read once that key is renamed; the URL's key;
+//! key spellings, environment variables, and errors that never show a value.
 
 use std::collections::HashMap;
 
@@ -61,6 +63,28 @@ fn java_sharded_example() -> Value {
     })
 }
 
+/// `tree` with Java's URL key, `jdbcUrl`, renamed `url` wherever it is: the one change a Java
+/// file needs.
+fn with_url_key(tree: &Value) -> Value {
+    match tree {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let key = if key == "jdbcUrl" { "url" } else { key };
+                    (key.to_owned(), with_url_key(value))
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(with_url_key).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Java's sharded example, its URL key renamed `url`.
+fn sharded_example() -> Value {
+    with_url_key(&java_sharded_example())
+}
+
 fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     let vars: HashMap<String, String> = vars
         .iter()
@@ -73,9 +97,25 @@ fn read(tree: &Value) -> Result<EkbatanConfig, ekbatan::Error> {
     EkbatanConfig::from_tree_with_env(tree, &env(&[("DB_PASSWORD", PASSWORD)]))
 }
 
+/// What a refused datasource key is told: the keys a datasource has, `url` first.
+const DATASOURCE_KEYS: &str = "known keys: url, username, password, dataSourceProperties, \
+     driverClassName, maximumPoolSize, minimumIdle, idleTimeout, connectionTimeout, \
+     leakDetectionThreshold";
+
+/// Java's file as it is is refused for its URL key, `jdbcUrl`; with only that key renamed `url`,
+/// it reads as Java reads it.
 #[tokio::test]
-async fn javas_sharded_example_reads_as_java_reads_it() {
-    let config = read(&java_sharded_example()).unwrap();
+async fn javas_sharded_example_reads_as_java_reads_it_once_its_url_key_is_renamed() {
+    let refused = read(&java_sharded_example()).unwrap_err().to_string();
+    // The first datasource read is named: a member's configs come in the map's order.
+    assert!(
+        refused.contains("ekbatan.sharding.groups[0].members[0].configs.")
+            && refused.ends_with(&format!(".jdbcUrl means nothing here; {DATASOURCE_KEYS}")),
+        "{refused}"
+    );
+    assert!(!refused.contains(PASSWORD), "{refused}");
+
+    let config = read(&sharded_example()).unwrap();
     assert_eq!(config.namespace.as_deref(), Some("example.wallet"));
     assert!(config.local_event_handler.is_some());
     let sharding = config.sharding.unwrap();
@@ -116,7 +156,7 @@ fn kebab_snake_and_camel_keys_are_one_key() {
         "default-shard": { "group": 0, "member": 0 },
         "unknown_shard_policy": "FAIL",
         "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
-            "primary-config": { "jdbc-url": "jdbc:mysql://db:3306/app", "maximum_pool_size": 3 }
+            "primary-config": { "url": "jdbc:mysql://db:3306/app", "maximum_pool_size": 3 }
         }}]}]
     }}});
     let sharding = read(&tree).unwrap().sharding.unwrap();
@@ -150,7 +190,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
     let tree = json!({ "ekbatan": { "namespace": "${NS:fallback}", "sharding": {
         "defaultShard": { "group": 0, "member": 0 },
         "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
-            "jdbcUrl": "jdbc:postgresql://${HOST}:${PORT:5432}/db",
+            "url": "jdbc:postgresql://${HOST}:${PORT:5432}/db",
             "password": "$${not a variable}"
         }}}]}]
     }}});
@@ -171,7 +211,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
         .unwrap_err()
         .to_string();
     assert!(
-        missing.contains("${HOST}") && missing.contains("jdbcUrl"),
+        missing.contains("configs.primaryConfig.url uses ${HOST}, which is not set"),
         "{missing}"
     );
 }
@@ -180,7 +220,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
 #[test]
 fn mistakes_are_named_by_path_never_by_value() {
     let with = |change: &dyn Fn(&mut Value)| {
-        let mut tree = java_sharded_example();
+        let mut tree = sharded_example();
         change(&mut tree);
         let message = read(&tree).unwrap_err().to_string();
         assert!(!message.contains(PASSWORD), "{message}");
@@ -196,7 +236,7 @@ fn mistakes_are_named_by_path_never_by_value() {
         "{m}"
     );
     let m = with(&|t| {
-        t.pointer_mut(primary).unwrap()["jdbcUrl"] =
+        t.pointer_mut(primary).unwrap()["url"] =
             json!(format!("jdbc:postgresql://wallet:{PASSWORD}@h/db"))
     });
     assert!(m.contains("carries a user name and a password"), "{m}");
@@ -235,7 +275,7 @@ fn mistakes_are_named_by_path_never_by_value() {
 #[test]
 fn a_json_file_is_read() {
     let path = std::env::temp_dir().join(format!("ekbatan-config-{}.json", std::process::id()));
-    std::fs::write(&path, java_sharded_example().to_string()).unwrap();
+    std::fs::write(&path, sharded_example().to_string()).unwrap();
     // SAFETY: this test binary sets no other variable, and no test reads DB_PASSWORD meanwhile
     // other than through this file.
     unsafe { std::env::set_var("DB_PASSWORD", PASSWORD) };
@@ -260,7 +300,7 @@ fn a_json_file_is_read() {
 #[test]
 fn a_key_or_a_config_given_twice_is_refused() {
     let with = |change: &dyn Fn(&mut Value)| {
-        let mut tree = java_sharded_example();
+        let mut tree = sharded_example();
         change(&mut tree);
         read(&tree).unwrap_err().to_string()
     };
@@ -297,7 +337,7 @@ fn a_key_or_a_config_given_twice_is_refused() {
 /// `local-event-handler` too, where a number or a flag may then arrive as text.
 #[test]
 fn placeholders_fill_in_jobs_and_the_event_handler_too() {
-    let mut tree = java_sharded_example();
+    let mut tree = sharded_example();
     tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "${POLL:PT5S}" });
     tree["ekbatan"]["local-event-handler"] = json!({
         "handling": { "enabled": "${HANDLING:false}" },
@@ -331,7 +371,7 @@ fn placeholders_fill_in_jobs_and_the_event_handler_too() {
 #[test]
 fn a_files_errors_name_the_file() {
     let path = std::env::temp_dir().join(format!("ekbatan-named-{}.json", std::process::id()));
-    let mut tree = java_sharded_example();
+    let mut tree = sharded_example();
     tree["ekbatan"]["shardng"] = json!({});
     std::fs::write(&path, tree.to_string()).unwrap();
     let message = EkbatanConfig::load_json(&path).unwrap_err().to_string();
@@ -409,25 +449,49 @@ impl Drop for TempFile {
     }
 }
 
-/// Java's sharded example file reads the same from YAML (Java's own file), TOML and JSON, by
-/// the extension, and the same as the tree it is built from in code.
+/// Java's sharded example file, in YAML (Java's own file), TOML and JSON, is refused as it is, for
+/// its URL key (`jdbcUrl`). With only that key renamed `url`, each reads the same, by the
+/// extension, and the same as the tree it is built from in code.
 #[test]
-fn javas_sharded_file_reads_the_same_in_yaml_toml_and_json() {
+fn javas_sharded_file_reads_the_same_in_yaml_toml_and_json_once_its_url_key_is_renamed() {
     let vars = env(&[("DB_PASSWORD", PASSWORD)]);
-    let from_tree = everything(&read(&java_sharded_example()).unwrap());
+    let from_tree = everything(&read(&sharded_example()).unwrap());
     let json = TempFile::new("java_sharded.json", &java_sharded_example().to_string());
-    for path in [
+    for java in [
         fixture("java_sharded.yml"),
         fixture("java_sharded.toml"),
         json.0.clone(),
     ] {
-        let config = EkbatanConfig::load_with_env(&path, &vars).unwrap();
-        assert_eq!(everything(&config), from_tree, "{}", path.display());
+        let shown = java.display();
+        let refused = EkbatanConfig::load_with_env(&java, &vars)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains(&format!(
+                "{shown}: ekbatan.sharding.groups[0].members[0].configs."
+            )) && refused.ends_with(&format!(".jdbcUrl means nothing here; {DATASOURCE_KEYS}")),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains(PASSWORD),
+            "{shown}: the password is shown"
+        );
+
+        // Only the URL key renamed: once in each of the six datasources.
+        let text = std::fs::read_to_string(&java).unwrap();
+        assert_eq!(text.matches("jdbcUrl").count(), 6, "{shown}");
+        let extension = java.extension().unwrap().to_str().unwrap();
+        let renamed = TempFile::new(
+            &format!("java-renamed.{extension}"),
+            &text.replace("jdbcUrl", "url"),
+        );
+        let config = EkbatanConfig::load_with_env(&renamed.0, &vars).unwrap();
+        assert_eq!(everything(&config), from_tree, "{shown}");
         let events = ekbatan::local_event_handler::LocalEventHandlerConfig::from_value(
             config.local_event_handler.as_ref().unwrap(),
         )
         .unwrap();
-        assert!(events.handling_enabled, "{}", path.display());
+        assert!(events.handling_enabled, "{shown}");
     }
     // `load_json` reads JSON whatever the file's name, as before; `load` goes by the name.
     let renamed = TempFile::new("settings.conf", r#"{ "ekbatan": { "namespace": "x" } }"#);
@@ -460,10 +524,10 @@ ekbatan:
             configs:
               primary-config:
                 <<: *datasource
-                jdbc-url: jdbc:postgresql://db:5432/wallet
+                url: jdbc:postgresql://db:5432/wallet
               lock-config:
                 <<: *datasource
-                jdbc-url: jdbc:postgresql://db:5432/wallet
+                url: jdbc:postgresql://db:5432/wallet
                 maximum-pool-size: 30
   local-event-handler:
     handling:
@@ -618,21 +682,21 @@ fn no_error_shows_the_password_in_any_format() {
         (
             "pool.toml",
             format!(
-                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\njdbcUrl = \"jdbc:postgresql://db/x\"\npassword = \"{PASSWORD}\"\nmaximumPoolSize = 0\n"
+                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"jdbc:postgresql://db/x\"\npassword = \"{PASSWORD}\"\nmaximumPoolSize = 0\n"
             ),
             "maximumPoolSize must be at least 1",
         ),
         (
             "url.yaml",
             format!(
-                "ekbatan:\n  sharding:\n    default-shard: {{ group: 0, member: 0 }}\n    groups:\n      - group: 0\n        name: g\n        members:\n          - configs:\n              primary-config:\n                jdbc-url: jdbc:postgresql://app:{PASSWORD}@db/x\n"
+                "ekbatan:\n  sharding:\n    default-shard: {{ group: 0, member: 0 }}\n    groups:\n      - group: 0\n        name: g\n        members:\n          - configs:\n              primary-config:\n                url: jdbc:postgresql://app:{PASSWORD}@db/x\n"
             ),
             "The URL carries a user name and a password before an '@'",
         ),
         (
             "url-query.toml",
             format!(
-                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\njdbcUrl = \"jdbc:mysql://db/x?password={PASSWORD}\"\n"
+                "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"jdbc:mysql://db/x?password={PASSWORD}\"\n"
             ),
             "the login password (its 'password' setting)",
         ),
@@ -642,7 +706,7 @@ fn no_error_shows_the_password_in_any_format() {
                 "defaultShard": { "group": 0, "member": 0 },
                 "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
                     "primaryConfig": {
-                        "jdbcUrl": "jdbc:postgresql://db/x",
+                        "url": "jdbc:postgresql://db/x",
                         "dataSourceProperties": { "sslpassword": PASSWORD }
                     }
                 }}]}]
@@ -690,7 +754,7 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-jdbcUrl = "jdbc:postgresql://db:5432/wallet"
+url = "jdbc:postgresql://db:5432/wallet"
 maximumPoolSize = "${POOL:20}"
 connectionTimeout = "${POOL_TIMEOUT:5000}"
 leakDetectionThreshold = "${LEAK:0}"
@@ -792,5 +856,156 @@ enabled = "${HANDLING:true}"
         let message = events(&config).unwrap_err().to_string();
         assert!(message.contains(expected), "{name}={value}: {message}");
         assert!(!message.contains(value), "{name}={value}: {message}");
+    }
+}
+
+/// A file of one datasource, `fields` its keys and text values, as `extension`'s format writes it.
+fn one_datasource(extension: &str, fields: &[(&str, &str)]) -> String {
+    match extension {
+        "yaml" => {
+            let mut text = String::from(
+                "ekbatan:
+  sharding:
+    default-shard: { group: 0, member: 0 }
+    groups:
+      - name: g
+        members:
+          - configs:
+              primary-config:
+",
+            );
+            for (key, value) in fields {
+                text += &format!("                {key}: \"{value}\"\n");
+            }
+            text
+        }
+        "toml" => {
+            let mut text = String::from(
+                r#"[ekbatan.sharding.default-shard]
+group = 0
+member = 0
+
+[[ekbatan.sharding.groups]]
+name = "g"
+
+[[ekbatan.sharding.groups.members]]
+
+[ekbatan.sharding.groups.members.configs.primary-config]
+"#,
+            );
+            for (key, value) in fields {
+                text += &format!("{key} = \"{value}\"\n");
+            }
+            text
+        }
+        _ => {
+            let datasource: serde_json::Map<String, Value> = fields
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), json!(value)))
+                .collect();
+            json!({ "ekbatan": { "sharding": {
+                "defaultShard": { "group": 0, "member": 0 },
+                "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": datasource } }] }]
+            }}})
+            .to_string()
+        }
+    }
+}
+
+/// The datasource read from a file of one (`one_datasource`), or why the file was refused.
+fn load_one(
+    name: &str,
+    extension: &str,
+    fields: &[(&str, &str)],
+) -> Result<DataSourceConfig, ekbatan::Error> {
+    let file = TempFile::new(
+        &format!("{name}.{extension}"),
+        &one_datasource(extension, fields),
+    );
+    EkbatanConfig::load_with_env(&file.0, &env(&[])).map(|config| {
+        config
+            .sharding
+            .unwrap()
+            .member(ShardIdentifier::DEFAULT)
+            .unwrap()
+            .primary_config()
+            .clone()
+    })
+}
+
+/// A datasource's URL is read from `url`, as in Python (the user's decision of 2026-12-13: "only
+/// url, like python"), in YAML, TOML and JSON. Every form of URL read before is read there, Rust's
+/// own and Java's.
+#[test]
+fn a_datasources_url_is_read_from_url_in_every_format() {
+    // What each is read as: the dialect, and the URL kept.
+    let postgres = (Dialect::Postgres, "postgres://db:5432/wallet");
+    let mysql = (Dialect::MySql, "mysql://db:3306/wallet");
+    let mariadb = (Dialect::MariaDb, "mysql://db:3306/wallet");
+    let sqlite = (Dialect::Sqlite, "jdbc:sqlite:wallet.db");
+    for extension in ["yaml", "toml", "json"] {
+        for (url, read) in [
+            ("postgres://db:5432/wallet", postgres),
+            ("postgresql://db:5432/wallet", postgres),
+            ("jdbc:postgresql://db:5432/wallet", postgres),
+            ("mysql://db:3306/wallet", mysql),
+            ("jdbc:mysql://db:3306/wallet", mysql),
+            ("mariadb://db:3306/wallet", mariadb),
+            ("jdbc:mariadb://db:3306/wallet", mariadb),
+            ("jdbc:sqlite:wallet.db", sqlite),
+        ] {
+            let config = load_one("url-key-read", extension, &[("url", url)])
+                .unwrap_or_else(|e| panic!("{extension}, {url}: {e}"));
+            assert_eq!(
+                (config.dialect, config.url.as_str()),
+                read,
+                "{extension}, {url}"
+            );
+        }
+    }
+}
+
+/// Java's URL key, `jdbcUrl`, means nothing here in any spelling: refused by name, as any unknown
+/// key is, the message listing `url` among the keys, in YAML, TOML and JSON alike. The password
+/// beside it never shows.
+#[test]
+fn javas_jdbc_url_key_is_refused_in_every_spelling_and_format() {
+    for extension in ["yaml", "toml", "json"] {
+        for key in ["jdbcUrl", "jdbc-url", "jdbc_url"] {
+            let message = load_one(
+                "url-key-refused",
+                extension,
+                &[(key, "jdbc:mysql://db:3306/wallet"), ("password", PASSWORD)],
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                message.ends_with(&format!(
+                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} means \
+                     nothing here; {DATASOURCE_KEYS}"
+                )),
+                "{extension}, {key}: {message}"
+            );
+            assert!(
+                !message.contains(PASSWORD),
+                "{extension}, {key}: the password is shown"
+            );
+        }
+    }
+}
+
+/// A datasource with no URL is refused, naming `url`.
+#[test]
+fn a_datasource_without_a_url_is_refused_naming_url() {
+    for extension in ["yaml", "toml", "json"] {
+        let message = load_one("url-key-missing", extension, &[("username", "wallet")])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.ends_with(
+                "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url is required"
+            ),
+            "{extension}: {message}"
+        );
     }
 }

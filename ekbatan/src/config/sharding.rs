@@ -1,7 +1,7 @@
 //! Java's `ShardingConfig`, `ShardGroupConfig` and `ShardMemberConfig`, and the `ekbatan:`
-//! section of an app's config, read the way Java reads it: the same keys, kebab-case or
-//! camelCase (Java's `PropertyKeyNormalizer`), `${VAR}` / `${VAR:default}` from the environment
-//! (Spring's syntax; `$${` is a literal `${`). So one config file serves both.
+//! section of an app's config, read the way Java reads it: Java's keys, but for a datasource's
+//! URL, which is `url` as in Python; kebab-case or camelCase (Java's `PropertyKeyNormalizer`);
+//! `${VAR}` / `${VAR:default}` from the environment (Spring's syntax; `$${` is a literal `${`).
 //!
 //! The section is read from a parsed tree (`serde_json::Value`): a YAML, TOML or JSON file with
 //! `EkbatanConfig::load` (`files.rs`), or any format parsed into that tree.
@@ -520,15 +520,15 @@ impl Reader<'_> {
         Ok(config)
     }
 
-    /// A datasource, by Java's keys. `driverClassName` is accepted and unused: the URL picks the
-    /// driver.
+    /// A datasource, by Java's keys but for the URL's: `url`, as in Python. `driverClassName` is
+    /// accepted and unused: the URL picks the driver.
     fn data_source(&self, value: &Value, path: &str) -> Result<DataSourceConfig, Error> {
         let map = object(value, path)?;
         self.refuse_unknown(
             map,
             path,
             &[
-                "jdbcUrl",
+                "url",
                 "username",
                 "password",
                 "dataSourceProperties",
@@ -540,15 +540,15 @@ impl Reader<'_> {
                 "leakDetectionThreshold",
             ],
         )?;
-        let url = match get(map, "jdbcUrl") {
-            Some(url) => self.text(url, &format!("{path}.jdbcUrl"))?,
-            None => return Err(Error::Config(format!("{path}.jdbcUrl is required"))),
+        let url = match get(map, "url") {
+            Some(url) => self.text(url, &format!("{path}.url"))?,
+            None => return Err(Error::Config(format!("{path}.url is required"))),
         };
         let maximum_pool_size = match get(map, "maximumPoolSize") {
             Some(size) => self.whole_number(size, &format!("{path}.maximumPoolSize"))? as u32,
             None => 10,
         };
-        let at = |e: Error| Error::Config(format!("{path}.jdbcUrl: {}", message(e)));
+        let at = |e: Error| Error::Config(format!("{path}.url: {}", message(e)));
         let mut config = DataSourceConfig::from_jdbc_url(&url, maximum_pool_size).map_err(at)?;
         if let Some(username) = get(map, "username") {
             config.username = Some(self.text(username, &format!("{path}.username"))?);

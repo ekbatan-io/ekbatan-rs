@@ -40,7 +40,7 @@ const WRONG_PASSWORD: &str = "Not-The-Password-58";
 /// As a YAML file writes it: what both shards' pools share is written once, under an anchor,
 /// and merged into each (`<<: *pool`), as Spring reads it.
 const YAML: &str = "\
-# The ekbatan section in YAML, as Java's application.yml writes it.
+# The ekbatan section in YAML, laid out as Java's application.yml.
 x-pool: &pool
   username: @USER@
 @PASSWORD@  maximum-pool-size: 4
@@ -62,7 +62,7 @@ ekbatan:
             configs:
               primary-config:
                 <<: *pool
-                jdbc-url: @URL0@
+                url: @URL0@
       - group: 1
         name: mexico
         members:
@@ -71,7 +71,7 @@ ekbatan:
             configs:
               primary-config:
                 <<: *pool
-                jdbc-url: @URL1@
+                url: @URL1@
 ";
 
 /// One group of one member, as a TOML file writes it.
@@ -85,7 +85,7 @@ member = 0
 name = \"@NAME@\"
 
 [ekbatan.sharding.groups.members.configs.primary-config]
-jdbc-url = \"@URL@\"
+url = \"@URL@\"
 username = \"@USER@\"
 @PASSWORD@maximum-pool-size = 4
 leak-detection-threshold = 30000
@@ -199,7 +199,7 @@ fn write_files(
     }
     let members = |group: usize| {
         let mut primary = json!({
-            "jdbc-url": url(group),
+            "url": url(group),
             "username": user,
             "data-source-properties": json_properties,
             "maximum-pool-size": 4,

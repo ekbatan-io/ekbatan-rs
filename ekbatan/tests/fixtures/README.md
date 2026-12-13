@@ -17,3 +17,6 @@ Config files (`tests/config.rs`):
   two changes named at its top (`application_name` for Java's driver's `ApplicationName`, and
   `${DB_PASSWORD}` for the password).
 - `java_sharded.toml`: the same settings written in TOML.
+
+Both keep Java's URL key, `jdbcUrl`, on purpose: Ekbatan's is `url`, so the test reads each file
+as it is and expects it refused, then reads it with that key renamed.

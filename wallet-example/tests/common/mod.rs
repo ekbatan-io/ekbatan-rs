@@ -503,7 +503,7 @@ impl Cluster {
 /// `base` (its URL and login) with `properties` under `data-source-properties`, written as a YAML
 /// file and as a TOML file - each value as both formats write it: `"text"`, `10`, `true` - and
 /// read back by `EkbatanConfig::load`: per format, the datasource it holds, or why the file was
-/// refused.
+/// refused. The URL is written under `url` in Java's JDBC form, which a file reads too.
 pub fn read_from_files(
     tag: &str,
     base: &DataSourceConfig,
@@ -538,13 +538,13 @@ pub fn read_from_files(
         "ekbatan:\n  namespace: example.wallet\n  sharding:\n    default-shard:\n      group: 0\n      \
          member: 0\n    groups:\n      - group: 0\n        name: global\n        members:\n          \
          - member: 0\n            name: global\n            configs:\n              \
-         primary-config:\n{indent}jdbc-url: \"{url}\"\n{yaml_login}{yaml_properties}"
+         primary-config:\n{indent}url: \"{url}\"\n{yaml_login}{yaml_properties}"
     );
     let toml = format!(
         "[ekbatan]\nnamespace = \"example.wallet\"\n\n[ekbatan.sharding.default-shard]\ngroup = 0\n\
          member = 0\n\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"global\"\n\n\
          [[ekbatan.sharding.groups.members]]\nmember = 0\nname = \"global\"\n\n\
-         [ekbatan.sharding.groups.members.configs.primary-config]\njdbc-url = \"{url}\"\n\
+         [ekbatan.sharding.groups.members.configs.primary-config]\nurl = \"{url}\"\n\
          {toml_login}{toml_properties}"
     );
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
