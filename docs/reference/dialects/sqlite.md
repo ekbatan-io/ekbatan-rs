@@ -44,8 +44,8 @@ takes the path alone.
 
 ## Settings
 
-`dataSourceProperties`, by the SQLite JDBC driver's names. Each is set on every new connection,
-the migrator's included. Anything else is refused, with the list.
+`dataSourceProperties` are SQLite's PRAGMAs, each set on every new connection, the migrator's
+included. Ekbatan reads the ones below itself and sets them on every connection anyway:
 
 | name | unless set |
 | --- | --- |
@@ -56,7 +56,14 @@ the migrator's included. Anything else is refused, with the list.
 | `cache_size` | SQLite's own: a number of pages, or of KiB when negative |
 | `statement-cache-capacity` | on; `0` turns off each connection's cache of prepared statements |
 
-See [Connecting](/reference/connecting/#driver-settings).
+**Any other PRAGMA SQLite knows** goes to SQLite as it is: `PRAGMA name = 'value'` on every new
+connection, before the journal mode: `mmap_size`, `temp_store`, `query_only` for a read-only
+pool, `page_size` or `auto_vacuum` for a new file, and the rest of `PRAGMA pragma_list`. Names are
+in lower case. `page_size`, `encoding` and `auto_vacuum` run first, so a new file takes them. A
+few are refused, each saying why: `defer_foreign_keys` (it ends with each transaction),
+`full_column_names` (Ekbatan's jobs read columns by name), `temp_store_directory` (use
+`SQLITE_TMPDIR`), the PRAGMAs that only report (`table_info` ...) and a few more. See
+[Connecting](/reference/connecting/#driver-settings).
 
 ## Migration order
 

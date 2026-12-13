@@ -67,8 +67,9 @@ parse the file into a `serde_json::Value` yourself and hand it to
 - **Quote a placeholder inside `{ }`**: `{ password: "${DB_PASSWORD}" }`. Outside braces it needs
   no quotes.
 - **Driver settings are named as the Rust drivers name them**: `application_name`, where a Java
-  file has pgJDBC's `ApplicationName`. A name the driver does not read is refused, with the list
-  of the ones it does. See [Connecting](/reference/connecting/).
+  file has pgJDBC's `ApplicationName`. Every name goes to the driver, which reads it or refuses
+  it; a few that would do nothing or work against Ekbatan are refused, saying what to set
+  instead. See [Driver settings](/reference/connecting/#driver-settings).
 
 ### TOML
 
@@ -305,13 +306,17 @@ under Ekbatan for Java's key names:
 | `minimumIdle` | no | `minimum_idle` |
 | `idleTimeout` | no | `idle_timeout`, **in milliseconds** |
 | `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
-| `dataSourceProperties` | no | `data_source_properties`: a map of single values. Numbers and `true`/`false` are turned into text |
+| `dataSourceProperties` | no | `data_source_properties`: a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
 | `leakDetectionThreshold` | no | `leak_detection_threshold`, **in milliseconds**: 0 (off) or at least 2000. See [Leak detection](/reference/connecting/#leak-detection) |
 | `driverClassName` | no | accepted and ignored: the dialect picks the driver. It is there so a Java service's file loads unchanged |
 
 A number may be written as a number or as text: `"maximumPoolSize": 20` and
 `"maximumPoolSize": "${POOL:20}"` both work. A map or a list inside `dataSourceProperties` is
 refused, since no driver setting holds one.
+
+A file's `dataSourceProperties` are read in the order of their names, whatever order they are
+written in (any in `jdbcUrl`'s query come first). Order matters only for a few SQLite PRAGMAs,
+and Ekbatan runs those in the order SQLite needs: `page_size`, `encoding`, `auto_vacuum` first.
 
 ## `jobs`
 

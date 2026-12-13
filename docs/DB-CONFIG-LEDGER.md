@@ -65,7 +65,7 @@ not in the first read.
 | C20 | one value each; a map or a list refused | yes | groups allowed (PyMySQL's `ssl`) | yes | same | as Java |
 | C21 | values as text | yes | typed (Python's drivers need it) | text | same | as Java |
 | C22 | values never printed | yes | yes | yes | same | |
-| C23 | any setting the driver reads | yes | yes | a fixed list, the rest refused | kept | each setting is mapped by hand onto two drivers (the app's and the migrator's) so it means the same on both; C24-C26 add the ones most used |
+| C23 | any setting the driver reads | yes | yes | a fixed list, the rest refused | built | replaced 2026-12-13, once A2 left one driver: every name Ekbatan doesn't read goes to tokio-postgres, mysql_async or SQLite (as a PRAGMA), which reads it or refuses it; a few are refused (C68) (`driver_properties.rs`: on each database, settings refused before take effect in the app's and the migrator's sessions, from a YAML and a TOML file) |
 | C24 | a connect timeout | pgjdbc `connectTimeout` | `connect_timeout` (libpq, PyMySQL) | none: a migration could wait forever on a dead host | built | `connect_timeout`, whole seconds, all three databases, app and migrator: bounds TCP, TLS and login (`driver_settings.rs` step 2: a silent server given up on after 1.0s by both) |
 | C25 | PostgreSQL startup options (`search_path`, `statement_timeout` ...) | `options` | `options` | none | built | `options`, as libpq writes it, after `PGOPTIONS` and the URL's (`driver_settings.rs` step 1, `config_file.rs`: the app's and the migrator's sessions both see it) |
 | C26 | a statement run on each new MySQL / MariaDB session | `sessionVariables` | `init_command` | none | built | `init_command`, run after the session settings, app and migrator (`driver_settings.rs` step 1, `config_file.rs`) |
@@ -74,6 +74,16 @@ not in the first read.
 | C29 | an encrypted client key and its password (`sslpassword`) | pgjdbc | libpq | none | not built | rustls reads no encrypted key; it needs a new crate, which needs the user |
 | C30 | `statement-cache-capacity` | - | - | Diesel's cache is on or off: 0 turns it off | kept | documented already |
 | C31 | libpq's environment (`PGUSER`, `PGPASSWORD`, `PGSSLMODE` ...) and `~/.pgpass` fill what the config leaves out | `.pgpass` only | both (libpq) | the migrator reads both (sqlx does), the app neither: the two could connect differently | built | the app reads them as sqlx does, so both connect alike; the config and the URL win (`pg_environment.rs`: PGPASSWORD, PGAPPNAME, `.pgpass` right and wrong, PGSSLMODE, each for app and migrator) |
+| C68 | names that would do nothing or work against Ekbatan refused, each saying what to set instead | `user`, `password` only | `user`, `password`, `passwd` only | - (the fixed list) | built | the list and the reasons in `connecting.md` and `DECISIONS-TO-REVIEW.md` (`names_that_would_do_nothing_or_work_against_ekbatan_are_refused`, `a_refused_name_in_the_url_is_refused_too`; `driver_properties.rs` on each database) |
+| C69 | a name or value the driver can't read refused before connecting, never showing the value | by the driver, at connect | by the driver, at connect | Ekbatan's own checks | built | the driver parses a URL holding the setting, with no connection; SQLite reads its values at connect, the message naming the PRAGMA only (`a_value_never_shows_when_the_driver_refuses_it`; `driver_properties.rs`, with a secret-looking value) |
+| C70 | the migrator gets the driver's settings too | yes | yes | - | built | the same connection code (`driver_properties.rs`: each setting read back in the app's and the migrator's sessions) |
+| C71 | a file's `true` and `false` written as the driver reads them | `true`/`false` | typed | `true`/`false` | built | `1`/`0` on PostgreSQL, as libpq (tokio-postgres refuses `keepalives=true`) (`driver_properties.rs`: `keepalives: true`) |
+| C72 | SQLite: any PRAGMA | sqlite-jdbc's list | `sqlite3.connect`'s arguments | five names | built | any PRAGMA of `PRAGMA pragma_list`, in lower case; `page_size`, `encoding`, `auto_vacuum` first, so a new file takes them (`driver_properties.rs`: a new file's page size 8192) |
+| C73 | mysql_async's statement cache off | - | - | on, 32 a connection: it closed statements Diesel's cache still held | built | EKB-0122 (`mysql_runs_more_statements_than_mysql_async_caches`, `mariadb_...`: failed without the fix) |
+| C74 | every `sslmode`, and the certificate files, in a PostgreSQL URL | yes | yes | three modes and no file: "not a PostgreSQL URL" | built | read from the URL as libpq reads them, a property winning (`a_urls_tls_settings_count_for_every_mode`, failed without the fix; `tls.rs`: `verify-full` in the URL, app and migrations) |
+| C75 | PostgreSQL 17's direct TLS (`sslnegotiation=direct`) | - | - | refused by the list | built | ALPN `postgresql`, as libpq 17 sends it (`tls.rs`: from a YAML and a TOML file, app and migrations encrypted; "connection closed" without ALPN) |
+| C76 | channel binding (`channel_binding`) | - | - | refused by the list | not built | tokio-postgres-rustls gives nothing to bind the login to: `require` failed every connection, while psql bound against the same server. It needs tokio-rustls directly, a new crate, which needs the user. Refused, saying so |
+| C77 | the config's `client_found_rows` wins (MySQL, MariaDB) | - | `client_flag` wins | a URL's was overridden | built | Ekbatan's `true` unless the config says otherwise (`driver_properties.rs`: an UPDATE of the same value counts 0 with `false`, 1 by default) |
 
 ## The login and secrets in the URL
 
@@ -160,3 +170,19 @@ spellings or the blank name, P8 unchanged (it was a `same` row), P10 four distin
 refused as a secret; the password appeared in none of the output. P9 called
 `JobsConfig::from_value` directly, which still sees `${...}` as written: the filling happens when
 the file is read (`placeholders_fill_in_jobs_and_the_event_handler_too`).
+
+## Result (2026-12-13): driver settings go to the driver
+
+C23 replaced (`kept` to `built`), C68-C77 added: 9 built, 1 not built (C76, channel binding:
+a new crate). 77 rows now: 37 the same before, 33 built, 5 kept, 2 not built. Code and
+tests in EKB-0122 (C73), EKB-0123 (C23, C68-C72, C75, C77) and EKB-0124 (C74); docs, website and
+this ledger in EKB-0125. The judgement calls are in `docs/DECISIONS-TO-REVIEW.md`, "Driver
+settings go to the driver".
+
+| test | rows |
+| --- | --- |
+| `ekbatan/src/config/data_source.rs` unit tests (6 new, 1 changed) | C68, C69, C72 |
+| `ekbatan/src/persistence/connect.rs` unit tests (3 new) | C23, C74 |
+| `wallet-example/tests/driver_properties.rs` (new: 6 tests, PostgreSQL 17, MySQL 8.4, MariaDB 11.8, SQLite) | C23, C68-C73, C77 |
+| `wallet-example/tests/tls.rs` (extended) | C74, C75 |
+

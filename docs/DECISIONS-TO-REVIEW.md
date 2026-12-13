@@ -111,6 +111,8 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    are accepted (`POSTGRES_PROPERTIES`, `MYSQL_PROPERTIES`), anything else refused by name.
    sqlx's PostgreSQL driver logs the value of a URL parameter it doesn't know, and Java treats
    every value as a secret. So Java's `ApplicationName` must be written `application_name`.
+   *(Replaced 2026-12-13: every name goes to the driver; see "Driver settings go to the
+   driver".)*
 5. **Accepted and unused**: `driverClassName` (sqlx picks the driver from the URL) and
    `leakDetectionThreshold` (checked as Java checks it; sqlx has no leak detection), so Java's
    config files load unchanged. *(Since 2026-12-12 leak detection works: see "Database configs
@@ -1557,7 +1559,8 @@ The ledger has 67 rows; 21 gaps were closed. The calls made on the way:
    has and Rust lacked that both drivers can honour alike. Each reaches the app's and the
    migrator's connections. Names stay checked against a list: the values feed two drivers
    (Diesel's and sqlx's), so a name passed through unread on one of them would mean different
-   things on the two.
+   things on the two. *(Replaced 2026-12-13, once A2 left one driver: every name goes to the
+   driver; see "Driver settings go to the driver".)*
 6. **`connect_timeout` bounds the whole connect - TCP, TLS and the login - on both paths,** by a
    timer around it. tokio-postgres' own `connect_timeout` covers only the TCP connect, and sqlx
    has none, so neither driver's own was used.
@@ -1888,6 +1891,8 @@ now supported in every part of the framework, as PostgreSQL, MySQL and MariaDB a
    `statement-cache-capacity`; names as the SQLite JDBC driver spells them. Any other name is
    refused. The PostgreSQL and MySQL lists are unchanged. WAL lets readers read while one
    writes; foreign keys on is what most apps expect (SQLite's own default is off).
+   *(Replaced 2026-12-13: any other PRAGMA SQLite knows is run too; see "Driver settings go to
+   the driver".)*
 4. **Every transaction starts `BEGIN IMMEDIATE`.** SQLite's plain `BEGIN` waits for nothing: a
    transaction that reads first and writes later fails at once with "database is locked" when
    another writer got in between, whatever `busy_timeout` says. `BEGIN IMMEDIATE` takes the write
@@ -1970,3 +1975,78 @@ now supported in every part of the framework, as PostgreSQL, MySQL and MariaDB a
     lock table's SQL out until EKB-0118 gives it as a constant; and in EKB-0116 the distributed
     jobs' SQLite run skips its one scenario that runs an action, whose events SQLite's event log
     takes only from EKB-0117 (the other 17 scenarios run).
+
+## Driver settings go to the driver (2026-12-13, the user's request; DB-CONFIG-LEDGER.md C23, C68-C77)
+
+The fixed lists of `dataSourceProperties` names were kept so a setting would mean the same on
+two drivers, the app's and sqlx's. Since A2 the migrator connects through the app's own code,
+so that reason is gone. As in Java and Python, every name now goes to the driver, which reads it
+or refuses it. Code in EKB-0122 to EKB-0124, docs in EKB-0125.
+
+1. **The driver is asked when the config is checked.** On PostgreSQL, MySQL and MariaDB the
+   driver parses a URL holding the setting - no connection is made - so a name or a value it
+   can't read is refused at start-up, as the lists refused it, not at the first connection. The
+   message names the setting, never the value: mysql_async's own message repeats the value.
+   SQLite checks its values only when a connection opens; the message names the PRAGMA only.
+2. **How each driver gets them.** tokio-postgres keeps its by-name setter private, so the
+   settings are added to the URL's query (or a `key=value` connection string), after the URL's
+   own: the driver reads the later one, so a property still wins. mysql_async reads URL
+   parameters the same way. SQLite has no driver between Diesel and itself: its settings are
+   its PRAGMAs.
+3. **SQLite: any PRAGMA this SQLite knows (`PRAGMA pragma_list`), not sqlite-jdbc's list.**
+   sqlite-jdbc's list is a Java driver's (3.55.0.0 misspells two names, `fullsync` and
+   `empty_result_callback`, and skips unknown names in silence); Python passes its settings to
+   `sqlite3.connect`, whose arguments are not PRAGMAs. In Rust SQLite is the driver. Names are
+   in lower case, as `pragma_list` gives them: SQLite takes any case, but a second spelling
+   would slip past the refusals below. Today's six names are read by Ekbatan as before.
+4. **SQLite runs `page_size`, `encoding` and `auto_vacuum` first.** A config file gives its
+   settings in name order (the reader's map is sorted), so `auto_vacuum`, which writes a new
+   file, ran before `page_size` and the page size was lost (the test read 4096, not 8192). Now
+   those three, then the others as given, then Ekbatan's `journal_mode` and the rest.
+5. **Refused because they would do nothing or work against Ekbatan**, each saying what to set:
+   - PostgreSQL `dbname`, `host`, `hostaddr`, `port`: the URL says where to connect. Two places
+     saying it could disagree, and logs, `Debug` and the layout show the URL.
+   - mysql_async's pool settings (`pool_min`, `pool_max`, `inactive_connection_ttl`,
+     `ttl_check_interval`, `conn_ttl`, `abs_conn_ttl`, `abs_conn_ttl_jitter`,
+     `reset_connection`, `wait_timeout`): Ekbatan has its own pool. Run: `wait_timeout=600`
+     left the server's `@@wait_timeout` at 28800 on MySQL and MariaDB.
+   - SQLite `defer_foreign_keys` (run: back to 0 after the first COMMIT), `full_column_names`
+     (run: a read by column name failed), `read_uncommitted` (shared cache only),
+     `empty_result_callbacks` (`sqlite3_exec` only), `schema_version` (hides schema changes),
+     `temp_store_directory` (not thread-safe), and the 19 PRAGMAs that only report.
+6. **Overlaps: Ekbatan's own name wins, the driver's is refused.** `stmt_cache_size` for
+   `statement-cache-capacity` (mysql_async's cache must stay off: EKB-0122), and mysql_async's
+   TLS switches (`require_ssl`, `verify_ca`, `verify_identity`, `built_in_roots`) for `sslmode`,
+   `sslca`, `sslcert`, `sslkey`. The refused names are refused in the URL's query too.
+7. **Passed although they change how things behave**, as Python's `autocommit` and
+   `client_flag`, which the user kept. `client_found_rows=false` (MySQL, MariaDB) now wins over
+   Ekbatan's `true`; before, a URL's was overridden in silence. With it, an UPDATE that writes
+   the value already there counts 0, which the jobs' heartbeat can do. Also SQLite's
+   `count_changes` (run: migrations and the repository still work), `query_only`,
+   `locking_mode`, `writable_schema`, `ignore_check_constraints`, and PostgreSQL's
+   `target_session_attrs` (run: `read-only` refuses a primary).
+8. **`channel_binding` is refused, not built.** tokio-postgres-rustls gives tokio-postgres
+   nothing to bind the login to, so `require` failed every connection, while psql bound against
+   the same server. Fixing it means depending on tokio-rustls directly: a new crate, for the user.
+9. **Every PostgreSQL TLS connection names its protocol (ALPN `postgresql`)**, as libpq 17
+   does: PostgreSQL 17 takes `sslnegotiation=direct` only from a client that names it (run:
+   "connection closed" without it), and ignores the name otherwise (every TLS test passes).
+10. **A file's `true` and `false` are `1` and `0` on PostgreSQL**: tokio-postgres reads
+    `keepalives` as a number, as libpq does, and refuses `true`. The others get `true`/`false`.
+11. **The examples are unchanged.** Their Java and Python twins set only settings Rust took
+    before (`application_name`, `options`, `init_command`, `synchronous`).
+12. **`POSTGRES_PROPERTIES`, `MYSQL_PROPERTIES` and `SQLITE_PROPERTIES` keep their names**, now
+    meaning the names Ekbatan reads itself. The new tables of refused names are private.
+
+Bugs found on the way, each with a test that failed without its fix:
+
+- **mysql_async's statement cache (EKB-0122).** Full at 32, it closed the oldest statement on
+  the server while Diesel's own cache still held it: the 33rd distinct statement on one
+  connection, then the first again, failed with "Unknown prepared statement handler". Turned
+  off, as diesel-async's own connections have it.
+- **A PostgreSQL URL's `sslmode=verify-full`, `verify-ca` or `allow` (EKB-0124)** was "not a
+  PostgreSQL URL tokio-postgres can read", and its `sslrootcert`, `sslcert`, `sslkey` likewise:
+  tokio-postgres reads three of the modes and none of the files. Ekbatan now reads all of them
+  from the URL, as libpq does, a property winning.
+- **`sslnegotiation=direct`** needed the ALPN name (item 9), in EKB-0123 with the setting.
+
