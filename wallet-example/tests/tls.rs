@@ -665,6 +665,115 @@ async fn postgres_tls_and_certificate_checks() {
     );
 }
 
+/// Several hosts with `sslmode=verify-full`: each host's own name is checked against the
+/// server's certificate, as libpq checks it. The certificate, signed by a CA made when the
+/// container starts, is valid for `127.0.0.1` alone. The hosts `localhost` and `127.0.0.1` reach
+/// the same server (`hostaddr` 127.0.0.1 for both): `localhost` is refused by the name check,
+/// `127.0.0.1` passes it - for the app's connections and the migrations' alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_verify_full_checks_each_hosts_own_name() {
+    let container = Postgres::default()
+        .with_user("wallet")
+        .with_password("wallet-secret")
+        .with_db_name("wallet")
+        .with_tag("17")
+        .with_cmd([
+            "sh",
+            "-c",
+            "mkdir -p /tls && cd /tls \
+             && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.pem \
+                -subj /CN=test-authority \
+             && openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
+                -subj /CN=test-server \
+             && echo subjectAltName=IP:127.0.0.1 > server.ext \
+             && openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+                -days 2 -extfile server.ext -out server.pem \
+             && chown postgres:postgres server.key server.pem && chmod 600 server.key \
+             && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/server.pem \
+                -c ssl_key_file=/tls/server.key",
+        ])
+        .start()
+        .await
+        .unwrap();
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let mut cat = container
+        .exec(ExecCommand::new(["cat", "/tls/ca.pem"]))
+        .await
+        .unwrap();
+    let authority = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tls-two-hosts-ca.pem");
+    std::fs::write(&authority, cat.stdout_to_vec().await.unwrap()).unwrap();
+    let authority = authority.to_str().unwrap();
+    let encrypted = "(SELECT ssl::text FROM pg_stat_ssl WHERE pid = pg_backend_pid())";
+    let checked = |hosts: &str| {
+        config(
+            Dialect::Postgres,
+            format!("postgres://{hosts}/wallet"),
+            &[
+                ("sslmode", "verify-full"),
+                ("sslrootcert", authority),
+                ("hostaddr", "127.0.0.1,127.0.0.1"),
+            ],
+        )
+    };
+    let mut sessions = MigrationSessions::new("postgres-two-hosts");
+
+    // One host each: the certificate is valid for 127.0.0.1, not for localhost.
+    let one = config(
+        Dialect::Postgres,
+        format!("postgres://127.0.0.1:{port}/wallet"),
+        &[("sslmode", "verify-full"), ("sslrootcert", authority)],
+    );
+    assert_eq!(session_tls(&one, encrypted).await.unwrap(), "true");
+    let localhost = config(
+        Dialect::Postgres,
+        format!("postgres://localhost:{port}/wallet"),
+        &[
+            ("sslmode", "verify-full"),
+            ("sslrootcert", authority),
+            ("hostaddr", "127.0.0.1"),
+        ],
+    );
+    let refused = session_tls(&localhost, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("not valid for name"), "{refused}");
+
+    // localhost first: refused by its name; then 127.0.0.1, which passes.
+    let both = checked(&format!("localhost:{port},127.0.0.1:{port}"));
+    assert_eq!(session_tls(&both, encrypted).await.unwrap(), "true");
+    assert_eq!(sessions.record(&both, encrypted).await.unwrap(), "true");
+    println!(
+        "PostgreSQL, verify-full, hosts localhost then 127.0.0.1 on one server: localhost refused \
+         by the name check ({refused}), 127.0.0.1 connected encrypted - app and migrations"
+    );
+
+    // A dead first host, then localhost: both fail, each for its own reason.
+    let neither = checked(&format!("127.0.0.1:1,localhost:{port}"));
+    let app = session_tls(&neither, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    let migrations = sessions
+        .record(&neither, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(!refused.contains("wallet-secret"), "{refused}");
+        assert!(
+            refused.contains("connecting failed on each of the 2 hosts, tried in turn: ")
+                && refused.contains("host 1 - error connecting to server")
+                && refused.contains("; host 2 - error performing TLS handshake")
+                && refused.contains("not valid for name"),
+            "{refused}"
+        );
+    }
+    println!(
+        "PostgreSQL, verify-full, a dead host then localhost: app and migrations refused ({app})"
+    );
+}
+
 /// A server without TLS: a URL asking for it is refused by the app's connections and by the
 /// migrations' alike. (The app's used to drop the URL's `sslmode` and connect without TLS.)
 #[tokio::test(flavor = "multi_thread")]

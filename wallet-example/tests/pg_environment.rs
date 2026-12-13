@@ -143,6 +143,52 @@ async fn the_app_and_the_migrator_read_libpqs_environment_alike() {
     unsafe { std::env::remove_var("PGSSLMODE") };
     assert_eq!(app_sees(&config, user).await.unwrap(), "postgres");
     println!("4. PGSSLMODE=require on a server without TLS: both refused ({app})");
+
+    // 5. Several hosts: each host's own .pgpass line, as libpq looks one up for each. The first
+    //    host, where nothing listens, has a line with another password; the second, the server,
+    //    its own. With the first host's line used for every host, the server refused it.
+    std::fs::write(
+        &pgpass,
+        format!(
+            "127.0.0.1:1:*:postgres:Dead-Host-Pgpass-31\n127.0.0.1:{port}:*:postgres:postgres\n"
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pgpass, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let in_settings = DataSourceConfig {
+        data_source_properties: vec![
+            ("host".to_owned(), "127.0.0.1,127.0.0.1".to_owned()),
+            ("port".to_owned(), format!("1,{port}")),
+        ],
+        ..config.clone()
+    };
+    let in_url = DataSourceConfig {
+        url: format!("postgres://127.0.0.1:1,127.0.0.1:{port}/postgres"),
+        ..config.clone()
+    };
+    for (case, two_hosts) in [
+        ("in the host and port settings", in_settings),
+        ("in the URL", in_url),
+    ] {
+        let app = app_sees(&two_hosts, user).await;
+        let migration = migrator.saw(&two_hosts, user).await;
+        for shown in [format!("{app:?}"), format!("{migration:?}")] {
+            assert!(!shown.contains("Dead-Host-Pgpass-31"), "{shown}");
+        }
+        assert_eq!(
+            (app.unwrap().as_str(), migration.unwrap().as_str()),
+            ("postgres", "postgres"),
+            "{case}"
+        );
+        println!(
+            "5. two hosts {case}, the first dead, each with its own .pgpass line: both logged in \
+             to the second with its line"
+        );
+    }
     // SAFETY: as above.
     unsafe { std::env::remove_var("PGPASSFILE") };
 }

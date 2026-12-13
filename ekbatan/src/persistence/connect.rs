@@ -20,6 +20,11 @@
 //! `PGSSLMODE` ...) and `~/.pgpass`, as psql reads them. With no username, every driver logs in as the operating-system user (or
 //! `PGUSER`). No message of ours repeats a property's value or the password; the database's own
 //! errors are passed on (it never repeats a password).
+//!
+//! A PostgreSQL config may name several hosts (in the URL, a `key=value` string or the `host`
+//! setting): each is tried in turn, as libpq tries them, until one connects - with its own port
+//! and address, its own name for the certificate check, its own `.pgpass` line, and
+//! `connect_timeout` for each.
 
 use std::backtrace::Backtrace;
 use std::ops::{Deref, DerefMut};
@@ -333,18 +338,22 @@ pub(crate) async fn driver_connection(
     let setup = Setup::from_config(config)?;
     config.warn_without_username();
     let connect = setup.connect_driver();
-    let connected = match setup.connect_timeout {
-        None => connect.await,
-        Some(limit) => tokio::time::timeout(limit, connect)
+    let connected = match (&setup.target, setup.connect_timeout) {
+        // PostgreSQL's hosts are each given `connect_timeout` on their own (`each_host`).
+        (Target::Postgres { .. }, _) | (_, None) => connect.await,
+        (_, Some(limit)) => tokio::time::timeout(limit, connect)
             .await
-            .unwrap_or_else(|_| {
-                Err(format!(
-                    "connecting timed out after {}s (connect_timeout)",
-                    limit.as_secs()
-                ))
-            }),
+            .unwrap_or_else(|_| Err(timed_out(limit))),
     };
     connected.map_err(Error::Pool)
+}
+
+/// What a connect that took longer than `connect_timeout` says.
+fn timed_out(limit: Duration) -> String {
+    format!(
+        "connecting timed out after {}s (connect_timeout)",
+        limit.as_secs()
+    )
 }
 
 /// Runs a tokio-postgres connection, handing its notices over; it ends when the client is
@@ -426,7 +435,11 @@ struct Setup {
 #[allow(clippy::large_enum_variant)]
 enum Target {
     Postgres {
-        config: tokio_postgres::Config,
+        /// One config for each host, in the order written, each naming that host alone: tried
+        /// in turn until one connects, as libpq tries them.
+        hosts: Vec<PostgresHost>,
+        /// `load_balance_hosts=random`: the hosts are tried in a random order.
+        random: bool,
         /// `None`: no TLS (`sslmode=disable`).
         tls: Option<ClientConfig>,
     },
@@ -480,17 +493,58 @@ impl Setup {
     }
 
     async fn connect(&self) -> Result<AnyConnection, ConnectionError> {
-        match self.connect_timeout {
-            None => self.connect_now().await,
-            Some(limit) => tokio::time::timeout(limit, self.connect_now())
+        match (&self.target, self.connect_timeout) {
+            // PostgreSQL's hosts are each given `connect_timeout` on their own (`each_host`).
+            (Target::Postgres { .. }, _) | (_, None) => self.connect_now().await,
+            (_, Some(limit)) => tokio::time::timeout(limit, self.connect_now())
                 .await
-                .unwrap_or_else(|_| {
-                    Err(ConnectionError::BadConnection(format!(
-                        "connecting timed out after {}s (connect_timeout)",
-                        limit.as_secs()
-                    )))
-                }),
+                .unwrap_or_else(|_| Err(ConnectionError::BadConnection(timed_out(limit)))),
         }
+    }
+
+    /// PostgreSQL's hosts tried in turn, as libpq tries them (in a random order with
+    /// `load_balance_hosts=random`): `attempt` with each host's own config, `connect_timeout`
+    /// bounding each attempt on its own, as libpq's bounds each host. The first that connects is
+    /// kept; when none does, the message gives each host's reason.
+    async fn each_host<T, F>(
+        &self,
+        hosts: &[PostgresHost],
+        random: bool,
+        attempt: impl Fn(tokio_postgres::Config) -> F,
+    ) -> Result<T, String>
+    where
+        F: Future<Output = Result<T, String>>,
+    {
+        let mut order: Vec<&PostgresHost> = hosts.iter().collect();
+        if random {
+            shuffle(&mut order);
+        }
+        let mut failed = Vec::new();
+        for host in order {
+            let tried = attempt(host.config.clone());
+            let tried = match self.connect_timeout {
+                None => tried.await,
+                Some(limit) => tokio::time::timeout(limit, tried)
+                    .await
+                    .unwrap_or_else(|_| Err(timed_out(limit))),
+            };
+            match tried {
+                Ok(connected) => return Ok(connected),
+                Err(reason) => failed.push((host, reason)),
+            }
+        }
+        if let [(_, reason)] = &mut failed[..] {
+            return Err(std::mem::take(reason));
+        }
+        let reasons: Vec<String> = failed
+            .iter()
+            .map(|(host, reason)| format!("host {} - {reason}", host.position))
+            .collect();
+        Err(format!(
+            "connecting failed on each of the {} hosts, tried in turn: {}",
+            failed.len(),
+            reasons.join("; ")
+        ))
     }
 
     /// A `DriverConnection`: the steps of `connect_now`, without Diesel's wrapper and with
@@ -510,29 +564,36 @@ impl Setup {
             message
         };
         match &self.target {
-            Target::Postgres { config, tls } => {
-                let failed = |e: &tokio_postgres::Error| channel_binding_said(config, chain(e));
-                let (client, notices) = match tls {
-                    None => {
-                        let (client, connection) = config
-                            .connect(tokio_postgres::NoTls)
-                            .await
-                            .map_err(|e| failed(&e))?;
-                        (client, drive_postgres(connection))
-                    }
-                    Some(tls) => {
-                        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
-                        let (client, connection) =
-                            config.connect(connector).await.map_err(|e| failed(&e))?;
-                        (client, drive_postgres(connection))
-                    }
-                };
-                for statement in POSTGRES_SETUP {
-                    client
-                        .batch_execute(statement)
-                        .await
-                        .map_err(|e| chain(&e))?;
-                }
+            Target::Postgres { hosts, random, tls } => {
+                let (client, notices) = self
+                    .each_host(hosts, *random, |config| async move {
+                        let failed =
+                            |e: &tokio_postgres::Error| channel_binding_said(&config, chain(e));
+                        let (client, notices) = match tls {
+                            None => {
+                                let (client, connection) = config
+                                    .connect(tokio_postgres::NoTls)
+                                    .await
+                                    .map_err(|e| failed(&e))?;
+                                (client, drive_postgres(connection))
+                            }
+                            Some(tls) => {
+                                let connector =
+                                    tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
+                                let (client, connection) =
+                                    config.connect(connector).await.map_err(|e| failed(&e))?;
+                                (client, drive_postgres(connection))
+                            }
+                        };
+                        for statement in POSTGRES_SETUP {
+                            client
+                                .batch_execute(statement)
+                                .await
+                                .map_err(|e| chain(&e))?;
+                        }
+                        Ok((client, notices))
+                    })
+                    .await?;
                 Ok(DriverConnection::Postgres { client, notices })
             }
             Target::MySql {
@@ -594,27 +655,37 @@ impl Setup {
         };
         let bad = |error: &dyn std::error::Error| ConnectionError::BadConnection(message(error));
         let mut connection = match &self.target {
-            Target::Postgres { config, tls } => {
-                let failed = |e: &tokio_postgres::Error| {
-                    ConnectionError::BadConnection(channel_binding_said(config, message(e)))
-                };
-                let connection = match tls {
-                    None => {
-                        let (client, connection) = config
-                            .connect(tokio_postgres::NoTls)
-                            .await
-                            .map_err(|e| failed(&e))?;
-                        AsyncPgConnection::try_from_client_and_connection(client, connection)
-                            .await?
-                    }
-                    Some(tls) => {
-                        let connector = tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
-                        let (client, connection) =
-                            config.connect(connector).await.map_err(|e| failed(&e))?;
-                        AsyncPgConnection::try_from_client_and_connection(client, connection)
-                            .await?
-                    }
-                };
+            Target::Postgres { hosts, random, tls } => {
+                let connection = self
+                    .each_host(hosts, *random, |config| async move {
+                        let failed =
+                            |e: &tokio_postgres::Error| channel_binding_said(&config, message(e));
+                        let connected = match tls {
+                            None => {
+                                let (client, connection) = config
+                                    .connect(tokio_postgres::NoTls)
+                                    .await
+                                    .map_err(|e| failed(&e))?;
+                                AsyncPgConnection::try_from_client_and_connection(
+                                    client, connection,
+                                )
+                                .await
+                            }
+                            Some(tls) => {
+                                let connector =
+                                    tokio_postgres_rustls::MakeRustlsConnect::new(tls.clone());
+                                let (client, connection) =
+                                    config.connect(connector).await.map_err(|e| failed(&e))?;
+                                AsyncPgConnection::try_from_client_and_connection(
+                                    client, connection,
+                                )
+                                .await
+                            }
+                        };
+                        connected.map_err(|e| e.to_string())
+                    })
+                    .await
+                    .map_err(ConnectionError::BadConnection)?;
                 AnyConnection::Postgresql(connection)
             }
             Target::MySql {
@@ -689,6 +760,9 @@ fn passed<'a>(config: &'a DataSourceConfig, own: &[&str]) -> Vec<(&'a str, &'a s
 /// (several hosts, tried in turn), where libpq replaces it. And the URL's address always gives
 /// one of each: so where a property gives `host` or `port`, the address is moved into the
 /// query first, less what the property replaces.
+///
+/// One more thing tokio-postgres reads otherwise than libpq and Java's driver: a query's
+/// `host=db1,db2` it takes as one host, so each goes in a `host=` of its own.
 fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
     let given = |name: &str| settings.iter().any(|(given, _)| *given == name);
     let (rest, fragment) = url
@@ -722,8 +796,16 @@ fn postgres_url(url: &str, settings: &[(&str, &str)]) -> String {
         authority = "";
     }
     for piece in query.split('&').filter(|piece| !piece.is_empty()) {
-        let name = crate::config::decoded(piece.split_once('=').map_or(piece, |(name, _)| name));
-        if !given(&name) {
+        let (name, value) = piece.split_once('=').unwrap_or((piece, ""));
+        let name = crate::config::decoded(name);
+        if given(&name) {
+            continue;
+        }
+        if name == "host" {
+            for host in crate::config::decoded(value).split(',') {
+                kept.push(format!("host={}", crate::config::url_encoded(host)));
+            }
+        } else {
             kept.push(piece.to_owned());
         }
     }
@@ -843,22 +925,28 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
     } else {
         postgres_conninfo(&config.url, &passed)
     };
-    let mut pg: tokio_postgres::Config = url.parse().map_err(|_| {
-        Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned())
-    })?;
+    let unreadable =
+        || Error::Config("jdbcUrl is not a PostgreSQL URL tokio-postgres can read".to_owned());
+    // The hosts, ports and addresses as tokio-postgres reads them from the whole URL; every other
+    // setting from the URL without them. Each host gets a copy of the latter with its own
+    // (`per_host`).
+    let mut every: tokio_postgres::Config = url.parse().map_err(|_| unreadable())?;
+    let mut pg: tokio_postgres::Config = without_hosts(&url, is_url)
+        .parse()
+        .map_err(|_| unreadable())?;
     // What neither the config nor the URL says comes from libpq's environment, as psql fills it
     // in.
     let env = |name: &str| std::env::var(name).ok();
-    if pg.get_hosts().is_empty() {
-        pg.host(env("PGHOST").as_deref().unwrap_or("localhost"));
+    if every.get_hosts().is_empty() {
+        every.host(env("PGHOST").as_deref().unwrap_or("localhost"));
     }
-    if pg.get_ports().is_empty() {
-        pg.port(env("PGPORT").and_then(|p| p.parse().ok()).unwrap_or(5432));
+    if every.get_ports().is_empty() {
+        every.port(env("PGPORT").and_then(|p| p.parse().ok()).unwrap_or(5432));
     }
-    if pg.get_hostaddrs().is_empty()
+    if every.get_hostaddrs().is_empty()
         && let Some(address) = env("PGHOSTADDR").and_then(|a| a.parse().ok())
     {
-        pg.hostaddr(address);
+        every.hostaddr(address);
     }
     if pg.get_dbname().is_none()
         && let Some(database) = env("PGDATABASE")
@@ -883,12 +971,14 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         }
         None => {
             if pg.get_password().is_none()
-                && let Some(password) = env("PGPASSWORD").or_else(|| pgpass(&pg))
+                && let Some(password) = env("PGPASSWORD")
             {
                 pg.password(password);
             }
         }
     }
+    // With no password given, each host's own `.pgpass` line, as libpq looks one up for each.
+    let from_pgpass = pg.get_password().is_none();
     use tokio_postgres::config::SslMode;
     // `sslmode`: a property, else the URL's (as with libpq and Java's driver), else
     // PGSSLMODE, else `prefer`. The files likewise: a property, else the URL's, else libpq's
@@ -984,7 +1074,151 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         tls.alpn_protocols = vec![b"postgresql".to_vec()];
         tls
     });
-    Ok(Target::Postgres { config: pg, tls })
+    Ok(Target::Postgres {
+        hosts: per_host(&every, &pg, from_pgpass),
+        random: pg.get_load_balance_hosts() == tokio_postgres::config::LoadBalanceHosts::Random,
+        tls,
+    })
+}
+
+/// One of a PostgreSQL config's hosts: tokio-postgres's config naming it alone, and its place
+/// among them as written.
+struct PostgresHost {
+    config: tokio_postgres::Config,
+    /// 1 for the first host written, 2 for the second ... A message names a host by its place
+    /// only: its name can be a setting's value, and no value is ever printed.
+    position: usize,
+}
+
+/// A config for each host `every` names, each a copy of `base` (every setting but the hosts)
+/// with that host alone, and its port and address paired as tokio-postgres pairs them: the port
+/// written for it, else the first; the address written for it. With `from_pgpass`, each has its
+/// own `.pgpass` line's password, as libpq looks one up for each host. Lists tokio-postgres
+/// refuses (it takes one port for every host or one for each, and one address for each host) go
+/// to it whole, so that it refuses them, with its own message, as before; so does a `key=value`
+/// string it reads only up to a word it stops at, whose hosts can't be taken out of `base`.
+fn per_host(
+    every: &tokio_postgres::Config,
+    base: &tokio_postgres::Config,
+    from_pgpass: bool,
+) -> Vec<PostgresHost> {
+    use tokio_postgres::config::Host;
+    let (hosts, addresses, ports) = (every.get_hosts(), every.get_hostaddrs(), every.get_ports());
+    let add_host = |config: &mut tokio_postgres::Config, host: &Host| match host {
+        Host::Tcp(name) => {
+            config.host(name);
+        }
+        Host::Unix(path) => {
+            config.host_path(path);
+        }
+    };
+    let with_password = |mut config: tokio_postgres::Config| {
+        if from_pgpass && let Some(password) = pgpass(&config) {
+            config.password(password);
+        }
+        config
+    };
+    let fits = !hosts.is_empty()
+        && (addresses.is_empty() || addresses.len() == hosts.len())
+        && (ports.len() <= 1 || ports.len() == hosts.len());
+    let shared = !base.get_hosts().is_empty()
+        || !base.get_hostaddrs().is_empty()
+        || !base.get_ports().is_empty();
+    if !fits || shared {
+        let mut config = base.clone();
+        if base.get_hosts().is_empty() {
+            for host in hosts {
+                add_host(&mut config, host);
+            }
+        }
+        if base.get_hostaddrs().is_empty() {
+            for address in addresses {
+                config.hostaddr(*address);
+            }
+        }
+        if base.get_ports().is_empty() {
+            for port in ports {
+                config.port(*port);
+            }
+        }
+        return vec![PostgresHost {
+            config: with_password(config),
+            position: 1,
+        }];
+    }
+    hosts
+        .iter()
+        .enumerate()
+        .map(|(i, host)| {
+            let mut config = base.clone();
+            add_host(&mut config, host);
+            if let Some(address) = addresses.get(i) {
+                config.hostaddr(*address);
+            }
+            config.port(ports.get(i).or(ports.first()).copied().unwrap_or(5432));
+            PostgresHost {
+                config: with_password(config),
+                position: i + 1,
+            }
+        })
+        .collect()
+}
+
+/// The URL or `key=value` string tokio-postgres is given, without its hosts, ports and
+/// addresses: what every host's config shares. An empty login before an `@` stays, as
+/// tokio-postgres reads it.
+fn without_hosts(url: &str, is_url: bool) -> String {
+    const NAMES: [&str; 3] = ["host", "hostaddr", "port"];
+    if !is_url {
+        return match crate::config::conninfo_pieces(url) {
+            Some(pieces) => pieces
+                .into_iter()
+                .filter(|(keyword, _)| !NAMES.contains(keyword))
+                .map(|(_, text)| text)
+                .collect::<Vec<_>>()
+                .join(" "),
+            // One tokio-postgres can't read either: refused when the whole is read.
+            None => url.to_owned(),
+        };
+    }
+    let (rest, fragment) = url
+        .split_once('#')
+        .map_or((url, None), |(u, f)| (u, Some(f)));
+    let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let (scheme, after) = address.split_once("://").unwrap_or(("postgres", address));
+    let (authority, path) = after.split_at(after.find('/').unwrap_or(after.len()));
+    let login = authority.rfind('@').map_or("", |at| &authority[..=at]);
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|piece| !piece.is_empty())
+        .filter(|piece| {
+            let name = crate::config::decoded(piece.split_once('=').map_or(piece, |(n, _)| n));
+            !NAMES.contains(&name.as_str())
+        })
+        .collect();
+    let mut out = format!("{scheme}://{login}{path}");
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(fragment) = fragment {
+        out.push('#');
+        out.push_str(fragment);
+    }
+    out
+}
+
+/// `items` in a random order (Fisher-Yates), for `load_balance_hosts=random`. The randomness is
+/// the standard library's hasher keys, random for each process and new for each hasher: enough
+/// to spread connections, with no crate of its own.
+fn shuffle<T>(items: &mut [T]) {
+    use std::hash::{BuildHasher, Hasher};
+    for i in (1..items.len()).rev() {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_usize(i);
+        let j = (hasher.finish() % (i as u64 + 1)) as usize;
+        items.swap(i, j);
+    }
 }
 
 fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
@@ -1486,8 +1720,11 @@ mod tests {
                 ("keepalives_idle".to_owned(), "45".to_owned()),
                 ("sslmode".to_owned(), "disable".to_owned()),
             ];
-            let Target::Postgres { config: pg, tls } = postgres(&config).unwrap() else {
+            let Target::Postgres { hosts, tls, .. } = postgres(&config).unwrap() else {
                 panic!("a PostgreSQL target");
+            };
+            let [PostgresHost { config: pg, .. }] = &hosts[..] else {
+                panic!("one host");
             };
             assert_eq!(pg.get_target_session_attrs(), TargetSessionAttrs::ReadWrite);
             assert_eq!(pg.get_keepalives_idle(), Duration::from_secs(45));
@@ -1507,11 +1744,11 @@ mod tests {
                 format!("postgres://db/app?sslmode={mode}&application_name=x"),
                 1,
             );
-            let Target::Postgres { config: pg, tls } = postgres(&config).unwrap() else {
+            let Target::Postgres { hosts, tls, .. } = postgres(&config).unwrap() else {
                 panic!("a PostgreSQL target");
             };
             assert_eq!(tls.is_none(), *mode == "disable", "{mode}");
-            assert_eq!(pg.get_application_name(), Some("x"));
+            assert_eq!(hosts[0].config.get_application_name(), Some("x"));
         }
         // A file the URL names is read: one that isn't there is refused by name.
         let config = DataSourceConfig::new(
@@ -1537,17 +1774,52 @@ mod tests {
         assert!(tls.is_none());
     }
 
-    fn pg_target(url: &str, properties: &[(&str, &str)]) -> tokio_postgres::Config {
+    /// The configs tokio-postgres is given for `url` and `properties`, one for each host.
+    fn pg_targets(url: &str, properties: &[(&str, &str)]) -> Result<Vec<PostgresHost>, String> {
         let mut config = DataSourceConfig::new(Dialect::Postgres, url, 1);
         config.data_source_properties = properties
             .iter()
             .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
             .collect();
-        config.validate().unwrap();
-        let Target::Postgres { config, .. } = postgres(&config).unwrap() else {
-            panic!("a PostgreSQL target");
-        };
-        config
+        config.validate().map_err(|e| e.to_string())?;
+        match postgres(&config).map_err(|e| e.to_string())? {
+            Target::Postgres { hosts, .. } => Ok(hosts),
+            _ => panic!("a PostgreSQL target"),
+        }
+    }
+
+    /// The config of the one host `url` and `properties` name.
+    fn pg_target(url: &str, properties: &[(&str, &str)]) -> tokio_postgres::Config {
+        let mut hosts = pg_targets(url, properties).unwrap();
+        assert_eq!(hosts.len(), 1, "one host");
+        hosts.remove(0).config
+    }
+
+    /// The hosts tried, in order, each from a config naming that host alone: `host:port`, with
+    /// the address when one is given, `db1 (10.0.0.5):5432`.
+    fn pg_hosts(url: &str, properties: &[(&str, &str)]) -> Vec<String> {
+        use tokio_postgres::config::Host;
+        pg_targets(url, properties)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+            .map(|(i, host)| {
+                assert_eq!(host.position, i + 1);
+                let pg = &host.config;
+                let (hosts, ports) = (pg.get_hosts(), pg.get_ports());
+                assert_eq!((hosts.len(), ports.len()), (1, 1));
+                let name = match &hosts[0] {
+                    Host::Tcp(name) if name.contains(':') => format!("[{name}]"),
+                    Host::Tcp(name) => name.clone(),
+                    Host::Unix(path) => path.display().to_string(),
+                };
+                match pg.get_hostaddrs() {
+                    [] => format!("{name}:{}", ports[0]),
+                    [address] => format!("{name} ({address}):{}", ports[0]),
+                    more => panic!("{} addresses", more.len()),
+                }
+            })
+            .collect()
     }
 
     /// A property's `host`, `port` or `hostaddr` replaces the URL's, as libpq reads them and as
@@ -1606,14 +1878,16 @@ mod tests {
             postgres_url("postgres://@db:5433/app?x=1#f", &[("host", "db2")]),
             "postgres:///app?port=5433&x=1&host=db2#f"
         );
-        // Several hosts in a property, as libpq lists them (tokio-postgres tries each in turn).
-        let pg = pg_target("postgres://db:5433/app", &[("host", "a,b,c")]);
-        assert_eq!(pg.get_hosts(), [tcp("a"), tcp("b"), tcp("c")].concat());
-        assert_eq!(pg.get_ports(), [5433]);
-        let pg = pg_target("postgres://db/app", &[("host", "a,b"), ("port", "1,2")]);
-        assert_eq!(pg.get_hosts(), [tcp("a"), tcp("b")].concat());
-        assert_eq!(pg.get_ports(), [1, 2]);
-        // An address of several hosts (which `validate` refuses) moves whole, each with its port.
+        // Several hosts in a property, as libpq lists them: each tried in turn.
+        assert_eq!(
+            pg_hosts("postgres://db:5433/app", &[("host", "a,b,c")]),
+            ["a:5433", "b:5433", "c:5433"]
+        );
+        assert_eq!(
+            pg_hosts("postgres://db/app", &[("host", "a,b"), ("port", "1,2")]),
+            ["a:1", "b:2"]
+        );
+        // An address of several hosts moves whole, each with its port.
         assert_eq!(
             postgres_url("postgres://db:5433,db2/app", &[("host", "a")]),
             "postgres:///app?port=5433,5432&host=a"
@@ -1647,6 +1921,124 @@ mod tests {
                 "{unreadable}"
             );
         }
+    }
+
+    /// Several hosts in a URL, a `key=value` string or a URL's `host=`: each is tried with a
+    /// config of its own, naming that host alone with its port (the one written for it, else
+    /// the first) and its address, every other setting shared. tokio-postgres's rules for the
+    /// lists stay: one port for every host or one for each, one address for each host.
+    #[test]
+    fn several_hosts_each_get_a_config_of_their_own() {
+        use tokio_postgres::config::TargetSessionAttrs;
+        for (url, expected) in [
+            (
+                "postgres://h1:5432,h2:5433/app?application_name=x",
+                &["h1:5432", "h2:5433"][..],
+            ),
+            (
+                "postgresql://h1,[::1]:5433/app?application_name=x",
+                &["h1:5432", "[::1]:5433"],
+            ),
+            (
+                "host=h1,h2 port=5432,5433 dbname=app application_name=x",
+                &["h1:5432", "h2:5433"],
+            ),
+            (
+                "host=h1,h2 port=6000 dbname=app application_name=x",
+                &["h1:6000", "h2:6000"],
+            ),
+            // A URL's `host=` lists hosts as libpq reads it (tokio-postgres alone took one host
+            // named `h1,h2`).
+            (
+                "postgres:///app?host=h1,h2&port=1,2&application_name=x",
+                &["h1:1", "h2:2"],
+            ),
+            (
+                "host=a,b hostaddr=10.0.0.1,10.0.0.2 dbname=app application_name=x",
+                &["a (10.0.0.1):5432", "b (10.0.0.2):5432"],
+            ),
+        ] {
+            assert_eq!(pg_hosts(url, &[]), expected, "{url}");
+            for host in pg_targets(url, &[]).unwrap() {
+                assert_eq!(host.config.get_dbname(), Some("app"), "{url}");
+                assert_eq!(host.config.get_application_name(), Some("x"), "{url}");
+            }
+        }
+        // A property reaches every host's config.
+        for host in pg_targets(
+            "postgres://h1,h2/app",
+            &[("target_session_attrs", "read-write")],
+        )
+        .unwrap()
+        {
+            assert_eq!(
+                host.config.get_target_session_attrs(),
+                TargetSessionAttrs::ReadWrite
+            );
+        }
+        // `load_balance_hosts=random`: the hosts are tried in a random order.
+        let random = |url: &str| {
+            let config = DataSourceConfig::new(Dialect::Postgres, url, 1);
+            matches!(
+                postgres(&config).unwrap(),
+                Target::Postgres { random: true, .. }
+            )
+        };
+        assert!(random("postgres://h1,h2/app?load_balance_hosts=random"));
+        assert!(!random("postgres://h1,h2/app"));
+    }
+
+    /// Lists tokio-postgres refuses (one port for every host or one for each, one address for
+    /// each host) go to it whole: it refuses them when connecting, with its own message, as it
+    /// did before each host was tried on its own.
+    #[tokio::test]
+    async fn lists_the_driver_refuses_reach_it_whole() {
+        for (url, expected) in [
+            ("host=a,b port=1,2,3", "invalid number of ports"),
+            (
+                "host=a,b hostaddr=10.0.0.1",
+                "number of hosts (2) is different from number of hostaddrs (1)",
+            ),
+        ] {
+            let hosts = pg_targets(url, &[]).unwrap();
+            let [PostgresHost { config, .. }] = &hosts[..] else {
+                panic!("one config: {url}");
+            };
+            assert_eq!(config.get_hosts().len(), 2, "{url}");
+            let refused = config
+                .connect(tokio_postgres::NoTls)
+                .await
+                .err()
+                .expect("refused");
+            let cause = std::error::Error::source(&refused).map(ToString::to_string);
+            assert_eq!(cause.as_deref(), Some(expected), "{refused:?}");
+        }
+    }
+
+    /// A `key=value` string tokio-postgres stops reading partway (at a word with no name): its
+    /// hosts can't be taken out of the other settings, so it goes to tokio-postgres whole, as
+    /// before, each host once.
+    #[test]
+    fn a_string_read_partly_goes_whole() {
+        let hosts = pg_targets("host=a,b port=1,2 dbname=app =x", &[]).unwrap();
+        let [PostgresHost { config, .. }] = &hosts[..] else {
+            panic!("one config");
+        };
+        assert_eq!(config.get_hosts().len(), 2);
+        assert_eq!(config.get_ports(), [1, 2]);
+        assert_eq!(config.get_dbname(), Some("app"));
+    }
+
+    /// `load_balance_hosts=random`'s order: every order of three hosts comes up.
+    #[test]
+    fn a_random_order_is_any_order() {
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..1000 {
+            let mut hosts = [1, 2, 3];
+            shuffle(&mut hosts);
+            seen.insert(hosts);
+        }
+        assert_eq!(seen.len(), 6, "{seen:?}");
     }
 
     fn mysql_target(url: &str, properties: &[(&str, &str)]) -> mysql_async::Opts {

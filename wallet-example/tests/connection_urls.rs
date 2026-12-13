@@ -1,0 +1,471 @@
+//! The forms of URL Ekbatan for Rust reads, on a real PostgreSQL 17 (the user's decisions of
+//! 2026-12-13: Ekbatan refuses only what Java refuses).
+//!
+//! - Several hosts in one URL, as Java's driver reads them: `jdbc:postgresql://h1:p1,h2:p2/db`
+//!   from a YAML and a TOML file, `postgres://h1:p1,h2:p2/db` and a `key=value` string in code.
+//!   Each host is tried in turn until one connects - by the app's pool, by the migrator, by the
+//!   distributed jobs (db-scheduler) - past a first host that refuses the connection, one no DNS
+//!   finds, and one that takes the connection and never answers (`connect_timeout` bounds each
+//!   host). When every host fails, the message gives each one's reason. The driver's choices
+//!   among them stay: `target_session_attrs=read-write` passes over a server that only reads,
+//!   `load_balance_hosts=random` tries them in a random order.
+//! - The password shows nowhere: in no error, `Debug`, log line or line of this test's output.
+//!
+//! MySQL and MariaDB refuse several hosts, mysql_async reading one: the last test here (no
+//! database needed) and `ekbatan`'s unit tests. Each host's own name in the certificate check:
+//! `tls.rs`; its own `.pgpass` line: `pg_environment.rs`.
+
+mod common;
+
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
+
+use common::{GLOBAL, read_from_files, start};
+use diesel::sql_types::Text;
+use ekbatan::aio::AsyncDistributedJob;
+use ekbatan::distributed_jobs::{ExecutionContext, FixedDelay, IntoSchedule, JobRegistry};
+use ekbatan::migration::Migrator;
+use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, Error};
+
+/// A real-looking password, which must show nowhere.
+const PASSWORD: &str = "Wallet-Prod-7f3Kq!29xZ";
+
+static LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+struct Capture;
+
+impl Write for Capture {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        LOG.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Every log line of the process, at every level, from here on.
+fn capture_logs() {
+    static INSTALLED: Once = Once::new();
+    INSTALLED.call_once(|| {
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::fmt()
+                .with_writer(|| Capture)
+                .with_ansi(false)
+                .with_max_level(tracing::Level::TRACE)
+                .finish(),
+        )
+        .unwrap();
+    });
+}
+
+/// Fails when the password was logged.
+fn no_password_logged() {
+    let logged = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
+    assert!(!logged.is_empty(), "nothing was logged");
+    assert!(!logged.contains(PASSWORD), "the password was logged");
+}
+
+/// What `sql` is in a session of the app's pool.
+async fn app_sees(config: &DataSourceConfig, sql: &str) -> Result<String, Error> {
+    let provider = ConnectionProvider::from_config(config)?;
+    let value = provider
+        .db()
+        .get_result::<String, _>(diesel::select(diesel::dsl::sql::<Text>(sql)))
+        .await;
+    provider.close().await;
+    value
+}
+
+/// What `sql` was in the migrator's own session: a migration records it, the app reads it back.
+async fn migrator_saw(config: &DataSourceConfig, sql: &str, name: &str) -> Result<String, Error> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("connection-urls-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("V1__record_the_session.sql"),
+        format!("CREATE TABLE seen_by_the_migrator AS SELECT {sql} AS seen;"),
+    )
+    .unwrap();
+    Migrator::migrate(config, [dir]).await?;
+    app_sees(config, "(SELECT seen FROM seen_by_the_migrator)").await
+}
+
+/// The port of a `scheme://host:port/...` URL.
+fn port_of(url: &str) -> u16 {
+    let after = url.split_once("://").map_or(url, |(_, after)| after);
+    let address = after.split('/').next().unwrap_or(after);
+    address.rsplit_once(':').unwrap().1.parse().unwrap()
+}
+
+/// A server that takes every connection and never answers; dropping the handle stops it.
+async fn silent_server() -> (u16, tokio::task::JoinHandle<()>) {
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = silent.local_addr().unwrap().port();
+    let holder = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = silent.accept().await {
+            held.push(socket);
+        }
+    });
+    (port, holder)
+}
+
+/// `base`'s login and `properties`, on a URL naming `hosts` (each `host:port`) and `database`,
+/// written in `form`: `jdbc:postgresql://` in a YAML or a TOML file, `postgres://` or a
+/// `key=value` string in code.
+fn config_in(
+    form: &str,
+    base: &DataSourceConfig,
+    hosts: &[&str],
+    database: &str,
+    properties: &[(&str, &str)],
+) -> DataSourceConfig {
+    let url = format!("postgres://{}/{database}", hosts.join(","));
+    match form {
+        "YAML" | "TOML" => {
+            let written: Vec<(&str, String)> = properties
+                .iter()
+                .map(|(name, value)| (*name, format!("\"{value}\"")))
+                .collect();
+            let written: Vec<(&str, &str)> = written
+                .iter()
+                .map(|(name, value)| (*name, value.as_str()))
+                .collect();
+            read_from_files(
+                &format!("connection-urls-{database}"),
+                &DataSourceConfig {
+                    url,
+                    ..base.clone()
+                },
+                &written,
+            )
+            .into_iter()
+            .find(|(read, _)| *read == form)
+            .map(|(_, config)| config.unwrap_or_else(|e| panic!("{form}: {e}")))
+            .unwrap()
+        }
+        _ => {
+            let url = if form == "key=value" {
+                let (names, ports): (Vec<&str>, Vec<&str>) = hosts
+                    .iter()
+                    .map(|host| host.rsplit_once(':').unwrap())
+                    .unzip();
+                format!(
+                    "host={} port={} dbname={database}",
+                    names.join(","),
+                    ports.join(",")
+                )
+            } else {
+                url
+            };
+            DataSourceConfig {
+                url,
+                data_source_properties: properties
+                    .iter()
+                    .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                    .collect(),
+                ..base.clone()
+            }
+        }
+    }
+}
+
+/// A first host that is dead, a second that is the server: the app's pool and the migrator
+/// connect to the second, in every form of URL, whichever way the first is dead.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_host_is_tried_in_turn_until_one_connects() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let base = cluster.config(GLOBAL);
+    let live = format!("127.0.0.1:{}", port_of(&base.url));
+    let (silent, holder) = silent_server().await;
+    let silent = format!("127.0.0.1:{silent}");
+    let mut n = 0;
+    for (dead, case, properties) in [
+        (
+            "127.0.0.1:1",
+            "a first host that refuses the connection",
+            &[][..],
+        ),
+        (
+            "no-such-host.invalid:5432",
+            "a first host no DNS finds",
+            &[],
+        ),
+        (
+            silent.as_str(),
+            "a first host that takes the connection and never answers, connect_timeout 1",
+            &[("connect_timeout", "1")],
+        ),
+    ] {
+        for form in ["YAML", "TOML", "postgres://", "key=value"] {
+            n += 1;
+            let database = format!("hosts_{n}");
+            cluster
+                .run_sql(GLOBAL, &format!("CREATE DATABASE {database}"))
+                .await;
+            let config = config_in(form, &base, &[dead, &live], &database, properties);
+            let started = Instant::now();
+            let app = app_sees(&config, "current_database()").await.unwrap();
+            let app_took = started.elapsed();
+            let migrator = migrator_saw(&config, "current_database()", &database)
+                .await
+                .unwrap();
+            assert_eq!(
+                (app.as_str(), migrator.as_str()),
+                (&*database, &*database),
+                "{case}, {form}"
+            );
+            if dead == silent {
+                // The first host was given up on after its own second, then the second tried.
+                assert!(
+                    app_took >= Duration::from_millis(900) && app_took < Duration::from_secs(5),
+                    "{form}: {app_took:?}"
+                );
+            }
+        }
+        println!(
+            "{case}: the app and the migrator connected to the second host, from a YAML and a \
+             TOML file (jdbc:postgresql://), a postgres:// URL and a key=value string"
+        );
+    }
+    // Without connect_timeout nothing gives up on a host that never answers, as with libpq: the
+    // second host is never tried, and the caller's wait ends at the pool's connection_timeout.
+    let stuck = DataSourceConfig {
+        connection_timeout: Some(Duration::from_secs(2)),
+        ..config_in("postgres://", &base, &[&silent, &live], "postgres", &[])
+    };
+    let started = Instant::now();
+    let waited = app_sees(&stuck, "current_database()").await.unwrap_err();
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(2) && took < Duration::from_secs(10),
+        "{took:?}: {waited}"
+    );
+    println!(
+        "a first host that never answers, without connect_timeout: the second never tried, the \
+         caller's wait ended by connection_timeout after {took:.1?} ({waited})"
+    );
+    holder.abort();
+}
+
+/// Two servers, the first only reading (`default_transaction_read_only`): the driver's own
+/// choices among the hosts, as libpq makes them. Without a setting the first host is taken; with
+/// `target_session_attrs=read-write` the app and the migrator pass over the one that only reads;
+/// `load_balance_hosts=random` reaches both, in a random order.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_driver_chooses_among_the_hosts_as_libpq_does() {
+    capture_logs();
+    let (reading, writing) = tokio::join!(start(Dialect::Postgres), start(Dialect::Postgres));
+    reading
+        .run_sql(
+            GLOBAL,
+            "ALTER SYSTEM SET default_transaction_read_only = on",
+        )
+        .await;
+    reading.run_sql(GLOBAL, "SELECT pg_reload_conf()").await;
+    let base = writing.config(GLOBAL);
+    let database = base.url.rsplit('/').next().unwrap().to_owned();
+    let url = format!(
+        "postgres://127.0.0.1:{},127.0.0.1:{}/{database}",
+        port_of(&reading.config(GLOBAL).url),
+        port_of(&base.url)
+    );
+    let config = |properties: &[(&str, &str)]| DataSourceConfig {
+        url: url.clone(),
+        data_source_properties: properties
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        ..base.clone()
+    };
+    let read_only = "current_setting('transaction_read_only')";
+    assert_eq!(app_sees(&config(&[]), read_only).await.unwrap(), "on");
+    let read_write = config(&[("target_session_attrs", "read-write")]);
+    assert_eq!(app_sees(&read_write, read_only).await.unwrap(), "off");
+    assert_eq!(
+        migrator_saw(&read_write, read_only, "read-write")
+            .await
+            .unwrap(),
+        "off"
+    );
+    println!(
+        "the first of two servers only reading: taken by default; passed over by the app and the \
+         migrator with target_session_attrs=read-write"
+    );
+    let random = config(&[("load_balance_hosts", "random")]);
+    let mut seen = std::collections::BTreeMap::new();
+    for _ in 0..20 {
+        *seen
+            .entry(app_sees(&random, read_only).await.unwrap())
+            .or_insert(0) += 1;
+    }
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    println!(
+        "load_balance_hosts=random, 20 new pools: the reading server {} times, the writing one {}",
+        seen["on"], seen["off"]
+    );
+}
+
+/// Every host dead: the app and the migrator fail, giving each host's reason, the host named by
+/// its place as written (its name can be a setting's value, never printed), never the password.
+/// One host keeps the driver's own message.
+#[tokio::test(flavor = "multi_thread")]
+async fn when_every_host_fails_each_ones_reason_is_given() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let (silent, holder) = silent_server().await;
+    let login = DataSourceConfig {
+        username: Some("wallet_app".to_owned()),
+        password: Some(PASSWORD.to_owned()),
+        ..cluster.config(GLOBAL)
+    };
+    let silent = format!("127.0.0.1:{silent}");
+    let hosts = ["127.0.0.1:1", "no-such-host.invalid:5432", silent.as_str()];
+    for form in ["YAML", "postgres://", "key=value"] {
+        let config = config_in(
+            form,
+            &login,
+            &hosts,
+            "postgres",
+            &[("connect_timeout", "1")],
+        );
+        let app = app_sees(&config, "'x'").await.unwrap_err();
+        let migrator = Migrator::migrate(&config, [cluster.migrations()])
+            .await
+            .unwrap_err();
+        for shown in [
+            app.to_string(),
+            format!("{app:?}"),
+            migrator.to_string(),
+            format!("{migrator:?}"),
+            format!("{config:?}"),
+        ] {
+            assert!(!shown.contains(PASSWORD), "{form}: the password is shown");
+        }
+        for failed in [app.to_string(), migrator.to_string()] {
+            for expected in [
+                "connecting failed on each of the 3 hosts, tried in turn: ",
+                "host 1 - error connecting to server: Connection refused",
+                "; host 2 - error connecting to server",
+                "; host 3 - connecting timed out after 1s (connect_timeout)",
+            ] {
+                assert!(failed.contains(expected), "{form}: {failed}");
+            }
+            // A host is named by its place: its name can be a setting's value.
+            assert!(!failed.contains("no-such-host"), "{form}: {failed}");
+        }
+        println!("{form}, every host dead: the app and the migrator refused ({app})");
+    }
+    let one = DataSourceConfig {
+        url: "postgres://127.0.0.1:1/postgres".to_owned(),
+        ..login.clone()
+    };
+    let app = app_sees(&one, "'x'").await.unwrap_err().to_string();
+    assert!(
+        app.contains("error connecting to server: Connection refused") && !app.contains("each of"),
+        "{app}"
+    );
+    println!("one host, dead: the driver's own message ({app})");
+    holder.abort();
+    no_password_logged();
+}
+
+/// db-scheduler's connections come from the app's pool: its jobs run on a URL whose first host
+/// is dead, as do the migrations that make its table.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_jobs_run_on_a_url_whose_first_host_is_dead() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let base = cluster.config(GLOBAL);
+    let config = DataSourceConfig {
+        url: format!(
+            "postgres://127.0.0.1:1,127.0.0.1:{}/postgres",
+            port_of(&base.url)
+        ),
+        ..base
+    };
+    Migrator::migrate(&config, [cluster.migrations()])
+        .await
+        .unwrap();
+    let runs = Arc::new(AtomicU32::new(0));
+    let jobs = JobRegistry::builder()
+        .connection_provider(ConnectionProvider::from_config(&config).unwrap())
+        .poll_interval(Duration::from_millis(50))
+        .heartbeat_interval(Duration::from_secs(1))
+        .shutdown_max_wait(Duration::from_secs(2))
+        .with_job(Counting {
+            schedule: FixedDelay::of_millis(200).unwrap(),
+            runs: runs.clone(),
+        })
+        .build()
+        .await
+        .unwrap();
+    jobs.start().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    jobs.stop().await;
+    let runs = runs.load(Ordering::SeqCst);
+    assert!(runs >= 3, "{runs} runs");
+    println!(
+        "a URL whose first host is dead: the migrations made scheduled_tasks, and a 200 ms job \
+         ran {runs} times in 2 s on db-scheduler"
+    );
+}
+
+/// A job that counts its runs.
+struct Counting {
+    schedule: FixedDelay,
+    runs: Arc<AtomicU32>,
+}
+
+impl AsyncDistributedJob for Counting {
+    fn name(&self) -> String {
+        "counting-on-two-hosts".to_owned()
+    }
+
+    fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        Ok(self.schedule)
+    }
+
+    async fn execute(&self, _: &ExecutionContext) -> Result<(), Error> {
+        self.runs.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// MySQL and MariaDB: a URL naming several hosts, in a YAML and a TOML file, is refused when the
+/// file is read, saying why - mysql_async reads one host from a URL - and never repeating it.
+#[test]
+fn mysql_and_mariadb_refuse_several_hosts_from_a_config_file() {
+    for dialect in [Dialect::MySql, Dialect::MariaDb] {
+        let base = DataSourceConfig {
+            username: Some("wallet".to_owned()),
+            password: Some(PASSWORD.to_owned()),
+            ..DataSourceConfig::new(
+                dialect,
+                "mysql://db1.internal:3306,db2.internal:3307/app",
+                5,
+            )
+        };
+        for (format, read) in read_from_files("connection-urls-several", &base, &[]) {
+            let refused = read.expect_err("refused").to_string();
+            assert!(
+                refused.contains(
+                    "The URL names several hosts, and mysql_async, the driver for MySQL and \
+                     MariaDB here, reads one host from a URL"
+                ),
+                "{refused}"
+            );
+            assert!(
+                !refused.contains("db1.internal") && !refused.contains(PASSWORD),
+                "{refused}"
+            );
+            println!("{dialect:?}, two hosts in a {format} file: refused ({refused})");
+        }
+    }
+}

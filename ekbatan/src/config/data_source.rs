@@ -81,7 +81,9 @@ const MYSQL_SSL_MODES: &[&str] = &[
 pub struct DataSourceConfig {
     pub dialect: Dialect,
     /// `postgres://host:port/database`, `mysql://host:port/database`, or `jdbc:sqlite:path` (a
-    /// file, from the working directory when relative; created when missing).
+    /// file, from the working directory when relative; created when missing). A PostgreSQL URL
+    /// may name several hosts, `postgres://db1:5432,db2:5433/database`, tried in turn, or be
+    /// libpq's `key=value` connection string (`host=db1,db2 dbname=database`).
     pub url: String,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -131,7 +133,7 @@ impl DataSourceConfig {
     /// escapes decoded. As in Java, the URL may not carry a login or a secret: a URL gets logged.
     pub fn from_jdbc_url(jdbc_url: &str, maximum_pool_size: u32) -> Result<Self, Error> {
         let (dialect, rest) = dialect_of(jdbc_url)?;
-        check_url(jdbc_url)?;
+        check_url(jdbc_url, dialect)?;
         if dialect == Dialect::Sqlite {
             let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
             let mut config =
@@ -176,7 +178,7 @@ impl DataSourceConfig {
         if self.url.trim().is_empty() {
             return Err(Error::Config("jdbcUrl is required".to_owned()));
         }
-        check_url(&self.url)?;
+        check_url(&self.url, self.dialect)?;
         if self.dialect == Dialect::Sqlite {
             self.validate_sqlite()?;
         }
@@ -476,10 +478,25 @@ fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
     }
     // A Java driver's other forms of the three: `jdbc:mysql:aurora://`, `jdbc:mariadb:sequential://`
     // (failover across hosts), pgjdbc's `jdbc:postgresql:database`.
-    for (prefix, database) in [
-        ("jdbc:postgresql:", "PostgreSQL"),
-        ("jdbc:mysql:", "MySQL"),
-        ("jdbc:mariadb:", "MariaDB"),
+    for (prefix, database, written) in [
+        (
+            "jdbc:postgresql:",
+            "PostgreSQL",
+            "write it jdbc:postgresql://host:port/database (several hosts separated by commas, \
+             tried in turn)",
+        ),
+        (
+            "jdbc:mysql:",
+            "MySQL",
+            "mysql_async, the driver here, reaches one host, written \
+             jdbc:mysql://host:port/database",
+        ),
+        (
+            "jdbc:mariadb:",
+            "MariaDB",
+            "mysql_async, the driver here, reaches one host, written \
+             jdbc:mariadb://host:port/database",
+        ),
     ] {
         if let Some(rest) = url.strip_prefix(prefix) {
             let named = match rest.split_once("://") {
@@ -488,7 +505,7 @@ fn dialect_of(url: &str) -> Result<(Dialect, &str), Error> {
             };
             return Err(Error::Config(format!(
                 "The URL is a form of Java's {database} driver{named} that is not read here: \
-                 Ekbatan for Rust connects to one host, written {prefix}//host:port/database"
+                 {written}"
             )));
         }
     }
@@ -562,9 +579,10 @@ const WHY: &str = ": a URL is logged and repeated where user names and secrets m
                    The URL is not repeated here.";
 
 /// Refuses a URL whose text carries a login or a secret - a user or a password before an `@`,
-/// or a setting in its query that holds one - as Java's `JdbcUrlCredentials` does, and one naming
-/// several hosts. Only names are read, never values; each refused setting is named once.
-fn check_url(url: &str) -> Result<(), Error> {
+/// or a setting in its query that holds one - as Java's `JdbcUrlCredentials` does; and, on MySQL
+/// and MariaDB, one naming several hosts, which their driver doesn't read. Only names are read,
+/// never values; each refused setting is named once.
+fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
     let Some(start) = url.find("://").map(|at| at + 3) else {
         return Ok(());
     };
@@ -642,10 +660,13 @@ fn check_url(url: &str) -> Result<(), Error> {
             listed.join("; ")
         )));
     }
-    if hosts.contains(',') {
+    // PostgreSQL's driver tries several hosts in turn; MySQL's and MariaDB's reads one.
+    if hosts.contains(',') && matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
         return Err(Error::Config(
-            "The URL names several hosts: Ekbatan for Rust connects to one; moving to another \
-             host when one is down is not built. The URL is not repeated here."
+            "The URL names several hosts, and mysql_async, the driver for MySQL and MariaDB \
+             here, reads one host from a URL: a list such as db1,db2 it takes as the name of a \
+             single host, and one with ports, db1:3306,db2:3307, it can't read. Name one host. \
+             The URL is not repeated here."
                 .to_owned(),
         ));
     }
@@ -1192,7 +1213,8 @@ mod tests {
     }
 
     /// Java's two refusals: a URL nothing can be read from, and a database that is named but not
-    /// supported; Java's driver forms are named; several hosts are refused. No URL is repeated.
+    /// supported; Java's driver forms are named; several hosts are refused on MySQL and MariaDB.
+    /// No URL is repeated.
     #[test]
     fn a_url_that_is_not_read_says_why() {
         let message = |url: &str| {
@@ -1229,10 +1251,78 @@ mod tests {
             m.contains("Java's PostgreSQL driver that is not read here"),
             "{m}"
         );
+        assert!(m.contains("several hosts separated by commas"), "{m}");
         let m = message(PASSWORD);
         assert!(m.contains("Cannot determine the database dialect"), "{m}");
-        let m = message("jdbc:postgresql://h1:5432,h2:5432/x");
+        let m = message("jdbc:mysql://h1:3306,h2:3306/x");
         assert!(m.contains("several hosts"), "{m}");
+    }
+
+    /// Several hosts in one URL: PostgreSQL's driver tries each in turn, in every form of URL
+    /// read here, as Java's accepts them; MySQL's and MariaDB's, mysql_async, reads one host from
+    /// a URL, so there a URL naming several is refused, saying so. No URL is repeated.
+    #[test]
+    fn several_hosts_on_postgresql_one_on_mysql() {
+        for (url, kept) in [
+            (
+                "jdbc:postgresql://h1:5432,h2:5433/app",
+                "postgres://h1:5432,h2:5433/app",
+            ),
+            (
+                "postgres://h1:5432,h2:5433/app?sslmode=require",
+                "postgres://h1:5432,h2:5433/app",
+            ),
+            (
+                "postgresql://h1,[::1]:5433/app",
+                "postgres://h1,[::1]:5433/app",
+            ),
+        ] {
+            let config = DataSourceConfig::from_jdbc_url(url, 5).unwrap();
+            config.validate().unwrap();
+            assert_eq!(config.url, kept);
+        }
+        for url in [
+            "postgres://h1:5432,h2:5433/app",
+            "postgres:///app?host=h1,h2",
+            "host=h1,h2 port=5432,5433 dbname=app",
+        ] {
+            DataSourceConfig::new(Dialect::Postgres, url, 5)
+                .validate()
+                .unwrap();
+        }
+        let refused = |message: String| {
+            assert!(
+                message.contains(
+                    "The URL names several hosts, and mysql_async, the driver for MySQL and \
+                     MariaDB here, reads one host from a URL"
+                ),
+                "{message}"
+            );
+            assert!(!message.contains("db1.internal"), "{message}");
+        };
+        for url in [
+            "jdbc:mysql://db1.internal:3306,db2.internal:3307/app",
+            "jdbc:mariadb://db1.internal,db2.internal/app",
+            "mysql://db1.internal,db2.internal/app",
+        ] {
+            refused(
+                DataSourceConfig::from_jdbc_url(url, 5)
+                    .unwrap_err()
+                    .to_string(),
+            );
+        }
+        for dialect in [Dialect::MySql, Dialect::MariaDb] {
+            refused(
+                DataSourceConfig::new(dialect, "mysql://db1.internal,db2.internal/app", 5)
+                    .validate()
+                    .unwrap_err()
+                    .to_string(),
+            );
+        }
+        // What mysql_async does with them, as the message says.
+        let one = mysql_async::Opts::from_url("mysql://h1,h2/app").unwrap();
+        assert_eq!(one.ip_or_hostname(), "h1,h2");
+        assert!(mysql_async::Opts::from_url("mysql://h1:3306,h2:3307/app").is_err());
     }
 
     #[test]
