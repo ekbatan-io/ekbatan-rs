@@ -9,7 +9,10 @@ use chrono::{NaiveDate, NaiveDateTime};
 use mysql_async::prelude::Queryable;
 use mysql_async::{Params, Row, Value};
 
-use super::{Conn, Database, Executed, HistoryRow, SqlError, StatementResult, Warning, java_hash};
+use super::{
+    Conn, Database, Executed, HistoryRow, SqlError, StatementResult, Warning, java_hash,
+    log_sql_error,
+};
 use crate::migration::convert::{EKBATAN_TABLE, MOVED_VERSION, OldSql, SQLX_TABLE, old_lock_key};
 use crate::migration::history::NewRow;
 use crate::migration::statements::{self, Script};
@@ -509,10 +512,7 @@ impl Database for MySql {
         if let Some(name) = self.lock_name.take() {
             let sql = format!("SELECT RELEASE_LOCK('{name}')");
             if let Err(error) = self.run(&sql).await {
-                tracing::error!(
-                    "{}",
-                    error.titled(&format!("Unable to release MySQL named lock: {name}"))
-                );
+                log_sql_error!(format!("Unable to release MySQL named lock: {name}"), error);
             }
         }
         Ok(())

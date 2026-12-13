@@ -79,6 +79,24 @@ impl SqlError {
     }
 }
 
+/// Flyway's `LOG.error(title, exception)`, for a failure it logs and goes on from ("Unable to
+/// rollback transaction"): the line is the title alone, word for word, and the SQL error goes
+/// with it as fields (`sql_state`, `error_code`, `error`), as Flyway's exception goes with its
+/// line. A macro, so the line keeps the target of the module that logs it.
+macro_rules! log_sql_error {
+    ($title:expr, $error:expr) => {{
+        let error: &$crate::migration::database::SqlError = &$error;
+        tracing::error!(
+            sql_state = error.state.as_deref().unwrap_or("null"),
+            error_code = error.code,
+            error = %error.message.trim(),
+            "{}",
+            $title
+        )
+    }};
+}
+pub(crate) use log_sql_error;
+
 /// What one statement of a migration gave back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Executed {

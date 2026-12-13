@@ -22,9 +22,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use chrono::NaiveDateTime;
 use libsqlite3_sys as ffi;
-use tracing::{debug, error, info};
+use tracing::{debug, info};
 
-use super::{Conn, Database, Executed, HistoryRow, SqlError, StatementResult};
+use super::{Conn, Database, Executed, HistoryRow, SqlError, StatementResult, log_sql_error};
 use crate::migration::convert::OldSql;
 use crate::migration::history::NewRow;
 use crate::migration::statements::{self, Script, Syntax};
@@ -640,7 +640,7 @@ impl Database for Sqlite {
             };
             match rolled_back {
                 Ok(()) => debug!("Transaction rolled back"),
-                Err(e) => error!("{}", e.titled("Unable to rollback transaction")),
+                Err(e) => log_sql_error!("Unable to rollback transaction", e),
             }
             return Ok(());
         }

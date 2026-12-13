@@ -1857,6 +1857,29 @@ async fn outside_a_transaction(server: &Server) {
         assert_eq!(result[0].migrations_executed, 1);
         assert!(db.has("u").await);
         db.lines();
+        // A file outside a transaction fails: Flyway, which takes no lock on SQLite, then rolls
+        // back a connection in auto-commit mode, and logs the driver's refusal as its line alone
+        // (the error goes with it, as fields here). Found by the twin runs.
+        let failing = (
+            "V5__failing.sql",
+            "INSERT INTO u VALUES (1);\nINSERT INTO nope VALUES (1);",
+        );
+        let failing_conf = ("V5__failing.sql.conf", "executeInTransaction=false\n");
+        let error = migration_error(
+            db.migrate(&[v1, v2, v3, mixed, failing, failing_conf])
+                .await,
+        );
+        assert!(
+            matches!(
+                error,
+                MigrationError::Failed {
+                    rolled_back: false,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+        assert_line(&db.lines(), Level::ERROR, "Unable to rollback transaction");
     }
     // `.sql.conf` takes a file out of its transaction.
     let conf = Db::fresh(server, "outside_conf").await;

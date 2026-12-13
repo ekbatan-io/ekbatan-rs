@@ -12,7 +12,9 @@ use super::convert::{self, Changed, EKBATAN_TABLE, Moved, SQLX_TABLE};
 use super::database::mysql::MySql;
 use super::database::postgres::Postgres;
 use super::database::sqlite::Sqlite;
-use super::database::{Conn, Database, HistoryRow, SqlError, StatementResult, Warning};
+use super::database::{
+    Conn, Database, HistoryRow, SqlError, StatementResult, Warning, log_sql_error,
+};
 use super::history::{
     AppliedMigration, NewRow, abbreviate_description, abbreviate_script, baseline_marker,
     has_non_synthetic, has_schemas_marker, next_rank,
@@ -465,7 +467,7 @@ impl<'s, D: Database> Runner<'s, D> {
             Err(failure) => {
                 debug!("Rolling back transaction...");
                 if let Err(e) = self.db.rollback(Conn::Main).await {
-                    error!("{}", e.titled("Unable to rollback transaction"));
+                    log_sql_error!("Unable to rollback transaction", e);
                 } else {
                     debug!("Transaction rolled back");
                 }
@@ -1250,7 +1252,7 @@ impl<'s, D: Database> Runner<'s, D> {
                     match self.db.rollback(Conn::Migration).await {
                         Ok(()) => debug!("Transaction rolled back"),
                         Err(e) => {
-                            error!("{}", e.titled("Unable to rollback transaction"));
+                            log_sql_error!("Unable to rollback transaction", e);
                             rollback_failed = true;
                         }
                     }
