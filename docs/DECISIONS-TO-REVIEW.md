@@ -1753,9 +1753,10 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
    shown when DEBUG is on, as Flyway shows it with `-X`).
 5. **The log is Flyway's lines at Flyway's levels**, under `ekbatan::migration`, inside Java
    Ekbatan's span (`ekbatanShard`, `ekbatanTarget`) and between its "Migrating X" and "X is at
-   version V (n applied)" lines. Left out: Flyway's banner, the "Database: <url> (PostgreSQL 17)"
-   line (a URL can hold a password) and the database-version support lines. Nothing at INFO
-   while waiting for the lock, as in Flyway.
+   version V (n applied)" lines, starting with Flyway's "Environment: default" and "Database:
+   jdbc:postgresql:******** (PostgreSQL 17.12)" (corrected, see 21). Left out: the
+   database-version support lines (see 22). Flyway prints no banner through its API. Nothing at
+   INFO while waiting for the lock, as in Flyway.
 6. **`outputQueryResults` is built** (on by default, as in Flyway): a query in a migration logs
    Flyway's ASCII table at INFO. Flyway users see those tables; it is a few lines.
 7. **The session a migration runs in is the app's** (A2's first point): the time zone is UTC
@@ -1815,3 +1816,53 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     A URL naming several hosts is still refused: the reason given was that sqlx read one host;
     now it is that moving to another host when one is down is not built. Allowing it would be a
     new feature, so it is left for you to ask for.
+20. **The check against the release before runs locally, not in CI.** `scripts/old-release-check.sh`
+    builds that release (commit e49cf37) and runs `wallet-example/tests/old_history.rs` with it
+    writing the old history itself, and starting again after the move, as during a rolling
+    deploy. CI runs the same test with the old tables written by the test itself, which the
+    script checks are the same, row for row, as the ones that release writes. That release can't
+    change, and the test checks the exact row the move adds, so CI still catches any change on
+    this side; building a second copy of the framework in CI would add minutes and find nothing
+    more.
+21. **Flyway's "Environment" and "Database" lines are logged** (ledger M25). Item 5 first left
+    the "Database:" line out because a URL can hold a password. The twin runs showed the reason
+    was wrong: Flyway hides everything after the URL's scheme (`jdbc:postgresql:********`), so
+    the line names no host, login or password. Both lines now start every command once
+    connected, as in Flyway. ekbatan-rs writes the line from the scheme and the server's
+    version, never from the URL; `password_never_shown` runs the migrator with a real password
+    and checks every line.
+22. **Flyway's database-version support lines are left out** (ledger M26): the refusal of very
+    old servers (below PostgreSQL 9.0, MySQL 5.1, MariaDB 5.1), INFO "... is outside of Redgate
+    community support" (below PostgreSQL 10, MySQL 8.0, MariaDB 10.3) and WARN "Using ... which
+    is newer than the version Flyway has been verified with" (above PostgreSQL 18, MySQL 9.4,
+    MariaDB 12.3). They speak of Redgate's support and of the versions Redgate tested Flyway
+    with, which say nothing true about ekbatan-rs. On the versions Ekbatan supports, Flyway logs
+    none of them either.
+23. **Settings are read when Flyway reads them** (ledger S39). A `target`, an ignore pattern or
+    a baseline version that can't be read was refused before connecting, by every command.
+    Flyway 13 reads each one only when a command needs it: `info` with a bad pattern runs, and
+    `migrate` with a bad baseline version runs unless it baselines. The twin runs measured where
+    each command reads each one (`refused_settings`, 21 steps), and ekbatan-rs now does the
+    same: Flyway's error, after the "Environment" and "Database" lines. A missing schema (an
+    empty `search_path`, a MySQL URL naming no database) is refused the same way, after those
+    two lines (`no_schema_at_all`). Visible to an app: these come back as `Error::Migration`
+    (Flyway's error for that target) where they were `Error::Config`. The two refusals Java's
+    `FlywayMigrator` makes itself (no target, a blank location) stay `Error::Config`, before
+    anything connects.
+24. **Two differences kept on purpose** (ledger R24, L10). R24: Flyway names a duplicate
+    version's two files in the order of a hash set, which changes from one start of Java to the
+    next; ekbatan-rs names them in one fixed order. L10: real Flyway never finishes a `CREATE
+    INDEX CONCURRENTLY` file under its default PostgreSQL lock (the index waits for the
+    transaction that lock keeps open; measured); ekbatan-rs runs it. Copying a hang or a random
+    order would help no one. The docs say to use `postgresql_transactional_lock(false)` when
+    Flyway may run the same files; under it both run them.
+25. **The twin runs run in CI** (`.github/workflows/flyway-twins.yml`) when the migrator, the
+    connection code, the twin runs or `Cargo.lock` change, and on demand; not on every push,
+    since a full run takes about 5 minutes and only proves something when those change.
+    Flyway's jars and the JDBC drivers come from Maven Central, each checked against a pinned
+    SHA-256. Every action ref was checked with `gh api` (`actions/checkout@v7`,
+    `actions/setup-java@v6`, `Swatinem/rust-cache@v2.9.3`). The job has not run yet: downloads
+    aren't allowed on this machine, so its download path was run with a stand-in for `curl` that
+    serves the same jars from the local caches (the URLs, the checksum check and the reuse of
+    fetched jars all ran; a changed jar was refused). Its first real run is the next push that
+    touches those files.

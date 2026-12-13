@@ -249,7 +249,10 @@ A file runs **outside a transaction**, each statement committing on its own, whe
   `SUBSCRIPTION`, `ALTER SYSTEM`, `VACUUM`, `REINDEX SCHEMA` / `DATABASE` / `SYSTEM`,
   `DISCARD ALL`, and before PostgreSQL 12 `ALTER TYPE ... ADD VALUE`. The log line says
   `[non-transactional]`. A file holding both kinds is refused, as in Flyway, unless
-  `.mixed(true)`;
+  `.mixed(true)`. One difference: real Flyway never finishes a `CREATE INDEX CONCURRENTLY` file
+  under its default lock (the index waits for the transaction that lock keeps open), while this
+  migrator runs it. If Flyway may run the same files, use the session lock,
+  `.postgresql_transactional_lock(false)`, under which both run it;
 - its `.sql.conf` says `executeInTransaction=false`, or the builder says
   `.execute_in_transaction(false)` for every file;
 - its very first line is `-- no-transaction`, the mark the releases before this one used. It
@@ -386,7 +389,11 @@ release, not added by a newer one.
 failed! Changes successfully rolled back.` Fix the file and start again.
 
 A PostgreSQL file that runs [outside a transaction](#how-a-file-is-run) is different: a failure
-half-way leaves what it already did, and the run is recorded as failed. Write such a file so it
+half-way leaves what it already did (`rolled_back: false`). With the default lock nothing is
+recorded, as in Flyway: the failed row is written in the lock's transaction, and the failure
+rolls that back too, so the next run applies the file again. With
+`.postgresql_transactional_lock(false)` the run is recorded as failed, and the next run refuses
+until [`repair()`](#repairing-the-history) removes the row. Either way, write such a file so it
 is safe to run twice: `CREATE INDEX CONCURRENTLY IF NOT EXISTS`.
 
 **On MySQL and MariaDB** every schema change commits the moment it runs. So a file with a schema
@@ -514,8 +521,18 @@ Each is Flyway's setting of the same name:
 | `.lock_retry_count(n)` | `lockRetryCount` (PostgreSQL) | 50 |
 | `.postgresql_transactional_lock(false)` | `postgresql.transactional.lock` | true |
 
+A value Flyway can't read - a `target`, an `ignore_migration_patterns` entry or a
+`baseline_version` that isn't valid - fails only a command that reads it, once connected, with
+Flyway's error, as `Error::Migration`: `info()` reads the target; `validate()` the patterns, then
+the target; `repair()` the patterns; `migrate()` the patterns, then the target, and the baseline
+version only when it baselines; `baseline()` the baseline version. An empty list of targets or a
+blank location is refused before anything connects, as `Error::Config`, as in Java's Ekbatan.
+
 The connection settings - URL, login, TLS, timeouts - are the app's `DataSourceConfig`, not
-Flyway's `url`, `user` and `password`.
+Flyway's `url`, `user` and `password`. The history lives in the schema the connection points at:
+PostgreSQL's current schema (the first one on the `search_path` that exists), or the database in
+a MySQL or MariaDB URL. With none - an empty `search_path`, a URL naming no database - every
+command fails once connected, with Flyway's error.
 
 ## Several processes at once
 
@@ -549,6 +566,8 @@ the span (`ekbatanShard`, `ekbatanTarget`):
 
 ```
 Migrating default (0:0)
+Environment: default
+Database: jdbc:postgresql:******** (PostgreSQL 17.12)
 Schema history table "public"."flyway_schema_history" does not exist yet
 Successfully validated 3 migrations (execution time 00:00.001s)
 Creating Schema History table "public"."flyway_schema_history" ...
@@ -560,10 +579,13 @@ Successfully applied 3 migrations to schema "public", now at version v1.1 (execu
 default (0:0) is at version 1.1 (3 applied)
 ```
 
-A run with nothing to do says `Schema "public" is up to date. No migration necessary.` Locations
-with no migration files in them give a `WARN`: `No migrations found. Are your locations set up
-correctly?`. Flyway's opening lines naming the database's URL and Flyway's edition are left out:
-a URL can hold a password.
+Every command starts, once connected, with Flyway's two opening lines: `Environment: default`,
+then `Database:` with the URL hidden after its scheme, as Flyway hides it (`jdbc:mysql:` and
+`jdbc:mariadb:` on those databases), and the database's version. A run with nothing to do says
+`Schema "public" is up to date. No migration necessary.` Locations with no migration files in
+them give a `WARN`: `No migrations found. Are your locations set up correctly?`. Flyway's lines
+about the database versions Redgate supports or has tested Flyway with are left out: they say
+nothing about this migrator.
 
 ## Writing the first migration
 

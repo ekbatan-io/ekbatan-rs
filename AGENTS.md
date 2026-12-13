@@ -86,6 +86,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   matches on the connection in `with_connection`.
 - Supported databases: PostgreSQL, MySQL, MariaDB. A change to the database layer is proven on
   all three (`cargo test`, needs Docker).
+- The migrator is Flyway 13.10.3 as a user sees it (`docs/FLYWAY-LEDGER.md`). A change to it is
+  also run beside real Flyway on the three databases: `scripts/flyway-twins/run.sh` (needs a
+  JDK and Docker; CI's `flyway-twins.yml` runs it when the migrator changes). A difference the
+  ledger doesn't allow fails the run.
 - 2-week rule: a crate release is adopted only once it is at least 14 days old, transitive ones
   included. Stable cargo has no date cutoff, so young transitive crates are pinned in `age-pins/`.
 - The toolchain is pinned in `rust-toolchain.toml`.
