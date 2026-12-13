@@ -1809,3 +1809,9 @@ The ledger is `docs/FLYWAY-LEDGER.md`; these are the calls made on the way.
     contain blank values"). Flyway itself would read no location; the release before refused an
     empty list. Found by the ported `FlywayMediumTest.noLocations`. `Migrator` is Java's
     `FlywayMigrator`, so its builder follows Java's.
+19. **Settings and refusals that came from sqlx are kept, each with its true reason now.**
+    `statement-cache-capacity` (sqlx's name) still turns the app connections' statement cache off
+    with `0`; the migrator sends no prepared statements, as Flyway sends its statements as text.
+    A URL naming several hosts is still refused: the reason given was that sqlx read one host;
+    now it is that moving to another host when one is down is not built. Allowing it would be a
+    new feature, so it is left for you to ask for.

@@ -190,14 +190,15 @@ Migrator::builder()
 let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
-The migrations are plain SQL files with Flyway's names (`V0001__eventlog.sql`), applied by
-sqlx's migrator from inside your program. There is no separate tool to install.
+The migrations are plain SQL files with Flyway's names (`V0001__eventlog.sql`), applied from
+inside your program by Flyway's rules, on the app's own connections. There is no separate tool to
+install.
 
 - Each shard's primary database is migrated in turn. The first failure stops the run, and the
   log names the shards that were already migrated.
-- Each applied file is recorded in `_sqlx_migrations` with a checksum. An applied file that has
-  since been edited, renamed or deleted is refused, so the files and the database never quietly
-  disagree; `repair()` records a change that was meant.
+- Each applied file is recorded in Flyway's table, `flyway_schema_history`, with a checksum. An
+  applied file that has since been edited, renamed or deleted is refused, so the files and the
+  database never quietly disagree; `repair()` records a change that was meant.
 - The database is locked while it is migrated, so several replicas starting at once is safe:
   one migrates, the others wait.
 - `embed_migrations!("migrations")` builds the files into the binary, so a deployed service

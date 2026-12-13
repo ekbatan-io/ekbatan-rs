@@ -2,11 +2,8 @@
 layout: ../../layouts/DocLayout.astro
 title: Wiring a service
 activeSection: learn
-lead: Every object a service needs, built from one config file and closed in the right order, with a separate connection pool for each kind of work.
+lead: "Every object a service needs, built from one config file and closed in the right order, with a separate connection pool for each kind of work."
 ---
-
-import ModeTabs from "../../components/ModeTabs.astro";
-import LearnPager from "../../components/LearnPager.astro";
 
 A service is wired by hand, in one function. There is no container, no scanning and no
 attribute to register things with. You list the parts, in the order they are needed, and you
@@ -24,8 +21,7 @@ One function that builds everything and returns one value, and one function that
 `App` and `Worker` are the examples' own types, not ekbatan's: you write yours to hold what your
 service needs.
 
-<ModeTabs>
-<div slot="sync">
+**Blocking**
 
 ```rust
 /// The running worker.
@@ -48,8 +44,7 @@ impl Worker {
 }
 ```
 
-</div>
-<div slot="async">
+**Async**
 
 ```rust
 /// The running service: its routes, and what must be stopped when it ends.
@@ -71,9 +66,6 @@ impl App {
     }
 }
 ```
-
-</div>
-</ModeTabs>
 
 `start` does five things, in this order:
 
@@ -166,8 +158,7 @@ settings in [Connecting](/reference/connecting/).
 
 ## Migrate before anything opens a pool
 
-<ModeTabs>
-<div slot="sync">
+**Blocking**
 
 ```rust
 let sharding = config
@@ -185,8 +176,7 @@ block_on(
 let registry = DatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
-</div>
-<div slot="async">
+**Async**
 
 ```rust
 let sharding = config
@@ -203,17 +193,15 @@ Migrator::builder()
 let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 ```
 
-</div>
-</ModeTabs>
-
-The migrations are plain SQL files with Flyway's names (`V0001__eventlog.sql`), applied by
-sqlx's migrator from inside your program. There is no separate tool to install.
+The migrations are plain SQL files with Flyway's names (`V0001__eventlog.sql`), applied from
+inside your program by Flyway's rules, on the app's own connections. There is no separate tool to
+install.
 
 - Each shard's primary database is migrated in turn. The first failure stops the run, and the
   log names the shards that were already migrated.
-- Each applied file is recorded in `_sqlx_migrations` with a checksum. An applied file that has
-  since been edited, renamed or deleted is refused, so the files and the database never quietly
-  disagree; `repair()` records a change that was meant.
+- Each applied file is recorded in Flyway's table, `flyway_schema_history`, with a checksum. An
+  applied file that has since been edited, renamed or deleted is refused, so the files and the
+  database never quietly disagree; `repair()` records a change that was meant.
 - The database is locked while it is migrated, so several replicas starting at once is safe:
   one migrates, the others wait.
 - `embed_migrations!("migrations")` builds the files into the binary, so a deployed service
@@ -231,8 +219,7 @@ with no `Arc`. See [Sharding](/reference/sharding/#blocking-or-async-registry).
 
 ## Register what exists
 
-<ModeTabs>
-<div slot="sync">
+**Blocking**
 
 ```rust
 let wallets = Arc::new(WalletRepository::new(registry.clone()));
@@ -262,8 +249,7 @@ let executor = Arc::new(
 );
 ```
 
-</div>
-<div slot="async">
+**Async**
 
 ```rust
 let wallets = Arc::new(WalletRepository::new(registry.clone()));
@@ -295,9 +281,6 @@ let executor = Arc::new(
         .build()?,
 );
 ```
-
-</div>
-</ModeTabs>
 
 The framework knows exactly what you put in a registry, and nothing else. That is a real trade:
 
@@ -348,8 +331,7 @@ are several shards. See [Keyed locks](/reference/keyed-locks/) and
 
 ## The jobs and the event handler
 
-<ModeTabs>
-<div slot="sync">
+**Blocking**
 
 ```rust
 let jobs_config = match &config.jobs {
@@ -379,8 +361,7 @@ let jobs = block_on(jobs.build())?;
 block_on(jobs.start())?;
 ```
 
-</div>
-<div slot="async">
+**Async**
 
 ```rust
 let jobs_config = match &config.jobs {
@@ -408,9 +389,6 @@ let jobs = jobs.build().await?;
 jobs.start().await?;
 ```
 
-</div>
-</ModeTabs>
-
 `ekbatan.jobs` and `ekbatan.local-event-handler` are read here, by the app, not by ekbatan on
 its own. The event handler stays off until `local-event-handler.handling.enabled` is `true`.
 
@@ -421,8 +399,7 @@ is about the handler itself.
 
 ## Start and stop
 
-<ModeTabs>
-<div slot="sync">
+**Blocking**
 
 ```rust
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -451,8 +428,7 @@ fn ctrlc_on(stop: mpsc::Sender<()>) {
 }
 ```
 
-</div>
-<div slot="async">
+**Async**
 
 ```rust
 #[tokio::main]
@@ -473,9 +449,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-
-</div>
-</ModeTabs>
 
 The order matters: **stop taking work before closing what the work runs on.**
 
@@ -550,8 +523,6 @@ rather answer "busy, retry".
 
 **Never call `ekbatan::blocking` from an axum handler.** See
 [Blocking or async?](/learn/blocking-or-async/#the-one-mistake-the-blocking-api-inside-async-code).
-
-<LearnPager current="wiring-a-service" />
 
 ## See also
 

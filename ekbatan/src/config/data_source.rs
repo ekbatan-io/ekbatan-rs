@@ -434,8 +434,8 @@ fn check_url(url: &str) -> Result<(), Error> {
     }
     if hosts.contains(',') {
         return Err(Error::Config(
-            "The URL names several hosts: Ekbatan for Rust connects to one, as the migrator's \
-             driver reads one. The URL is not repeated here."
+            "The URL names several hosts: Ekbatan for Rust connects to one; moving to another \
+             host when one is down is not built. The URL is not repeated here."
                 .to_owned(),
         ));
     }

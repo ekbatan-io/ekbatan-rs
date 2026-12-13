@@ -1,5 +1,9 @@
 # Migrator: as Java's and Python's where it matters (ledger)
 
+**Superseded on 2026-12-13 by `docs/FLYWAY-LEDGER.md` (A2):** the migrator no longer runs on
+sqlx; it runs Flyway 13.10.3's rules on the app's own drivers, with Flyway's history table. This
+ledger is kept as the record of the work before.
+
 Asked by the user on 2026-12-07, item by item. The migrator stays on sqlx's (the user's
 decision): sqlx still runs each file, writes its history row (`_sqlx_migrations`) and takes the
 lock; our code reads the history and decides what runs, as Flyway and ekbatan-py's migrator do.

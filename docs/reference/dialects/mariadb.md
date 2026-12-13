@@ -15,7 +15,7 @@ Close enough to MySQL to share a driver, and where it is not: MariaDB has a uuid
 | timestamps | `DATETIME(6)`, holding UTC |
 | `RETURNING` | on inserts, yes; on updates, no |
 | keyed lock | `SqlKeyedLockProvider`: `GET_LOCK`, server-wide names |
-| migration lock | `GET_LOCK`, named after the database |
+| migration lock | Flyway's `GET_LOCK`, named after the database and the history table |
 | TLS | used when the server offers it (`sslmode=preferred`); MariaDB 11.8 offers it by default |
 | tested against | `mariadb:11.8` |
 

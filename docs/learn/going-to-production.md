@@ -72,16 +72,17 @@ Either way:
   had already migrated**. Half-migrated shards are a state an operator has to reason about, so
   the log says which half;
 - an applied file that has since been edited, renamed or deleted is refused, and so is a new
-  file numbered below one already applied. Fix forward with a new file; when a change was meant,
-  `repair()` records it;
-- an older release starts against a database a newer release migrated further, and logs at
-  `WARN` what it leaves alone, so a rollback is not blocked by the newer release's migrations;
+  file numbered below one already applied, as Flyway refuses them. Fix forward with a new file;
+  when a change was meant, `repair()` records it;
+- an older release starts against a database a newer release migrated further, and logs a `WARN`
+  naming the newer version, so a rollback is not blocked by the newer release's migrations;
 - migrate each primary over a **direct connection**. A pooler in front of the database, such as
   PgBouncer in transaction mode, drops the session lock the migration relies on;
-- the history is kept in `_sqlx_migrations`, and `_ekbatan_migrations` for repeatable
-  migrations. A database migrated by Java's Flyway (which keeps `flyway_schema_history`) is not
-  seen as migrated here, and the other way round. Do not point both at one database's schema
-  history;
+- the history is kept in Flyway's table, `flyway_schema_history`, row for row as Flyway keeps
+  it, so a database migrated by Java's Flyway is carried on here, and the other way round. On a
+  database migrated by a release before this one, the first start moves the history there. The
+  old tables are kept, with a row that still lets that release's instances start during a
+  rolling deploy, but stops them applying migrations;
 - build the files into the binary with `embed_migrations!("migrations")`, so the deployed
   service does not need a `migrations` folder beside it. Add
   `println!("cargo:rerun-if-changed=migrations");` to `build.rs`, or a file added later is left

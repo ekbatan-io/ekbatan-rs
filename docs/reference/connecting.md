@@ -186,8 +186,7 @@ The rules:
 ## PostgreSQL's environment and `.pgpass`
 
 On PostgreSQL, what the config leaves out is read from libpq's environment variables, as psql
-reads them: the app's connections read them as the migrator's do (its driver, sqlx, reads them
-there), so the two connect alike.
+reads them, for the app's connections and the migrator's alike: both are made by the same code.
 
 | variable | used for |
 | --- | --- |

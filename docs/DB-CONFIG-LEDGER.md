@@ -3,6 +3,9 @@
 Asked by the user on 2026-12-12: "the database configs and their capabilities that both java and
 python have some good things on it, i want us to have similar good things for rust as well".
 
+Since A2 (2026-12-13, `docs/FLYWAY-LEDGER.md`) the migrator connects through the app's own
+connection code and sqlx is gone: where a row below names sqlx, it describes the state before.
+
 How: every config source and test file of the three ports was listed and read whole, then each
 capability was set side by side. A lead was checked by a run (`ekbatan/tests/zz_probe.rs`, P1-P12,
 deleted after) before it became a row; "P" in a row names that probe.
@@ -32,7 +35,7 @@ not in the first read.
 | C1 | the URL is required and names the database | jOOQ reads the scheme | SQLAlchemy's scheme | jdbc: and plain schemes | same | |
 | C2 | "unsupported database" and "can't read the URL" are two messages; the scheme named only when it is a plain word | yes | yes | one message for both (P10) | built | Java's two messages (`a_url_that_is_not_read_says_why`) |
 | C3 | Java's driver forms (`jdbc:mysql:aurora:`, `jdbc:mariadb:sequential:` ...) | read as MySQL / MariaDB, with the driver's failover | - | "cannot determine" (P10) | built | refused by name, pointing to `jdbc:mysql://`: one host is all Rust's drivers reach (`a_url_that_is_not_read_says_why`) |
-| C4 | several hosts in one URL (failover) | pgjdbc, `targetServerType` | libpq, `target_session_attrs` | the app connects (tokio-postgres reads several hosts), migrations fail on the URL (P10) | built | refused with a clear message, by `validate` too; failover itself not built: the migrator's driver (sqlx) reads one host (`a_url_that_is_not_read_says_why`) |
+| C4 | several hosts in one URL (failover) | pgjdbc, `targetServerType` | libpq, `target_session_attrs` | the app connects (tokio-postgres reads several hosts), migrations fail on the URL (P10) | built | refused with a clear message, by `validate` too; failover itself not built (until A2 the migrator's driver, sqlx, also read one host; since A2 the refusal's reason is that failover is not built) (`a_url_that_is_not_read_says_why`) |
 | C5 | no error repeats the URL | yes | yes | yes | same | |
 | C6 | username optional; a blank one refused | yes | yes | yes | same | |
 | C7 | password optional; the empty string is a valid one | yes | yes | yes | same | |

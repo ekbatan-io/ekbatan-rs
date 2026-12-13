@@ -47,7 +47,8 @@ and tested on PostgreSQL 17, MySQL 8.4 and MariaDB 11.8.
 - **The framework's own tables** (`eventlog.events`, `eventlog.event_notifications`, `scheduled_tasks`): its
   own `table!`s and Diesel queries; lock SQL (`pg_advisory_lock`, `GET_LOCK`) as `sql_query` per database.
 - **Migrations:** stay on sqlx's migration engine (a vetted subsystem; see DECISIONS-TO-REVIEW), so sqlx stays a
-  dependency for migrations and for schemagen's build-time schema reading only.
+  dependency for migrations and for schemagen's build-time schema reading only. (Since A2, 2026-12-13, the
+  migrator and schemagen run on the app's own drivers and sqlx is gone: `docs/FLYWAY-LEDGER.md`.)
 
 ## Steps
 

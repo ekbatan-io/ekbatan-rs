@@ -207,8 +207,9 @@ grows. The examples use it on PostgreSQL.
 ## Adding another database
 
 Only these three are supported. Another one takes a change to the framework itself: a Diesel
-backend that diesel-async can drive, sqlx support for its migrations, the per-database statements
-above, the lock provider, and schemagen's type mapping.
+backend that diesel-async can drive, the migrator's part for that database (its history table,
+its lock and how it runs a file, as Flyway's), the per-database statements above, the lock
+provider, and schemagen's type mapping.
 
 ## See also
 

@@ -46,13 +46,16 @@
   Flyway file names, per-shard targets, no-transaction files, `embed_migrations!`. Example:
   Java's migration files per database; tests migrate with it. Since EKB-0069 the framework
   decides what runs, as Flyway does: Flyway's checks, older releases, repeatable migrations,
-  `repair()`, and the lock on MariaDB (docs/MIGRATOR-LEDGER.md).
+  `repair()`, and the lock on MariaDB (docs/MIGRATOR-LEDGER.md). Since A2 (EKB-0103..,
+  2026-12-13) it is Flyway 13.10.3 on the app's own drivers: Flyway's history table, checks,
+  commands, lock and messages, the old history moved over on first start, sqlx gone
+  (docs/FLYWAY-LEDGER.md).
 - Code generation (item 6): `ekbatan-schemagen` from `build.rs` (Docker, migrations, reflect,
   write `$OUT_DIR/schema.rs`), `ekbatan::include_schema!()`, `ForcedType`. The example's schema
   is generated now.
 - Configs (item 7): `ShardingConfig` / `ShardGroupConfig` / `ShardMemberConfig`,
   `EkbatanConfig` (Java's `ekbatan:` section from a YAML, TOML or JSON file or a parsed tree,
-  `${VAR}`), `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (sqlx's names), Java's
+  `${VAR}`), `DataSourceConfig::from_jdbc_url`, `dataSourceProperties` (named as sqlx named them, kept since A2), Java's
   checks, `DatabaseRegistry::from_sharding_config`, `Migrator::targets`.
 - Distributed jobs and keyed locks (item 9): `distributed_jobs` (`JobRegistry` on the
   `db-scheduler` crate, as Java's on db-scheduler: each job a recurring task on

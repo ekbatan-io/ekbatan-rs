@@ -216,9 +216,10 @@ Java names an exception's class, a line names the error's kind (`StaleRecord`, `
 `Action`): `WalletDepositMoneyAction failed: StaleRecord: wallets 0193... is no longer at
 version 3`.
 
-The libraries underneath log under their own names: `mysql_async` through `tracing`,
-`tokio_postgres` through the `log` crate (seen only with a `log` bridge such as `tracing-log`),
-and sqlx, which runs the migrations, under `sqlx`.
+The libraries underneath log under their own names: `mysql_async` through `tracing`, and
+`tokio_postgres` through the `log` crate (seen only with a `log` bridge such as `tracing-log`).
+The migrator logs Flyway's lines under `ekbatan::migration`, a database's notices and warnings
+among them (`DB: ...`).
 
 ## Not instrumented
 

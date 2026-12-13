@@ -15,7 +15,7 @@ Native UUID, JSONB, RETURNING, advisory locks, and TLS when the server offers it
 | timestamps | `TIMESTAMP` (without time zone), holding UTC |
 | `RETURNING` | yes, on inserts and updates |
 | keyed lock | `SqlKeyedLockProvider`: `pg_advisory_lock` |
-| migration lock | an advisory lock, per database |
+| migration lock | Flyway's advisory lock, held by a transaction, per database |
 | TLS | used when the server offers it (`sslmode=prefer`); `verify-full` checks the certificate |
 | tested against | `postgres:17-alpine`; TLS against `postgres:17` |
 
@@ -74,9 +74,9 @@ index holds only the rows still waiting, and stays small however large the table
 **Many ids in one read** are sent as one array parameter: `id = ANY($1)`. So
 `find_all_by_ids` sends the same statement however many ids it is given.
 
-**`CREATE INDEX CONCURRENTLY`** refuses to run inside a transaction. Mark its migration file with
-`-- no-transaction` as its first line, and write it so it can run twice
-(`IF NOT EXISTS`): see [Migrations](/reference/migrations/#outside-a-transaction).
+**`CREATE INDEX CONCURRENTLY`** refuses to run inside a transaction, so a migration file holding
+it runs outside one, as in Flyway; keep it in a file of its own, and write it so it can run
+twice (`IF NOT EXISTS`): see [Migrations](/reference/migrations/#how-a-file-is-run).
 
 **Advisory locks are per database.** A keyed lock on one shard's database does not block the same
 key on another's, even on one server. A pooler that changes connections between statements

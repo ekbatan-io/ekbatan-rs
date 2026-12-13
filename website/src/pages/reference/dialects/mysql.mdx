@@ -18,7 +18,7 @@ lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fu
 | timestamps | `DATETIME(6)`, holding UTC |
 | `RETURNING` | **no** |
 | keyed lock | `SqlKeyedLockProvider`: `GET_LOCK`, server-wide names |
-| migration lock | `GET_LOCK`, named after the database |
+| migration lock | Flyway's `GET_LOCK`, named after the database and the history table |
 | TLS | used when the server offers it (`sslmode=preferred`); MySQL 8.4 offers it by default |
 | tested against | `mysql:8.4` |
 
