@@ -241,10 +241,13 @@ async fn insert_events(db: &mut AsyncDb<'_>, entities: &[EventEntity]) -> Result
             AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
             AnyConnection::Mysql(connection) => insert.execute(connection).await?,
             AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
-            AnyConnection::Sqlite(_) => {
-                return Err(Error::Invalid(
-                    "the event log doesn't run on SQLite yet".to_owned(),
-                ));
+            // Diesel writes SQLite's multi-row INSERT on its blocking connection only.
+            AnyConnection::Sqlite(connection) => {
+                connection
+                    .spawn_blocking(move |connection| {
+                        diesel::RunQueryDsl::execute(insert, connection)
+                    })
+                    .await?
             }
         };
         Ok(())
@@ -254,6 +257,10 @@ async fn insert_events(db: &mut AsyncDb<'_>, entities: &[EventEntity]) -> Result
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = events)]
+// A `None` is written as NULL, as Java's jOOQ writes it, not as `DEFAULT` (the columns' default
+// is NULL either way): SQLite has no `DEFAULT` in a multi-row INSERT, and Diesel would write
+// such a batch row by row in a transaction of its own.
+#[diesel(treat_none_as_default_value = false)]
 struct EventRow {
     id: DbUuid,
     namespace: String,

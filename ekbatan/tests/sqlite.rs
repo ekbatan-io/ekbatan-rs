@@ -1,6 +1,6 @@
 //! SQLite under the framework, below the repositories: how a file is opened and set up, every
 //! column type the framework writes, money and times as SQLite keeps them, the one writer at a
-//! time (transactions, busy waits, many writers), a dropped
+//! time (transactions, busy waits, many writers), the event log in the app's file, a dropped
 //! call, and a process killed in the middle of a write. Each test has a file of its own.
 
 use std::sync::Arc;
@@ -822,6 +822,46 @@ async fn readers_read_while_a_writer_writes() {
     assert_eq!(
         number(&provider, "SELECT value FROM counters WHERE id = 1").await,
         7
+    );
+    provider.close().await;
+}
+
+// ---------------------------------------------------------------- the event log's tables
+
+diesel::table! {
+    eventlog.events (id) {
+        id -> Integer,
+        namespace -> Text,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_event_log_s_tables_are_the_app_file_s_own() {
+    let db = TempDb::new("eventlog");
+    let provider = db.provider(1, &[]);
+    run(
+        &provider,
+        "CREATE TABLE events (id INTEGER NOT NULL PRIMARY KEY, namespace TEXT NOT NULL)",
+    )
+    .await;
+    // the framework's SQL names "eventlog"."events", as on the other databases
+    provider
+        .db()
+        .execute(
+            diesel::insert_into(events::table)
+                .values((events::id.eq(1), events::namespace.eq("wallets"))),
+        )
+        .await
+        .unwrap();
+    let names: Vec<String> = provider
+        .db()
+        .load(events::table.select(events::namespace))
+        .await
+        .unwrap();
+    assert_eq!(names, ["wallets"]);
+    assert_eq!(
+        number(&provider, "SELECT count(*) AS value FROM main.events").await,
+        1
     );
     provider.close().await;
 }

@@ -3,6 +3,9 @@
 //! The connection type is db-scheduler's ([`db_scheduler::jdbc::sqlite`]), so a connection of
 //! Ekbatan's pools is lent to the distributed jobs as it is: Diesel's `SqliteConnection` on
 //! tokio's blocking threads, every transaction started `BEGIN IMMEDIATE`. Ekbatan adds:
+//! - its event log in the app's own file (`events`, `event_notifications`), as ekbatan-py keeps
+//!   it, so the events commit with the app's rows: the `eventlog.` its SQL names on the other
+//!   databases is left out on SQLite (an attached file would commit on its own);
 //! - the `decimal` collation, for money kept as text (see `decimal.rs`).
 
 use std::cmp::Ordering;
@@ -14,12 +17,19 @@ pub use db_scheduler::jdbc::sqlite::{
     AsyncSqliteConnection, BlockingThreads, DEFAULT_BUSY_TIMEOUT, SqliteConnection, SqliteSettings,
 };
 
+/// The event log's tables as the framework's queries name them (Diesel quotes a name with
+/// backticks on SQLite), and as SQLite's file holds them.
+pub(crate) const EVENTLOG_TABLES: &[db_scheduler::jdbc::sqlite::Rename] = &[
+    ("`eventlog`.`events`", "`events`"),
+    ("`eventlog`.`event_notifications`", "`event_notifications`"),
+];
+
 /// Opens a connection of Ekbatan's to the file at `path`.
 pub(crate) fn open(
     path: &str,
     settings: &SqliteSettings,
 ) -> diesel::ConnectionResult<SqliteConnection> {
-    let mut connection = SqliteConnection::open(path, settings, &[])?;
+    let mut connection = SqliteConnection::open(path, settings, EVENTLOG_TABLES)?;
     register_decimal_collation(connection.diesel())
         .map_err(diesel::ConnectionError::CouldntSetupConfiguration)?;
     Ok(connection)

@@ -1,6 +1,7 @@
 //! The framework tables' column types on Diesel (docs/DIESEL-REWRITE.md, step 6), on each
-//! database: JSON (`jsonb` / `JSON`), BOOLEAN, binary data and instants (`timestamptz` /
-//! `TIMESTAMP(6)`) read back equal, and MySQL / MariaDB sessions run in UTC, as they always have.
+//! database: JSON (`jsonb` / `JSON` / SQLite's text), BOOLEAN, binary data and instants
+//! (`timestamptz` / `TIMESTAMP(6)` / SQLite's UTC text) read back equal, and MySQL / MariaDB
+//! sessions run in UTC, as they always have.
 
 mod common;
 
@@ -106,6 +107,11 @@ async fn on_mysql() {
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mariadb() {
     round_trips(Dialect::MariaDb).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    round_trips(Dialect::Sqlite).await;
 }
 
 async fn round_trips(dialect: Dialect) {
@@ -230,7 +236,7 @@ async fn round_trips(dialect: Dialect) {
     assert_eq!(none, 0, "no row matched");
     say("an UPDATE counts the rows it matched, changed or not");
 
-    if dialect != Dialect::Postgres {
+    if matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
         let zone: Value = diesel::sql_query("SELECT @@session.time_zone AS value")
             .get_result(conn.connection())
             .await

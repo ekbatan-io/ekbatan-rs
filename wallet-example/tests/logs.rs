@@ -45,6 +45,11 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 // -- the log -------------------------------------------------------------------------------------
 
 /// (level, message) of each line `ekbatan` logged, DEBUG included.
@@ -202,7 +207,8 @@ impl std::fmt::Display for Flaky {
 impl std::error::Error for Flaky {}
 
 /// Java's event log, except for three actions: `FailsOnMexico` is refused on MEXICO,
-/// `KillsItsConnection` has the database close its own connection, so the rollback fails too, and
+/// `KillsItsConnection` has the database close its own connection (on SQLite, ends the
+/// transaction under the framework's feet), so the rollback fails too, and
 /// `FailsAtCommit` leaves a deferred unique constraint broken, so the `COMMIT` fails (PostgreSQL).
 struct Meddling {
     dialect: Dialect,
@@ -224,6 +230,21 @@ impl EventPersister for Meddling {
     ) -> BoxFuture<'a, Result<(), Error>> {
         if action_name == "FailsOnMexico" && shard == MEXICO {
             return Box::pin(async { Err(Error::Invalid("the event log refused".to_owned())) });
+        }
+        if action_name == "KillsItsConnection" && self.dialect == Dialect::Sqlite {
+            // SQLite has no server to close the connection: the transaction is ended under the
+            // framework's feet instead, so its rollback fails the same way.
+            return Box::pin(async move {
+                diesel::sql_query("ROLLBACK")
+                    .execute(tx.connection())
+                    .await?;
+                diesel::sql_query("SELECT * FROM the_transaction_is_gone")
+                    .execute(tx.connection())
+                    .await?;
+                Err(Error::Unexpected(
+                    "the statement outlived its missing table".to_owned(),
+                ))
+            });
         }
         if action_name == "KillsItsConnection" {
             let kill = match self.dialect {

@@ -1,9 +1,10 @@
-//! Batches with more values than one statement can carry (65535 on the three databases): Java's
-//! jOOQ writes them as one statement with the values inlined; here they go in several
-//! statements, one after another, and no transaction is opened for them: inside the caller's
-//! transaction (an action's always) they are all or nothing with it, and outside one each commits
-//! as it runs. A wallet row has 8 columns, so 8191 wallets fill one statement; an event row has 13
-//! (5041 per statement), a notification row 19 (3449).
+//! Batches with more values than one statement can carry (65535 on PostgreSQL, MySQL and
+//! MariaDB, 32766 on SQLite): Java's jOOQ writes them as one statement with the values inlined;
+//! here they go in several statements, one after another, and no transaction is opened for them:
+//! inside the caller's transaction (an action's always) they are all or nothing with it, and
+//! outside one each commits as it runs. A wallet row has 8 columns, so 8191 wallets fill one
+//! statement (4095 on SQLite); an event row has 13 (5041 per statement, 2520 on SQLite), a
+//! notification row 19 (3449, 1724 on SQLite).
 
 mod common;
 
@@ -24,7 +25,7 @@ use wallet_example::model::{Wallet, WalletCreatedEvent};
 use wallet_example::repository::WalletRepository;
 use wallet_example::schema::wallets;
 
-use common::{GLOBAL, start};
+use common::{GLOBAL, eventlog_table, start};
 
 /// More wallets than one statement can carry: two statements of wallet rows, two of event rows.
 const MANY: usize = 9000;
@@ -42,6 +43,11 @@ async fn on_mysql() {
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mariadb() {
     run(Dialect::MariaDb).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
 }
 
 #[action_params]
@@ -173,8 +179,11 @@ async fn run(dialect: Dialect) {
         .await
         .unwrap();
     assert_eq!(count(&registry, owned(owner)).await, MANY as i64);
-    let events = "SELECT count(*) AS n FROM eventlog.events WHERE namespace = 'large'";
-    assert_eq!(count(&registry, events.to_owned()).await, MANY as i64);
+    let events = format!(
+        "SELECT count(*) AS n FROM {} WHERE namespace = 'large'",
+        eventlog_table(dialect, "events")
+    );
+    assert_eq!(count(&registry, events.clone()).await, MANY as i64);
     say("an action adding 9000 wallets wrote them all, and their 9000 events");
 
     // So does one updating them all: every wallet at version 2, 10 + 1 each.
@@ -193,7 +202,7 @@ async fn run(dialect: Dialect) {
          AND balance = 11"
     );
     assert_eq!(count(&registry, deposited).await, MANY as i64);
-    assert_eq!(count(&registry, events.to_owned()).await, 2 * MANY as i64);
+    assert_eq!(count(&registry, events.clone()).await, 2 * MANY as i64);
     say("an action updating 9000 wallets updated them all");
 
     // One stale wallet: the action's transaction undoes the whole update, both statements.
@@ -220,21 +229,23 @@ async fn run(dialect: Dialect) {
     let untouched =
         format!("SELECT count(*) AS n FROM wallets WHERE owner_id = '{owner}' AND balance = 11");
     assert_eq!(count(&registry, untouched).await, MANY as i64);
-    assert_eq!(count(&registry, events.to_owned()).await, 2 * MANY as i64);
+    assert_eq!(count(&registry, events.clone()).await, 2 * MANY as i64);
     say("one stale wallet undid the whole update, both statements");
 
     // Outside any transaction none is opened for the pieces: each statement commits as it runs,
-    // so a batch whose second statement fails keeps exactly its first statement's rows.
+    // so a batch whose last statement fails keeps exactly the rows of the statements before it
+    // (one statement's on the three servers, two on SQLite).
     let owner = Uuid::new_v4();
     let mut batch: Vec<Wallet> = (0..MANY).map(|_| open(owner)).collect();
     batch[MANY - 1] = batch[0].clone();
     let failed = wallets.add_all_no_result(None, &batch).await;
     assert!(matches!(failed, Err(Error::Database(_))), "{failed:?}");
+    let per_statement = rows_per_statement(dialect, 8);
     assert_eq!(
         count(&registry, owned(owner)).await,
-        rows_per_statement(dialect, 8) as i64
+        ((MANY - 1) / per_statement * per_statement) as i64
     );
-    say("outside a transaction, a batch insert failing in its second statement kept its first");
+    say("outside a transaction, a batch insert failing in its last statement kept the others");
 
     // Inside the caller's transaction the pieces join it, and its rollback undoes all of them.
     let owner = Uuid::new_v4();
@@ -259,7 +270,10 @@ async fn run(dialect: Dialect) {
     )
     .batch_size(2 * MANY as u64);
     assert!(fanout.drain_one_round().await.unwrap());
-    let notified = "SELECT count(*) AS n FROM eventlog.event_notifications";
+    let notified = format!(
+        "SELECT count(*) AS n FROM {}",
+        eventlog_table(dialect, "event_notifications")
+    );
     assert_eq!(count(&registry, notified.to_owned()).await, MANY as i64);
     say("one fan-out round wrote 9000 notifications");
 }

@@ -918,10 +918,6 @@ async fn refused_without_a_row(env: &Env, config: ekbatan::DataSourceConfig) {
 /// and `test_work_done_by_a_job_is_audited_like_any_other`: a job is a caller like any other,
 /// so its work leaves the same event row an HTTP request's would.
 async fn a_job_works_as_any_caller_does_and_recurs(env: &Env) {
-    // The event log doesn't run on SQLite yet: this action's events have nowhere to go.
-    if env.cluster.dialect == Dialect::Sqlite {
-        return;
-    }
     env.clean().await;
     let (executor, wallets) = env.executor();
     let wallet = executor

@@ -47,6 +47,11 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 type Seen = Arc<Mutex<Vec<(Uuid, Decimal, Option<String>, String)>>>;
 
 /// Records each deposit it is given.

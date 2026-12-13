@@ -48,6 +48,11 @@ async fn on_mariadb() {
     run(Dialect::MariaDb).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn on_sqlite() {
+    run(Dialect::Sqlite).await;
+}
+
 // -- the log -------------------------------------------------------------------------------------
 
 /// (level, message) of each line the executor logged.
