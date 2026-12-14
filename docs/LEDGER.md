@@ -113,6 +113,10 @@ the database), linted, and committed before the next starts.
   an unknown key. A Java `ekbatan:` section loads once its datasources are Rust's: `url` for
   `jdbcUrl`, `postgres://` for `jdbc:postgresql://`, no `driverClassName` (the user's decisions,
   2026-12-13; EKB-0141..0143).
+- Placeholders are the shell's, as Docker Compose reads them: `${NAME}`, and `${NAME:-fallback}`
+  with the fallback used when the variable is unset or empty. Spring's `${NAME:fallback}`, which
+  Java reads, is refused with a message naming the shell's form (the user's decision,
+  2026-12-14; EKB-0148..0150).
 - Judgement calls for the user are in `docs/DECISIONS-TO-REVIEW.md`.
 
 ## Item 11: examples (ledger)

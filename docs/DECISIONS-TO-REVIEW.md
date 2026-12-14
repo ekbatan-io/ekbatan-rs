@@ -99,7 +99,9 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    camelCase, with Spring's `${VAR}` / `${VAR:default}` / `$${`. Java's sharded example config
    reads as is (`ekbatan/tests/config.rs`). *(Overturned for the URL's key on 2026-12-13: it is
    `url`, and Java's file loads once its `jdbcUrl` is renamed; see "The URL's key is `url`".
-   Later that day for its URLs and `driverClassName` too; see "Only Rust's URL forms".)*
+   Later that day for its URLs and `driverClassName` too; see "Only Rust's URL forms". And on
+   2026-12-14 for the placeholders, now the shell's `${NAME:-fallback}`; see "Placeholders in
+   the shell's form".)*
 2. **Which file formats: settled 2026-12-12, YAML and TOML beside JSON** (the user's choice; see
    "Config files in YAML and TOML" below). Before that: No YAML or TOML reader is in the build, and
    picking one is a new dependency. Today: a JSON file (`EkbatanConfig::load_json`), or any
@@ -1654,7 +1656,7 @@ twins, with comments saying what each is for.
    show Java's, so a setting can be carried between the ports as it is.
 2. **Numbers and flags are plain TOML values; only addresses and logins are placeholders.** A
    placeholder in TOML is always quoted text. Filled in, it is read as the key's type:
-   `maximumPoolSize = "${POOL_SIZE:20}"` gives the number 20, and a value that is not one is
+   `maximumPoolSize = "${POOL_SIZE:-20}"` gives the number 20, and a value that is not one is
    refused with the key's path and without the value (`ekbatan/tests/config.rs`,
    `toml_placeholders_fill_numbers_and_flags_as_their_type`). The twins' files have fixed sizes
    too.
@@ -2521,3 +2523,31 @@ Judgement calls:
     commit transaction", and SQLite keeps "Unable to rollback transaction" with "database in
     auto-commit mode", both true. Only a broken connection reaches a failed begin, so no test
     does.
+
+## Placeholders in the shell's form (2026-12-14)
+
+The user's decision, after a report showed that a Rust developer's `${DB_PASSWORD:-}` loaded
+the password `-` with no error: "okey, if the second one is the standard way, then change to the
+standard way for rust". It overturns Item 7's Spring placeholders (`${VAR:default}`). Code and
+tests in EKB-0148, the examples in EKB-0149, docs and website in EKB-0150.
+
+1. **Only `${NAME}` and `${NAME:-fallback}`**, the two forms shell scripts and Docker Compose
+   files use for a value and a fallback. Spring's `${NAME:fallback}` is refused, with a message
+   saying to write `${NAME:-fallback}`: read as before, a file mixing the two would silently get
+   fallbacks starting with `-`, the mistake this removes. Not taken: reading both forms.
+2. **The fallback is used when the variable is unset or empty**, as `:-` means in the shell and
+   in Compose. `${NAME}` alone keeps an empty value, as the shell does. Not taken: Spring's rule,
+   which keeps an empty variable even when a fallback is given.
+3. **An unset `${NAME}` without a fallback still stops the load**, naming the variable, as
+   before. Compose gives the empty string and a warning; a missing password or URL should stop
+   the start instead. Not taken: Compose's empty string.
+4. **The shell's other forms are refused** (`${NAME-x}`, `${NAME:?x}`, `${NAME:+x}`,
+   `${NAME:=x}`), with a message naming the two forms read, and so is a name that is not
+   letters, digits and `_`, starting with a letter or `_` (Compose's rule). Nothing needs them,
+   and before, each was looked up as a variable with a strange name. Not taken: reading them.
+5. **`$${` stays a literal `${`**, as before. Compose turns every `$$` into `$`, which would
+   change a value holding `$$`, such as a password. Not taken: Compose's `$$`.
+6. **No message shows the fallback**, only the variable's name and `...`: a fallback can be a
+   development password.
+7. **Python is unchanged**: it still reads Spring's form, as Java does. Whether it follows is
+   the user's call.

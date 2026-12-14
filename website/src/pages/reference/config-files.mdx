@@ -84,7 +84,7 @@ parse the file into a `serde_json::Value` yourself and hand it to
 - **Text is always quoted, placeholders too**: `password = "${DB_PASSWORD}"`. Unquoted, it is not
   TOML, and the file is refused with its line.
 - **A number or a flag from a variable is quoted as well**, and read as the key's type once
-  filled in: `maximumPoolSize = "${POOL:20}"` is the pool size 20, `enabled = "${HANDLING:true}"`
+  filled in: `maximumPoolSize = "${POOL:-20}"` is the pool size 20, `enabled = "${HANDLING:-true}"`
   is true. A value that is not one is refused by the key's path (`...primaryConfig.maximumPoolSize
   must be a whole number`), without the value.
 - **Groups and members are arrays of tables.** Each `[[ekbatan.sharding.groups]]` starts a group,
@@ -101,8 +101,8 @@ once:
 ```yaml
 # Merged into each pool below with <<.
 x-database: &database
-  url: ${DATABASE_URL:postgres://localhost:5432/wallet}
-  username: ${DATABASE_USER:wallet}
+  url: ${DATABASE_URL:-postgres://localhost:5432/wallet}
+  username: ${DATABASE_USER:-wallet}
   password: ${DATABASE_PASSWORD}
 
 ekbatan:
@@ -156,21 +156,21 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primary-config]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
-username = "${DATABASE_USER:wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
+username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
 data-source-properties = { application_name = "wallet-service" }
 maximum-pool-size = 20
 
 [ekbatan.sharding.groups.members.configs.jobs-config]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
-username = "${DATABASE_USER:wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
+username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
 maximum-pool-size = 5
 
 [ekbatan.sharding.groups.members.configs.lock-config]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
-username = "${DATABASE_USER:wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
+username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
 maximum-pool-size = 30
 
@@ -200,21 +200,21 @@ And in JSON, in camelCase:
               "name": "global",
               "configs": {
                 "primaryConfig": {
-                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
+                  "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
+                  "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "dataSourceProperties": { "application_name": "wallet-service" },
                   "maximumPoolSize": 20
                 },
                 "jobsConfig": {
-                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
+                  "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
+                  "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "maximumPoolSize": 5
                 },
                 "lockConfig": {
-                  "url": "${DATABASE_URL:postgres://localhost:5432/wallet}",
-                  "username": "${DATABASE_USER:wallet}",
+                  "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
+                  "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
                   "maximumPoolSize": 30
                 }
@@ -321,7 +321,7 @@ Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as an
 The URL picks the driver.
 
 A number may be written as a number or as text: `"maximumPoolSize": 20` and
-`"maximumPoolSize": "${POOL:20}"` both work. A map or a list inside `dataSourceProperties` is
+`"maximumPoolSize": "${POOL:-20}"` both work. A map or a list inside `dataSourceProperties` is
 refused, since no driver setting holds one.
 
 A file's `dataSourceProperties` are read in the order of their names, whatever order they are
@@ -356,7 +356,7 @@ Read by `LocalEventHandlerConfig::from_value`.
 
 Durations must be positive; batch sizes are whole numbers above 0. A batch size may be written
 as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a variable:
-`"handling": { "enabled": "${HANDLING:false}" }`. See
+`"handling": { "enabled": "${HANDLING:-false}" }`. See
 [Local event handler](/reference/events/local-event-handler/#configuration).
 
 ### Durations
@@ -371,20 +371,26 @@ exception: whole **milliseconds**, as in Ekbatan for Java.
 ## Environment variables
 
 Anywhere under `ekbatan` - `namespace`, `sharding`, `jobs` and `local-event-handler` - any text
-value may name environment variables, in the same form as Ekbatan for Java's files:
+value may name environment variables, in the shell's form, as Docker Compose reads it:
 
 | written | becomes |
 | --- | --- |
 | `${DB_PASSWORD}` | the variable's value. If it is not set, the load stops, naming the variable |
-| `${DB_PORT:5432}` | the variable's value, or `5432` when it is not set |
-| `${DB_PASSWORD:}` | the variable's value, or the empty string |
+| `${DB_PORT:-5432}` | the variable's value, or `5432` when it is not set or empty |
+| `${DB_PASSWORD:-}` | the variable's value, or the empty string |
 | `$${` | a literal `${` |
 
-- **A variable that is set but empty is used as it is.** Only an unset one falls back to the
-  default.
+- **The fallback is used when the variable is not set or is empty**, as in the shell. `${NAME}`
+  alone keeps an empty value.
+- **Only these forms.** Spring's `${NAME:fallback}`, which Ekbatan for Java reads, is refused,
+  with a message saying to write `${NAME:-fallback}`. So are the shell's other forms
+  (`${NAME-x}`, `${NAME:?x}`, `${NAME:+x}`, `${NAME:=x}`) and a name that is not letters, digits
+  and `_`. No message shows the fallback, which may be a secret.
+- **A fallback that starts with `-`** keeps it after the `:-`, as in the shell:
+  `${PG_OPTIONS:--c statement_timeout=5000}`.
 - **A filled-in value is used as it is** and never read again, so a password holding `$` or `{`
   works.
-- **Several in one value** work: `postgres://${HOST}:${PORT:5432}/wallet`.
+- **Several in one value** work: `postgres://${HOST}:${PORT:-5432}/wallet`.
 - **Only values.** A key cannot come from a variable.
 - **In TOML, and inside `{ }` in YAML, a placeholder is quoted**, as any text is there.
 - To fill variables from somewhere other than the process environment - a test, a secrets

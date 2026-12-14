@@ -177,9 +177,9 @@ member = 0
 name = "global"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
 
 # jobsConfig and lockConfig as before
@@ -193,9 +193,9 @@ member = 0
 name = "mexico"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${MEXICO_DATABASE_URL:postgres://localhost:5433/wallet_mexico}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${MEXICO_DATABASE_URL:-postgres://localhost:5433/wallet_mexico}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
 ```
 

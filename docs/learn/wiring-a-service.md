@@ -97,10 +97,10 @@ name = "global"
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
 # at most connectionTimeout milliseconds, then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
 connectionTimeout = 5000
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
@@ -111,17 +111,17 @@ dataSourceProperties = { application_name = "wallet-service" }
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
 [ekbatan.sharding.groups.members.configs.jobsConfig]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
 # at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
 [ekbatan.sharding.groups.members.configs.lockConfig]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 30
 leakDetectionThreshold = 0
 
@@ -131,10 +131,10 @@ leakDetectionThreshold = 0
 enabled = true
 ```
 
-- `${DATABASE_URL:postgres://...}` reads the environment variable `DATABASE_URL`, and
+- `${DATABASE_URL:-postgres://...}` reads the environment variable `DATABASE_URL`, and
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
   the variable is missing. In TOML a placeholder is always quoted, a number's too:
-  `maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20.
+  `maximumPoolSize = "${POOL_SIZE:-20}"` is read as the number 20.
 - `url` is `postgres://`, `mysql://` or `mariadb://`, and `sqlite://<path>` for a SQLite file,
   which has no login. No other form is read: Java's JDBC URLs, such as `jdbc:postgresql://`, are
   refused. The database type comes from it. The login goes in `username` and `password`, never in the URL: a URL with a
