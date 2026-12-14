@@ -252,6 +252,47 @@ fn a_fallback_is_used_when_the_variable_is_unset_or_empty() {
     }
 }
 
+/// `$$` is one literal `$`, as Docker Compose and OpenTelemetry's config files read it (the
+/// cases are the OpenTelemetry spec's own); a filled-in value is never read again, so a `$$` in a
+/// variable's value stays as it is.
+#[test]
+fn a_double_dollar_is_one_literal_dollar() {
+    let filled = |password: &str| {
+        let tree = json!({ "ekbatan": { "sharding": {
+            "defaultShard": { "group": 0, "member": 0 },
+            "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
+                "url": "postgres://db/wallet", "username": "wallet", "password": password
+            }}}]}]
+        }}});
+        let config = EkbatanConfig::from_tree_with_env(
+            &tree,
+            &env(&[("VALUE", "value"), ("ESCAPED", "value$$")]),
+        )
+        .unwrap();
+        let primary = config
+            .sharding
+            .unwrap()
+            .member(ShardIdentifier::DEFAULT)
+            .unwrap()
+            .primary_config()
+            .clone();
+        primary.password.unwrap()
+    };
+    for (written, read) in [
+        ("pa$$word", "pa$word"),
+        ("a $$ b", "a $ b"),
+        ("a $ b", "a $ b"),
+        ("$${VALUE}", "${VALUE}"),
+        ("$$${VALUE}", "$value"),
+        ("$$$${VALUE}", "$${VALUE}"),
+        ("${ESCAPED}", "value$$"),
+        ("${UNSET:-fall$$back}", "fall$$back"),
+        ("${UNSET:-${VALUE}}", "${VALUE}"),
+    ] {
+        assert_eq!(filled(written), read, "{written}");
+    }
+}
+
 /// Spring's `${NAME:fallback}`, the shell's other forms and a name that is not one are refused by
 /// the key's path, naming the variable but never the fallback, which may be a secret.
 #[test]

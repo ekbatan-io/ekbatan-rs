@@ -3,8 +3,8 @@
 //! URL, which is `url` as in Python, in Rust's forms (`postgres://`, `mysql://`, `mariadb://`,
 //! `sqlite://`), and no `driverClassName`; kebab-case or camelCase (Java's
 //! `PropertyKeyNormalizer`); `${NAME}` / `${NAME:-fallback}` from the environment, in the
-//! shell's form as Docker Compose reads it, not Spring's `${NAME:fallback}` (`$${` is a literal
-//! `${`).
+//! shell's form as Docker Compose reads it, not Spring's `${NAME:fallback}` (`$$` is a literal
+//! `$`).
 //!
 //! The section is read from a parsed tree (`serde_json::Value`): a YAML, TOML or JSON file with
 //! `EkbatanConfig::load` (`files.rs`), or any format parsed into that tree.
@@ -359,16 +359,17 @@ impl Reader<'_> {
     /// environment variable `NAME`, and an unset one stops the load, naming it; `${NAME:-fallback}`
     /// is `fallback` when `NAME` is unset or empty. Spring's `${NAME:fallback}`, the shell's other
     /// forms (`${NAME-x}`, `${NAME:?x}`, ...) and a name that is not letters, digits and `_` are
-    /// refused, naming the variable but never the fallback, which may be a secret. A filled-in
-    /// value is used as it is and never read again.
+    /// refused, naming the variable but never the fallback, which may be a secret. `$$` is one
+    /// literal `$`, as in Compose and OpenTelemetry's config files. A filled-in value is used as it
+    /// is and never read again.
     fn fill(&self, text: &str, path: &str) -> Result<String, Error> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         while let Some(at) = rest.find('$') {
             out.push_str(&rest[..at]);
             let after = &rest[at..];
-            if let Some(literal) = after.strip_prefix("$${") {
-                out.push_str("${");
+            if let Some(literal) = after.strip_prefix("$$") {
+                out.push('$');
                 rest = literal;
             } else if let Some(open) = after.strip_prefix("${") {
                 let Some(close) = open.find('}') else {
