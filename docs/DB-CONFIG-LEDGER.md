@@ -133,7 +133,7 @@ not in the first read.
 | C55 | one key written in two spellings refused | the last wins | refused | the first in byte order wins (P5) | built | as Python, naming both spellings (`a_key_or_a_config_given_twice_is_refused`) |
 | C56 | keys in kebab-case and camelCase | yes | yes (+ snake_case for a datasource) | all three, everywhere | same | |
 | C57 | driver setting names never folded | yes | yes | yes | same | |
-| C58 | placeholders: a variable, a fallback, `$${` | Spring's `${VAR}`, `${VAR:default}`, `$${` | the same as Java | the same as Java | built | the user's decision of 2026-12-14 ("change to the standard way for rust"): the shell's form, as Docker Compose reads it - `${NAME}`, and `${NAME:-fallback}` with the fallback used when the variable is unset or empty. Spring's `${NAME:fallback}`, the shell's other forms and a name that is not letters, digits and `_` are refused by the key's path, naming the variable, never the fallback; `$${` stays a literal `${` (`a_fallback_is_used_when_the_variable_is_unset_or_empty`, `springs_form_and_the_other_forms_are_refused_without_showing_the_fallback`) |
+| C58 | placeholders: a variable, a fallback, `$$` | Spring's `${VAR}`, `${VAR:default}`, `$${` | the same as Java | the same as Java | built | the user's decision of 2026-12-14 ("change to the standard way for rust"): the shell's form, as Docker Compose reads it - `${NAME}`, and `${NAME:-fallback}` with the fallback used when the variable is unset or empty. Spring's `${NAME:fallback}`, the shell's other forms and a name that is not letters, digits and `_` are refused by the key's path, naming the variable, never the fallback; `$$` is one literal `$`, as in Compose and OpenTelemetry's config files (`a_fallback_is_used_when_the_variable_is_unset_or_empty`, `springs_form_and_the_other_forms_are_refused_without_showing_the_fallback`, `a_double_dollar_is_one_literal_dollar`) |
 | C59 | an unset variable without a default stops the load, naming it | yes | yes | yes | same | |
 | C60 | a variable set but empty is used as given; a filled value is never read again | yes | yes | yes | same | |
 | C61 | placeholders in `jobs` and `local-event-handler` | yes | yes | not filled (P9) | built | filled when the file is read; a batch size or `handling.enabled` may then be text (`placeholders_fill_in_jobs_and_the_event_handler_too`) |
@@ -271,10 +271,14 @@ rust". A Rust developer writes the shell's `${NAME:-fallback}`, which Spring's r
 fallback starting with `-` (a password `-` loaded without an error). C58 changed. 86 rows now,
 36 the same before, 43 built, 5 kept, 2 not built. Code and tests in EKB-0148, the examples in
 EKB-0149, docs, website and this ledger in EKB-0150. The judgement calls are in
-`docs/DECISIONS-TO-REVIEW.md`, "Placeholders in the shell's form".
+`docs/DECISIONS-TO-REVIEW.md`, "Placeholders in the shell's form". Checked the same day against
+the shell, Docker Compose, OpenTelemetry's config spec, Vector, Quickwit and the Rust and Python
+libraries (item 8 there): `$$` became one literal `$`, as everywhere else (EKB-0151; docs in
+EKB-0152); the rest held.
 
 | test | rows |
 | --- | --- |
 | `ekbatan/tests/config.rs` (2 new: a fallback used when the variable is unset or empty; Spring's form, the shell's other forms and bad names refused without the fallback; 4 moved to `${NAME:-fallback}`) | C58 |
 | `wallet-example/tests/config_file.rs` (its `${STATEMENT_TIMEOUT:-1234}` in YAML, TOML and JSON) | C58 |
+| `ekbatan/tests/config.rs` (1 new, EKB-0151: `$$` is one `$`, in the OpenTelemetry spec's cases; a `$$` in a variable's value or a fallback stays; no nesting) | C58 |
 | each example's test (16 files, read with their fallbacks) | C58 |

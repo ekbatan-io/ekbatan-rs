@@ -375,7 +375,7 @@ value may name environment variables, in the shell's form, as Docker Compose rea
 | `${DB_PASSWORD}` | the variable's value. If it is not set, the load stops, naming the variable |
 | `${DB_PORT:-5432}` | the variable's value, or `5432` when it is not set or empty |
 | `${DB_PASSWORD:-}` | the variable's value, or the empty string |
-| `$${` | a literal `${` |
+| `$$` | one literal `$`: `pa$$word` is `pa$word`, and `$${HOST}` is the text `${HOST}` |
 
 - **The fallback is used when the variable is not set or is empty**, as in the shell. `${NAME}`
   alone keeps an empty value.
@@ -385,9 +385,11 @@ value may name environment variables, in the shell's form, as Docker Compose rea
   and `_`. No message shows the fallback, which may be a secret.
 - **A fallback that starts with `-`** keeps it after the `:-`, as in the shell:
   `${PG_OPTIONS:--c statement_timeout=5000}`.
-- **A filled-in value is used as it is** and never read again, so a password holding `$` or `{`
-  works.
+- **A filled-in value is used as it is** and never read again, so a password holding `$`, `$$`
+  or `{` works.
 - **Several in one value** work: `postgres://${HOST}:${PORT:-5432}/wallet`.
+- **A fallback is plain text.** `${A:-${B}}` does not nest as in Compose: with `A` unset it gives
+  the text `${B}`.
 - **Only values.** A key cannot come from a variable.
 - **In TOML, and inside `{ }` in YAML, a placeholder is quoted**, as any text is there.
 - To fill variables from somewhere other than the process environment - a test, a secrets

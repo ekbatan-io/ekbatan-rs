@@ -2529,7 +2529,8 @@ Judgement calls:
 The user's decision, after a report showed that a Rust developer's `${DB_PASSWORD:-}` loaded
 the password `-` with no error: "okey, if the second one is the standard way, then change to the
 standard way for rust". It overturns Item 7's Spring placeholders (`${VAR:default}`). Code and
-tests in EKB-0148, the examples in EKB-0149, docs and website in EKB-0150.
+tests in EKB-0148, the examples in EKB-0149, docs and website in EKB-0150; the `$$` rule (item
+5) in EKB-0151 and EKB-0152.
 
 1. **Only `${NAME}` and `${NAME:-fallback}`**, the two forms shell scripts and Docker Compose
    files use for a value and a fallback. Spring's `${NAME:fallback}` is refused, with a message
@@ -2545,9 +2546,44 @@ tests in EKB-0148, the examples in EKB-0149, docs and website in EKB-0150.
    `${NAME:=x}`), with a message naming the two forms read, and so is a name that is not
    letters, digits and `_`, starting with a letter or `_` (Compose's rule). Nothing needs them,
    and before, each was looked up as a variable with a strange name. Not taken: reading them.
-5. **`$${` stays a literal `${`**, as before. Compose turns every `$$` into `$`, which would
-   change a value holding `$$`, such as a password. Not taken: Compose's `$$`.
+5. **`$$` is one literal `$`**, as in Docker Compose, OpenTelemetry's config spec, Vector and
+   shellexpand (changed the same day, after the check in item 8: the first pass kept the old
+   rule, where only `$${` meant `${`, so that a `$$` written in a value stayed two; every
+   standard checked reads `$$` as `$`). A variable's filled-in value is never read again, so a
+   `$$` there stays two, and a fallback is plain text, so `${A:-${B}}` does not nest as in
+   Compose. Not taken: `$${` alone.
 6. **No message shows the fallback**, only the variable's name and `...`: a fallback can be a
    development password.
 7. **Python is unchanged**: it still reads Spring's form, as Java does. Whether it follows is
-   the user's call.
+   the user's call. Item 8 found Spring's form rare in Python, and ekbatan-py open to the same
+   mistake: with the variables unset, `${NS:-wallet}` loads the namespace `-wallet` and
+   `${PW:-}` the password `-`, with no error (run on 2026-12-14).
+8. **Checked before pushing** (the user: "investigate thoroughly before pushing ... best
+   practices for rust ... for python as well"). Run here: bash, Docker Compose 5.8.1,
+   python-dotenv 1.2.4, ekbatan-py. Read: the specs, docs and source named below. Downloads are
+   crates.io totals and pypistats' last month, both on 2026-12-14.
+   - **The shell** (bash): `${X:-x}` takes the fallback when `X` is unset or empty, `${X-x}`
+     only when unset. **Docker Compose**: the same; an unset `${X}` is a warning and blank;
+     Spring's `${X:x}` is refused ("invalid interpolation format"); `$$` is `$` (its docs).
+   - **OpenTelemetry's config spec** (its SDKs' config-file format; the Python SDK documents it):
+     `${NAME}` and `${NAME:-x}` (unset or empty), `$$` is `$`, any other form an error, names
+     `[A-Za-z_][A-Za-z0-9_]*`, values only, typed after filling, never read again: the rules
+     here. Two differences: an unset `${NAME}` is empty there (an error here, as in Vector,
+     Quickwit, shellexpand and OpenTelemetry's own Python SDK), and `${env:NAME}` is read there.
+   - **Rust**: Vector reads `${X}`, `$X`, `:-` (unset or empty), `-`, `:?`, `?`; an unset
+     variable is an error since 0.38, and since 0.57 filling is off unless turned on, with a
+     secrets store recommended. Quickwit: `${X}`, `${X:-x}`, unset an error. shellexpand
+     (81M): `${X:-x}`, `$X`, `$$`; the fallback only when unset, keeping an empty value. subst
+     (18M) reads Spring's `${X:x}`. dotenvy (247M, Diesel's and sqlx's
+     `.env`): `${X}`, no fallbacks. config (140M) and figment (53M) have no placeholders:
+     environment variables override keys by name instead.
+   - **Python**: python-dotenv (803M a month): `${X:-x}`, the fallback only when unset, an
+     unset `${X}` empty, `$$` kept, Spring's form left as text. pydantic-settings (554M): no
+     placeholders, environment variables override fields by name. OmegaConf (43M):
+     `${oc.env:X,x}`. MkDocs' pyyaml-env-tag (17M): `!ENV [X, x]`. expandvars (3.3M): the
+     shell's forms. pyaml-env (155K): Spring's `${X:x}`. piny (18K): `${X:-x}`. The standard
+     library's configparser reads `${section:option}` as another section's option.
+   - So: the shell's form is what Rust and Python tools use; Spring's form is the JVM's
+     (Spring, Quarkus, Micronaut) and rare elsewhere. The empty-or-unset rule is the shell's,
+     Compose's and OpenTelemetry's, though shellexpand and python-dotenv use the fallback only
+     when unset.
