@@ -98,4 +98,4 @@ at most 5 seconds for a connection), `jobsConfig` for the background jobs, and `
 keyed locks. Kept apart, held locks and polling jobs never take a connection a request needs.
 `local-event-handler.handling.enabled` turns the event handler on. The file's comments say what
 each setting is for and how each pool is sized. In TOML every placeholder is quoted, a number's too:
-`maximumPoolSize = "${POOL_SIZE:20}"` is read as the number 20 once filled in.
+`maximumPoolSize = "${POOL_SIZE:-20}"` is read as the number 20 once filled in.

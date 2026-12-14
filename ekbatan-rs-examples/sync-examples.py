@@ -94,10 +94,10 @@ def rewrite_sqlite(text: str, path: Path) -> str:
     if name == "ekbatan.toml":
         text = replace(
             text,
-            """# One database, with a pool for each kind of work. `${NAME:default}` is an environment variable
+            """# One database, with a pool for each kind of work. `${NAME:-default}` is an environment variable
 # with a default, so the file runs as it is against the server in compose.yaml, and the same file
 # runs anywhere else with the variables set. The test fills them from its container.""",
-            """# One database file, with a pool for each kind of work. `${NAME:default}` is an environment
+            """# One database file, with a pool for each kind of work. `${NAME:-default}` is an environment
 # variable with a default, so the file runs as it is (the file `wallet.db`, made in the working
 # directory on first start), and the same file runs anywhere else with the variable set. The test
 # points it at a file in a temporary folder.""",
@@ -105,15 +105,15 @@ def rewrite_sqlite(text: str, path: Path) -> str:
         text = replace(
             text,
             """# The login lives here, never in the URL - a URL is logged and repeated.
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 """,
             "# SQLite has no login: no username or password.\n",
         )
         text = replace(
             text,
-            """username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+            """username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 """,
             "",
         )

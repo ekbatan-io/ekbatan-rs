@@ -1,7 +1,7 @@
 # The service's Ekbatan settings: the database, its pools, the namespace and the event handling.
 # `src/main.rs` reads this file with `EkbatanConfig::load`, and so does the test.
 #
-# One database file, with a pool for each kind of work. `${NAME:default}` is an environment
+# One database file, with a pool for each kind of work. `${NAME:-default}` is an environment
 # variable with a default, so the file runs as it is (the file `wallet.db`, made in the working
 # directory on first start), and the same file runs anywhere else with the variable set. The test
 # points it at a file in a temporary folder.
@@ -24,7 +24,7 @@ name = "global"
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
 # at most connectionTimeout milliseconds, then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${DATABASE_URL:sqlite://wallet.db}"
+url = "${DATABASE_URL:-sqlite://wallet.db}"
 # SQLite has no login: no username or password.
 maximumPoolSize = 20
 connectionTimeout = 5000
@@ -37,14 +37,14 @@ dataSourceProperties = { synchronous = "normal" }
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
 [ekbatan.sharding.groups.members.configs.jobsConfig]
-url = "${DATABASE_URL:sqlite://wallet.db}"
+url = "${DATABASE_URL:-sqlite://wallet.db}"
 maximumPoolSize = 5
 
 # Held locks - the deposit's. On SQLite a lock is a row of the keyed_locks table
 # (migrations/V0005__keyed_locks.sql). Each held lock keeps one connection, so this is the most
 # locks held at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
 [ekbatan.sharding.groups.members.configs.lockConfig]
-url = "${DATABASE_URL:sqlite://wallet.db}"
+url = "${DATABASE_URL:-sqlite://wallet.db}"
 maximumPoolSize = 30
 leakDetectionThreshold = 0
 

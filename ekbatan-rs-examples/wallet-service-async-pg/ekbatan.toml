@@ -1,7 +1,7 @@
 # The story's Ekbatan settings: the database and the namespace. `src/main.rs` reads this file with
 # `EkbatanConfig::load`, and so does the test.
 #
-# One database. `${NAME:default}` is an environment variable with a default. With DATABASE_URL
+# One database. `${NAME:-default}` is an environment variable with a default. With DATABASE_URL
 # set, `cargo run` uses that database and the file as it is; without it, `cargo run` starts a
 # throwaway PostgreSQL in Docker and fills the three variables from it, as the test does.
 # There is no event handling to switch on: the story runs no jobs.
@@ -23,10 +23,10 @@ name = "global"
 
 # The story's one pool. It takes one step at a time, so a few connections are plenty.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${DATABASE_URL:postgres://localhost:5432/wallet}"
+url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 5
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session

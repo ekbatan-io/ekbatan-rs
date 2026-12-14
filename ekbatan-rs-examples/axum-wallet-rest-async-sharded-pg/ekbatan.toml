@@ -3,7 +3,7 @@
 #
 # The blocking twin, axum-wallet-rest-sharded-pg, holds the same settings in YAML.
 #
-# Two shards, global and mexico, each its own database on its own server. `${NAME:default}` is an
+# Two shards, global and mexico, each its own database on its own server. `${NAME:-default}` is an
 # environment variable with a default, so the file runs as it is against the servers in
 # compose.yaml, and the same file runs anywhere else with the variables set. The test fills them
 # from its containers.
@@ -27,10 +27,10 @@ name = "global"
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
 # at most connectionTimeout milliseconds, then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}"
+url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
 # The login lives here, never in the URL - a URL is logged and repeated.
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
 connectionTimeout = 5000
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
@@ -41,17 +41,17 @@ dataSourceProperties = { application_name = "wallet-service" }
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
 [ekbatan.sharding.groups.members.configs.jobsConfig]
-url = "${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
 # at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
 [ekbatan.sharding.groups.members.configs.lockConfig]
-url = "${GLOBAL_DATABASE_URL:postgres://localhost:5432/wallet_global}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 30
 leakDetectionThreshold = 0
 
@@ -66,9 +66,9 @@ member = 0
 name = "mexico"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
-url = "${MEXICO_DATABASE_URL:postgres://localhost:5433/wallet_mexico}"
-username = "${DATABASE_USER:wallet}"
-password = "${DATABASE_PASSWORD:wallet}"
+url = "${MEXICO_DATABASE_URL:-postgres://localhost:5433/wallet_mexico}"
+username = "${DATABASE_USER:-wallet}"
+password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
 connectionTimeout = 5000
 dataSourceProperties = { application_name = "wallet-service" }
