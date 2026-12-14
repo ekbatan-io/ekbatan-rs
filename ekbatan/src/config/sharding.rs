@@ -2,8 +2,9 @@
 //! section of an app's config, read the way Java reads it: Java's keys, but for a datasource's
 //! URL, which is `url` as in Python, in Rust's forms (`postgres://`, `mysql://`, `mariadb://`,
 //! `sqlite://`), and no `driverClassName`; kebab-case or camelCase (Java's
-//! `PropertyKeyNormalizer`); `${VAR}` / `${VAR:default}` from the environment (Spring's syntax;
-//! `$${` is a literal `${`).
+//! `PropertyKeyNormalizer`); `${NAME}` / `${NAME:-fallback}` from the environment, in the
+//! shell's form as Docker Compose reads it, not Spring's `${NAME:fallback}` (`$${` is a literal
+//! `${`).
 //!
 //! The section is read from a parsed tree (`serde_json::Value`): a YAML, TOML or JSON file with
 //! `EkbatanConfig::load` (`files.rs`), or any format parsed into that tree.
@@ -320,7 +321,7 @@ impl Reader<'_> {
         })
     }
 
-    /// Text, with `${VAR}` / `${VAR:default}` filled in. Numbers and booleans are written as
+    /// Text, with `${NAME}` / `${NAME:-fallback}` filled in. Numbers and booleans are written as
     /// their text, as a driver reads its settings.
     fn text(&self, value: &Value, path: &str) -> Result<String, Error> {
         match value {
@@ -354,8 +355,12 @@ impl Reader<'_> {
         Ok(Duration::from_millis(self.whole_number(value, path)?))
     }
 
-    /// Spring's placeholders. An unset variable without a default stops the load, naming the
-    /// variable; a filled-in value is used as it is and never read again.
+    /// Placeholders in the shell's form, as Docker Compose reads them: `${NAME}` is the
+    /// environment variable `NAME`, and an unset one stops the load, naming it; `${NAME:-fallback}`
+    /// is `fallback` when `NAME` is unset or empty. Spring's `${NAME:fallback}`, the shell's other
+    /// forms (`${NAME-x}`, `${NAME:?x}`, ...) and a name that is not letters, digits and `_` are
+    /// refused, naming the variable but never the fallback, which may be a secret. A filled-in
+    /// value is used as it is and never read again.
     fn fill(&self, text: &str, path: &str) -> Result<String, Error> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -372,16 +377,52 @@ impl Reader<'_> {
                     )));
                 };
                 let inner = &open[..close];
-                let (name, default) = match inner.split_once(':') {
-                    Some((name, default)) => (name, Some(default)),
-                    None => (inner, None),
+                let end = inner
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(inner.len());
+                let (name, form) = inner.split_at(end);
+                let named = name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+                let fallback = match form.strip_prefix(":-") {
+                    _ if !named => {
+                        return Err(Error::Config(format!(
+                            "{path} has a placeholder whose name is not letters, digits and _ \
+                             (starting with a letter or _): a placeholder is ${{NAME}}, or \
+                             ${{NAME:-fallback}} for a value to use when NAME is unset or empty"
+                        )));
+                    }
+                    Some(fallback) => Some(fallback),
+                    None if form.is_empty() => None,
+                    None if form.starts_with(':')
+                        && !form.starts_with(":?")
+                        && !form.starts_with(":+")
+                        && !form.starts_with(":=") =>
+                    {
+                        return Err(Error::Config(format!(
+                            "{path} uses ${{{name}:...}}, Spring's form, which is not read here: \
+                             write ${{{name}:-...}} for a value to use when {name} is unset or \
+                             empty, as the shell and Docker Compose read it"
+                        )));
+                    }
+                    None => {
+                        return Err(Error::Config(format!(
+                            "{path} uses ${{{name}...}}, a form not read here: a placeholder is \
+                             ${{{name}}}, or ${{{name}:-fallback}} for a value to use when {name} \
+                             is unset or empty"
+                        )));
+                    }
                 };
-                match ((self.env)(name), default) {
+                let value =
+                    (self.env)(name).filter(|value| fallback.is_none() || !value.is_empty());
+                match (value, fallback) {
                     (Some(value), _) => out.push_str(&value),
-                    (None, Some(default)) => out.push_str(default),
+                    (None, Some(fallback)) => out.push_str(fallback),
                     (None, None) => {
                         return Err(Error::Config(format!(
-                            "{path} uses ${{{name}}}, which is not set and has no default"
+                            "{path} uses ${{{name}}}, which is not set and has no fallback \
+                             (${{{name}:-fallback}})"
                         )));
                     }
                 }

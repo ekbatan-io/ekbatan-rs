@@ -192,10 +192,10 @@ fn kebab_snake_and_camel_keys_are_one_key() {
 
 #[test]
 fn environment_variables_fill_in_with_defaults_and_escapes() {
-    let tree = json!({ "ekbatan": { "namespace": "${NS:fallback}", "sharding": {
+    let tree = json!({ "ekbatan": { "namespace": "${NS:-fallback}", "sharding": {
         "defaultShard": { "group": 0, "member": 0 },
         "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
-            "url": "postgres://${HOST}:${PORT:5432}/db",
+            "url": "postgres://${HOST}:${PORT:-5432}/db",
             "password": "$${not a variable}"
         }}}]}]
     }}});
@@ -219,6 +219,84 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
         missing.contains("configs.primaryConfig.url uses ${HOST}, which is not set"),
         "{missing}"
     );
+}
+
+/// `${NAME:-fallback}` is read as the shell and Docker Compose read it: the fallback is used when
+/// the variable is unset or empty. `${NAME}` alone keeps an empty value, as the shell does.
+#[test]
+fn a_fallback_is_used_when_the_variable_is_unset_or_empty() {
+    let tree = json!({ "ekbatan": { "namespace": "${NS:-fallback}", "sharding": {
+        "defaultShard": { "group": 0, "member": 0 },
+        "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
+            "url": "postgres://db/wallet${SUFFIX}"
+        }}}]}]
+    }}});
+    for (vars, namespace) in [
+        (vec![("SUFFIX", "")], "fallback"),
+        (vec![("SUFFIX", ""), ("NS", "")], "fallback"),
+        (vec![("SUFFIX", ""), ("NS", "set")], "set"),
+    ] {
+        let config = EkbatanConfig::from_tree_with_env(&tree, &env(&vars)).unwrap();
+        assert_eq!(config.namespace.as_deref(), Some(namespace), "{vars:?}");
+        let primary = config
+            .sharding
+            .unwrap()
+            .member(ShardIdentifier::DEFAULT)
+            .unwrap()
+            .primary_config()
+            .clone();
+        assert_eq!(
+            primary.url, "postgres://db/wallet",
+            "an empty ${{SUFFIX}} stays empty"
+        );
+    }
+}
+
+/// Spring's `${NAME:fallback}`, the shell's other forms and a name that is not one are refused by
+/// the key's path, naming the variable but never the fallback, which may be a secret.
+#[test]
+fn springs_form_and_the_other_forms_are_refused_without_showing_the_fallback() {
+    let refused = |password: &str| {
+        let tree = json!({ "ekbatan": { "sharding": {
+            "defaultShard": { "group": 0, "member": 0 },
+            "groups": [{ "name": "g", "members": [{ "configs": { "primaryConfig": {
+                "url": "postgres://db/wallet", "username": "wallet", "password": password
+            }}}]}]
+        }}});
+        EkbatanConfig::from_tree_with_env(&tree, &env(&[]))
+            .unwrap_err()
+            .to_string()
+    };
+    let spring = refused("${DB_PASSWORD:Fallback-Secret-1}");
+    assert!(
+        spring.contains(
+            "configs.primaryConfig.password uses ${DB_PASSWORD:...}, Spring's form, which is not \
+             read here: write ${DB_PASSWORD:-...}"
+        ),
+        "{spring}"
+    );
+    assert!(!spring.contains("Fallback-Secret-1"), "{spring}");
+    for placeholder in [
+        "${DB_PASSWORD-Fallback-Secret-1}",
+        "${DB_PASSWORD:?Fallback-Secret-1}",
+        "${DB_PASSWORD:+Fallback-Secret-1}",
+        "${DB_PASSWORD:=Fallback-Secret-1}",
+    ] {
+        let error = refused(placeholder);
+        assert!(
+            error.contains("password uses ${DB_PASSWORD...}, a form not read here"),
+            "{error}"
+        );
+        assert!(!error.contains("Fallback-Secret-1"), "{error}");
+    }
+    for placeholder in ["${1DB:-Fallback-Secret-1}", "${:-Fallback-Secret-1}", "${}"] {
+        let error = refused(placeholder);
+        assert!(
+            error.contains("password has a placeholder whose name is not letters, digits and _"),
+            "{error}"
+        );
+        assert!(!error.contains("Fallback-Secret-1"), "{error}");
+    }
 }
 
 /// Each mistake is refused with its path, and no message shows the password.
@@ -342,10 +420,10 @@ fn a_key_or_a_config_given_twice_is_refused() {
 #[test]
 fn placeholders_fill_in_jobs_and_the_event_handler_too() {
     let mut tree = sharded_example();
-    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "${POLL:PT5S}" });
+    tree["ekbatan"]["jobs"] = json!({ "pollingInterval": "${POLL:-PT5S}" });
     tree["ekbatan"]["local-event-handler"] = json!({
-        "handling": { "enabled": "${HANDLING:false}" },
-        "fanoutBatchSize": "${FANOUT:50}"
+        "handling": { "enabled": "${HANDLING:-false}" },
+        "fanoutBatchSize": "${FANOUT:-50}"
     });
     let vars = env(&[("DB_PASSWORD", PASSWORD), ("HANDLING", "true")]);
     let config = EkbatanConfig::from_tree_with_env(&tree, &vars).unwrap();
@@ -678,7 +756,7 @@ fn toml_needs_quoted_placeholders_and_reads_dates_as_text() {
     );
     let quoted = TempFile::new(
         "quoted.toml",
-        "[ekbatan]\nnamespace = \"${NAMESPACE:example.wallet}\"\n",
+        "[ekbatan]\nnamespace = \"${NAMESPACE:-example.wallet}\"\n",
     );
     let config = EkbatanConfig::load_with_env(&quoted.0, &env(&[])).unwrap();
     assert_eq!(config.namespace.as_deref(), Some("example.wallet"));
@@ -829,11 +907,11 @@ fn toml_placeholders_fill_numbers_and_flags_as_their_type() {
 namespace = "example.wallet"
 
 [ekbatan.sharding.defaultShard]
-group = "${GROUP:0}"
+group = "${GROUP:-0}"
 member = 0
 
 [[ekbatan.sharding.groups]]
-group = "${GROUP:0}"
+group = "${GROUP:-0}"
 name = "global"
 
 [[ekbatan.sharding.groups.members]]
@@ -842,15 +920,15 @@ name = "global"
 
 [ekbatan.sharding.groups.members.configs.primaryConfig]
 url = "postgres://db:5432/wallet"
-maximumPoolSize = "${POOL:20}"
-connectionTimeout = "${POOL_TIMEOUT:5000}"
-leakDetectionThreshold = "${LEAK:0}"
+maximumPoolSize = "${POOL:-20}"
+connectionTimeout = "${POOL_TIMEOUT:-5000}"
+leakDetectionThreshold = "${LEAK:-0}"
 
 [ekbatan.local-event-handler]
-handlingBatchSize = "${BATCH:100}"
+handlingBatchSize = "${BATCH:-100}"
 
 [ekbatan.local-event-handler.handling]
-enabled = "${HANDLING:true}"
+enabled = "${HANDLING:-true}"
 "#,
     );
     let read = |vars: &[(&str, &str)]| EkbatanConfig::load_with_env(&file.0, &env(vars));

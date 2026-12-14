@@ -136,12 +136,12 @@ fn files(
     let (yaml_properties, toml_properties, json_properties) = match dialect {
         Dialect::Postgres => (
             "    application_name: wallet-service\n    \
-             options: -c statement_timeout=${STATEMENT_TIMEOUT:1234}\n    connect_timeout: 10",
+             options: -c statement_timeout=${STATEMENT_TIMEOUT:-1234}\n    connect_timeout: 10",
             "application_name = \"wallet-service\"\n\
-             options = \"-c statement_timeout=${STATEMENT_TIMEOUT:1234}\"\nconnect_timeout = 10",
+             options = \"-c statement_timeout=${STATEMENT_TIMEOUT:-1234}\"\nconnect_timeout = 10",
             json!({
                 "application_name": "wallet-service",
-                "options": "-c statement_timeout=${STATEMENT_TIMEOUT:1234}",
+                "options": "-c statement_timeout=${STATEMENT_TIMEOUT:-1234}",
                 "connect_timeout": 10
             }),
         ),
