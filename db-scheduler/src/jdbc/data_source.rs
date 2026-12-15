@@ -47,7 +47,7 @@ impl fmt::Display for Database {
     }
 }
 
-/// A borrowed connection to one of the three databases.
+/// A borrowed connection to one of the four databases.
 pub enum DbConnection<'a> {
     Postgresql(&'a mut AsyncPgConnection),
     Mysql(&'a mut AsyncMysqlConnection),

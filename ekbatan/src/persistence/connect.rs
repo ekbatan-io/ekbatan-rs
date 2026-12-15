@@ -1269,7 +1269,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
     // `client_found_rows`: an UPDATE reports the rows it matched, not only those it changed, as
     // PostgreSQL does, as Java's MySQL and MariaDB drivers do by default, and as diesel-async's
     // own connections do. The scheduler's heartbeat relies on it (it can write the time already
-    // there), and every count then means the same on all three databases. A
+    // there), and every count then means the same on all four databases. A
     // `client_found_rows` the config gives wins, as Python's `client_flag` does.
     if given("client_found_rows").is_none() {
         builder = builder.client_found_rows(true);
