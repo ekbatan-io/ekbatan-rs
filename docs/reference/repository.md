@@ -157,6 +157,7 @@ pub trait AbstractRepository: RepositoryDatabases {
   new value (and your `validate` runs). A state text you don't know is `Error::Mapping`. A model
   read back has **no events**.
 - **`to_record`** turns a value into a row. Every column, including `version` and `state`.
+
 `effective_shard` and `shard_of_all` are provided. Leave them as they are.
 
 The state is stored as text. Give your state enum an `as_str()` and a `parse()`, as in the
@@ -352,7 +353,7 @@ db.load::<Record, _>(query)?                  // -> Vec<Record>: every row
 db.get_optional::<Record, _>(query)?          // -> Option<Record>: the first row, if any
 db.get_result::<i64, _>(query)?               // -> one row, such as a count
 db.execute(statement)?                        // -> rows changed (usize)
-db.with_connection(async |connection| ...)?   // a statement that differs by database
+db.with_connection(async |connection| ...)?   // your database's own SQL
 db.dialect()                                  // Postgres, MySql, MariaDb or Sqlite
 
 // ekbatan::blocking::Dbs: every shard at the same time
@@ -378,78 +379,41 @@ dbs.get_results::<i64, _>(query).await?
 dbs.into_vec()
 ```
 
-A query is a Diesel query, written once for all four databases; it becomes the shard's SQL
-when it runs. It owns its values (a `String`, not a borrowed `&str`). It gives back a generated
-record (`.select(WalletsRecord::as_select())`), a column, a tuple of columns, or a struct of your
-own that derives Diesel's `Queryable`. `get_result` with no row is `Error::Database(NotFound)`.
+A query is a Diesel query, and it becomes your database's SQL when it runs. It owns its values
+(a `String`, not a borrowed `&str`). It gives back a generated record
+(`.select(WalletsRecord::as_select())`), a column, a tuple of columns, or a struct of your own
+that derives Diesel's `Queryable`. `get_result` with no row is `Error::Database(NotFound)`.
 Bring the query methods in with `use diesel::prelude::*;`.
 
-A few statements differ by database: an INSERT that skips duplicates, `RETURNING` (PostgreSQL,
-MariaDB and SQLite only). `with_connection` hands you the connection; match on it and write each
-database's statement. Run them with `diesel_async::RunQueryDsl` (imported by name, it replaces
-the blocking one the prelude brings):
+`load`, `execute` and the others take the queries Diesel can write for any database Ekbatan
+supports. For your database's own SQL, such as PostgreSQL's `ON CONFLICT DO NOTHING`, use
+`with_connection`: it hands you the connection, and you take your database's from it. Run the
+statement with `diesel_async::RunQueryDsl` (imported by name, it replaces the blocking one the
+prelude brings):
 
 ```rust
-use diesel::sql_types::{BigInt, Text, Timestamp};
 use diesel_async::RunQueryDsl;
-use ekbatan::{AnyConnection, DbDecimal, DbDecimalSql, DbUuidSql};
+use ekbatan::{AnyConnection, Error};
 
-let record = Self::to_record(wallet);
-let values = record.insert_values();
+let values = Self::to_record(wallet).insert_values();
 let added = self
     .tx_db_else_db(tx, wallet.id())?
     .with_connection(async move |connection| {
-        Ok(match connection {
-            AnyConnection::Postgresql(connection) => {
-                diesel::insert_into(wallets::table)
-                    .values(values)
-                    .on_conflict(wallets::id)
-                    .do_nothing()
-                    .execute(connection)
-                    .await?
-            }
-            AnyConnection::Mysql(connection) => {
-                diesel::insert_or_ignore_into(wallets::table)
-                    .values(values)
-                    .execute(connection)
-                    .await?
-            }
-            AnyConnection::Mariadb(connection) => {
-                diesel::insert_or_ignore_into(wallets::table)
-                    .values(values)
-                    .execute(connection)
-                    .await?
-            }
-            // SQLite's is PostgreSQL's statement, written out so the balance is bound as
-            // SQLite's decimal text: Diesel's own `Numeric` is a float there.
-            AnyConnection::Sqlite(connection) => {
-                diesel::sql_query(
-                    "INSERT INTO wallets (id, version, state, owner_id, currency, balance, \
-                     created_date, updated_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?) \
-                     ON CONFLICT (id) DO NOTHING",
-                )
-                .bind::<DbUuidSql, _>(record.id)
-                .bind::<BigInt, _>(record.version)
-                .bind::<Text, _>(record.state)
-                .bind::<DbUuidSql, _>(record.owner_id)
-                .bind::<Text, _>(record.currency)
-                .bind::<DbDecimalSql, _>(DbDecimal(record.balance))
-                .bind::<Timestamp, _>(record.created_date)
-                .bind::<Timestamp, _>(record.updated_date)
-                .execute(connection)
-                .await?
-            }
-        })
+        let AnyConnection::Postgresql(connection) = connection else {
+            return Err(Error::Unexpected("this service runs on PostgreSQL".to_owned()));
+        };
+        Ok(diesel::insert_into(wallets::table)
+            .values(values)
+            .on_conflict(wallets::id)
+            .do_nothing()
+            .execute(connection)
+            .await?)
     })
     .await?;
 ```
 
-The SQLite arm is the wallet example's (`wallet-example/src/repository/wallet_repository.rs`,
-`add_if_absent`). On SQLite, bind money as `DbDecimalSql` in a statement of your own; queries
-through `db` bind it right on their own. See [SQLite](/reference/dialects/sqlite/).
-
-In blocking code it is the same, without the last `.await`: `work` stays async, as Diesel's
-connections are.
+In blocking code it is the same, without the last `.await`: the closure stays async, as
+Diesel's connections are.
 
 On a pool, each statement borrows a connection only while it runs. In a transaction, every
 statement uses the transaction's connection.
@@ -524,17 +488,19 @@ pub async fn mark_all_settled(
     let changed = self
         .tx_db_else_db(tx, first)?
         .execute(
-            diesel::update(wallets::table.filter(wallets::id.eq_any(ids)))
-                .set(wallets::state.eq(WalletState::Settled.as_str().to_owned())),
+            diesel::update(wallets::table.filter(wallets::id.eq_any(ids))).set((
+                wallets::state.eq(WalletState::Settled.as_str().to_owned()),
+                wallets::version.eq(wallets::version + 1),
+            )),
         )
         .await?;
     Ok(changed as u64)
 }
 ```
 
-A write that changes rows behind the models' backs should raise their version itself
-(`wallets::version.eq(wallets::version + 1)` in its `.set(...)`), so a copy read before it gets
-`Error::StaleRecord` when it is saved.
+It raises the version too: a write that changes rows behind the models' backs should, so a
+copy read before it gets `Error::StaleRecord` when it is saved. It runs on the first id's shard,
+so the ids must all be on that one.
 
 ### Custom queries inside perform()
 
