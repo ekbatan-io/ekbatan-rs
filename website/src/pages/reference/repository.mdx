@@ -93,8 +93,8 @@ before anything runs.
 
 The ready-made methods need the table to have an `id`, a `version` and a `state` column.
 
-UUID columns come as `DbUuid`, a wrapper that reads the same from all four databases
-(`record.id.0` is the `Uuid`). Timestamp columns come as `chrono::NaiveDateTime`: a model's
+UUID columns come as `DbUuid`, Ekbatan's type for a UUID column (`record.id.0` is the
+`Uuid`). Timestamp columns come as `chrono::NaiveDateTime`: a model's
 `Instant` goes in with `.naive_utc()` and comes out with `.and_utc()`, the digits unchanged. See
 [Multi-database](/reference/multi-database/).
 

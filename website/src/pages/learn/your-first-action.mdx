@@ -180,7 +180,7 @@ fn main() {
 ekbatan::include_schema!();
 ```
 
-That gives `Wallets`, the table and its columns, and `WalletsRecord`, one row. So **building
+That gives `wallets`, Diesel's table and its columns, and `WalletsRecord`, one row. So **building
 needs Docker** (not on SQLite, whose throwaway database is a file). The generated file is not
 committed; it is made again when a migration changes.
 More in [Migrations](/reference/migrations/) and [Schema generation](/reference/schemagen/).
@@ -196,7 +196,7 @@ use ekbatan::{
 };
 
 use crate::model::{Wallet, WalletBuilder, WalletState};
-use crate::schema::{Wallets, WalletsRecord};
+use crate::schema::{WalletsRecord, wallets};
 
 // The plumbing: a `database_registry` field, `new(database_registry)`, and ids that name
 // their shard.

@@ -53,8 +53,8 @@ Copy the framework's files from `wallet-example/migrations/mariadb`.
 | `created_date` | `DATETIME(6) NOT NULL` | UTC, from the model |
 | `updated_date` | `DATETIME(6) NOT NULL` | UTC, from the model |
 
-From these, [schemagen](/reference/schemagen/) writes the same module as from PostgreSQL's and
-MySQL's tables.
+From these, [schemagen](/reference/schemagen/) writes the module your repository uses: the
+`wallets` table and `WalletsRecord`.
 
 ## Where MariaDB differs from MySQL
 

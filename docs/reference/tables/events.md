@@ -76,6 +76,9 @@ CREATE INDEX idx_events_action_id ON eventlog.events(action_id);
 CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, event_date);
 ```
 
+`DATETIME(6)`, not a bare `DATETIME`: the bare form silently cuts times to whole seconds, and
+`event_date` is the table's only ordering key.
+
 ### MariaDB
 
 The same as MySQL, with MariaDB's own `UUID` type for the two ids:
@@ -122,9 +125,6 @@ CREATE INDEX events_undelivered
 A uuid is its 36 characters, a time UTC text (`2026-12-13 10:15:30.123456`), the JSON text kept
 exactly as written, and `delivered` 0 or 1. Ekbatan's SQLite connection sends the framework's
 `eventlog.events` as `events`.
-
-`DATETIME(6)`, not a bare `DATETIME`: the bare form silently cuts times to whole seconds, and
-`event_date` is the table's only ordering key.
 
 ## Columns
 

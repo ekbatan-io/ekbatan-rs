@@ -448,7 +448,8 @@ Each target is named `<group name>/<member name>` (`member-<n>` when the member 
 
 ## What sharding does not do
 
-- **No warning on a fallback** to the default shard. Use `UnknownShardPolicy::Fail` where you can.
+- **A fallback to the default shard is not refused**, only logged as a warning. Use
+  `UnknownShardPolicy::Fail` where you can.
 - **No custom strategy**, and no moving rows between shards (above).
 - **The ready-made reads that visit every shard go one shard at a time**, in blocking and async
   code alike: on eight shards, eight round trips. A query of your own on `dbs()` or

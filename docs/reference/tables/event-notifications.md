@@ -77,6 +77,9 @@ CREATE TABLE eventlog.event_notifications (
 CREATE INDEX event_notifications_due ON eventlog.event_notifications (next_retry_at);
 ```
 
+`DATETIME(6)` rather than `DATETIME` matters here: `next_retry_at` is compared with times that
+are not whole seconds.
+
 ### MariaDB
 
 As MySQL, with MariaDB's `UUID` type for `id` (`UUID PRIMARY KEY`), `event_id` and `action_id`.
@@ -113,9 +116,6 @@ CREATE INDEX event_notifications_due
 ```
 
 Times are UTC text, which sorts as time, so `next_retry_at` compares as it should.
-
-`DATETIME(6)` rather than `DATETIME` matters here: `next_retry_at` is compared with times that
-are not whole seconds.
 
 ## Columns
 

@@ -2,7 +2,7 @@
 layout: ../../layouts/DocLayout.astro
 title: schemagen
 activeSection: reference
-lead: "Table definitions generated in build.rs from a migrated throwaway database. ekbatan-schemagen starts a database in Docker (on SQLite, makes a throwaway file), runs your migrations into it, reads the tables back, and writes one Rust module: a column enum and a row struct per table. It comes from the real database, so it cannot drift from your migrations."
+lead: "Table definitions generated in build.rs from a migrated throwaway database. ekbatan-schemagen starts a database in Docker (on SQLite, makes a throwaway file), runs your migrations into it, reads the tables back, and writes one Rust module: a Diesel `table!` and a row struct per table. It comes from the real database, so it cannot drift from your migrations."
 ---
 
 **Docker has to be running** to build a crate that generates from PostgreSQL, MySQL or MariaDB.
@@ -165,17 +165,15 @@ and so on. See [Repository](/reference/repository/).
 | `blob`, `tinyblob`, `mediumblob`, `longblob`, `binary`, `varbinary` | `Vec<u8>` |
 
 **`TINYINT` (other than `TINYINT(1)`) and unsigned integers stop the build**, asking for a
-forced type: only MySQL and MariaDB have them, and Diesel queries are written once for all four
-databases.
+forced type: `ekbatan::MultiBackend`, the connection type every query runs on, has no SQL
+type for them.
 
 **A `CHAR(36)` is a uuid only on `id` and `*_id` columns**, the same rule as Ekbatan for Java's
 build. Anywhere else it is text. To read another `CHAR(36)` column as a uuid, map the `String`
 yourself in `from_record`.
 
 `DbUuid` reads a uuid the way each database keeps it: PostgreSQL's `uuid`, MySQL's and SQLite's
-`CHAR(36)` text, and MariaDB's `UUID`. So the example's migrations give **the same module, byte
-for byte,** from PostgreSQL, MySQL, MariaDB and SQLite (`ekbatan-schemagen/tests/generate.rs`),
-and one schema serves every database. The example generates from PostgreSQL.
+`CHAR(36)` text, and MariaDB's `UUID`.
 
 ### SQLite
 
@@ -266,7 +264,7 @@ module is included. `.sql_type(...)` names the column's Diesel SQL type (`BigInt
 path to one of your own). The type must convert to and from that SQL type on each of the four
 databases and on `ekbatan::MultiBackend` (the connection for all four), as `ekbatan::DbUuid`
 does. The REST examples have a small one: every `CHAR(3)` column becomes the app's
-`Currency` (`src/currency.rs`: a text wrapper, its conversions written once for every database),
+`Currency` (`src/currency.rs`: a text wrapper with one generic impl, which covers them all),
 by a rule in their `build.rs`. Without `.sql_type(...)`, its table gets only the struct: no Diesel table and no
 `TableRecord`.
 

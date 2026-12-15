@@ -2,7 +2,7 @@
 layout: ../../layouts/DocLayout.astro
 title: Multi-database
 activeSection: reference
-lead: "The four databases, the column-type cheatsheet, and the UTC rule. PostgreSQL, MySQL, MariaDB and SQLite are supported; this page is what differs between them, and what to write so the same code runs on each."
+lead: "The four databases, the column-type cheatsheet, and the UTC rule. PostgreSQL, MySQL, MariaDB and SQLite are supported; this page is what differs between them, and what to write for the one you run on."
 ---
 
 Four databases are supported: **PostgreSQL, MySQL, MariaDB and SQLite**, and no other. A
@@ -27,10 +27,9 @@ database for you. Get the column types right and the rest follows.
 | true or false | `BOOLEAN` | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (0 or 1) | `bool` |
 | JSON (the framework's own columns) | `JSONB` | `JSON` | `JSON` | `TEXT` | read by the framework as text |
 
-The example's `wallets` table, four ways:
+The example's `wallets` table on PostgreSQL:
 
 ```sql
--- PostgreSQL
 CREATE TABLE wallets (
     id           UUID           PRIMARY KEY,
     version      BIGINT         NOT NULL,
@@ -41,47 +40,10 @@ CREATE TABLE wallets (
     created_date TIMESTAMP      NOT NULL,
     updated_date TIMESTAMP      NOT NULL
 );
-
--- MySQL
-CREATE TABLE wallets (
-    id           CHAR(36) CHARACTER SET ascii NOT NULL,
-    version      BIGINT         NOT NULL,
-    state        VARCHAR(24)    NOT NULL,
-    owner_id     CHAR(36) CHARACTER SET ascii NOT NULL,
-    currency     CHAR(3)        NOT NULL,
-    balance      DECIMAL(19, 4) NOT NULL,
-    created_date DATETIME(6)    NOT NULL,
-    updated_date DATETIME(6)    NOT NULL,
-    PRIMARY KEY (id)
-);
-
--- MariaDB
-CREATE TABLE wallets (
-    id           UUID           PRIMARY KEY,
-    version      BIGINT         NOT NULL,
-    state        VARCHAR(24)    NOT NULL,
-    owner_id     UUID           NOT NULL,
-    currency     CHAR(3)        NOT NULL,
-    balance      DECIMAL(19, 4) NOT NULL,
-    created_date DATETIME(6)    NOT NULL,
-    updated_date DATETIME(6)    NOT NULL
-);
-
--- SQLite
-CREATE TABLE wallets (
-    id           CHAR(36)            NOT NULL PRIMARY KEY,
-    version      BIGINT              NOT NULL,
-    state        VARCHAR(24)         NOT NULL,
-    owner_id     CHAR(36)            NOT NULL,
-    currency     CHAR(3)             NOT NULL,
-    balance      DECIMAL_TEXT(19, 4) NOT NULL COLLATE decimal,
-    created_date TIMESTAMP           NOT NULL,
-    updated_date TIMESTAMP           NOT NULL
-);
 ```
 
-From these four, [schemagen](/reference/schemagen/) writes **the same Rust module**, byte for
-byte. So one schema module, one model and one repository serve every database.
+On another database, take each column's type from the cheatsheet above;
+[schemagen](/reference/schemagen/) reads it into the Rust type in the last column.
 
 **Money on SQLite is text.** SQLite has no exact decimal: a `DECIMAL` column turns a value into a
 float past 15 digits. A `DECIMAL_TEXT` column is kept as text, every digit as written, and
@@ -215,8 +177,8 @@ CREATE INDEX events_undelivered ON eventlog.events (event_type, event_date)
     WHERE delivered = FALSE;
 ```
 
-MySQL and MariaDB cannot. The portable form puts the column the `WHERE` tests first in the index
-instead:
+MySQL and MariaDB cannot, so their migrations put the column the `WHERE` tests first in the
+index instead:
 
 ```sql
 CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, event_date);
@@ -233,7 +195,6 @@ grows. The examples use it on PostgreSQL and SQLite (where the table is plain `e
 | `UPDATE ... RETURNING` | yes | no: `update` gives back the model's next version | no: the same | not used: the same |
 | many ids in one read | `id = ANY($1)`, one array parameter | `id IN (...)` | `id IN (...)` | `id IN (...)` |
 | values in one statement, at most | 65535 | 65535 | 65535 | 32766 |
-| an insert that skips a duplicate, when you write one | `ON CONFLICT DO NOTHING` | `INSERT IGNORE` | `INSERT IGNORE` | `ON CONFLICT DO NOTHING` |
 | a transaction starts with | `BEGIN` | `START TRANSACTION` | `START TRANSACTION` | `BEGIN IMMEDIATE`: the file's write lock first; one writer at a time |
 | keyed lock | `pg_advisory_lock` | `GET_LOCK`; waits rounded to whole seconds | `GET_LOCK` | a row of your `keyed_locks` table |
 | migration lock | advisory lock | `GET_LOCK` | `GET_LOCK` | the file's write lock |
