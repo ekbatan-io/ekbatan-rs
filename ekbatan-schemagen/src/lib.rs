@@ -272,8 +272,8 @@ impl Schemagen {
                 "character varying" | "character" | "text" => RustType::Text,
                 "numeric" => RustType::Copy("::rust_decimal::Decimal"),
                 "timestamp without time zone" => RustType::Copy("::chrono::NaiveDateTime"),
-                // Diesel's connection for all three databases has no `Timestamptz`: the
-                // framework's instant wrapper carries it (as on its own tables).
+                // `ekbatan::MultiBackend`, the connection type every query runs on, has no
+                // `Timestamptz`: the framework's instant wrapper carries it (as on its own tables).
                 "timestamp with time zone" => RustType::Copy("::ekbatan::DbInstant"),
                 "date" => RustType::Copy("::chrono::NaiveDate"),
                 "time without time zone" => RustType::Copy("::chrono::NaiveTime"),
@@ -288,8 +288,9 @@ impl Schemagen {
                     RustType::Uuid
                 }
                 "uuid" => RustType::Uuid,
-                // Unsigned integers and TINYINT are MySQL's only: Diesel's connection for all
-                // three databases can't carry them.
+                // Unsigned integers and TINYINT are MySQL's and MariaDB's only:
+                // `ekbatan::MultiBackend`, the connection type every query runs on, has no SQL
+                // type for them.
                 "bigint" | "int" | "integer" | "smallint" | "tinyint" if unsigned => {
                     return Err(not_shared(row));
                 }
@@ -370,11 +371,11 @@ fn is_id_column(column: &str) -> bool {
     column == "id" || column.ends_with("_id")
 }
 
-/// A type only one database has, which Diesel's connection for all three can't carry.
+/// A type only MySQL and MariaDB have, which `ekbatan::MultiBackend` has no SQL type for.
 fn not_shared(row: &ColumnRow) -> Error {
     Error::Config(format!(
-        "{}.{} has type {}, which only MySQL and MariaDB have and Diesel can't carry for all three \
-         databases: add a ForcedType for it",
+        "{}.{} has type {}, which only MySQL and MariaDB have, and ekbatan::MultiBackend (the \
+         connection type every query runs on) has no SQL type for it: add a ForcedType for it",
         row.table, row.column, row.db_type
     ))
 }

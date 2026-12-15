@@ -166,6 +166,8 @@ async fn a_mysql_only_type_stops_the_build_naming_the_column() {
     println!("{error}");
     assert!(error.contains("levels.level has type tinyint"), "{error}");
     assert!(error.contains("add a ForcedType"), "{error}");
+    // It names the connection type that has no SQL type for the column.
+    assert!(error.contains("ekbatan::MultiBackend"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
