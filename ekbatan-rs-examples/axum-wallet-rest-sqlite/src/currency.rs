@@ -7,8 +7,8 @@ use diesel::deserialize::{self, FromSql};
 use diesel::serialize::{self, Output, ToSql};
 use diesel::sql_types::Text;
 
-/// An ISO 4217 code, such as `USD`, as a `CHAR(3)` column stores it. Read and written as text, on
-/// every database and on the connection for all three (`ekbatan::MultiBackend`).
+/// An ISO 4217 code, such as `USD`, as a `CHAR(3)` column stores it. Read and written as text by
+/// one generic impl, which covers `ekbatan::MultiBackend`, the connection type every query runs on.
 #[derive(
     Clone, Debug, PartialEq, Eq, diesel::expression::AsExpression, diesel::deserialize::FromSqlRow,
 )]
