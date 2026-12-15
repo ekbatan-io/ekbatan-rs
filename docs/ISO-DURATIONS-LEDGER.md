@@ -1,0 +1,109 @@
+# Durations in ISO-8601 (ledger)
+
+The user's decision of 2026-12-15, for every port: "i like the things other than the `driver
+settings` to be iso in all of the projects ... all of the projects and all of the docs and all of
+the examples and all of the websites". Every duration setting Ekbatan owns is written as ISO-8601
+(`PT30S`, `PT10M`, `P7D`) in config files, docs, examples and the website. A bare number is
+refused, never read in some unit. Driver settings (anything inside `dataSourceProperties`) keep
+the driver's own unit. Code APIs keep their `std::time::Duration`.
+
+One row per setting, piece of code, test, example, page or record touched or checked. Status:
+
+- **done**: changed, and a test or check that ran proves it (the Proof column names it);
+- **open**: not done yet;
+- **unchanged**: checked and left as it is; the row says why.
+
+Judgement calls are in `DECISIONS-TO-REVIEW.md`, "Durations in ISO-8601 (EKB-0153-)". Count the
+rows by status:
+
+```sh
+awk -F'|' '/^\| [A-Z][0-9]+ \|/ {gsub(/^ +| +$/, "", $(NF-1)); print $(NF-1)}' docs/ISO-DURATIONS-LEDGER.md | sort | uniq -c
+```
+
+## Settings
+
+Every duration-valued key Ekbatan reads from a config file. Found by reading the four sections
+the reader knows (`namespace`, `sharding`, `jobs`, `local-event-handler`) and searching every
+crate's sources for duration-like names; the migrator and db-scheduler read no settings from
+files.
+
+| ID | Setting | Before | After | Proof | Status |
+| --- | --- | --- | --- | --- | --- |
+| S1 | datasource `idleTimeout` | whole milliseconds | ISO-8601; a bare number refused, saying it used to mean milliseconds (600000 is PT10M); more than zero | | open |
+| S2 | datasource `connectionTimeout` | whole milliseconds | ISO-8601, as S1 (30000 is PT30S); more than zero | | open |
+| S3 | datasource `leakDetectionThreshold` | whole milliseconds, 0 or at least 2000 | ISO-8601, as S1; `PT0S` (off) or at least `PT2S`, the range unchanged | | open |
+| S4 | `jobs.pollingInterval` | ISO-8601, read through floating point | ISO-8601 as Java's `Duration.parse` reads it, exactly; positive, unchanged | | open |
+| S5 | `jobs.heartbeatInterval` | as S4 | as S4 | | open |
+| S6 | `jobs.shutdownMaxWait` | as S4; zero allowed | as S4; zero allowed, unchanged | | open |
+| S7 | `local-event-handler.fanoutPollDelay` | ISO-8601 (the jobs' reader), positive | the one exact reader, positive | | open |
+| S8 | `local-event-handler.handlingPollDelay` | as S7 | as S7 | | open |
+| S9 | `local-event-handler.handlingMaxBackoffCap` | as S7 | as S7 | | open |
+| S10 | `local-event-handler.handlingRetentionWindow` | as S7 | as S7 | | open |
+
+## Code
+
+| ID | What | Proof | Status |
+| --- | --- | --- | --- |
+| K1 | One reader for all ten settings: Java's `Duration.parse` ported exactly, in whole nanoseconds (no floating point), after stripping surrounding spaces; `parse_iso_duration` keeps its name and place | | open |
+| K2 | The datasource reader (`config/sharding.rs`) reads S1-S3 through K1: a bare number or quoted digits refused with the old unit; other text refused with an example; a negative refused; the value never shown | | open |
+| K3 | A zero `idleTimeout` or `connectionTimeout` is refused by `DataSourceConfig::validate`: bb8 panics on either | | open |
+| K4 | The `leakDetectionThreshold` message says "at least 2 seconds (PT2S)", not "2000 ms"; the rule unchanged | | open |
+
+## Tests
+
+| ID | What | Proof | Status |
+| --- | --- | --- | --- |
+| T1 | K1 against Java's own parse tests (TCKDuration's cases, with `+`, `-`, comma and lower-case variants, failures, too big and too small), and a twin run of the same inputs through Java 25's `Duration.parse` | | open |
+| T2 | The datasource reader: ISO forms accepted in camelCase and kebab-case and through a placeholder; bare numbers and quoted digits refused with the message checked; other text, negatives and values Java's `Duration` cannot hold refused; no value shown | | open |
+| T3 | `ekbatan/tests/config.rs`, typed values from variables: the pool timeouts now ISO | | open |
+| T4 | `ekbatan/tests/fixtures/java_sharded.toml` and `.yml` (Java's sharded example): `leakDetectionThreshold: PT0S` | | open |
+| T5 | `wallet-example/tests/config_file.rs`: YAML, TOML and JSON files with ISO pool timeouts load, and the pools built from them run migrations and queries; the old millisecond files are refused in each format | | open |
+| T6 | The new checks of T1, T2 and T5 fail on the old code | | open |
+| T7 | A zero `idleTimeout` / `connectionTimeout` (K3): refused with a message, where the old code panicked | | open |
+
+## Examples
+
+Each example's `ekbatan.toml` (or `ekbatan.yaml`) writes `connectionTimeout = "PT5S"` and
+`leakDetectionThreshold = "PT0S"`, with its comments saying so.
+
+| ID | Example | Files | Proof | Status |
+| --- | --- | --- | --- | --- |
+| E1 | `axum-wallet-rest-pg`, the source of the `-mysql`, `-mariadb` and `-sqlite` copies (`sync-examples.py`) | 4 | | open |
+| E2 | `axum-wallet-rest-async-pg`, the source of its three copies | 4 | | open |
+| E3 | `axum-wallet-saga-pg` | 1 | | open |
+| E4 | `axum-wallet-saga-async-pg` | 1 | | open |
+| E5 | `job-worker-pg` | 1 | | open |
+| E6 | `job-worker-async-pg` | 1 | | open |
+| E7 | `axum-wallet-rest-async-sharded-pg`, two shards | 1 | | open |
+| E8 | `axum-wallet-rest-sharded-pg`, the YAML one, two shards | 1 | | open |
+| E9 | the examples' tests (`pollingInterval: "PT0.2S"`) and `wallet-service-*` (no config file) | - | already ISO, or no duration setting | unchanged |
+
+## Docs and website
+
+Each page with its website twin (`website/scripts/check-twins.py`).
+
+| ID | Page | What | Proof | Status |
+| --- | --- | --- | --- | --- |
+| D1 | `reference/config-files` | the datasource table's three rows; "Durations": every Ekbatan duration is ISO-8601, a bare number refused, driver settings keep the driver's unit; a note for old files (the pool timeouts were milliseconds: 600000 is PT10M) | | open |
+| D2 | `learn/going-to-production` | `connectionTimeout` "(in milliseconds; ...)" and `leakDetectionThreshold` "(milliseconds, at least 2000)" | | open |
+| D3 | `learn/wiring-a-service` | the example's `ekbatan.toml` shown on the page | | open |
+| D4 | `reference/events/local-event-handler`, `reference/jobs/distributed-jobs` | already ISO-8601 | | open |
+| D5 | `reference/connecting`, `reference/keyed-locks`, `reference/runtime/observability` | name the code fields (`connection_timeout`, `Duration`) and the log line, not a file's value | | open |
+
+## Records
+
+| ID | Record | Proof | Status |
+| --- | --- | --- | --- |
+| R1 | `DECISIONS-TO-REVIEW.md`: "Durations in ISO-8601 (EKB-0153-)", the decision quoted and each judgement call | | open |
+| R2 | Earlier records that show millisecond values (`DECISIONS-TO-REVIEW.md`'s examples items 4 and 5, `DB-CONFIG-LEDGER.md` C12, C13 and C17, `DIESEL-REWRITE.md`) | history: left as written; R1 says they are superseded | open |
+
+## Not Ekbatan's: left in their own units
+
+| ID | Setting | Unit | Status |
+| --- | --- | --- | --- |
+| N1 | PostgreSQL `connect_timeout` in `dataSourceProperties` | whole seconds, as libpq reads it | unchanged |
+| N2 | MySQL and MariaDB `connect_timeout` in `dataSourceProperties` | whole seconds, read as libpq reads PostgreSQL's | unchanged |
+| N3 | SQLite `busy_timeout` in `dataSourceProperties` | whole milliseconds, SQLite's PRAGMA | unchanged |
+| N4 | server settings passed through (`options = "-c statement_timeout=..."`, `init_command`'s `wait_timeout`) | the server's | unchanged |
+| N5 | db-scheduler's stored `fixedDelay` schedule | Java's serialized data, not a setting | unchanged |
+| N6 | code APIs: `DataSourceConfig`'s, `JobsConfig`'s and `LocalEventHandlerConfig`'s `Duration` fields, `RetryConfig`, the keyed locks' waits | `std::time::Duration` | unchanged |
