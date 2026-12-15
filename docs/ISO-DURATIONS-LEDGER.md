@@ -88,18 +88,18 @@ Each page with its website twin (`website/scripts/check-twins.py`).
 
 | ID | Page | What | Proof | Status |
 | --- | --- | --- | --- | --- |
-| D1 | `reference/config-files` | the datasource table's three rows; "Durations": every Ekbatan duration is ISO-8601, a bare number refused, driver settings keep the driver's unit; a note for old files (the pool timeouts were milliseconds: 600000 is PT10M) | | open |
-| D2 | `learn/going-to-production` | `connectionTimeout` "(in milliseconds; ...)" and `leakDetectionThreshold` "(milliseconds, at least 2000)" | | open |
-| D3 | `learn/wiring-a-service` | the example's `ekbatan.toml` shown on the page | | open |
-| D4 | `reference/events/local-event-handler`, `reference/jobs/distributed-jobs` | already ISO-8601 | | open |
-| D5 | `reference/connecting`, `reference/keyed-locks`, `reference/runtime/observability` | name the code fields (`connection_timeout`, `Duration`) and the log line, not a file's value | | open |
+| D1 | `reference/config-files` | the datasource table's three rows; "Durations": every Ekbatan duration is ISO-8601, a bare number refused, driver settings keep the driver's unit; a note for old files (the pool timeouts were milliseconds: 600000 is PT10M) | `check-twins.py` (40 pairs); the website's build (51 pages) and check (0 broken links) | done |
+| D2 | `learn/going-to-production` | `connectionTimeout` "(in milliseconds; ...)" and `leakDetectionThreshold` "(milliseconds, at least 2000)" | as D1 | done |
+| D3 | `learn/wiring-a-service` | the example's `ekbatan.toml` shown on the page | as D1; the page's file is the example's, compared line by line | done |
+| D4 | `reference/events/local-event-handler`, `reference/jobs/distributed-jobs` | already ISO-8601 | read: both write ISO-8601 and link to the config files page for the rule | unchanged |
+| D5 | `reference/connecting`, `reference/keyed-locks`, `reference/runtime/observability` | name the code fields (`connection_timeout`, `Duration`) and the log line, not a file's value | code names and a log line, no file value | unchanged |
 
 ## Records
 
 | ID | Record | Proof | Status |
 | --- | --- | --- | --- |
-| R1 | `DECISIONS-TO-REVIEW.md`: "Durations in ISO-8601 (EKB-0153-)", the decision quoted and each judgement call | | open |
-| R2 | Earlier records that show millisecond values (`DECISIONS-TO-REVIEW.md`'s examples items 4 and 5, `DB-CONFIG-LEDGER.md` C12, C13 and C17, `DIESEL-REWRITE.md`) | history: left as written; R1 says they are superseded | open |
+| R1 | `DECISIONS-TO-REVIEW.md`: "Durations in ISO-8601 (EKB-0153-)", the decision quoted and each judgement call | written, items 1-13 | done |
+| R2 | Earlier records that show millisecond values (`DECISIONS-TO-REVIEW.md`'s examples items 4 and 5, `DB-CONFIG-LEDGER.md` C12, C13 and C17, `DIESEL-REWRITE.md`) | history: left as written; R1 says they are superseded | unchanged |
 
 ## Not Ekbatan's: left in their own units
 

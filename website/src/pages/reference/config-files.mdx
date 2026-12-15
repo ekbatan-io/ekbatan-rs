@@ -312,10 +312,10 @@ under Ekbatan for Java's key names, but `url` for the URL:
 | `password` | no | `password`. Refused on SQLite |
 | `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
 | `minimumIdle` | no | `minimum_idle` |
-| `idleTimeout` | no | `idle_timeout`, **in milliseconds** |
-| `connectionTimeout` | no | `connection_timeout`, **in milliseconds** |
+| `idleTimeout` | no | `idle_timeout`: an ISO-8601 duration such as `PT10M`, more than zero |
+| `connectionTimeout` | no | `connection_timeout`: an ISO-8601 duration such as `PT30S`, more than zero |
 | `dataSourceProperties` | no | `data_source_properties`: a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
-| `leakDetectionThreshold` | no | `leak_detection_threshold`, **in milliseconds**: 0 (off) or at least 2000. See [Leak detection](/reference/connecting/#leak-detection) |
+| `leakDetectionThreshold` | no | `leak_detection_threshold`: an ISO-8601 duration, `PT0S` (off) or at least `PT2S`. See [Leak detection](/reference/connecting/#leak-detection) |
 
 Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as any unknown key is.
 The URL picks the driver.
@@ -361,12 +361,27 @@ as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a
 
 ### Durations
 
-In `jobs` and `local-event-handler`, durations are **ISO-8601 text**: `PT10S` (10 seconds),
-`PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). A bare number is refused - is it seconds or
-milliseconds? - and so is a short form such as `10s`.
+Every duration Ekbatan reads from a file is **ISO-8601 text**: `PT30S` (30 seconds), `PT10M`
+(10 minutes), `P7D` (7 days), `PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). That is the
+datasource's `idleTimeout`, `connectionTimeout` and `leakDetectionThreshold`, the `jobs`
+intervals and the `local-event-handler` delays: the same rule in every Ekbatan port.
 
-The datasource keys `idleTimeout`, `connectionTimeout` and `leakDetectionThreshold` are the
-exception: whole **milliseconds**, as in Ekbatan for Java.
+- It is read exactly as Java's `Duration.parse` reads it: letters in either case, a sign
+  allowed, only the seconds taking a fraction (up to nine digits, after `.` or `,`), and no
+  weeks, months or years. The space around a value is ignored.
+- **A bare number is refused**, written as a number or as text (`600000`, `"600000"`): is it
+  seconds or milliseconds? So is a short form such as `10s` or `500ms`, and a negative
+  duration. A datasource's messages never show the value.
+- **Driver settings keep the driver's own unit**: what is in `dataSourceProperties` goes to the
+  driver as written, so `connect_timeout` is whole seconds and SQLite's `busy_timeout` whole
+  milliseconds.
+- In code, `DataSourceConfig`, `JobsConfig` and `LocalEventHandlerConfig` hold a
+  `std::time::Duration`, as before.
+
+**A file written before 2026-12-15** wrote the datasource's three timeouts in whole
+milliseconds. Each is now refused, with a message saying what the number meant; write it as
+ISO-8601 instead: `600000` is `PT10M`, `30000` is `PT30S`, `5000` is `PT5S`, and `0` (leak
+detection off) is `PT0S`.
 
 ## Environment variables
 

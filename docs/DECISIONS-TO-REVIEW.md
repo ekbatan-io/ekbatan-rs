@@ -2587,3 +2587,65 @@ tests in EKB-0148, the examples in EKB-0149, docs and website in EKB-0150; the `
      (Spring, Quarkus, Micronaut) and rare elsewhere. The empty-or-unset rule is the shell's,
      Compose's and OpenTelemetry's, though shellexpand and python-dotenv use the fallback only
      when unset.
+
+## Durations in ISO-8601 (EKB-0153-)
+
+The user's decision of 2026-12-15, for every port: "i like the things other than the `driver
+settings` to be iso in all of the projects ... all of the projects and all of the docs and all of
+the examples and all of the websites". Every duration Ekbatan reads from a file is ISO-8601 text
+(`PT30S`, `PT10M`, `P7D`); driver settings keep the driver's own unit. It settles item 2 of the
+2026-12-14 report on Java habits in the config, the three duration styles: the pool's whole
+milliseconds, ISO-8601 for `jobs` and `local-event-handler`, and whole seconds for
+`connect_timeout`. The ledger is `ISO-DURATIONS-LEDGER.md`; the ledger in EKB-0153, code and
+tests in EKB-0154, the examples in EKB-0155, docs, website and these records in EKB-0156.
+
+1. **One reader for all ten settings: Java's `Duration.parse`, ported to the letter.** The old
+   reader went through floating point: it read `P1.5D`, `PT1.5M` and `PT1e3S`, which Java
+   refuses, refused `PT0,5S` and `-PT0S`, which Java reads, and lost the nanoseconds of large
+   values. Now: whole numbers, Java's checks on each number, product and sum, Java's own parse
+   tests (TCKDuration) ported, and a twin run, `scripts/duration-twins/run.sh`: 400,587 inputs
+   through both, the same results (Java 25.0.1, 2026-12-15). Not taken: keeping the old reader,
+   which rounds and reads what Java refuses.
+2. **Java's quirk is kept: `P9Dt` is 9 days.** Java refuses a `T` with nothing after it only when
+   it is a capital (its check compares with `'T'`); the twin run found it. Reading it is harmless
+   and keeps the two readers the same on every input. Not taken: refusing `P9Dt`, a difference
+   from Java for nothing.
+3. **The space around a value is stripped**, as the old reader did, and as Jackson's `Duration`
+   reading does in Java: a value filled in from an environment variable can carry some. Not
+   taken: refusing it, as `Duration.parse` alone does.
+4. **A bare number is refused for the pool's three timeouts, `0` included.** Every example wrote
+   `leakDetectionThreshold = 0`, and `0` means the same in any unit, but one rule with no
+   exception is easier to state and to check; the message for leak detection names `PT0S` for
+   off. Not taken: letting a bare `0` through.
+5. **Only a real number gets the "it used to mean milliseconds" hint**: a number of the file's
+   own (`600000`, `1.5`), or text of digits with at most a sign or a decimal point (`"600000"`,
+   `"-5"`, `".5"`). Anything else (`5s`, `10m`, `abc`, `"1e3"`) gets the plain "must be an
+   ISO-8601 duration such as PT10M": `5s` is what people will try, and a word about numbers
+   would mislead (the coordinator's rule for all ports, from the Python port's work). Not
+   taken: counting text in scientific notation as a number; no one writes a timeout that way.
+6. **No message shows the value; the hint gives a fixed example** ("600000 is PT10M", "30000 is
+   PT30S"), as every datasource message keeps values out: a placeholder can fill in a secret by
+   mistake. Not taken: converting the number written, which would show it.
+7. **A zero `idleTimeout` or `connectionTimeout` is refused, by name, in
+   `DataSourceConfig::validate`.** bb8 panics on either (run with the check taken out:
+   "idle_timeout must be greater than zero!", "connection_timeout must be non-zero"). The panic
+   was there before (`idleTimeout = 0`); ISO-8601 makes `PT0S` an obvious thing to try. Code
+   that sets a zero gets the same error. Not taken: Hikari's meanings (0 is "never retire idle
+   connections", 0 is "wait forever"), new behaviour nobody asked for; nor leaving the panic.
+8. **A negative duration is refused for the pool** ("cannot be negative"): Java's `Duration`
+   reads one, a pool cannot use it. `jobs` and the event handler keep their own rules (positive,
+   or not negative for `shutdownMaxWait`).
+9. **Less than a millisecond is read for the pool too** (`PT0.0005S`): the pool takes a
+   `Duration`, which holds nanoseconds exactly, so nothing is rounded. Not taken: refusing it,
+   which only a pool holding whole milliseconds needs.
+10. **A blank value stays refused** (`"${IDLE_TIMEOUT:-}"` with the variable unset), as it was
+    for all ten settings. Not taken: reading a blank as unset, a change nobody asked for here.
+11. **The leak detection message says "at least 2 seconds (PT2S)"**, not "2000 ms"; the rule is
+    unchanged. The `jobs` and event handler messages are unchanged: they already refused a
+    number and named the key.
+12. **The twin run is a script, not a CI job.** It needs a JDK and runs in seconds; the ported
+    Java tests run on every build, and the reader rarely changes. Not taken: a workflow like the
+    Flyway twins'.
+13. **Earlier records keep their millisecond values** (items 4 and 5 of the examples' section
+    above, `DB-CONFIG-LEDGER.md` C12, C13 and C17, `DIESEL-REWRITE.md`): they record what was
+    decided then. This section supersedes them.

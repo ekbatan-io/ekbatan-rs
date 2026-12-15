@@ -38,8 +38,8 @@ work over a network file system.
 
 What happens when a pool is empty:
 
-- a request waits for a free connection up to `connectionTimeout` (in milliseconds; 30
-  seconds by default), then fails with `Error::Pool` ("no database connection: timed out
+- a request waits for a free connection up to `connectionTimeout` (ISO-8601, such as
+  `PT5S`; 30 seconds by default), then fails with `Error::Pool` ("no database connection: timed out
   waiting for a connection from the pool"). The examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
   load, not a bug;
 - a keyed lock waits for a connection from the lock pool the same way. Every held lock keeps
@@ -54,7 +54,7 @@ Two settings help here:
   connect: TCP, TLS and the login together. Without it, a database that takes the connection and
   never answers holds that attempt - and a migration at deploy - until the operating system
   gives up, which can take minutes;
-- **`leakDetectionThreshold`** (milliseconds, at least 2000) logs a warning, with where the
+- **`leakDetectionThreshold`** (at least `PT2S`) logs a warning, with where the
   connection was taken, for any connection held longer. Code that keeps a connection across a
   slow call shows up there before it drains the pool. See
   [Leak detection](/reference/connecting/#leak-detection).
