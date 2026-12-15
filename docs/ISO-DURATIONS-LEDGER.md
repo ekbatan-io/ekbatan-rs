@@ -63,20 +63,24 @@ files.
 
 ## Examples
 
-Each example's `ekbatan.toml` (or `ekbatan.yaml`) writes `connectionTimeout = "PT5S"` and
-`leakDetectionThreshold = "PT0S"`, with its comments saying so.
+Sixteen examples have a config file; fourteen write a pool timeout. Each of those writes
+`connectionTimeout = "PT5S"` and `leakDetectionThreshold = "PT0S"`, with its comments saying so.
+Proof for E1-E8: `sync-examples.py --check`; every example file loaded with the new reader (a
+throwaway test: 16 files, 16 `connectionTimeout`s read as 5 s, 14 `leakDetectionThreshold`s as
+off); `axum-wallet-rest-sqlite`'s end-to-end test, which builds the app from its file. The other
+examples' tests run on CI.
 
 | ID | Example | Files | Proof | Status |
 | --- | --- | --- | --- | --- |
-| E1 | `axum-wallet-rest-pg`, the source of the `-mysql`, `-mariadb` and `-sqlite` copies (`sync-examples.py`) | 4 | | open |
-| E2 | `axum-wallet-rest-async-pg`, the source of its three copies | 4 | | open |
-| E3 | `axum-wallet-saga-pg` | 1 | | open |
-| E4 | `axum-wallet-saga-async-pg` | 1 | | open |
-| E5 | `job-worker-pg` | 1 | | open |
-| E6 | `job-worker-async-pg` | 1 | | open |
-| E7 | `axum-wallet-rest-async-sharded-pg`, two shards | 1 | | open |
-| E8 | `axum-wallet-rest-sharded-pg`, the YAML one, two shards | 1 | | open |
-| E9 | the examples' tests (`pollingInterval: "PT0.2S"`) and `wallet-service-*` (no config file) | - | already ISO, or no duration setting | unchanged |
+| E1 | `axum-wallet-rest-pg`, the source of the `-mysql`, `-mariadb` and `-sqlite` copies (`sync-examples.py`, whose SQLite lock comment now wraps at 100 columns) | 4 | as above | done |
+| E2 | `axum-wallet-rest-async-pg`, the source of its three copies | 4 | as above | done |
+| E3 | `axum-wallet-saga-pg` | 1 | as above | done |
+| E4 | `axum-wallet-saga-async-pg` | 1 | as above | done |
+| E5 | `job-worker-pg` | 1 | as above | done |
+| E6 | `job-worker-async-pg` | 1 | as above | done |
+| E7 | `axum-wallet-rest-async-sharded-pg`, two shards | 1 | as above | done |
+| E8 | `axum-wallet-rest-sharded-pg`, the YAML one, two shards | 1 | as above | done |
+| E9 | the examples' tests (`pollingInterval: "PT0.2S"`), and `wallet-service-pg` and `wallet-service-async-pg`, whose `ekbatan.toml` has no duration setting | - | already ISO, or no duration setting; loaded by the throwaway test | unchanged |
 
 ## Docs and website
 

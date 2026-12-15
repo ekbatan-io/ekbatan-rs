@@ -21,14 +21,14 @@ member = 0
 name = "global"
 
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
-# at most connectionTimeout milliseconds, then fail.
+# at most connectionTimeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
 url = "${DATABASE_URL:-mysql://localhost:3306/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
-connectionTimeout = 5000
+connectionTimeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. init_command runs on each new connection: here a lock wait gives up
 # after ten seconds. Every session is in UTC without a setting: ekbatan's connections set it.
@@ -43,13 +43,14 @@ password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
-# at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
+# at once. A lock is held on purpose for as long as it takes, so leak detection stays off
+# (PT0S).
 [ekbatan.sharding.groups.members.configs.lockConfig]
 url = "${DATABASE_URL:-mysql://localhost:3306/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 30
-leakDetectionThreshold = 0
+leakDetectionThreshold = "PT0S"
 
 # The event handler: its jobs record a notification after each deposit. The app registers them
 # only when this is true.

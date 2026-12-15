@@ -132,10 +132,12 @@ dataSourceProperties = { synchronous = "normal" }""",
         text = replace(
             text,
             """# Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
-# at once.""",
+# at once. A lock is held on purpose for as long as it takes, so leak detection stays off
+# (PT0S).""",
             """# Held locks - the deposit's. On SQLite a lock is a row of the keyed_locks table
 # (migrations/V0005__keyed_locks.sql). Each held lock keeps one connection, so this is the most
-# locks held at once.""",
+# locks held at once. A lock is held on purpose for as long as it takes, so leak detection stays
+# off (PT0S).""",
         )
     elif name == "Cargo.toml":
         text = replace(text, "testcontainers-modules.workspace = true\n", "")

@@ -25,14 +25,14 @@ member = 0
 name = "global"
 
 # Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
-# at most connectionTimeout milliseconds, then fail.
+# at most connectionTimeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
 [ekbatan.sharding.groups.members.configs.primaryConfig]
 url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
-connectionTimeout = 5000
+connectionTimeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
@@ -47,13 +47,14 @@ password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
-# at once. A lock is held on purpose for as long as it takes, so leak detection stays off (0).
+# at once. A lock is held on purpose for as long as it takes, so leak detection stays off
+# (PT0S).
 [ekbatan.sharding.groups.members.configs.lockConfig]
 url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 30
-leakDetectionThreshold = 0
+leakDetectionThreshold = "PT0S"
 
 # The Mexico shard: wallets opened with the country code MX. Requests only: the jobs and the
 # locks live on the default shard's database, so a jobs or lock pool here would never be used.
@@ -70,7 +71,7 @@ url = "${MEXICO_DATABASE_URL:-postgres://localhost:5433/wallet_mexico}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximumPoolSize = 20
-connectionTimeout = 5000
+connectionTimeout = "PT5S"
 dataSourceProperties = { application_name = "wallet-service" }
 
 # The event handler: its jobs record a notification after each deposit, on either shard. The app
