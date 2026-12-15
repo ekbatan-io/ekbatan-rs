@@ -5,6 +5,7 @@
 //! spellings, environment variables, and errors that never show a value.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use ekbatan::migration::Migrator;
 use ekbatan::{
@@ -17,7 +18,8 @@ const PASSWORD: &str = "Wallet-Secret-77";
 
 /// Java's `spring-boot-wallet-rest-gradle-sharded-pg` application.yml, as JSON, with the
 /// password from the environment and one pgjdbc-only property (`ApplicationName`) renamed to
-/// the one tokio-postgres reads (`application_name`).
+/// the one tokio-postgres reads (`application_name`). Its one duration is ISO-8601, as every
+/// Ekbatan duration is in every port since 2026-12-15.
 fn java_sharded_example() -> Value {
     let member = |name: &str, port: u16, db: &str| {
         json!({
@@ -43,7 +45,7 @@ fn java_sharded_example() -> Value {
                     "username": "wallet",
                     "password": "${DB_PASSWORD}",
                     "maximumPoolSize": 30,
-                    "leakDetectionThreshold": 0
+                    "leakDetectionThreshold": "PT0S"
                 }
             }
         })
@@ -937,8 +939,8 @@ fn no_error_shows_the_password_in_any_format() {
     }
 }
 
-/// In TOML a placeholder is a quoted string, also where a number or a flag is wanted: the
-/// filled-in text is read as the key's type, and text that is not one is refused by the key's
+/// In TOML a placeholder is a quoted string, also where a number, a flag or a duration is wanted:
+/// the filled-in text is read as the key's type, and text that is not one is refused by the key's
 /// path, without the value.
 #[test]
 fn toml_placeholders_fill_numbers_and_flags_as_their_type() {
@@ -962,8 +964,8 @@ name = "global"
 [ekbatan.sharding.groups.members.configs.primaryConfig]
 url = "postgres://db:5432/wallet"
 maximumPoolSize = "${POOL:-20}"
-connectionTimeout = "${POOL_TIMEOUT:-5000}"
-leakDetectionThreshold = "${LEAK:-0}"
+connectionTimeout = "${POOL_TIMEOUT:-PT5S}"
+leakDetectionThreshold = "${LEAK:-PT0S}"
 
 [ekbatan.local-event-handler]
 handlingBatchSize = "${BATCH:-100}"
@@ -989,7 +991,7 @@ enabled = "${HANDLING:-true}"
             .clone()
     };
 
-    // The defaults, read as numbers and a flag.
+    // The defaults, read as numbers, durations and a flag.
     let config = read(&[]).unwrap();
     let pool = primary(&config);
     assert_eq!(pool.maximum_pool_size, 20);
@@ -1009,8 +1011,8 @@ enabled = "${HANDLING:-true}"
     let config = read(&[
         ("GROUP", "0"),
         ("POOL", "7"),
-        ("POOL_TIMEOUT", "250"),
-        ("LEAK", "2000"),
+        ("POOL_TIMEOUT", "PT0.25S"),
+        ("LEAK", "PT2S"),
         ("BATCH", "3"),
         ("HANDLING", "false"),
     ])
@@ -1041,7 +1043,14 @@ enabled = "${HANDLING:-true}"
             "POOL_TIMEOUT",
             "5s",
             "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.connectionTimeout must \
-             be a whole number",
+             be an ISO-8601 duration such as PT30S",
+        ),
+        (
+            "POOL_TIMEOUT",
+            "5000",
+            "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.connectionTimeout must \
+             be an ISO-8601 duration such as PT30S; a bare number is refused (it used to mean \
+             milliseconds: 30000 is PT30S)",
         ),
         (
             "GROUP",
@@ -1137,6 +1146,209 @@ fn load_one(
             .primary_config()
             .clone()
     })
+}
+
+/// Why a file of one datasource, its `key` written as `raw` (raw: `5000` is a number, `"5000"`
+/// text), was refused.
+fn refused_raw(extension: &str, key: &str, raw: &str, case: usize) -> String {
+    let url = ("url", "postgres://db.internal:5432/wallet");
+    let text = one_datasource(extension, &[url, (key, "@RAW@")]).replace("\"@RAW@\"", raw);
+    let file = TempFile::new(&format!("raw-{key}-{case}.{extension}"), &text);
+    match EkbatanConfig::load_with_env(&file.0, &env(&[])) {
+        Ok(_) => panic!("{extension}: {key} = {raw} was read"),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// Every Ekbatan duration is ISO-8601 text, the datasource's three too (the user's decision of
+/// 2026-12-15): `idleTimeout`, `connectionTimeout` and `leakDetectionThreshold` read Java's
+/// `Duration.parse` forms in each format, exactly, to the nanosecond, the space around a value
+/// stripped.
+#[test]
+fn a_datasources_timeouts_are_iso_8601_durations_in_every_format() {
+    let url = ("url", "postgres://db.internal:5432/wallet");
+    let ms = Duration::from_millis;
+    for extension in ["yaml", "toml", "json"] {
+        for (case, (idle, connection, leak, expected)) in [
+            ("PT10M", "PT30S", "PT0S", (ms(600_000), ms(30_000), ms(0))),
+            (
+                "P1DT2H",
+                "PT0.25S",
+                "PT2S",
+                (ms(93_600_000), ms(250), ms(2_000)),
+            ),
+            (
+                "pt1m30s",
+                "PT0,5S",
+                "PT1M",
+                (ms(90_000), ms(500), ms(60_000)),
+            ),
+            (
+                "+PT1H",
+                "PT1.000000001S",
+                " PT2.5S ",
+                (ms(3_600_000), Duration::new(1, 1), ms(2_500)),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pool = load_one(
+                &format!("iso-{case}"),
+                extension,
+                &[
+                    url,
+                    ("idleTimeout", idle),
+                    ("connection-timeout", connection),
+                    ("leakDetectionThreshold", leak),
+                ],
+            )
+            .unwrap();
+            assert_eq!(
+                (
+                    pool.idle_timeout.unwrap(),
+                    pool.connection_timeout.unwrap(),
+                    pool.leak_detection_threshold.unwrap()
+                ),
+                expected,
+                "{extension}: {idle} {connection} {leak}"
+            );
+        }
+    }
+}
+
+/// A number, bare or quoted, is refused for each of the three, never read in some unit: the
+/// message names the key, gives an ISO-8601 example, and says what a number used to mean, so an
+/// old file converts. So is any other text, a negative duration, and one longer than Java's
+/// `Duration` holds. No message shows the value.
+#[test]
+fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig";
+    let mut case = 0;
+    for extension in ["yaml", "toml", "json"] {
+        for (key, such_as, old) in [
+            ("idleTimeout", "PT10M", "600000 is PT10M"),
+            ("connectionTimeout", "PT30S", "30000 is PT30S"),
+            (
+                "leakDetectionThreshold",
+                "PT30S, or PT0S for off",
+                "30000 is PT30S",
+            ),
+        ] {
+            let not_iso = format!("{at}.{key} must be an ISO-8601 duration such as {such_as}");
+            // The old examples' values (`connectionTimeout = 5000`, `leakDetectionThreshold = 0`)
+            // and the other ways of writing a number: a number of the format's own, or text of
+            // digits with a sign or a decimal point at most.
+            for raw in [
+                "600000",
+                "5000",
+                "0",
+                "1.5",
+                "-5",
+                "\"600000\"",
+                "\"0\"",
+                "\" 5000 \"",
+                "\"-5\"",
+                "\"+5\"",
+                "\"1.5\"",
+                "\".5\"",
+                "\"5.\"",
+            ] {
+                case += 1;
+                let message = refused_raw(extension, key, raw, case);
+                assert!(
+                    message.contains(&format!(
+                        "{not_iso}; a bare number is refused (it used to mean milliseconds: {old})"
+                    )),
+                    "{extension}: {key} = {raw}: {message}"
+                );
+            }
+            // Text that is not a number gets no word about numbers: `5s` is what people will try.
+            for raw in [
+                "\"5s\"",
+                "\"500ms\"",
+                "\"10m\"",
+                "\"abc\"",
+                "\"1e3\"",
+                "\"P1W\"",
+                "\"PT1.5M\"",
+                "\"P1.5D\"",
+                "\"PT\"",
+                "\"\"",
+                "\"PT9223372036854775808S\"",
+                "\"P106751991167301D\"",
+                "true",
+            ] {
+                case += 1;
+                let message = refused_raw(extension, key, raw, case);
+                assert!(
+                    message.contains(&not_iso) && !message.contains("bare number"),
+                    "{extension}: {key} = {raw}: {message}"
+                );
+                let value = raw.trim_matches('"');
+                if value.len() > 2 {
+                    assert!(
+                        !message.contains(value),
+                        "{extension}: {key} = {raw}: {message}"
+                    );
+                }
+            }
+            for raw in ["\"-PT1S\"", "\"PT-1S\"", "\"-PT0.5S\"", "\"P-1DT1S\""] {
+                case += 1;
+                let message = refused_raw(extension, key, raw, case);
+                assert!(
+                    message.contains(&format!("{at}.{key} cannot be negative")),
+                    "{extension}: {key} = {raw}: {message}"
+                );
+                assert!(!message.contains(raw.trim_matches('"')), "{message}");
+            }
+        }
+    }
+}
+
+/// A zero wait for a connection, or zero for keeping an idle one, is refused by name: bb8, the
+/// pool, panics on either. Zero for leak detection is off, and less than 2 seconds is refused,
+/// as Java's Hikari refuses it.
+#[test]
+fn zero_pool_timeouts_are_refused_and_leak_detection_keeps_its_range() {
+    let url = ("url", "postgres://db.internal:5432/wallet");
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig";
+    for extension in ["yaml", "toml", "json"] {
+        for (key, expected) in [
+            (
+                "idleTimeout",
+                "idleTimeout must be more than zero (left out, it is 10 minutes)",
+            ),
+            (
+                "connectionTimeout",
+                "connectionTimeout must be more than zero (left out, it is 30 seconds)",
+            ),
+            (
+                "leakDetectionThreshold",
+                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S)",
+            ),
+        ] {
+            let value = if key == "leakDetectionThreshold" {
+                "PT1.999S"
+            } else {
+                "PT0S"
+            };
+            let message = load_one(&format!("zero-{key}"), extension, &[url, (key, value)])
+                .unwrap_err()
+                .to_string();
+            assert!(
+                message.contains(&format!("{at}: {expected}")),
+                "{extension}: {key}: {message}"
+            );
+        }
+        let pool = load_one(
+            "leak-off",
+            extension,
+            &[url, ("leakDetectionThreshold", "PT0S")],
+        )
+        .unwrap();
+        assert_eq!(pool.leak_detection_threshold, Some(Duration::ZERO));
+    }
 }
 
 /// A datasource's URL is read from `url`, as in Python (the user's decision of 2026-12-13: "only

@@ -1,6 +1,7 @@
 # Java's spring-boot-wallet-rest-gradle-sharded-pg/src/main/resources/application.yml, copied with
 # two changes: `ApplicationName` (Java's driver's name) is `application_name` (the name read
-# here), and each `password: wallet` is `password: ${DB_PASSWORD}`.
+# here), and each `password: wallet` is `password: ${DB_PASSWORD}`. Its one duration is ISO-8601
+# (`leakDetectionThreshold: PT0S`), as every Ekbatan duration is in every port since 2026-12-15.
 spring:
   application:
     name: spring-boot-wallet-rest-gradle-sharded-pg
@@ -41,7 +42,7 @@ ekbatan:
                 password: ${DB_PASSWORD}
                 driverClassName: org.postgresql.Driver
                 maximumPoolSize: 30
-                leakDetectionThreshold: 0
+                leakDetectionThreshold: PT0S
       - group: 1
         name: mexico
         members:
@@ -68,7 +69,7 @@ ekbatan:
                 password: ${DB_PASSWORD}
                 driverClassName: org.postgresql.Driver
                 maximumPoolSize: 30
-                leakDetectionThreshold: 0
+                leakDetectionThreshold: PT0S
   local-event-handler:
     handling:
       enabled: true

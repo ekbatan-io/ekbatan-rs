@@ -233,9 +233,20 @@ impl DataSourceConfig {
             && threshold < Duration::from_secs(2)
         {
             return Err(Error::Config(
-                "leakDetectionThreshold must be 0 (disabled) or at least 2000 ms; Hikari \
+                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
                  disables anything smaller"
                     .to_owned(),
+            ));
+        }
+        // bb8, the pool, panics on either at zero.
+        if self.idle_timeout.is_some_and(|t| t.is_zero()) {
+            return Err(Error::Config(
+                "idleTimeout must be more than zero (left out, it is 10 minutes)".to_owned(),
+            ));
+        }
+        if self.connection_timeout.is_some_and(|t| t.is_zero()) {
+            return Err(Error::Config(
+                "connectionTimeout must be more than zero (left out, it is 30 seconds)".to_owned(),
             ));
         }
         let (own, modes) = match self.dialect {
@@ -1454,6 +1465,39 @@ mod tests {
             .to_string();
         assert!(!login.contains(PASSWORD), "{login}");
         assert!(DataSourceConfig::from_url("oracle://h:1521/x", 1).is_err());
+    }
+
+    /// bb8, the pool, panics on a zero idle timeout or a zero wait for a connection: each is
+    /// refused by name instead. Leak detection keeps Hikari's range: zero (off) or at least 2 s.
+    #[test]
+    fn a_zero_pool_timeout_is_refused_by_name_and_leak_detection_keeps_its_range() {
+        let base = DataSourceConfig::new(Dialect::Postgres, "postgres://h/db", 5);
+        let refused = |change: fn(&mut DataSourceConfig)| {
+            let mut config = base.clone();
+            change(&mut config);
+            config.validate().unwrap_err().to_string()
+        };
+        assert!(
+            refused(|c| c.idle_timeout = Some(Duration::ZERO))
+                .contains("idleTimeout must be more than zero (left out, it is 10 minutes)")
+        );
+        assert!(
+            refused(|c| c.connection_timeout = Some(Duration::ZERO))
+                .contains("connectionTimeout must be more than zero (left out, it is 30 seconds)")
+        );
+        assert!(
+            refused(|c| c.leak_detection_threshold = Some(Duration::from_millis(1_999))).contains(
+                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
+                 disables anything smaller"
+            )
+        );
+        let mut fine = base.clone();
+        fine.idle_timeout = Some(Duration::from_nanos(1));
+        fine.connection_timeout = Some(Duration::from_nanos(1));
+        fine.leak_detection_threshold = Some(Duration::ZERO);
+        assert!(fine.validate().is_ok());
+        fine.leak_detection_threshold = Some(Duration::from_secs(2));
+        assert!(fine.validate().is_ok());
     }
 
     #[test]

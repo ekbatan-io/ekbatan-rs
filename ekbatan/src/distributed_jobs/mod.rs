@@ -26,6 +26,7 @@ mod registry;
 use std::time::Duration;
 
 pub use config::{JobsConfig, parse_iso_duration};
+pub(crate) use config::{iso_nanos, non_negative};
 pub use db_scheduler::heartbeat::HeartbeatState;
 pub use db_scheduler::scheduler::{Scheduler, SchedulerBuilder};
 pub use db_scheduler::task::ExecutionContext;

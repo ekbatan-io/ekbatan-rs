@@ -17,6 +17,7 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::files::{self, Format};
+use crate::distributed_jobs::{iso_nanos, non_negative};
 use crate::{DataSourceConfig, Error, ShardIdentifier, UnknownShardPolicy};
 
 /// One shard's databases, by name: `primaryConfig` (required), `secondaryConfig` (a replica),
@@ -351,8 +352,32 @@ impl Reader<'_> {
         Ok(number as u8)
     }
 
-    fn millis(&self, value: &Value, path: &str) -> Result<Duration, Error> {
-        Ok(Duration::from_millis(self.whole_number(value, path)?))
+    /// A datasource's duration, ISO-8601 text as every Ekbatan duration (`PT30S`, `PT10M`), read
+    /// exactly as Java's `Duration.parse` reads it (`parse_iso_duration`). A number is refused,
+    /// never read in some unit: these were whole milliseconds until 2026-12-15, so the message
+    /// says so, with `old` (that many milliseconds is `such_as`). Other text that is not a
+    /// duration, and a negative one, are refused too. No message shows the value.
+    fn duration(
+        &self,
+        value: &Value,
+        path: &str,
+        such_as: &str,
+        old: &str,
+    ) -> Result<Duration, Error> {
+        let not_iso = format!("{path} must be an ISO-8601 duration such as {such_as}");
+        let text = match value {
+            Value::Number(_) => None,
+            Value::String(_) => Some(self.text(value, path)?),
+            _ => return Err(Error::Config(not_iso)),
+        };
+        if text.as_deref().is_none_or(is_bare_number) {
+            return Err(Error::Config(format!(
+                "{not_iso}; a bare number is refused (it used to mean milliseconds: {old})"
+            )));
+        }
+        let nanos =
+            iso_nanos(text.as_deref().unwrap_or_default()).ok_or_else(|| Error::Config(not_iso))?;
+        non_negative(nanos).ok_or_else(|| Error::Config(format!("{path} cannot be negative")))
     }
 
     /// Placeholders in the shell's form, as Docker Compose reads them: `${NAME}` is the
@@ -605,15 +630,28 @@ impl Reader<'_> {
                 Some(self.whole_number(minimum, &format!("{path}.minimumIdle"))? as u32);
         }
         if let Some(idle) = get(map, "idleTimeout") {
-            config.idle_timeout = Some(self.millis(idle, &format!("{path}.idleTimeout"))?);
+            config.idle_timeout = Some(self.duration(
+                idle,
+                &format!("{path}.idleTimeout"),
+                "PT10M",
+                "600000 is PT10M",
+            )?);
         }
         if let Some(timeout) = get(map, "connectionTimeout") {
-            config.connection_timeout =
-                Some(self.millis(timeout, &format!("{path}.connectionTimeout"))?);
+            config.connection_timeout = Some(self.duration(
+                timeout,
+                &format!("{path}.connectionTimeout"),
+                "PT30S",
+                "30000 is PT30S",
+            )?);
         }
         if let Some(threshold) = get(map, "leakDetectionThreshold") {
-            config.leak_detection_threshold =
-                Some(self.millis(threshold, &format!("{path}.leakDetectionThreshold"))?);
+            config.leak_detection_threshold = Some(self.duration(
+                threshold,
+                &format!("{path}.leakDetectionThreshold"),
+                "PT30S, or PT0S for off",
+                "30000 is PT30S",
+            )?);
         }
         if let Some(properties) = get(map, "dataSourceProperties") {
             let properties_path = format!("{path}.dataSourceProperties");
@@ -642,6 +680,17 @@ impl Reader<'_> {
             .map_err(|e| Error::Config(format!("{path}: {}", message(e))))?;
         Ok(config)
     }
+}
+
+/// A number written as text: digits, with a sign or a decimal point at most (`600000`, `-5`,
+/// `1.5`, `.5`), the space around it stripped. Text such as `5s` or `10m` is not one: it gets the
+/// plain "must be an ISO-8601 duration", with no word about numbers.
+fn is_bare_number(text: &str) -> bool {
+    let text = text.trim();
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    digits(whole) && digits(fraction) && !(whole.is_empty() && fraction.is_empty())
 }
 
 pub(super) fn message(error: Error) -> String {

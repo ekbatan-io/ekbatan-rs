@@ -1,9 +1,9 @@
 //! An app started from a config file, in each format `EkbatanConfig::load` reads by the
 //! extension - YAML, TOML and JSON: the `ekbatan:` section in Java's layout; migrations and the
-//! registry built from it; driver settings from `dataSourceProperties` seen by the database
-//! itself. The three files read the same, and a wrong password in any of them is refused by the
-//! database without being shown (on SQLite, which has no login, any password is refused before a
-//! file is opened, and not shown either).
+//! registry built from it, its pools' timeouts written in ISO-8601; driver settings from
+//! `dataSourceProperties` seen by the database itself. The three files read the same, and a wrong
+//! password in any of them is refused by the database without being shown (on SQLite, which has
+//! no login, any password is refused before a file is opened, and not shown either).
 
 mod common;
 
@@ -11,6 +11,7 @@ use ekbatan::aio::{AsyncDatabaseRegistry, AsyncRepository};
 use ekbatan::migration::Migrator;
 use ekbatan::{Dialect, EkbatanConfig, ShardIdentifier};
 use serde_json::json;
+use std::time::Duration;
 use wallet_example::repository::WalletRepository;
 
 use common::{Cluster, start};
@@ -44,7 +45,9 @@ const YAML: &str = "\
 x-pool: &pool
   username: @USER@
 @PASSWORD@  maximum-pool-size: 4
-  leak-detection-threshold: 30000
+  idle-timeout: PT10M
+  connection-timeout: PT20S
+  leak-detection-threshold: PT30S
   data-source-properties:
 @PROPERTIES@
 ekbatan:
@@ -88,7 +91,9 @@ name = \"@NAME@\"
 url = \"@URL@\"
 username = \"@USER@\"
 @PASSWORD@maximum-pool-size = 4
-leak-detection-threshold = 30000
+idle-timeout = \"PT10M\"
+connection-timeout = \"PT20S\"
+leak-detection-threshold = \"PT30S\"
 
 [ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]
 @PROPERTIES@
@@ -215,7 +220,9 @@ fn files(
             "username": user,
             "data-source-properties": json_properties,
             "maximum-pool-size": 4,
-            "leak-detection-threshold": 30000
+            "idle-timeout": "PT10M",
+            "connection-timeout": "PT20S",
+            "leak-detection-threshold": "PT30S"
         });
         if password {
             primary["password"] = json!("${TEST_DB_PASSWORD}");
@@ -317,6 +324,67 @@ fn javas_jdbc_urls_are_refused_in_each_format() {
     }
 }
 
+/// The pools' timeouts in milliseconds, as these files wrote them until every Ekbatan duration
+/// became ISO-8601 text (the user's decision of 2026-12-15), are refused in each format, saying
+/// what the number used to mean. The file is refused as it is read: no database is needed.
+#[test]
+fn millisecond_pool_timeouts_are_refused_in_each_format() {
+    let urls = [0, 1].map(|group| format!("postgres://db.internal:5432/wallet_shard_{group}"));
+    for (kebab, iso, millis, key, such_as, old) in [
+        (
+            "idle-timeout",
+            "PT10M",
+            "600000",
+            "idleTimeout",
+            "PT10M",
+            "600000 is PT10M",
+        ),
+        (
+            "connection-timeout",
+            "PT20S",
+            "20000",
+            "connectionTimeout",
+            "PT30S",
+            "30000 is PT30S",
+        ),
+        (
+            "leak-detection-threshold",
+            "PT30S",
+            "30000",
+            "leakDetectionThreshold",
+            "PT30S, or PT0S for off",
+            "30000 is PT30S",
+        ),
+    ] {
+        let tag = format!("millis-{kebab}");
+        for (format, path) in files(Dialect::Postgres, &urls, "wallet", false, &tag) {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let in_millis = text
+                .replace(&format!("{kebab}: {iso}"), &format!("{kebab}: {millis}"))
+                .replace(
+                    &format!("{kebab} = \"{iso}\""),
+                    &format!("{kebab} = {millis}"),
+                )
+                .replace(
+                    &format!("\"{kebab}\": \"{iso}\""),
+                    &format!("\"{kebab}\": {millis}"),
+                );
+            assert_ne!(in_millis, text, "{format}: {kebab}");
+            std::fs::write(&path, in_millis).unwrap();
+            let refused = EkbatanConfig::load(&path).unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!(
+                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} must be an \
+                     ISO-8601 duration such as {such_as}; a bare number is refused (it used to \
+                     mean milliseconds: {old})"
+                )),
+                "{format}: {refused}"
+            );
+            println!("{format} file with {kebab} {millis}: refused ({refused})");
+        }
+    }
+}
+
 /// Everything a config holds, the secrets its Debug output hides included: to compare reads.
 fn everything(config: &EkbatanConfig) -> String {
     let mut out = format!("{config:?}");
@@ -348,6 +416,27 @@ async fn run(dialect: Dialect) {
         .collect();
     for config in &configs[1..] {
         assert_eq!(everything(config), everything(&configs[0]));
+    }
+    // The pools' timeouts, ISO-8601 in each file, as durations (the pools built below use them).
+    for ((format, _), config) in files.iter().zip(&configs) {
+        for group in &config.sharding.as_ref().unwrap().groups {
+            for member in &group.members {
+                let pool = member.primary_config();
+                assert_eq!(
+                    (
+                        pool.idle_timeout,
+                        pool.connection_timeout,
+                        pool.leak_detection_threshold
+                    ),
+                    (
+                        Some(Duration::from_secs(600)),
+                        Some(Duration::from_secs(20)),
+                        Some(Duration::from_secs(30))
+                    ),
+                    "{format}"
+                );
+            }
+        }
     }
 
     // Each one runs the app: migrations, the registry, the driver settings in the session.

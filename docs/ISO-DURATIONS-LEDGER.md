@@ -29,37 +29,37 @@ files.
 
 | ID | Setting | Before | After | Proof | Status |
 | --- | --- | --- | --- | --- | --- |
-| S1 | datasource `idleTimeout` | whole milliseconds | ISO-8601; a bare number refused, saying it used to mean milliseconds (600000 is PT10M); more than zero | | open |
-| S2 | datasource `connectionTimeout` | whole milliseconds | ISO-8601, as S1 (30000 is PT30S); more than zero | | open |
-| S3 | datasource `leakDetectionThreshold` | whole milliseconds, 0 or at least 2000 | ISO-8601, as S1; `PT0S` (off) or at least `PT2S`, the range unchanged | | open |
-| S4 | `jobs.pollingInterval` | ISO-8601, read through floating point | ISO-8601 as Java's `Duration.parse` reads it, exactly; positive, unchanged | | open |
-| S5 | `jobs.heartbeatInterval` | as S4 | as S4 | | open |
-| S6 | `jobs.shutdownMaxWait` | as S4; zero allowed | as S4; zero allowed, unchanged | | open |
-| S7 | `local-event-handler.fanoutPollDelay` | ISO-8601 (the jobs' reader), positive | the one exact reader, positive | | open |
-| S8 | `local-event-handler.handlingPollDelay` | as S7 | as S7 | | open |
-| S9 | `local-event-handler.handlingMaxBackoffCap` | as S7 | as S7 | | open |
-| S10 | `local-event-handler.handlingRetentionWindow` | as S7 | as S7 | | open |
+| S1 | datasource `idleTimeout` | whole milliseconds | ISO-8601; a bare number refused, saying it used to mean milliseconds (600000 is PT10M); more than zero | `tests/config.rs` `a_datasources_timeouts_*`, `zero_pool_timeouts_*`; `config_file.rs` on SQLite and PostgreSQL | done |
+| S2 | datasource `connectionTimeout` | whole milliseconds | ISO-8601, as S1 (30000 is PT30S); more than zero | as S1 | done |
+| S3 | datasource `leakDetectionThreshold` | whole milliseconds, 0 or at least 2000 | ISO-8601, as S1; `PT0S` (off) or at least `PT2S`, the range unchanged | as S1; `a_zero_pool_timeout_is_refused_by_name_and_leak_detection_keeps_its_range` | done |
+| S4 | `jobs.pollingInterval` | ISO-8601, read through floating point | ISO-8601 as Java's `Duration.parse` reads it, exactly; positive, unchanged | `distributed_jobs::config` tests (Java's JobsConfig tests, kept) and T1 | done |
+| S5 | `jobs.heartbeatInterval` | as S4 | as S4 | as S4 | done |
+| S6 | `jobs.shutdownMaxWait` | as S4; zero allowed | as S4; zero allowed, unchanged | as S4 | done |
+| S7 | `local-event-handler.fanoutPollDelay` | ISO-8601 (the jobs' reader), positive | the one exact reader, positive | `local_event_handler::config` tests, kept, and T1 | done |
+| S8 | `local-event-handler.handlingPollDelay` | as S7 | as S7 | as S7 | done |
+| S9 | `local-event-handler.handlingMaxBackoffCap` | as S7 | as S7 | as S7 | done |
+| S10 | `local-event-handler.handlingRetentionWindow` | as S7 | as S7 | as S7 | done |
 
 ## Code
 
 | ID | What | Proof | Status |
 | --- | --- | --- | --- |
-| K1 | One reader for all ten settings: Java's `Duration.parse` ported exactly, in whole nanoseconds (no floating point), after stripping surrounding spaces; `parse_iso_duration` keeps its name and place | | open |
-| K2 | The datasource reader (`config/sharding.rs`) reads S1-S3 through K1: a bare number or quoted digits refused with the old unit; other text refused with an example; a negative refused; the value never shown | | open |
-| K3 | A zero `idleTimeout` or `connectionTimeout` is refused by `DataSourceConfig::validate`: bb8 panics on either | | open |
-| K4 | The `leakDetectionThreshold` message says "at least 2 seconds (PT2S)", not "2000 ms"; the rule unchanged | | open |
+| K1 | One reader for all ten settings: Java's `Duration.parse` ported exactly, in whole nanoseconds (no floating point), after stripping surrounding spaces; `parse_iso_duration` keeps its name and place | T1 | done |
+| K2 | The datasource reader (`config/sharding.rs`) reads S1-S3 through K1: a bare number or quoted digits refused with the old unit; other text refused with an example; a negative refused; the value never shown | T2, T5 | done |
+| K3 | A zero `idleTimeout` or `connectionTimeout` is refused by `DataSourceConfig::validate`: bb8 panics on either | T7 | done |
+| K4 | The `leakDetectionThreshold` message says "at least 2 seconds (PT2S)", not "2000 ms"; the rule unchanged | `a_zero_pool_timeout_is_refused_by_name_and_leak_detection_keeps_its_range` | done |
 
 ## Tests
 
 | ID | What | Proof | Status |
 | --- | --- | --- | --- |
-| T1 | K1 against Java's own parse tests (TCKDuration's cases, with `+`, `-`, comma and lower-case variants, failures, too big and too small), and a twin run of the same inputs through Java 25's `Duration.parse` | | open |
-| T2 | The datasource reader: ISO forms accepted in camelCase and kebab-case and through a placeholder; bare numbers and quoted digits refused with the message checked; other text, negatives and values Java's `Duration` cannot hold refused; no value shown | | open |
-| T3 | `ekbatan/tests/config.rs`, typed values from variables: the pool timeouts now ISO | | open |
-| T4 | `ekbatan/tests/fixtures/java_sharded.toml` and `.yml` (Java's sharded example): `leakDetectionThreshold: PT0S` | | open |
-| T5 | `wallet-example/tests/config_file.rs`: YAML, TOML and JSON files with ISO pool timeouts load, and the pools built from them run migrations and queries; the old millisecond files are refused in each format | | open |
-| T6 | The new checks of T1, T2 and T5 fail on the old code | | open |
-| T7 | A zero `idleTimeout` / `connectionTimeout` (K3): refused with a message, where the old code panicked | | open |
+| T1 | K1 against Java's own parse tests (TCKDuration's cases, with `+`, `-`, comma and lower-case variants, failures, too big and too small), and a twin run of the same inputs through Java 25's `Duration.parse` | `factory_parse*` (8 tests); `scripts/duration-twins/run.sh`: the same on 400,587 inputs (111,752 read to the same seconds and nanoseconds, 288,835 refused by both), Java 25.0.1 (Temurin), 2026-12-15; it found Java's `P9Dt` quirk, now kept | done |
+| T2 | The datasource reader: ISO forms accepted in camelCase and kebab-case and through a placeholder; bare numbers and quoted digits refused with the message checked; other text, negatives and values Java's `Duration` cannot hold refused; no value shown | `a_datasources_timeouts_are_iso_8601_durations_in_every_format`, `a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds` (YAML, TOML, JSON; `600000` with the hint, `5s`, `10m`, `abc` and `1e3` text without it) | done |
+| T3 | `ekbatan/tests/config.rs`, typed values from variables: the pool timeouts now ISO | `toml_placeholders_fill_numbers_and_flags_as_their_type` | done |
+| T4 | `ekbatan/tests/fixtures/java_sharded.toml` and `.yml` (Java's sharded example): `leakDetectionThreshold: PT0S` | `javas_sharded_*` tests | done |
+| T5 | `wallet-example/tests/config_file.rs`: YAML, TOML and JSON files with ISO pool timeouts load, and the pools built from them run migrations and queries; the old millisecond files are refused in each format | `on_sqlite`, `on_postgres` (run here; MySQL and MariaDB on CI), `millisecond_pool_timeouts_are_refused_in_each_format` | done |
+| T6 | The new checks of T1, T2 and T5 fail on the old code | run on the old code: the 8 parser tests, the 3 new config tests, the zero test, `on_sqlite` and the millisecond test all failed | done |
+| T7 | A zero `idleTimeout` / `connectionTimeout` (K3): refused with a message, where the old code panicked | with the check taken out, bb8 panicked on both ("idle_timeout must be greater than zero!", "connection_timeout must be non-zero"); with it, the message | done |
 
 ## Examples
 
