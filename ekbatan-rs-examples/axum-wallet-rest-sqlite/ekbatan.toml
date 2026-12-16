@@ -9,7 +9,7 @@
 [ekbatan]
 namespace = "example.wallet"
 
-[ekbatan.sharding.defaultShard]
+[ekbatan.sharding.default_shard]
 group = 0
 member = 0
 
@@ -21,35 +21,35 @@ name = "global"
 member = 0
 name = "global"
 
-# Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
-# at most connectionTimeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+# Requests. Sized for how many requests are served at once. Past maximum_pool_size they queue, for
+# at most connection_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-sqlite://wallet.db}"
 # SQLite has no login: no username or password.
-maximumPoolSize = 20
-connectionTimeout = "PT5S"
+maximum_pool_size = 20
+connection_timeout = "PT5S"
 # SQLite's settings (busy_timeout, journal_mode, synchronous, foreign_keys, cache_size), set on
 # every connection. Without them: WAL, foreign keys on, a write waiting up to 5 seconds for
 # another. synchronous = normal is safe in WAL and saves a disk flush on each commit. Times are
 # written as UTC text without a setting.
-dataSourceProperties = { synchronous = "normal" }
+data_source_properties = { synchronous = "normal" }
 
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
-[ekbatan.sharding.groups.members.configs.jobsConfig]
+[ekbatan.sharding.groups.members.configs.jobs_config]
 url = "${DATABASE_URL:-sqlite://wallet.db}"
-maximumPoolSize = 5
+maximum_pool_size = 5
 
 # Held locks - the deposit's. On SQLite a lock is a row of the keyed_locks table
 # (migrations/V0005__keyed_locks.sql). Each held lock keeps one connection, so this is the most
 # locks held at once. A lock is held on purpose for as long as it takes, so leak detection stays
 # off (PT0S).
-[ekbatan.sharding.groups.members.configs.lockConfig]
+[ekbatan.sharding.groups.members.configs.lock_config]
 url = "${DATABASE_URL:-sqlite://wallet.db}"
-maximumPoolSize = 30
-leakDetectionThreshold = "PT0S"
+maximum_pool_size = 30
+leak_detection_threshold = "PT0S"
 
 # The event handler: its jobs record a notification after each deposit. The app registers them
 # only when this is true.
-[ekbatan.local-event-handler.handling]
+[ekbatan.local_event_handler.handling]
 enabled = true

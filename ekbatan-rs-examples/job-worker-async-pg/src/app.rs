@@ -74,7 +74,7 @@ impl Worker {
         let pool_for = |name: &str| {
             ConnectionProvider::from_config(home.config_for(name).unwrap_or(home.primary_config()))
         };
-        let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lockConfig")?));
+        let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lock_config")?));
 
         let jobs_config = match &config.jobs {
             Some(section) => JobsConfig::from_value(section)?,
@@ -85,7 +85,7 @@ impl Worker {
             None => LocalEventHandlerConfig::default(),
         };
         let mut jobs = JobRegistry::builder()
-            .connection_provider(pool_for("jobsConfig")?)
+            .connection_provider(pool_for("jobs_config")?)
             .jobs_config(&jobs_config)
             .with_job(WalletReportJob::new(wallets.clone()))
             .with_job(WalletStipendJob::new(

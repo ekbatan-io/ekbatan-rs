@@ -8,7 +8,7 @@
 [ekbatan]
 namespace = "example.wallet.saga"
 
-[ekbatan.sharding.defaultShard]
+[ekbatan.sharding.default_shard]
 group = 0
 member = 0
 
@@ -21,40 +21,40 @@ member = 0
 name = "default"
 
 # Requests and the saga's steps. Sized for how many requests are served at once. Past
-# maximumPoolSize they queue, for at most connectionTimeout (PT5S: 5 seconds; every Ekbatan
+# maximum_pool_size they queue, for at most connection_timeout (PT5S: 5 seconds; every Ekbatan
 # duration is ISO-8601), then fail.
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 20
-connectionTimeout = "PT5S"
+maximum_pool_size = 20
+connection_timeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { application_name = "wallet-service" }
+data_source_properties = { application_name = "wallet-service" }
 
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
-[ekbatan.sharding.groups.members.configs.jobsConfig]
+[ekbatan.sharding.groups.members.configs.jobs_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 5
+maximum_pool_size = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
 # at once. A lock is held on purpose for as long as it takes, so leak detection stays off
 # (PT0S).
-[ekbatan.sharding.groups.members.configs.lockConfig]
+[ekbatan.sharding.groups.members.configs.lock_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 30
-leakDetectionThreshold = "PT0S"
+maximum_pool_size = 30
+leak_detection_threshold = "PT0S"
 
 # The event handler. Every step of the saga but the first is started by its jobs, picking up the
 # step before's event - so the saga depends on them running. The app registers them only when
 # this is true.
-[ekbatan.local-event-handler.handling]
+[ekbatan.local_event_handler.handling]
 enabled = true

@@ -9,7 +9,7 @@
 [ekbatan]
 namespace = "example.wallet"
 
-[ekbatan.sharding.defaultShard]
+[ekbatan.sharding.default_shard]
 group = 0
 member = 0
 
@@ -22,13 +22,13 @@ member = 0
 name = "global"
 
 # The story's one pool. It takes one step at a time, so a few connections are plenty.
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 5
+maximum_pool_size = 5
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { application_name = "wallet-service" }
+data_source_properties = { application_name = "wallet-service" }

@@ -27,7 +27,7 @@ the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan:
 | Local database | a file, `wallet.db`, made in the working directory on first start |
 | Generated schema | `build.rs` (a throwaway SQLite file; no Docker) |
 | A forced type | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`) instead of plain text |
-| A driver setting | `dataSourceProperties` in `ekbatan.toml` (`synchronous`); the test reads it back from a live connection |
+| A driver setting | `data_source_properties` in `ekbatan.toml` (`synchronous`); the test reads it back from a live connection |
 | Test against a real database | `tests/api.rs` |
 
 ### What happens on a deposit
@@ -92,12 +92,12 @@ deposits at once, and waits for the notifications the handler writes.
 ## Configuration
 
 `ekbatan.toml` holds the `ekbatan` section, with the keys of Java's `application.yml` but `url` for
-the URL, as in Python. One database has three pools: `primaryConfig` for requests (a request waits
-at most 5 seconds for a connection), `jobsConfig` for the background jobs, and `lockConfig` for
+the URL, as in Python. One database has three pools: `primary_config` for requests (a request waits
+at most 5 seconds for a connection), `jobs_config` for the background jobs, and `lock_config` for
 keyed locks. Kept apart, held locks and polling jobs never take a connection a request needs.
-`local-event-handler.handling.enabled` turns the event handler on. The file's comments say what
+`local_event_handler.handling.enabled` turns the event handler on. The file's comments say what
 each setting is for and how each pool is sized. In TOML every placeholder is quoted, a number's too:
-`maximumPoolSize = "${POOL_SIZE:-20}"` is read as the number 20 once filled in.
+`maximum_pool_size = "${POOL_SIZE:-20}"` is read as the number 20 once filled in.
 
 On SQLite the three pools open the same file. SQLite lets one connection write at a time: a write
 waits for the one before it (up to `busy_timeout`, 5 seconds unless set) instead of failing.

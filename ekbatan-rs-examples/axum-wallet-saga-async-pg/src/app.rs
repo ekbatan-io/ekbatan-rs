@@ -2,12 +2,12 @@
 //! wiring Spring does in Java's example, written out.
 //!
 //! 1. Migrations run first, to every shard's primary (Java's `EkbatanShardFlywayMigrator`).
-//! 2. An `AsyncDatabaseRegistry` gets one pool per shard's `primaryConfig`. It has only async
+//! 2. An `AsyncDatabaseRegistry` gets one pool per shard's `primary_config`. It has only async
 //!    methods, so nothing here can call a blocking one by mistake.
 //! 3. The executor, with the actions and repositories.
-//! 4. A keyed lock provider on each shard's `lockConfig` pool, and a job registry on its
-//!    `jobsConfig` pool: kept apart, so locks held and jobs polling never starve requests.
-//! 5. The local event handler's jobs, when `ekbatan.local-event-handler.handling.enabled`.
+//! 4. A keyed lock provider on each shard's `lock_config` pool, and a job registry on its
+//!    `jobs_config` pool: kept apart, so locks held and jobs polling never starve requests.
+//! 5. The local event handler's jobs, when `ekbatan.local_event_handler.handling.enabled`.
 
 use std::sync::Arc;
 
@@ -102,14 +102,14 @@ impl App {
             let config = home.config_for(name).unwrap_or(home.primary_config());
             ConnectionProvider::from_config(config)
         };
-        let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lockConfig")?));
+        let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lock_config")?));
 
         let jobs_config = match &config.jobs {
             Some(section) => JobsConfig::from_value(section)?,
             None => JobsConfig::default(),
         };
         let mut jobs = JobRegistry::builder()
-            .connection_provider(pool_for("jobsConfig")?)
+            .connection_provider(pool_for("jobs_config")?)
             .jobs_config(&jobs_config);
         let handler_config = match &config.local_event_handler {
             Some(section) => LocalEventHandlerConfig::from_value(section)?,

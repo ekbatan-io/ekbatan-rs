@@ -36,7 +36,7 @@ stipend re-reads the balances on every run, and the deposit itself is guarded by
 and the optimistic lock.
 
 A job runs when its next time has come **and** the scheduler polls. This worker polls every
-second (`ekbatan.jobs.pollingInterval` in `ekbatan.toml`). With the default of 10 seconds, a
+second (`ekbatan.jobs.polling_interval` in `ekbatan.toml`). With the default of 10 seconds, a
 2-second job would run about every 10 seconds.
 
 ## Run it
