@@ -1,4 +1,4 @@
-//! Java's `LocalEventHandlerConfig`: the `ekbatan.local-event-handler` section.
+//! Java's `LocalEventHandlerConfig`: the `ekbatan.local_event_handler` section.
 
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use crate::config::snake_key;
 use crate::distributed_jobs::parse_iso_duration;
 use crate::{Error, canonical_key};
 
-/// `ekbatan.local-event-handler`: Java's `LocalEventHandlerConfig`. Unset values keep the jobs'
+/// `ekbatan.local_event_handler`: Java's `LocalEventHandlerConfig`. Unset values keep the jobs'
 /// defaults; `handling.enabled` is off unless set, as in Java.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalEventHandlerConfig {

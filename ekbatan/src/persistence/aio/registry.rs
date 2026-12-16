@@ -38,8 +38,8 @@ impl AsyncDatabaseRegistry {
         AsyncDatabaseRegistryBuilder::default()
     }
 
-    /// Every shard of the config: a pool for its `primaryConfig`, and one for its
-    /// `secondaryConfig` when it has one (else replica reads use the primary), as Java's
+    /// Every shard of the config: a pool for its `primary_config`, and one for its
+    /// `secondary_config` when it has one (else replica reads use the primary), as Java's
     /// `DatabaseRegistry.fromConfig`. Pools open no connection until first used.
     pub fn from_sharding_config(config: &ShardingConfig) -> Result<Self, Error> {
         Ok(AsyncDatabaseRegistry(Arc::new(

@@ -36,7 +36,7 @@ const SQLITE_POLL_FIRST: Duration = Duration::from_millis(5);
 const SQLITE_POLL_MAX: Duration = Duration::from_millis(50);
 
 /// Across instances, through the database: each held lock keeps one connection of `provider`
-/// (Java's `lockConfig` pool), so size it for the locks held at once.
+/// (the examples' `lock_config` pool), so size it for the locks held at once.
 pub struct SqlKeyedLockProvider {
     provider: ConnectionProvider,
 }

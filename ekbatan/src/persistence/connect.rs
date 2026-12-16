@@ -1,5 +1,5 @@
 //! Opening Diesel connections and pooling them, and the migrator's connections: one code, from the
-//! same `DataSourceConfig` (and `dataSourceProperties`), TLS included.
+//! same `DataSourceConfig` (and `data_source_properties`), TLS included.
 //!
 //! - PostgreSQL through tokio-postgres; `sslmode`: `disable`; `allow` and `prefer` (the
 //!   default) try TLS and fall back to plain, without checking the certificate; `require`
@@ -60,7 +60,7 @@ use crate::{DataSourceConfig, Dialect, Error};
 pub(crate) struct DieselPool {
     pool: Arc<RwLock<Option<Bb8Pool>>>,
     errors: ConnectErrors,
-    /// `leakDetectionThreshold`, when on.
+    /// `leak_detection_threshold`, when on.
     leak_threshold: Option<Duration>,
 }
 

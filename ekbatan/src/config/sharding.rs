@@ -20,8 +20,8 @@ use super::files::{self, Format};
 use crate::distributed_jobs::{iso_nanos, non_negative};
 use crate::{DataSourceConfig, Error, ShardIdentifier, UnknownShardPolicy};
 
-/// One shard's databases, by name: `primaryConfig` (required), `secondaryConfig` (a replica),
-/// and any others the app names (Java's examples: `jobsConfig`, `lockConfig`). Java's
+/// One shard's databases, by name: `primary_config` (required), `secondary_config` (a replica),
+/// and any others the app names (the examples' `jobs_config` and `lock_config`). Java's
 /// `ShardMemberConfig`.
 #[derive(Clone, Debug)]
 pub struct ShardMemberConfig {
@@ -53,7 +53,7 @@ impl ShardMemberConfig {
             .map(|(_, config)| config)
     }
 
-    /// `configs.primaryConfig` is required and no config name is blank (Java's checks); no name
+    /// `configs.primary_config` is required and no config name is blank (Java's checks); no name
     /// is given twice (Python's).
     pub fn validate(&self) -> Result<(), Error> {
         if self.config_for(Self::PRIMARY_CONFIG).is_none() {
@@ -185,7 +185,7 @@ impl ShardingConfig {
 }
 
 /// The `ekbatan:` section of an app's config: Java's `EkbatanProperties`. `jobs` and
-/// `local-event-handler` are kept as read until their parts of ekbatan read them.
+/// `local_event_handler` are kept as read until their parts of ekbatan read them.
 #[derive(Clone, Debug)]
 pub struct EkbatanConfig {
     pub namespace: Option<String>,
@@ -300,7 +300,7 @@ struct Reader<'e> {
 }
 
 impl Reader<'_> {
-    /// Every key known, and none written twice in two spellings (`defaultShard` beside
+    /// Every key known, and none written twice in two spellings (`default_shard` beside
     /// `default-shard`): which one would win is no reason to guess.
     fn refuse_unknown(
         &self,
@@ -331,7 +331,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// A section kept as it was read (`jobs`, `local-event-handler`), with its placeholders filled
+    /// A section kept as it was read (`jobs`, `local_event_handler`), with its placeholders filled
     /// in.
     fn filled(&self, value: &Value, path: &str) -> Result<Value, Error> {
         Ok(match value {

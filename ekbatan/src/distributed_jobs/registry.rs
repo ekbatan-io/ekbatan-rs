@@ -249,8 +249,8 @@ struct Prepared {
 }
 
 impl JobRegistryBuilder {
-    /// The pool the scheduler polls through. Required; best a dedicated one (Java's
-    /// `jobsConfig`), since it polls all the time. The caller keeps it: the registry never
+    /// The pool the scheduler polls through. Required; best a dedicated one (the
+    /// examples' `jobs_config`), since it polls all the time. The caller keeps it: the registry never
     /// closes it.
     pub fn connection_provider(mut self, connection_provider: ConnectionProvider) -> Self {
         self.connection_provider = Some(connection_provider);
