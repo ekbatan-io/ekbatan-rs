@@ -219,8 +219,24 @@ fn a_config_is_found_by_any_spelling_of_its_name() {
         let found = member.config_for(name).map(|config| config.url.as_str());
         assert_eq!(found, Some("postgres://locks:5432/app"), "{name}");
     }
-    // Built in code, two spellings of one name are one config written twice.
+    // Built in code, the primary and the replica may be named in snake_case too.
     let config = DataSourceConfig::from_url("postgres://db:5432/app", 10).unwrap();
+    let replica = DataSourceConfig::from_url("postgres://replica:5432/app", 10).unwrap();
+    let in_code = ShardMemberConfig {
+        member: 0,
+        name: None,
+        configs: vec![
+            ("primary_config".to_owned(), config.clone()),
+            ("secondary_config".to_owned(), replica),
+        ],
+    };
+    assert!(in_code.validate().is_ok());
+    assert_eq!(in_code.primary_config().url, "postgres://db:5432/app");
+    assert_eq!(
+        in_code.secondary_config().map(|c| c.url.as_str()),
+        Some("postgres://replica:5432/app")
+    );
+    // Two spellings of one name are one config written twice.
     let twice = ShardMemberConfig {
         member: 0,
         name: None,
