@@ -109,8 +109,10 @@ pub struct DataSourceConfig {
     pub minimum_idle: Option<u32>,
     /// How long an unused connection stays open. Java: `idleTimeout`.
     pub idle_timeout: Option<Duration>,
-    /// How long to wait for a free connection before failing. Hikari: `connectionTimeout`.
-    pub connection_timeout: Option<Duration>,
+    /// How long a caller waits for a connection from the pool before failing: 30 seconds when
+    /// left out, any duration above zero. HikariCP's `connectionTimeout`, Java's `poolTimeout`.
+    /// Not `connect_timeout`, the driver setting that bounds one connect.
+    pub pool_timeout: Option<Duration>,
     /// Extra settings for the connection, by the drivers' own names (`application_name`,
     /// `target_session_attrs`, `compression`, a SQLite PRAGMA, ...): Java's
     /// `dataSourceProperties`. Every value is treated as a secret and never printed. Ekbatan
@@ -137,7 +139,7 @@ impl DataSourceConfig {
             maximum_pool_size,
             minimum_idle: None,
             idle_timeout: None,
-            connection_timeout: None,
+            pool_timeout: None,
             data_source_properties: Vec::new(),
             leak_detection_threshold: None,
         }
@@ -234,9 +236,9 @@ impl DataSourceConfig {
                 "idle_timeout must be more than zero (left out, it is 10 minutes)".to_owned(),
             ));
         }
-        if self.connection_timeout.is_some_and(|t| t.is_zero()) {
+        if self.pool_timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::Config(
-                "connection_timeout must be more than zero (left out, it is 30 seconds)".to_owned(),
+                "pool_timeout must be more than zero (left out, it is 30 seconds)".to_owned(),
             ));
         }
         let (own, modes) = match self.dialect {
@@ -1270,7 +1272,7 @@ impl fmt::Debug for DataSourceConfig {
             .field("maximum_pool_size", &self.maximum_pool_size)
             .field("minimum_idle", &self.minimum_idle)
             .field("idle_timeout", &self.idle_timeout)
-            .field("connection_timeout", &self.connection_timeout)
+            .field("pool_timeout", &self.pool_timeout)
             .field(
                 "data_source_properties",
                 &self
@@ -1475,12 +1477,12 @@ mod tests {
                 .contains("idle_timeout must be more than zero (left out, it is 10 minutes)")
         );
         assert!(
-            refused(|c| c.connection_timeout = Some(Duration::ZERO))
-                .contains("connection_timeout must be more than zero (left out, it is 30 seconds)")
+            refused(|c| c.pool_timeout = Some(Duration::ZERO))
+                .contains("pool_timeout must be more than zero (left out, it is 30 seconds)")
         );
         let mut fine = base.clone();
         fine.idle_timeout = Some(Duration::from_nanos(1));
-        fine.connection_timeout = Some(Duration::from_nanos(1));
+        fine.pool_timeout = Some(Duration::from_nanos(1));
         fine.leak_detection_threshold = Some(Duration::ZERO);
         assert!(fine.validate().is_ok());
         for threshold in [

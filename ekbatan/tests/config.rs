@@ -119,7 +119,7 @@ fn read(tree: &Value) -> Result<EkbatanConfig, ekbatan::Error> {
 
 /// What a refused datasource key is told: the keys a datasource has, `url` first.
 const DATASOURCE_KEYS: &str = "known keys: url, username, password, data_source_properties, \
-     maximum_pool_size, minimum_idle, idle_timeout, connection_timeout, leak_detection_threshold";
+     maximum_pool_size, minimum_idle, idle_timeout, pool_timeout, leak_detection_threshold";
 
 /// Java's file as it is is refused, for its URL key, `jdbcUrl`; with its datasources written
 /// Rust's way (`in_rusts_form`), it reads as Java reads it.
@@ -1023,7 +1023,7 @@ name = "global"
 [ekbatan.sharding.groups.members.configs.primaryConfig]
 url = "postgres://db:5432/wallet"
 maximumPoolSize = "${POOL:-20}"
-connectionTimeout = "${POOL_TIMEOUT:-PT5S}"
+poolTimeout = "${POOL_TIMEOUT:-PT5S}"
 leakDetectionThreshold = "${LEAK:-PT0S}"
 
 [ekbatan.local-event-handler]
@@ -1054,10 +1054,7 @@ enabled = "${HANDLING:-true}"
     let config = read(&[]).unwrap();
     let pool = primary(&config);
     assert_eq!(pool.maximum_pool_size, 20);
-    assert_eq!(
-        pool.connection_timeout,
-        Some(std::time::Duration::from_secs(5))
-    );
+    assert_eq!(pool.pool_timeout, Some(std::time::Duration::from_secs(5)));
     assert_eq!(
         pool.leak_detection_threshold,
         Some(std::time::Duration::ZERO)
@@ -1079,7 +1076,7 @@ enabled = "${HANDLING:-true}"
     let pool = primary(&config);
     assert_eq!(pool.maximum_pool_size, 7);
     assert_eq!(
-        pool.connection_timeout,
+        pool.pool_timeout,
         Some(std::time::Duration::from_millis(250))
     );
     assert_eq!(
@@ -1101,14 +1098,14 @@ enabled = "${HANDLING:-true}"
         (
             "POOL_TIMEOUT",
             "5s",
-            "ekbatan.sharding.groups[0].members[0].configs.primary_config.connection_timeout must \
-             be an ISO-8601 duration such as PT30S",
+            "ekbatan.sharding.groups[0].members[0].configs.primary_config.pool_timeout must be \
+             an ISO-8601 duration such as PT30S",
         ),
         (
             "POOL_TIMEOUT",
             "5000",
-            "ekbatan.sharding.groups[0].members[0].configs.primary_config.connection_timeout must \
-             be an ISO-8601 duration such as PT30S; a bare number is refused (it used to mean \
+            "ekbatan.sharding.groups[0].members[0].configs.primary_config.pool_timeout must be \
+             an ISO-8601 duration such as PT30S; a bare number is refused (it used to mean \
              milliseconds: 30000 is PT30S)",
         ),
         (
@@ -1220,15 +1217,15 @@ fn refused_raw(extension: &str, key: &str, raw: &str, case: usize) -> String {
 }
 
 /// Every Ekbatan duration is ISO-8601 text, the datasource's three too (the user's decision of
-/// 2026-12-15): `idleTimeout`, `connectionTimeout` and `leakDetectionThreshold` read Java's
+/// 2026-12-15): `idleTimeout`, `poolTimeout` and `leakDetectionThreshold` read Java's
 /// `Duration.parse` forms in each format, exactly, to the nanosecond, the space around a value
-/// stripped.
+/// stripped. The pool's wait is written in each of its spellings: one key.
 #[test]
 fn a_datasources_timeouts_are_iso_8601_durations_in_every_format() {
     let url = ("url", "postgres://db.internal:5432/wallet");
     let ms = Duration::from_millis;
     for extension in ["yaml", "toml", "json"] {
-        for (case, (idle, connection, leak, expected)) in [
+        for (case, (idle, wait, leak, expected)) in [
             ("PT10M", "PT30S", "PT0S", (ms(600_000), ms(30_000), ms(0))),
             (
                 "P1DT2H",
@@ -1252,13 +1249,19 @@ fn a_datasources_timeouts_are_iso_8601_durations_in_every_format() {
         .into_iter()
         .enumerate()
         {
+            let spelling = [
+                "pool-timeout",
+                "poolTimeout",
+                "pool_timeout",
+                "pool-timeout",
+            ][case];
             let pool = load_one(
                 &format!("iso-{case}"),
                 extension,
                 &[
                     url,
                     ("idleTimeout", idle),
-                    ("connection-timeout", connection),
+                    (spelling, wait),
                     ("leakDetectionThreshold", leak),
                 ],
             )
@@ -1266,11 +1269,11 @@ fn a_datasources_timeouts_are_iso_8601_durations_in_every_format() {
             assert_eq!(
                 (
                     pool.idle_timeout.unwrap(),
-                    pool.connection_timeout.unwrap(),
+                    pool.pool_timeout.unwrap(),
                     pool.leak_detection_threshold.unwrap()
                 ),
                 expected,
-                "{extension}: {idle} {connection} {leak}"
+                "{extension}: {idle} {spelling} {wait} {leak}"
             );
         }
     }
@@ -1287,7 +1290,7 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
     for extension in ["yaml", "toml", "json"] {
         for (key, such_as, old) in [
             ("idleTimeout", "PT10M", "600000 is PT10M"),
-            ("connectionTimeout", "PT30S", "30000 is PT30S"),
+            ("poolTimeout", "PT30S", "30000 is PT30S"),
             (
                 "leakDetectionThreshold",
                 "PT30S, or PT0S for off",
@@ -1298,9 +1301,9 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
                 "{at}.{} must be an ISO-8601 duration such as {such_as}",
                 snake(key)
             );
-            // The old examples' values (`connectionTimeout = 5000`, `leakDetectionThreshold = 0`)
-            // and the other ways of writing a number: a number of the format's own, or text of
-            // digits with a sign or a decimal point at most.
+            // The old examples' values (`connectionTimeout = 5000`, the key `poolTimeout` since,
+            // and `leakDetectionThreshold = 0`) and the other ways of writing a number: a number
+            // of the format's own, or text of digits with a sign or a decimal point at most.
             for raw in [
                 "600000",
                 "5000",
@@ -1382,8 +1385,8 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_takes_any_duration() {
                 "idle_timeout must be more than zero (left out, it is 10 minutes)",
             ),
             (
-                "connectionTimeout",
-                "connection_timeout must be more than zero (left out, it is 30 seconds)",
+                "poolTimeout",
+                "pool_timeout must be more than zero (left out, it is 30 seconds)",
             ),
         ] {
             let message = load_one(&format!("zero-{key}"), extension, &[url, (key, "PT0S")])
@@ -1411,6 +1414,46 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_takes_any_duration() {
             pool.leak_detection_threshold,
             Some(Duration::from_millis(500))
         );
+    }
+}
+
+/// The pool's wait was `connection_timeout` until 2026-12-16; it is `pool_timeout`, as in Python
+/// (Java's `poolTimeout`). The old key, in every spelling (HikariCP's `connectionTimeout` among
+/// them), is refused with a message naming `pool_timeout`, in YAML, TOML and JSON, also when
+/// `pool_timeout` is written beside it: never ignored. The password beside it never shows.
+#[test]
+fn the_old_connection_timeout_key_is_refused_naming_pool_timeout() {
+    for extension in ["yaml", "toml", "json"] {
+        for key in [
+            "connection_timeout",
+            "connectionTimeout",
+            "connection-timeout",
+        ] {
+            for beside in [None, Some(("pool_timeout", "PT5S"))] {
+                let mut fields = vec![
+                    ("url", "postgres://db:5432/wallet"),
+                    (key, "PT5S"),
+                    ("password", PASSWORD),
+                ];
+                fields.extend(beside);
+                let message = match load_one("old-pool-wait-key", extension, &fields) {
+                    Ok(_) => panic!("{extension}, {key}, {beside:?}: read"),
+                    Err(error) => error.to_string(),
+                };
+                assert!(
+                    message.ends_with(&format!(
+                        "ekbatan.sharding.groups[0].members[0].configs.primary_config.{key} means \
+                         nothing here; rename it to pool_timeout, the wait for a connection from \
+                         the pool"
+                    )),
+                    "{extension}, {key}, {beside:?}: {message}"
+                );
+                assert!(
+                    !message.contains(PASSWORD),
+                    "{extension}, {key}: the password is shown"
+                );
+            }
+        }
     }
 }
 

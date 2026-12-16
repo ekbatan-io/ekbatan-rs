@@ -65,7 +65,7 @@ async fn connection_structs_on_postgres() {
     let config = DataSourceConfig {
         username: Some("postgres".to_owned()),
         password: Some(PASSWORD.to_owned()),
-        connection_timeout: Some(Duration::from_secs(2)),
+        pool_timeout: Some(Duration::from_secs(2)),
         ..DataSourceConfig::new(
             Dialect::Postgres,
             format!("postgres://127.0.0.1:{port}/postgres"),

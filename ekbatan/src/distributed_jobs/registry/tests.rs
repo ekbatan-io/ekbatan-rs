@@ -231,7 +231,7 @@ async fn the_name_is_read_only_once_so_an_unstable_name_cannot_disagree_with_its
 #[tokio::test]
 async fn without_the_pin_building_the_scheduler_needs_the_database() {
     let mut config = DataSourceConfig::from_url(NOWHERE_POSTGRES, 1).unwrap();
-    config.connection_timeout = Some(Duration::from_millis(500));
+    config.pool_timeout = Some(Duration::from_millis(500));
     let pool: Arc<dyn DataSource> = Arc::new(ConnectionProvider::from_config(&config).unwrap());
     let error = Scheduler::create(pool, Vec::new())
         .build()

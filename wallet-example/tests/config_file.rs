@@ -46,7 +46,7 @@ x-pool: &pool
   username: @USER@
 @PASSWORD@  maximum-pool-size: 4
   idle-timeout: PT10M
-  connection-timeout: PT20S
+  pool-timeout: PT20S
   leak-detection-threshold: PT30S
   data-source-properties:
 @PROPERTIES@
@@ -92,7 +92,7 @@ url = \"@URL@\"
 username = \"@USER@\"
 @PASSWORD@maximum-pool-size = 4
 idle-timeout = \"PT10M\"
-connection-timeout = \"PT20S\"
+pool-timeout = \"PT20S\"
 leak-detection-threshold = \"PT30S\"
 
 [ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]
@@ -221,7 +221,7 @@ fn files(
             "data-source-properties": json_properties,
             "maximum-pool-size": 4,
             "idle-timeout": "PT10M",
-            "connection-timeout": "PT20S",
+            "pool-timeout": "PT20S",
             "leak-detection-threshold": "PT30S"
         });
         if password {
@@ -340,10 +340,10 @@ fn millisecond_pool_timeouts_are_refused_in_each_format() {
             "600000 is PT10M",
         ),
         (
-            "connection-timeout",
+            "pool-timeout",
             "PT20S",
             "20000",
-            "connection_timeout",
+            "pool_timeout",
             "PT30S",
             "30000 is PT30S",
         ),
@@ -381,6 +381,44 @@ fn millisecond_pool_timeouts_are_refused_in_each_format() {
                 "{format}: {refused}"
             );
             println!("{format} file with {kebab} {millis}: refused ({refused})");
+        }
+    }
+}
+
+/// The pool's wait, `connection-timeout` in these files until 2026-12-16, is `pool-timeout`
+/// (`pool_timeout`), as in Python. A file still naming it the old way, in any spelling
+/// (HikariCP's `connectionTimeout` among them), is refused in each format, naming `pool_timeout`:
+/// never read, never ignored. The file is refused as it is read: no database is needed.
+#[test]
+fn the_old_pool_wait_key_is_refused_in_each_format() {
+    let urls = [0, 1].map(|group| format!("postgres://db.internal:5432/wallet_shard_{group}"));
+    for old in [
+        "connection-timeout",
+        "connectionTimeout",
+        "connection_timeout",
+    ] {
+        let tag = format!("old-{old}");
+        for (format, path) in files(Dialect::Postgres, &urls, "wallet", false, &tag) {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let renamed = text
+                .replace("pool-timeout: PT20S", &format!("{old}: PT20S"))
+                .replace("pool-timeout = \"PT20S\"", &format!("{old} = \"PT20S\""))
+                .replace(
+                    "\"pool-timeout\": \"PT20S\"",
+                    &format!("\"{old}\": \"PT20S\""),
+                );
+            assert_ne!(renamed, text, "{format}: {old}");
+            std::fs::write(&path, renamed).unwrap();
+            let refused = EkbatanConfig::load(&path).unwrap_err().to_string();
+            assert!(
+                refused.ends_with(&format!(
+                    "ekbatan.sharding.groups[0].members[0].configs.primary_config.{old} means \
+                     nothing here; rename it to pool_timeout, the wait for a connection from the \
+                     pool"
+                )),
+                "{format}: {refused}"
+            );
+            println!("{format} file with {old}: refused ({refused})");
         }
     }
 }
@@ -425,7 +463,7 @@ async fn run(dialect: Dialect) {
                 assert_eq!(
                     (
                         pool.idle_timeout,
-                        pool.connection_timeout,
+                        pool.pool_timeout,
                         pool.leak_detection_threshold
                     ),
                     (

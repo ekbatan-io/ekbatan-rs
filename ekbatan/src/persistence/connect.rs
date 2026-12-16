@@ -62,12 +62,17 @@ pub(crate) struct DieselPool {
     errors: ConnectErrors,
     /// `leak_detection_threshold`, when on.
     leak_threshold: Option<Duration>,
+    /// `pool_timeout`: how long a caller waits for a connection, named when the wait runs out.
+    wait: Duration,
 }
 
 type Bb8Pool = bb8::Pool<ConnectionManager>;
 
 /// A connection lent by a pool; dropping it gives it back.
 pub(crate) type PooledAnyConnection = bb8::PooledConnection<'static, ConnectionManager>;
+
+/// How long a caller waits for a connection when `pool_timeout` is left out: bb8's own default.
+const POOL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long after a connection was given back the pool lends it again without asking the
 /// database `SELECT 1`: HikariCP's `aliveBypassWindowMs`, 500 ms. One that sat unused longer is
@@ -222,13 +227,17 @@ impl DieselPool {
         let mut connection = tokio::select! {
             connection = pool.get_owned() => connection.map_err(|error| match error {
                 bb8::RunError::User(error) => Error::Pool(error.to_string()),
-                bb8::RunError::TimedOut => Error::Pool(match self.errors.latest() {
-                    Some(latest) => format!(
-                        "timed out waiting for a connection from the pool (the last connect \
-                         failed: {latest})"
-                    ),
-                    None => "timed out waiting for a connection from the pool".to_owned(),
-                }),
+                bb8::RunError::TimedOut => {
+                    let timed_out = format!(
+                        "timed out waiting for a connection from the pool after {:?} \
+                         (pool_timeout)",
+                        self.wait
+                    );
+                    Error::Pool(match self.errors.latest() {
+                        Some(latest) => format!("{timed_out}; the last connect failed: {latest}"),
+                        None => timed_out,
+                    })
+                }
             }),
             _ = failures.changed() => Err(Error::Pool(
                 self.errors.latest().unwrap_or_else(|| "connecting failed".to_owned()),
@@ -401,18 +410,17 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         ),
     };
     let errors = ConnectErrors::new();
+    let wait = config.pool_timeout.unwrap_or(POOL_TIMEOUT);
     // A failed connect is reported (see `get`), not retried until the timeout.
     let mut builder = bb8::Pool::builder()
         .retry_connection(false)
         .error_sink(Box::new(errors.clone()))
         .max_size(config.maximum_pool_size)
-        .min_idle(config.minimum_idle);
+        .min_idle(config.minimum_idle)
+        .connection_timeout(wait);
     // Unset keeps bb8's 10 minutes (`idle_timeout(None)` would keep idle connections forever).
     if let Some(idle) = config.idle_timeout {
         builder = builder.idle_timeout(Some(idle));
-    }
-    if let Some(wait) = config.connection_timeout {
-        builder = builder.connection_timeout(wait);
     }
     // bb8 starts its housekeeping task on a runtime; blocking code has none of its own.
     let pool = crate::blocking::in_some_runtime(|| builder.build_unchecked(manager));
@@ -420,6 +428,7 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         pool: Arc::new(RwLock::new(Some(pool))),
         errors,
         leak_threshold: config.leak_detection_threshold.filter(|t| !t.is_zero()),
+        wait,
     })
 }
 
@@ -2165,5 +2174,44 @@ mod tests {
         };
         let tls = options.ssl_opts().unwrap();
         assert!(tls.disable_built_in_roots() && !tls.accept_invalid_certs());
+    }
+
+    /// A wait for a connection that runs out names the setting and the wait, as a connect that
+    /// runs out names `connect_timeout`; less than a second is shown as such. A server that takes
+    /// the connection and never answers holds the connect, so the wait runs out.
+    #[tokio::test]
+    async fn a_wait_that_runs_out_names_pool_timeout() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let holder = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = silent.accept().await {
+                held.push(socket);
+            }
+        });
+        let mut config = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("postgres://127.0.0.1:{port}/x"),
+            1,
+        );
+        config.username = Some("app".to_owned());
+        config.pool_timeout = Some(Duration::from_millis(300));
+        let started = Instant::now();
+        let refused = diesel_pool(&config)
+            .unwrap()
+            .get()
+            .await
+            .err()
+            .map(|e| e.to_string());
+        let took = started.elapsed();
+        holder.abort();
+        assert_eq!(
+            refused.as_deref(),
+            Some(
+                "no database connection: timed out waiting for a connection from the pool after \
+                 300ms (pool_timeout)"
+            )
+        );
+        assert!(took >= Duration::from_millis(300), "{took:?}");
     }
 }

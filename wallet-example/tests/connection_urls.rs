@@ -238,9 +238,9 @@ async fn each_host_is_tried_in_turn_until_one_connects() {
         );
     }
     // Without connect_timeout nothing gives up on a host that never answers, as with libpq: the
-    // second host is never tried, and the caller's wait ends at the pool's connection_timeout.
+    // second host is never tried, and the caller's wait ends at the pool's pool_timeout.
     let stuck = DataSourceConfig {
-        connection_timeout: Some(Duration::from_secs(2)),
+        pool_timeout: Some(Duration::from_secs(2)),
         ..config_in("postgres://", &base, &[&silent, &live], "postgres", &[])
     };
     let started = Instant::now();
@@ -250,9 +250,15 @@ async fn each_host_is_tried_in_turn_until_one_connects() {
         took >= Duration::from_secs(2) && took < Duration::from_secs(10),
         "{took:?}: {waited}"
     );
+    assert!(
+        waited
+            .to_string()
+            .contains("timed out waiting for a connection from the pool after 2s (pool_timeout)"),
+        "{waited}"
+    );
     println!(
         "a first host that never answers, without connect_timeout: the second never tried, the \
-         caller's wait ended by connection_timeout after {took:.1?} ({waited})"
+         caller's wait ended by pool_timeout after {took:.1?} ({waited})"
     );
     holder.abort();
 }

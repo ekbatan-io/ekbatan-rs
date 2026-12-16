@@ -238,7 +238,7 @@ async fn server_never_answers(cluster: &common::Cluster, dialect: Dialect) {
     };
     let mut hung = DataSourceConfig::new(dialect, format!("{scheme}://127.0.0.1:{port}/x"), 1);
     hung.username = Some("app".to_owned());
-    hung.connection_timeout = Some(Duration::from_secs(20));
+    hung.pool_timeout = Some(Duration::from_secs(20));
     hung.data_source_properties = vec![("connect_timeout".to_owned(), "1".to_owned())];
     let started = Instant::now();
     let app = app_sees(&hung, "'x'").await.unwrap_err().to_string();

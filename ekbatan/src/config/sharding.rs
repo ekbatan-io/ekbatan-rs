@@ -629,6 +629,18 @@ impl Reader<'_> {
     /// the URL picks the driver.
     fn data_source(&self, value: &Value, path: &str) -> Result<DataSourceConfig, Error> {
         let map = object(value, path)?;
+        // The pool's wait was `connection_timeout` until 2026-12-16, HikariCP's name for it; it
+        // is `pool_timeout`, as in Python (Java's `poolTimeout`). The old key is refused naming
+        // the new one, also beside it, so an old file or a Hikari habit is never ignored.
+        if let Some(old) = map
+            .keys()
+            .find(|key| canonical_key(key) == "connectionTimeout")
+        {
+            return Err(Error::Config(format!(
+                "{path}.{old} means nothing here; rename it to pool_timeout, the wait for a \
+                 connection from the pool"
+            )));
+        }
         self.refuse_unknown(
             map,
             path,
@@ -640,7 +652,7 @@ impl Reader<'_> {
                 "maximumPoolSize",
                 "minimumIdle",
                 "idleTimeout",
-                "connectionTimeout",
+                "poolTimeout",
                 "leakDetectionThreshold",
             ],
         )?;
@@ -672,10 +684,10 @@ impl Reader<'_> {
                 "600000 is PT10M",
             )?);
         }
-        if let Some(timeout) = get(map, "connectionTimeout") {
-            config.connection_timeout = Some(self.duration(
+        if let Some(timeout) = get(map, "poolTimeout") {
+            config.pool_timeout = Some(self.duration(
                 timeout,
-                &format!("{path}.connection_timeout"),
+                &format!("{path}.pool_timeout"),
                 "PT30S",
                 "30000 is PT30S",
             )?);

@@ -56,7 +56,7 @@ async fn postgres_connections() {
         let config = DataSourceConfig {
             username: Some("postgres".to_owned()),
             password: Some("postgres".to_owned()),
-            connection_timeout: Some(Duration::from_secs(1)),
+            pool_timeout: Some(Duration::from_secs(1)),
             ..DataSourceConfig::new(
                 Dialect::Postgres,
                 format!("postgres://127.0.0.1:{port}/postgres"),
@@ -123,6 +123,14 @@ async fn postgres_connections() {
         starved.as_ref().unwrap_err()
     );
     assert!(matches!(starved, Err(Error::Pool(_))), "{starved:?}");
+    // The message names the setting that ended the wait, and how long it was.
+    assert!(
+        starved.as_ref().unwrap_err().to_string().ends_with(
+            "no database connection: timed out waiting for a connection from the pool after 1s \
+             (pool_timeout)"
+        ),
+        "{starved:?}"
+    );
     assert!(waited >= Duration::from_millis(900), "{waited:?}");
     drop(held);
 

@@ -92,7 +92,7 @@ mod tests {
     /// with a pool error.
     fn nowhere() -> SqlKeyedLockProvider {
         let mut config = DataSourceConfig::new(Dialect::Postgres, "postgres://127.0.0.1:1/none", 1);
-        config.connection_timeout = Some(Duration::from_secs(2));
+        config.pool_timeout = Some(Duration::from_secs(2));
         SqlKeyedLockProvider::new(ConnectionProvider::from_config(&config).unwrap())
     }
 
