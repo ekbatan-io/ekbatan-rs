@@ -25,14 +25,14 @@ member = 0
 name = "global"
 
 # Requests. Sized for how many requests are served at once. Past maximum_pool_size they queue, for
-# at most connection_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
+# at most pool_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
 [ekbatan.sharding.groups.members.configs.primary_config]
 url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximum_pool_size = 20
-connection_timeout = "PT5S"
+pool_timeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
@@ -71,7 +71,7 @@ url = "${MEXICO_DATABASE_URL:-postgres://localhost:5433/wallet_mexico}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximum_pool_size = 20
-connection_timeout = "PT5S"
+pool_timeout = "PT5S"
 data_source_properties = { application_name = "wallet-service" }
 
 # The event handler: its jobs record a notification after each deposit, on either shard. The app

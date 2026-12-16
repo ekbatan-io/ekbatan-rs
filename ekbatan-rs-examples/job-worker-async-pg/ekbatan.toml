@@ -27,14 +27,14 @@ member = 0
 name = "global"
 
 # The work: the jobs' bodies and the event handler. Past maximum_pool_size a call queues, for at
-# most connection_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fails.
+# most pool_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fails.
 [ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
 maximum_pool_size = 20
-connection_timeout = "PT5S"
+pool_timeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.

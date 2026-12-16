@@ -22,12 +22,12 @@ member = 0
 name = "global"
 
 # Requests. Sized for how many requests are served at once. Past maximum_pool_size they queue, for
-# at most connection_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
+# at most pool_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
 [ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-sqlite://wallet.db}"
 # SQLite has no login: no username or password.
 maximum_pool_size = 20
-connection_timeout = "PT5S"
+pool_timeout = "PT5S"
 # SQLite's settings (busy_timeout, journal_mode, synchronous, foreign_keys, cache_size), set on
 # every connection. Without them: WAL, foreign keys on, a write waiting up to 5 seconds for
 # another. synchronous = normal is safe in WAL and saves a disk flush on each commit. Times are
