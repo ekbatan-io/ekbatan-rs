@@ -43,10 +43,13 @@ impl ShardMemberConfig {
         self.config_for(Self::SECONDARY_CONFIG)
     }
 
+    /// The config of that name, in any spelling: `lock_config`, `lock-config` and `lockConfig`
+    /// are one name, as they are one key in a config file.
     pub fn config_for(&self, name: &str) -> Option<&DataSourceConfig> {
+        let name = canonical_key(name);
         self.configs
             .iter()
-            .find(|(n, _)| n == name)
+            .find(|(n, _)| canonical_key(n) == name)
             .map(|(_, config)| config)
     }
 
@@ -62,7 +65,10 @@ impl ShardMemberConfig {
             if name.trim().is_empty() {
                 return Err(Error::Config("a config name cannot be blank".to_owned()));
             }
-            if self.configs[..index].iter().any(|(n, _)| n == name) {
+            if self.configs[..index]
+                .iter()
+                .any(|(n, _)| canonical_key(n) == canonical_key(name))
+            {
                 return Err(Error::Config(format!("configs.{name} is given twice")));
             }
             config.validate()?;

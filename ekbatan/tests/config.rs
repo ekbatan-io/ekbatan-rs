@@ -193,6 +193,36 @@ fn kebab_snake_and_camel_keys_are_one_key() {
 }
 
 #[test]
+fn a_config_is_found_by_any_spelling_of_its_name() {
+    let tree = json!({ "ekbatan": { "sharding": {
+        "default_shard": { "group": 0, "member": 0 },
+        "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
+            "primary_config": { "url": "postgres://db:5432/app" },
+            "lock_config": { "url": "postgres://locks:5432/app" }
+        }}]}]
+    }}});
+    let sharding = read(&tree).unwrap().sharding.unwrap();
+    let member = sharding.member(ShardIdentifier::DEFAULT).unwrap();
+    for name in ["lock_config", "lock-config", "lockConfig"] {
+        let found = member.config_for(name).map(|config| config.url.as_str());
+        assert_eq!(found, Some("postgres://locks:5432/app"), "{name}");
+    }
+    // Built in code, two spellings of one name are one config written twice.
+    let config = DataSourceConfig::from_url("postgres://db:5432/app", 10).unwrap();
+    let twice = ShardMemberConfig {
+        member: 0,
+        name: None,
+        configs: vec![
+            ("primary_config".to_owned(), config.clone()),
+            ("lock_config".to_owned(), config.clone()),
+            ("lockConfig".to_owned(), config),
+        ],
+    };
+    let refused = twice.validate().unwrap_err().to_string();
+    assert!(refused.contains("given twice"), "{refused}");
+}
+
+#[test]
 fn environment_variables_fill_in_with_defaults_and_escapes() {
     let tree = json!({ "ekbatan": { "namespace": "${NS:-fallback}", "sharding": {
         "defaultShard": { "group": 0, "member": 0 },
