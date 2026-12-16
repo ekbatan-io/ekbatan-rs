@@ -176,13 +176,13 @@ name = "global"
 member = 0
 name = "global"
 
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${GLOBAL_DATABASE_URL:-postgres://localhost:5432/wallet_global}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 20
+maximum_pool_size = 20
 
-# jobsConfig and lockConfig as before
+# jobs_config and lock_config as before
 
 [[ekbatan.sharding.groups]]
 group = 1
@@ -192,11 +192,11 @@ name = "mexico"
 member = 0
 name = "mexico"
 
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${MEXICO_DATABASE_URL:-postgres://localhost:5433/wallet_mexico}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 20
+maximum_pool_size = 20
 ```
 
 Each `[[ekbatan.sharding.groups]]` starts a group, and the `[[...members]]` and `[...configs...]`
@@ -205,9 +205,9 @@ Its blocking twin, `axum-wallet-rest-sharded-pg`, holds the same settings in YAM
 Java's `application.yml`.
 
 That is the whole wiring change. `from_sharding_config` now builds a pool for each shard's
-`primaryConfig`. The job registry and the lock provider stay on the default shard's
-database, on its `jobsConfig` and `lockConfig`, as [Wiring a service](/learn/wiring-a-service/#three-pools-and-why)
-built them, so the Mexico member needs only its `primaryConfig`.
+`primary_config`. The job registry and the lock provider stay on the default shard's
+database, on its `jobs_config` and `lock_config`, as [Wiring a service](/learn/wiring-a-service/#three-pools-and-why)
+built them, so the Mexico member needs only its `primary_config`.
 
 A group says *where data is allowed to live*: a country, say. A member says *which of the
 databases sharing that group's load* holds the row. See
@@ -280,7 +280,7 @@ The example's test checks each row landed only where its id says.
   **ask every shard**, one after another, and add up the answers. On two shards you will not
   notice; on many, it is the first thing you would feel.
 - **Your own queries** pick their databases themselves. `readonly_dbs()` gives every shard's
-  replica (or its primary, when it has no `secondaryConfig`), and `load` on it asks them
+  replica (or its primary, when it has no `secondary_config`), and `load` on it asks them
   **all at the same time**:
 
 ```rust
@@ -378,13 +378,13 @@ And what sharding never solves:
   others exist.
 
 If you are reaching for sharding to fix slow *reads*, it is probably the wrong tool: a replica
-(`secondaryConfig`), a cache or a precomputed read table answers that, and none of them costs
+(`secondary_config`), a cache or a precomputed read table answers that, and none of them costs
 you cross-shard transactions.
 
 ## An id that names a shard you do not have
 
 A `ShardedId` can name a shard this deployment has no database for: an id from another
-environment, say, or from before a shard was removed. `unknownShardPolicy` in the `sharding`
+environment, say, or from before a shard was removed. `unknown_shard_policy` in the `sharding`
 section decides what happens: `USE_DEFAULT_SHARD` (the default) looks on the default shard,
 and `FAIL` refuses with `Error::UnknownShard`.
 

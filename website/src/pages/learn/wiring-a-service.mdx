@@ -85,7 +85,7 @@ forms, as in Ekbatan for Python:
 [ekbatan]
 namespace = "example.wallet"
 
-[ekbatan.sharding.defaultShard]
+[ekbatan.sharding.default_shard]
 group = 0
 member = 0
 
@@ -97,48 +97,48 @@ name = "global"
 member = 0
 name = "global"
 
-# Requests. Sized for how many requests are served at once. Past maximumPoolSize they queue, for
-# at most connectionTimeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
-[ekbatan.sharding.groups.members.configs.primaryConfig]
+# Requests. Sized for how many requests are served at once. Past maximum_pool_size they queue, for
+# at most connection_timeout (PT5S: 5 seconds; every Ekbatan duration is ISO-8601), then fail.
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 # The login lives here, never in the URL - a URL is logged and repeated.
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 20
-connectionTimeout = "PT5S"
+maximum_pool_size = 20
+connection_timeout = "PT5S"
 # Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { application_name = "wallet-service" }
+data_source_properties = { application_name = "wallet-service" }
 
 # The job scheduler's own pool: it polls for due jobs and stamps each running job's heartbeat on
 # it. A job holding the last connection would starve the heartbeat, so it has a pool of its own.
-[ekbatan.sharding.groups.members.configs.jobsConfig]
+[ekbatan.sharding.groups.members.configs.jobs_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 5
+maximum_pool_size = 5
 
 # Held locks - the deposit's. Each held lock keeps one connection, so this is the most locks held
 # at once. A lock is held on purpose for as long as it takes, so leak detection stays off
 # (PT0S).
-[ekbatan.sharding.groups.members.configs.lockConfig]
+[ekbatan.sharding.groups.members.configs.lock_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD:-wallet}"
-maximumPoolSize = 30
-leakDetectionThreshold = "PT0S"
+maximum_pool_size = 30
+leak_detection_threshold = "PT0S"
 
 # The event handler: its jobs record a notification after each deposit. The app registers them
 # only when this is true.
-[ekbatan.local-event-handler.handling]
+[ekbatan.local_event_handler.handling]
 enabled = true
 ```
 
 - `${DATABASE_URL:-postgres://...}` reads the environment variable `DATABASE_URL`, and
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
   the variable is missing. In TOML a placeholder is always quoted, a number's too:
-  `maximumPoolSize = "${POOL_SIZE:-20}"` is read as the number 20.
+  `maximum_pool_size = "${POOL_SIZE:-20}"` is read as the number 20.
 - `url` is `postgres://`, `mysql://` or `mariadb://`, and `sqlite://<path>` for a SQLite file,
   which has no login. No other form is read: Java's JDBC URLs, such as `jdbc:postgresql://`, are
   refused. The database type comes from it. The login goes in `username` and `password`, never in the URL: a URL with a
@@ -311,14 +311,14 @@ let pool_for = |name: &str| {
     let config = home.config_for(name).unwrap_or(home.primary_config());
     ConnectionProvider::from_config(config)
 };
-let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lockConfig")?));
+let locks = Arc::new(SqlKeyedLockProvider::new(pool_for("lock_config")?));
 ```
 
 | pool | used by | sized for | why it is separate |
 | --- | --- | --- | --- |
-| **`primaryConfig`** | requests: the executor and the repositories | requests waiting on the database at once | the ordinary one |
-| **`jobsConfig`** | the job scheduler: finding due jobs, claiming them, stamping heartbeats | a handful; the examples use 5 | if requests take every connection, the heartbeat cannot be written. **A job whose heartbeat stops for 60 seconds is taken for dead and run again on another instance** |
-| **`lockConfig`** | keyed locks | the most locks held at the same time; the examples use 30 | a held lock keeps its connection for as long as it is held: the lock belongs to that connection's session (`pg_advisory_lock`, or `GET_LOCK` on MySQL and MariaDB; on SQLite the lock is a row, and its connection is kept all the same) |
+| **`primary_config`** | requests: the executor and the repositories | requests waiting on the database at once | the ordinary one |
+| **`jobs_config`** | the job scheduler: finding due jobs, claiming them, stamping heartbeats | a handful; the examples use 5 | if requests take every connection, the heartbeat cannot be written. **A job whose heartbeat stops for 60 seconds is taken for dead and run again on another instance** |
+| **`lock_config`** | keyed locks | the most locks held at the same time; the examples use 30 | a held lock keeps its connection for as long as it is held: the lock belongs to that connection's session (`pg_advisory_lock`, or `GET_LOCK` on MySQL and MariaDB; on SQLite the lock is a row, and its connection is kept all the same) |
 
 Two things are easy to miss:
 
@@ -326,7 +326,7 @@ Two things are easy to miss:
   your job was given. The local event handler's jobs, for example, read and write the events
   through the registry, so they use the primary pools;
 - **`unwrap_or(home.primary_config())`** is the example's choice, not ekbatan's: when a config
-  is missing it builds another pool from the `primaryConfig` settings. That is still a separate
+  is missing it builds another pool from the `primary_config` settings. That is still a separate
   pool, with its own connections.
 
 The lock provider and the job registry live on the default shard's database, even when there
@@ -347,7 +347,7 @@ let handler_config = match &config.local_event_handler {
     None => LocalEventHandlerConfig::default(),
 };
 let mut jobs = JobRegistry::builder()
-    .connection_provider(pool_for("jobsConfig")?)
+    .connection_provider(pool_for("jobs_config")?)
     .jobs_config(&jobs_config)
     .with_job(WalletReportJob::new(wallets.clone()))
     .with_job(WalletStipendJob::new(executor.clone(), locks, wallets.clone()));
@@ -373,7 +373,7 @@ let jobs_config = match &config.jobs {
     None => JobsConfig::default(),
 };
 let mut jobs = JobRegistry::builder()
-    .connection_provider(pool_for("jobsConfig")?)
+    .connection_provider(pool_for("jobs_config")?)
     .jobs_config(&jobs_config);
 let handler_config = match &config.local_event_handler {
     Some(section) => LocalEventHandlerConfig::from_value(section)?,
@@ -393,8 +393,8 @@ let jobs = jobs.build().await?;
 jobs.start().await?;
 ```
 
-`ekbatan.jobs` and `ekbatan.local-event-handler` are read here, by the app, not by ekbatan on
-its own. The event handler stays off until `local-event-handler.handling.enabled` is `true`.
+`ekbatan.jobs` and `ekbatan.local_event_handler` are read here, by the app, not by ekbatan on
+its own. The event handler stays off until `local_event_handler.handling.enabled` is `true`.
 
 `jobs.start()` writes a row in `scheduled_tasks` for each job that has none and starts
 polling, then checks that every job has its row: a missing table, or a pool without write
@@ -457,7 +457,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 The order matters: **stop taking work before closing what the work runs on.**
 
 1. stop serving: axum's graceful shutdown lets requests in flight finish;
-2. `jobs.stop()`: no new job starts, and running ones get up to `shutdownMaxWait` to finish;
+2. `jobs.stop()`: no new job starts, and running ones get up to `shutdown_max_wait` to finish;
 3. close the registry, which closes every shard's pools.
 
 Three things to know before you copy this:
@@ -465,7 +465,7 @@ Three things to know before you copy this:
 - **The async example stops on Ctrl-C only.** A container platform stops a program with
   SIGTERM, and a Rust program that does not handle it is ended at once: no graceful shutdown,
   and `jobs.stop()` never runs. Wait for SIGTERM as well, as the worker does.
-- **`shutdownMaxWait` is 30 minutes unless you set it** (`ekbatan.jobs.shutdownMaxWait`, an
+- **`shutdown_max_wait` is 30 minutes unless you set it** (`ekbatan.jobs.shutdown_max_wait`, an
   ISO-8601 duration such as `"PT20S"`). `stop()` waits that long, cancels the jobs still
   running, and waits as long again, so set twice the wait below the time your platform gives a
   stopping program. A cancelled job's slot is run again on another instance once its heartbeat is

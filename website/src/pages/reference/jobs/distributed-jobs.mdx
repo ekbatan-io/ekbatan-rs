@@ -127,7 +127,7 @@ code runs at different times on machines set to different zones.
 **A job runs when it is due *and* the scheduler polls.** Polling is every 10 seconds by default,
 so a job due at 12:00:00 may start at 12:00:09, and a 2-second fixed delay runs about every 10
 seconds. The job worker example polls every second for that reason
-(`"jobs": { "pollingInterval": "PT1S" }`).
+(`"jobs": { "polling_interval": "PT1S" }`).
 
 ## How instances share the work
 
@@ -212,7 +212,7 @@ let jobs_config = match &config.jobs {
     None => JobsConfig::default(),
 };
 let jobs = JobRegistry::builder()
-    .connection_provider(pool_for("jobsConfig")?) // a pool of its own
+    .connection_provider(pool_for("jobs_config")?) // a pool of its own
     .jobs_config(&jobs_config)
     .with_job(WalletReportJob::new(wallets.clone()))
     .with_job(WalletStipendJob::new(executor.clone(), locks, wallets.clone()))
@@ -246,9 +246,9 @@ when that happens: call `stop()` if you give up starting.
 
 | builder method | `ekbatan.jobs` key | default | what it controls |
 | --- | --- | --- | --- |
-| `poll_interval(d)` | `pollingInterval` | 10s | how often each instance asks for due work, and so how late a job may start |
-| `heartbeat_interval(d)` | `heartbeatInterval` | 10s | how often a running job's row is stamped |
-| `shutdown_max_wait(d)` | `shutdownMaxWait` | 30 minutes | how long `stop()` waits for running jobs, in each of its two steps |
+| `poll_interval(d)` | `polling_interval` | 10s | how often each instance asks for due work, and so how late a job may start |
+| `heartbeat_interval(d)` | `heartbeat_interval` | 10s | how often a running job's row is stamped |
+| `shutdown_max_wait(d)` | `shutdown_max_wait` | 30 minutes | how long `stop()` waits for running jobs, in each of its two steps |
 | `customize_scheduler(f)` | - | - | anything else on the scheduler's builder (`SchedulerBuilder`): `missed_heartbeats_limit` (6, at least 4), `clock`, listeners, `threads`, your own stats registry in place of the [job metrics](/reference/runtime/observability/#distributed-jobs), ... Applied last, so what it sets wins |
 
 A run is declared dead after `heartbeat_interval x` the missed-heartbeats limit: 60 seconds on the
@@ -260,7 +260,7 @@ your jobs run long and a second run costs more than a delay.
 
 The registry polls all the time and stamps heartbeats from its own tasks. On the request pool, a
 burst of traffic could starve the heartbeat, and a starved heartbeat means a job runs twice. So
-the examples build the registry on the shard member's `jobsConfig` pool. Size it for the
+the examples build the registry on the shard member's `jobs_config` pool. Size it for the
 polling, the heartbeats, and whatever your jobs do on that pool: at least one connection per job
 plus three for the scheduler's own tasks. The scheduler logs a warning at `build()` when the pool
 is not larger than the number of jobs. Jobs that write through the executor use the executor's

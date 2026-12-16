@@ -22,13 +22,14 @@ The examples in `ekbatan-rs-examples` start the same way, from an `ekbatan.toml`
 laid out as Java's `application.yml`. `EkbatanConfig::load_json(path)` is the JSON reader,
 whatever the file's name.
 
-The section's layout and key names are Ekbatan for Java's `ekbatan:` section, with three
+The section's layout and key names are Ekbatan for Java's `ekbatan:` section, written here in
+snake_case (Java's camelCase is read too: see [Key spellings](#key-spellings)), with three
 differences. A datasource's URL is under `url`, in Rust's forms (`postgres://`, `mysql://`,
 `mariadb://`, `sqlite://`), as in Ekbatan for Python, which reads its own forms: Java's
 `jdbcUrl`, its JDBC URLs and its `driverClassName` are refused. So in a Java service's
 `application.yml`, rename `jdbcUrl` to `url`, write each URL in Rust's form
 (`jdbc:postgresql://db:5432/wallet` is `postgres://db:5432/wallet`), and drop
-`driverClassName`. And the driver settings in `dataSourceProperties` are named as the Rust
+`driverClassName`. And the driver settings in `data_source_properties` are named as the Rust
 drivers name them (see [YAML](#yaml)). Anything outside `ekbatan` is left alone, so the file can hold your own
 settings too.
 
@@ -81,13 +82,13 @@ parse the file into a `serde_json::Value` yourself and hand it to
 - **Text is always quoted, placeholders too**: `password = "${DB_PASSWORD}"`. Unquoted, it is not
   TOML, and the file is refused with its line.
 - **A number or a flag from a variable is quoted as well**, and read as the key's type once
-  filled in: `maximumPoolSize = "${POOL:-20}"` is the pool size 20, `enabled = "${HANDLING:-true}"`
-  is true. A value that is not one is refused by the key's path (`...primaryConfig.maximumPoolSize
+  filled in: `maximum_pool_size = "${POOL:-20}"` is the pool size 20, `enabled = "${HANDLING:-true}"`
+  is true. A value that is not one is refused by the key's path (`...primary_config.maximum_pool_size
   must be a whole number`), without the value.
 - **Groups and members are arrays of tables.** Each `[[ekbatan.sharding.groups]]` starts a group,
   and the `[[ekbatan.sharding.groups.members]]` after it adds a member to that group. The
   member's datasources are tables under it, such as
-  `[ekbatan.sharding.groups.members.configs.primary-config]`.
+  `[ekbatan.sharding.groups.members.configs.primary_config]`.
 - **A date or a time is read as its text.**
 
 ## The whole section
@@ -105,10 +106,10 @@ x-database: &database
 ekbatan:
   namespace: example.wallet
   sharding:
-    default-shard:
+    default_shard:
       group: 0
       member: 0
-    unknown-shard-policy: FAIL
+    unknown_shard_policy: FAIL
     groups:
       - group: 0
         name: global
@@ -116,20 +117,20 @@ ekbatan:
           - member: 0
             name: global
             configs:
-              primary-config:
+              primary_config:
                 <<: *database
-                data-source-properties:
+                data_source_properties:
                   application_name: wallet-service
-                maximum-pool-size: 20
-              jobs-config:
+                maximum_pool_size: 20
+              jobs_config:
                 <<: *database
-                maximum-pool-size: 5
-              lock-config:
+                maximum_pool_size: 5
+              lock_config:
                 <<: *database
-                maximum-pool-size: 30
+                maximum_pool_size: 30
   jobs:
-    polling-interval: PT1S
-  local-event-handler:
+    polling_interval: PT1S
+  local_event_handler:
     handling:
       enabled: true
 ```
@@ -141,8 +142,8 @@ The same in TOML:
 namespace = "example.wallet"
 
 [ekbatan.sharding]
-default-shard = { group = 0, member = 0 }
-unknown-shard-policy = "FAIL"
+default_shard = { group = 0, member = 0 }
+unknown_shard_policy = "FAIL"
 
 [[ekbatan.sharding.groups]]
 group = 0
@@ -152,41 +153,41 @@ name = "global"
 member = 0
 name = "global"
 
-[ekbatan.sharding.groups.members.configs.primary-config]
+[ekbatan.sharding.groups.members.configs.primary_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
-data-source-properties = { application_name = "wallet-service" }
-maximum-pool-size = 20
+data_source_properties = { application_name = "wallet-service" }
+maximum_pool_size = 20
 
-[ekbatan.sharding.groups.members.configs.jobs-config]
+[ekbatan.sharding.groups.members.configs.jobs_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
-maximum-pool-size = 5
+maximum_pool_size = 5
 
-[ekbatan.sharding.groups.members.configs.lock-config]
+[ekbatan.sharding.groups.members.configs.lock_config]
 url = "${DATABASE_URL:-postgres://localhost:5432/wallet}"
 username = "${DATABASE_USER:-wallet}"
 password = "${DATABASE_PASSWORD}"
-maximum-pool-size = 30
+maximum_pool_size = 30
 
 [ekbatan.jobs]
-polling-interval = "PT1S"
+polling_interval = "PT1S"
 
-[ekbatan.local-event-handler.handling]
+[ekbatan.local_event_handler.handling]
 enabled = true
 ```
 
-And in JSON, in camelCase:
+And in JSON:
 
 ```json
 {
   "ekbatan": {
     "namespace": "example.wallet",
     "sharding": {
-      "defaultShard": { "group": 0, "member": 0 },
-      "unknownShardPolicy": "FAIL",
+      "default_shard": { "group": 0, "member": 0 },
+      "unknown_shard_policy": "FAIL",
       "groups": [
         {
           "group": 0,
@@ -196,24 +197,24 @@ And in JSON, in camelCase:
               "member": 0,
               "name": "global",
               "configs": {
-                "primaryConfig": {
+                "primary_config": {
                   "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
-                  "dataSourceProperties": { "application_name": "wallet-service" },
-                  "maximumPoolSize": 20
+                  "data_source_properties": { "application_name": "wallet-service" },
+                  "maximum_pool_size": 20
                 },
-                "jobsConfig": {
+                "jobs_config": {
                   "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
-                  "maximumPoolSize": 5
+                  "maximum_pool_size": 5
                 },
-                "lockConfig": {
+                "lock_config": {
                   "url": "${DATABASE_URL:-postgres://localhost:5432/wallet}",
                   "username": "${DATABASE_USER:-wallet}",
                   "password": "${DATABASE_PASSWORD}",
-                  "maximumPoolSize": 30
+                  "maximum_pool_size": 30
                 }
               }
             }
@@ -221,8 +222,8 @@ And in JSON, in camelCase:
         }
       ]
     },
-    "jobs": { "pollingInterval": "PT1S" },
-    "local-event-handler": { "handling": { "enabled": true } }
+    "jobs": { "polling_interval": "PT1S" },
+    "local_event_handler": { "handling": { "enabled": true } }
   }
 }
 ```
@@ -232,9 +233,9 @@ And in JSON, in camelCase:
 | `namespace` | `config.namespace: Option<String>` | `None`. The action executor needs one, so in practice it is required |
 | `sharding` | `config.sharding: Option<ShardingConfig>` | `None`: the app decides, as the examples do by refusing to start |
 | `jobs` | `config.jobs: Option<serde_json::Value>`, read with `JobsConfig::from_value` | `None`: the job registry's defaults |
-| `local-event-handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |
+| `local_event_handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |
 
-`jobs` and `local-event-handler` are kept as a `serde_json::Value`, whatever the file's format,
+`jobs` and `local_event_handler` are kept as a `serde_json::Value`, whatever the file's format,
 with their environment variables filled in.
 The app turns them into settings when it builds the jobs:
 
@@ -254,28 +255,28 @@ loaded.
 
 ## Key spellings
 
-Every key may be camelCase, kebab-case or snake_case: `defaultShard`, `default-shard` and
-`default_shard` are one key, as are `primaryConfig`, `primary-config` and `primary_config`. The
-names you give your own configs are turned into camelCase too, so `lock-config` is read back with
-`member.config_for("lockConfig")`.
+These pages write every key in snake_case: `default_shard`, `maximum_pool_size`. camelCase, as
+Java's files write it, and kebab-case are the same key, so `default_shard`, `defaultShard` and
+`default-shard` are one key. The names you give your own configs work the same way: a config
+written `lock-config` or `lockConfig` is found with `member.config_for("lock_config")`.
 
-The one exception is inside `dataSourceProperties`. Those names are the driver's own and are kept
+The one exception is inside `data_source_properties`. Those names are the driver's own and are kept
 exactly as written.
 
 **A key that means nothing is refused**, with its path and the keys that do mean something:
 
 ```
-invalid configuration: ekbatan.shardng means nothing here; known keys: namespace, sharding, jobs, localEventHandler
+invalid configuration: ekbatan.shardng means nothing here; known keys: namespace, sharding, jobs, local_event_handler
 ```
 
 So a misspelt key fails at startup instead of being silently ignored.
 
-**One key written twice, in two spellings, is refused** - `defaultShard` beside `default-shard`,
-or two configs named `primaryConfig` and `primary-config` - rather than one of the two winning
+**One key written twice, in two spellings, is refused** - `default_shard` beside `default-shard`,
+or two configs named `primary_config` and `primary-config` - rather than one of the two winning
 without a word:
 
 ```
-invalid configuration: ekbatan.sharding: 'default-shard' and 'defaultShard' are one key, written twice; keep one
+invalid configuration: ekbatan.sharding: 'default-shard' and 'default_shard' are one key, written twice; keep one
 ```
 
 A blank config name is refused too.
@@ -284,44 +285,45 @@ A blank config name is refused too.
 
 | key | required | |
 | --- | --- | --- |
-| `defaultShard` | yes | `{ "group": 0, "member": 0 }` |
-| `unknownShardPolicy` | no | `USE_DEFAULT_SHARD` (the default) or `FAIL`. Case, `_` and `-` do not matter; blank is the default. See [Sharding](/reference/sharding/#shards-this-deployment-does-not-have) |
+| `default_shard` | yes | `{ "group": 0, "member": 0 }` |
+| `unknown_shard_policy` | no | `USE_DEFAULT_SHARD` (the default) or `FAIL`. Case, `_` and `-` do not matter; blank is the default. See [Sharding](/reference/sharding/#shards-this-deployment-does-not-have) |
 | `groups` | yes | a list. At least one |
 | `groups[].group` | no | 0 to 255; 0 when left out |
 | `groups[].name` | yes | |
 | `groups[].members` | yes | a list. At least one |
 | `members[].member` | no | 0 to 63; 0 when left out |
 | `members[].name` | no | names the member in migration logs |
-| `members[].configs` | yes | a map of name to datasource. `primaryConfig` is required |
+| `members[].configs` | yes | a map of name to datasource. `primary_config` is required |
 
 The checks of [Sharding](/reference/sharding/#the-layout) apply: no group twice, no member twice
 in a group, and the default shard must be one of the configured ones.
 
 ## A datasource
 
-Each entry of `configs` is one `DataSourceConfig` (see [Connecting](/reference/connecting/)),
-under Ekbatan for Java's key names, but `url` for the URL:
+Each entry of `configs` is one `DataSourceConfig` (see [Connecting](/reference/connecting/)).
+Each key fills the field of the same name, and the keys are Ekbatan for Java's, but `url` for the
+URL:
 
-| key | required | becomes |
+| key | required | |
 | --- | --- | --- |
-| `url` | yes | the dialect and the URL, read by `DataSourceConfig::from_url`: `postgres://` (or `postgresql://`), `mysql://`, `mariadb://` or `sqlite://<path>`, and no other form - a JDBC URL is refused, naming the form for its database. Its query parameters become `dataSourceProperties`. No login in it |
-| `username` | no | `username`. Refused on SQLite, which has no login |
-| `password` | no | `password`. Refused on SQLite |
-| `maximumPoolSize` | no | `maximum_pool_size`; **10** when left out |
-| `minimumIdle` | no | `minimum_idle` |
-| `idleTimeout` | no | `idle_timeout`: an ISO-8601 duration such as `PT10M`, more than zero |
-| `connectionTimeout` | no | `connection_timeout`: an ISO-8601 duration such as `PT30S`, more than zero |
-| `dataSourceProperties` | no | `data_source_properties`: a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
-| `leakDetectionThreshold` | no | `leak_detection_threshold`: an ISO-8601 duration, `PT0S` (off) or at least `PT2S`. See [Leak detection](/reference/connecting/#leak-detection) |
+| `url` | yes | the dialect and the URL, read by `DataSourceConfig::from_url`: `postgres://` (or `postgresql://`), `mysql://`, `mariadb://` or `sqlite://<path>`, and no other form - a JDBC URL is refused, naming the form for its database. Its query parameters become `data_source_properties`. No login in it |
+| `username` | no | refused on SQLite, which has no login |
+| `password` | no | refused on SQLite |
+| `maximum_pool_size` | no | **10** when left out |
+| `minimum_idle` | no | connections kept open even while unused |
+| `idle_timeout` | no | an ISO-8601 duration such as `PT10M`, more than zero |
+| `connection_timeout` | no | an ISO-8601 duration such as `PT30S`, more than zero |
+| `data_source_properties` | no | a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
+| `leak_detection_threshold` | no | an ISO-8601 duration, `PT0S` (off) or at least `PT2S`. See [Leak detection](/reference/connecting/#leak-detection) |
 
 Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as any unknown key is.
 The URL picks the driver.
 
-A number may be written as a number or as text: `"maximumPoolSize": 20` and
-`"maximumPoolSize": "${POOL:-20}"` both work. A map or a list inside `dataSourceProperties` is
+A number may be written as a number or as text: `"maximum_pool_size": 20` and
+`"maximum_pool_size": "${POOL:-20}"` both work. A map or a list inside `data_source_properties` is
 refused, since no driver setting holds one.
 
-A file's `dataSourceProperties` are read in the order of their names, whatever order they are
+A file's `data_source_properties` are read in the order of their names, whatever order they are
 written in (any in `url`'s query come first). Order matters only for a few SQLite PRAGMAs,
 and Ekbatan runs those in the order SQLite needs: `page_size`, `encoding`, `auto_vacuum` first.
 
@@ -331,24 +333,24 @@ Read by `JobsConfig::from_value`, applied with `JobRegistry::builder().jobs_conf
 
 | key | default | |
 | --- | --- | --- |
-| `pollingInterval` | `PT10S` | how often each instance asks for due jobs. Not zero |
-| `heartbeatInterval` | `PT10S` | how often a running job stamps its heartbeat. Not zero |
-| `shutdownMaxWait` | `PT30M` | how long `stop()` waits for running jobs, in each of its two steps. Zero is allowed |
+| `polling_interval` | `PT10S` | how often each instance asks for due jobs. Not zero |
+| `heartbeat_interval` | `PT10S` | how often a running job stamps its heartbeat. Not zero |
+| `shutdown_max_wait` | `PT30M` | how long `stop()` waits for running jobs, in each of its two steps. Zero is allowed |
 
 See [Distributed jobs](/reference/jobs/distributed-jobs/).
 
-## `local-event-handler`
+## `local_event_handler`
 
 Read by `LocalEventHandlerConfig::from_value`.
 
 | key | default | |
 | --- | --- | --- |
-| `fanoutPollDelay` | `PT1S` | the fan-out job's wait when there was nothing to do |
-| `fanoutBatchSize` | 200 | events read per shard per round |
-| `handlingPollDelay` | `PT1S` | the handling job's wait when there was nothing to do |
-| `handlingBatchSize` | 100 | notifications read per shard per round |
-| `handlingMaxBackoffCap` | `PT5M` | the longest wait between two tries |
-| `handlingRetentionWindow` | `P7D` | how long after its event a notification is still tried |
+| `fanout_poll_delay` | `PT1S` | the fan-out job's wait when there was nothing to do |
+| `fanout_batch_size` | 200 | events read per shard per round |
+| `handling_poll_delay` | `PT1S` | the handling job's wait when there was nothing to do |
+| `handling_batch_size` | 100 | notifications read per shard per round |
+| `handling_max_backoff_cap` | `PT5M` | the longest wait between two tries |
+| `handling_retention_window` | `P7D` | how long after its event a notification is still tried |
 | `handling.enabled` | `false` | your wiring's switch: the examples register the two jobs only when it is `true` |
 
 Durations must be positive; batch sizes are whole numbers above 0. A batch size may be written
@@ -360,8 +362,8 @@ as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a
 
 Every duration Ekbatan reads from a file is **ISO-8601 text**: `PT30S` (30 seconds), `PT10M`
 (10 minutes), `P7D` (7 days), `PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). That is the
-datasource's `idleTimeout`, `connectionTimeout` and `leakDetectionThreshold`, the `jobs`
-intervals and the `local-event-handler` delays: the same rule in every Ekbatan port.
+datasource's `idle_timeout`, `connection_timeout` and `leak_detection_threshold`, the `jobs`
+intervals and the `local_event_handler` delays: the same rule in every Ekbatan port.
 
 - It is read exactly as Java's `Duration.parse` reads it: letters in either case, a sign
   allowed, only the seconds taking a fraction (up to nine digits, after `.` or `,`), and no
@@ -369,7 +371,7 @@ intervals and the `local-event-handler` delays: the same rule in every Ekbatan p
 - **A bare number is refused**, written as a number or as text (`600000`, `"600000"`): is it
   seconds or milliseconds? So is a short form such as `10s` or `500ms`, and a negative
   duration. A datasource's messages never show the value.
-- **Driver settings keep the driver's own unit**: what is in `dataSourceProperties` goes to the
+- **Driver settings keep the driver's own unit**: what is in `data_source_properties` goes to the
   driver as written, so `connect_timeout` is whole seconds and SQLite's `busy_timeout` whole
   milliseconds.
 - In code, `DataSourceConfig`, `JobsConfig` and `LocalEventHandlerConfig` hold a
@@ -382,7 +384,7 @@ detection off) is `PT0S`.
 
 ## Environment variables
 
-Anywhere under `ekbatan` - `namespace`, `sharding`, `jobs` and `local-event-handler` - any text
+Anywhere under `ekbatan` - `namespace`, `sharding`, `jobs` and `local_event_handler` - any text
 value may name environment variables, in the shell's form, as Docker Compose reads it:
 
 | written | becomes |
@@ -416,11 +418,11 @@ Every error names the key's path, or the variable's name, and never a value. Rea
 names the file first:
 
 ```
-invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig: maximumPoolSize must be at least 1
-invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primaryConfig.url uses ${HOST}, which is not set and has no default
+invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primary_config: maximum_pool_size must be at least 1
+invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primary_config.url uses ${HOST}, which is not set and has no fallback (${HOST:-fallback})
 ```
 
-The path names each key in camelCase, however the file spells it.
+The path names each key in snake_case, however the file spells it.
 
 A file that is not valid YAML, TOML or JSON is reported by its line and column only, never the
 text there, since that line may hold a secret:

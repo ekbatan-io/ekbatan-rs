@@ -2,8 +2,8 @@
 
 DataSourceConfig: URLs, logins, pools, driver settings, and TLS. One DataSourceConfig describes how to reach one database and how big its pool may grow.
 
-Every entry of a shard member's `configs` - `primaryConfig`, `secondaryConfig`, `jobsConfig`,
-`lockConfig` or any name you add - is one `DataSourceConfig`. The pools, the migrator and the
+Every entry of a shard member's `configs` - `primary_config`, `secondary_config`, `jobs_config`,
+`lock_config` or any name you add - is one `DataSourceConfig`. The pools, the migrator and the
 schema generator all connect the same way, from the same values. The pools are
 [bb8](https://github.com/djc/bb8) pools of [Diesel](https://diesel.rs) connections
 (diesel-async): tokio-postgres for PostgreSQL, mysql_async for both MySQL and MariaDB, and
@@ -238,7 +238,7 @@ settings a driver reads do nothing here, or can hurt: [Settings to know about](#
 says which, as measured.
 
 ```yaml
-data-source-properties:
+data_source_properties:
   application_name: wallet-service   # Ekbatan's own
   target_session_attrs: read-write   # tokio-postgres's
   keepalives_idle: 30
@@ -322,7 +322,7 @@ migrator's alike; the rest is the driver's own word.
 | --- | --- | --- |
 | PostgreSQL | `host`, `hostaddr`, `port`, `dbname` | the server and database to reach, each replacing the URL's. The URL a log shows is then not where the app connects |
 | PostgreSQL | `channel_binding` | **`require` refuses every login**: tokio-postgres binds no login over the TLS Ekbatan gives it (tokio-postgres-rustls) - psql binds on the same server - and Ekbatan's message says so. `prefer`, the default, and `disable` change nothing. To make sure of the server, use `sslmode=verify-full` |
-| MySQL, MariaDB | `pool_min`, `pool_max`, `inactive_connection_ttl`, `ttl_check_interval`, `conn_ttl`, `abs_conn_ttl`, `abs_conn_ttl_jitter`, `reset_connection` | **nothing**: they set mysql_async's own pool, and Ekbatan's pool is its own. With `pool_min: 0` and `pool_max: 1`, three connections were held at once; with every timer at 1 second and `reset_connection` on, a connection left idle past them all was the same connection, its session variables kept. mysql_async still checks them: it refuses a `pool_max` below its `pool_min` (10 unless set). Set `maximumPoolSize`, `minimumIdle` and `idleTimeout` |
+| MySQL, MariaDB | `pool_min`, `pool_max`, `inactive_connection_ttl`, `ttl_check_interval`, `conn_ttl`, `abs_conn_ttl`, `abs_conn_ttl_jitter`, `reset_connection` | **nothing**: they set mysql_async's own pool, and Ekbatan's pool is its own. With `pool_min: 0` and `pool_max: 1`, three connections were held at once; with every timer at 1 second and `reset_connection` on, a connection left idle past them all was the same connection, its session variables kept. mysql_async still checks them: it refuses a `pool_max` below its `pool_min` (10 unless set). Set `maximum_pool_size`, `minimum_idle` and `idle_timeout` |
 | MySQL, MariaDB | `wait_timeout` | **nothing**: only mysql_async's own pool reads it. The server's `wait_timeout` stays as it was (28800 on both). To change the server's: `init_command: SET SESSION wait_timeout = 600` |
 | MySQL, MariaDB | `stmt_cache_size` | **brings back "Unknown prepared statement handler"**: it wins over Ekbatan's `0`, and mysql_async then closes the statements past its cache while Diesel's own cache still holds them. With `2`, the first statement failed once a connection had run three. Leave it out; `statement-cache-capacity` sets Diesel's cache |
 | MySQL, MariaDB | `require_ssl`, `verify_ca`, `verify_identity` | **TLS as mysql_async reads it, instead of `sslmode`**: TLS only with `require_ssl=true`. Ekbatan's default, `preferred`, then no longer applies: `require_ssl=false`, or `verify_ca` without `require_ssl`, connects without TLS. See [TLS](#tls) |
@@ -389,7 +389,7 @@ reports it: one warning, with where the connection was taken, and an INFO line i
 back later.
 
 ```
-WARN Connection leak detection triggered: a connection taken 2s ago (leakDetectionThreshold)
+WARN Connection leak detection triggered: a connection taken 2s ago (leak_detection_threshold)
      has not been given back to the pool. It was taken here:
         ...
 INFO A connection reported as leaked was given back to the pool after 2.6s (unleaked)
@@ -485,13 +485,13 @@ between the service and the database. MariaDB's default login method does not us
 ## The pool itself: `ConnectionProvider`
 
 `ConnectionProvider::from_config(&config)` builds one pool from one `DataSourceConfig`. A
-`DatabaseRegistry` builds these for each shard's `primaryConfig` and `secondaryConfig`; build the
-others (`lockConfig`, `jobsConfig`) yourself:
+`DatabaseRegistry` builds these for each shard's `primary_config` and `secondary_config`; build the
+others (`lock_config`, `jobs_config`) yourself:
 
 ```rust
 let member = layout.member(layout.default_shard).expect("the default shard is configured");
 let lock_pool = ConnectionProvider::from_config(
-    member.config_for("lockConfig").unwrap_or(member.primary_config()),
+    member.config_for("lock_config").unwrap_or(member.primary_config()),
 )?;
 let locks = SqlKeyedLockProvider::new(lock_pool);
 ```

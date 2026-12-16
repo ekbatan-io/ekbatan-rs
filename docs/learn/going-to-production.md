@@ -19,8 +19,8 @@ Each running copy of your service opens its own pools. With the wiring from
 [Wiring a service](/learn/wiring-a-service/), one copy opens up to:
 
 ```
-for every shard:          primaryConfig.maximumPoolSize
-on the default shard:   + jobsConfig.maximumPoolSize + lockConfig.maximumPoolSize
+for every shard:          primary_config.maximum_pool_size
+on the default shard:   + jobs_config.maximum_pool_size + lock_config.maximum_pool_size
 ```
 
 The examples use 20 + 5 + 30 = 55 on a single database. Three replicas make that 165, against
@@ -35,23 +35,23 @@ work over a network file system.
 
 What happens when a pool is empty:
 
-- a request waits for a free connection up to `connectionTimeout` (ISO-8601, such as
+- a request waits for a free connection up to `connection_timeout` (ISO-8601, such as
   `PT5S`; 30 seconds by default), then fails with `Error::Pool` ("no database connection: timed out
   waiting for a connection from the pool"). The examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
   load, not a bug;
 - a keyed lock waits for a connection from the lock pool the same way. Every held lock keeps
-  one, so `lockConfig.maximumPoolSize` is the most locks held at once, per copy;
+  one, so `lock_config.maximum_pool_size` is the most locks held at once, per copy;
 - the job scheduler needs very few connections, but needs them on time. Keep its pool apart
   from requests, as the examples do: a job whose heartbeat cannot be written for 60 seconds is
   taken for dead and run again on another copy.
 
 Two settings help here:
 
-- **`connect_timeout`**, a driver setting in `dataSourceProperties` (whole seconds), bounds one
+- **`connect_timeout`**, a driver setting in `data_source_properties` (whole seconds), bounds one
   connect: TCP, TLS and the login together. Without it, a database that takes the connection and
   never answers holds that attempt - and a migration at deploy - until the operating system
   gives up, which can take minutes;
-- **`leakDetectionThreshold`** (at least `PT2S`) logs a warning, with where the
+- **`leak_detection_threshold`** (at least `PT2S`) logs a warning, with where the
   connection was taken, for any connection held longer. Code that keeps a connection across a
   slow call shows up there before it drains the pool. See
   [Leak detection](/reference/connecting/#leak-detection).
@@ -103,7 +103,7 @@ Connections are encrypted with rustls. There is no OpenSSL to install, and the t
 certificates are Mozilla's, built into the binary: the operating system's certificate store is
 not read.
 
-The settings go in each pool's `dataSourceProperties`, by the database driver's own names:
+The settings go in each pool's `data_source_properties`, by the database driver's own names:
 
 | | PostgreSQL | MySQL and MariaDB |
 | --- | --- | --- |
@@ -120,11 +120,11 @@ someone reading the traffic, but not someone pretending to be the database. In p
 when your database's certificate comes from a private authority:
 
 ```json
-"primaryConfig": {
+"primary_config": {
   "url": "${DATABASE_URL}",
   "username": "${DATABASE_USER}",
   "password": "${DATABASE_PASSWORD}",
-  "dataSourceProperties": {
+  "data_source_properties": {
     "sslmode": "verify-full",
     "sslrootcert": "/etc/ssl/db/ca.pem"
   }
@@ -139,7 +139,7 @@ the first start after a database restart. Leave TLS on, with `verify_identity` w
 is not yours.
 
 Passwords are never printed: not in a `Debug` output, a log line or an error. Every
-`dataSourceProperties` value is treated as a secret too. See [Connecting](/reference/connecting/)
+`data_source_properties` value is treated as a secret too. See [Connecting](/reference/connecting/)
 and [MySQL](/reference/dialects/mysql/).
 
 ## Shutdown
@@ -159,13 +159,13 @@ tokio::select! {
 }
 ```
 
-**Set `shutdownMaxWait` below the grace period.** `jobs.stop()` lets running jobs finish, for
-up to `ekbatan.jobs.shutdownMaxWait`, then cancels those still running and waits as long again:
+**Set `shutdown_max_wait` below the grace period.** `jobs.stop()` lets running jobs finish, for
+up to `ekbatan.jobs.shutdown_max_wait`, then cancels those still running and waits as long again:
 it can take twice that. **It is 30 minutes unless you set it.** Set it so that twice the wait,
 plus closing the pools, fits in the grace period:
 
 ```json
-"jobs": { "shutdownMaxWait": "PT20S" }
+"jobs": { "shutdown_max_wait": "PT20S" }
 ```
 
 **Write jobs that are safe to run twice.** A job still running when the wait ends is

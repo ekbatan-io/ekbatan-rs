@@ -37,17 +37,17 @@ Refused, each with the reason:
   several to one database (its pools' and the migrator's): each would get an empty one of its
   own. In tests, use a file in a temporary folder.
 - a `file:` URI (`sqlite://file:wallet.db?mode=ro`): name the path, and put the settings in
-  `dataSourceProperties`.
+  `data_source_properties`.
 - `sqlite:wallet.db`, without `//`, and Java's `jdbc:sqlite:wallet.db`.
 - a `username` or `password`: SQLite has no login.
 
 Settings may come in the URL (`sqlite://wallet.db?busy_timeout=10000`): a config file and
-`DataSourceConfig::from_url` read them as `dataSourceProperties`. `DataSourceConfig::new`
+`DataSourceConfig::from_url` read them as `data_source_properties`. `DataSourceConfig::new`
 takes the path alone.
 
 ## Settings
 
-`dataSourceProperties` are SQLite's PRAGMAs, each set on every new connection, the migrator's
+`data_source_properties` are SQLite's PRAGMAs, each set on every new connection, the migrator's
 included. Ekbatan reads the ones below itself and sets them on every connection anyway:
 
 | name | unless set |

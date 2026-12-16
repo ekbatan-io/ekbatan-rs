@@ -152,7 +152,7 @@ of it sooner.
 running. If that loop cannot get a connection, the heartbeat stops, and the job is declared dead
 and **run again somewhere else** - while it is still running here.
 
-So give the job registry a pool of its own (`jobsConfig` in the examples), not the request pool,
+So give the job registry a pool of its own (`jobs_config` in the examples), not the request pool,
 and big enough for the polling, the heartbeats and whatever your jobs do on it.
 
 ## See also

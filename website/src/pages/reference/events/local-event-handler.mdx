@@ -137,7 +137,7 @@ let handler_config = match &config.local_event_handler {
     None => LocalEventHandlerConfig::default(),
 };
 let mut jobs = JobRegistry::builder()
-    .connection_provider(pool_for("jobsConfig")?)
+    .connection_provider(pool_for("jobs_config")?)
     .jobs_config(&jobs_config);
 if handler_config.handling_enabled {
     let handlers = || {
@@ -176,23 +176,23 @@ The name is the job's row in `scheduled_tasks`.
 
 ## Configuration
 
-`ekbatan.local-event-handler` in the config file, read by `LocalEventHandlerConfig::from_value`;
+`ekbatan.local_event_handler` in the config file, read by `LocalEventHandlerConfig::from_value`;
 `fanout_job(...)` and `handling_job(...)` apply what is set:
 
 ```json
-"local-event-handler": {
-  "fanoutPollDelay": "PT1S",
-  "fanoutBatchSize": 200,
-  "handlingPollDelay": "PT1S",
-  "handlingBatchSize": 100,
-  "handlingMaxBackoffCap": "PT5M",
-  "handlingRetentionWindow": "P7D",
+"local_event_handler": {
+  "fanout_poll_delay": "PT1S",
+  "fanout_batch_size": 200,
+  "handling_poll_delay": "PT1S",
+  "handling_batch_size": 100,
+  "handling_max_backoff_cap": "PT5M",
+  "handling_retention_window": "P7D",
   "handling": { "enabled": true }
 }
 ```
 
 Durations are ISO-8601 text and must be positive; batch sizes are whole numbers above 0. A key
-that means nothing is refused. See [Config files](/reference/config-files/#local-event-handler).
+that means nothing is refused. See [Config files](/reference/config-files/#local_event_handler).
 
 ## Schema
 

@@ -216,7 +216,7 @@ run out; a release deletes it, if it is still the holder's. So:
 
 - **A holder that dies frees the key only when `max_hold` runs out**, as a Redis lock does. Its
   row stays until then. Keep `max_hold` an honest upper bound for the work, not a generous one.
-- **A held lock still keeps one connection**, as on the other databases, so size `lockConfig`
+- **A held lock still keeps one connection**, as on the other databases, so size `lock_config`
   the same way.
 - **A wait given up part way** (its future dropped while it was taking the row) deletes the row
   it may have taken, in the background. Tested (`wallet-example/tests/keyed_locks.rs`).
@@ -238,12 +238,12 @@ CREATE TABLE keyed_locks (
 
 Each lease keeps a connection for as long as it is held. On the request pool, a lease taken
 during a request ties up one more request connection for that long. So build the provider on a
-pool of its own - the `lockConfig` in the examples' `ekbatan.toml`:
+pool of its own - the `lock_config` in the examples' `ekbatan.toml`:
 
 ```rust
 let member = sharding.member(sharding.default_shard).expect("configured");
 let lock_pool = ConnectionProvider::from_config(
-    member.config_for("lockConfig").unwrap_or(member.primary_config()),
+    member.config_for("lock_config").unwrap_or(member.primary_config()),
 )?;
 let locks = Arc::new(SqlKeyedLockProvider::new(lock_pool));
 ```

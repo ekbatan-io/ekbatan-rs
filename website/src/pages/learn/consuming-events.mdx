@@ -99,7 +99,7 @@ There is nothing to install: the local event handler is part of the crate. It is
 config turns it on and you add its two jobs to your `JobRegistry`:
 
 ```json
-"local-event-handler": {
+"local_event_handler": {
   "handling": { "enabled": true }
 }
 ```
@@ -301,8 +301,8 @@ ORDER BY created_date DESC;
 | `EXPIRED` | it ran out of time: older than the retention window, 7 days by default |
 
 Retries wait 30 seconds, then double each time, up to 5 minutes between attempts, until the
-retention window ends. Both limits are settings (`handlingMaxBackoffCap`,
-`handlingRetentionWindow`). See
+retention window ends. Both limits are settings (`handling_max_backoff_cap`,
+`handling_retention_window`). See
 [Local event handler](/reference/events/local-event-handler/) and
 [`event_notifications`](/reference/tables/event-notifications/).
 

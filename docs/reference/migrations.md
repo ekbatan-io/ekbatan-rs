@@ -32,7 +32,7 @@ Migrator::builder()
 ```
 
 `layout` is your `ShardingConfig` - see [Sharding](/reference/sharding/#the-layout). Each
-shard's `primaryConfig` is migrated. Its replica follows it, and any other named config on the
+shard's `primary_config` is migrated. Its replica follows it, and any other named config on the
 member is another pool onto the same database.
 
 `migrate()` is async only. From blocking code, run it with `block_on`:
@@ -76,7 +76,7 @@ prints as `<target>: <what went wrong>`.
 
 | call | migrates |
 | --- | --- |
-| `.with_sharding_config(&layout)` | every shard's `primaryConfig`, named `<group name>/<member name>` (`member-<n>` when the member has no name) |
+| `.with_sharding_config(&layout)` | every shard's `primary_config`, named `<group name>/<member name>` (`member-<n>` when the member has no name) |
 | `.with_data_source(config)` | one database, as the default shard, named `default` |
 | `.with_target(Migrator::target(shard, config))` | one database, as that shard, named `shard-<group>-<member>` |
 | `.with_target(Migrator::named_target(shard, "name", config))` | the same, with your name |

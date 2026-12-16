@@ -69,9 +69,9 @@ let layout = ShardingConfig {
                 member: 0,
                 name: Some("global-eu-1".to_owned()),
                 configs: vec![
-                    ("primaryConfig".to_owned(), db("postgres://global-db:5432/wallet", 20)),
-                    ("secondaryConfig".to_owned(), db("postgres://global-replica:5432/wallet", 10)),
-                    ("lockConfig".to_owned(), db("postgres://global-db:5432/wallet", 30)),
+                    ("primary_config".to_owned(), db("postgres://global-db:5432/wallet", 20)),
+                    ("secondary_config".to_owned(), db("postgres://global-replica:5432/wallet", 10)),
+                    ("lock_config".to_owned(), db("postgres://global-db:5432/wallet", 30)),
                 ],
             }],
         },
@@ -81,7 +81,7 @@ let layout = ShardingConfig {
             members: vec![ShardMemberConfig {
                 member: 0,
                 name: Some("mexico-1".to_owned()),
-                configs: vec![("primaryConfig".to_owned(), db("postgres://mexico-db:5432/wallet", 20))],
+                configs: vec![("primary_config".to_owned(), db("postgres://mexico-db:5432/wallet", 20))],
             }],
         },
     ],
@@ -100,12 +100,12 @@ A member's `(group, member)` pair is its `ShardIdentifier`. Its `configs` are na
 
 | name | |
 | --- | --- |
-| `"primaryConfig"` | **required.** The pool for writes, and for reads inside a transaction. Also `ShardMemberConfig::PRIMARY_CONFIG` |
-| `"secondaryConfig"` | optional. A read replica, for reads that may be a little behind. Leave it out and those reads go to the primary. Also `ShardMemberConfig::SECONDARY_CONFIG` |
-| anything else | yours: `"jobsConfig"`, `"lockConfig"`. The registry builds pools only for the two above. Read yours back with `member.config_for("lockConfig")` and build the pool with `ConnectionProvider::from_config(...)` |
+| `"primary_config"` | **required.** The pool for writes, and for reads inside a transaction. Also `ShardMemberConfig::PRIMARY_CONFIG` |
+| `"secondary_config"` | optional. A read replica, for reads that may be a little behind. Leave it out and those reads go to the primary. Also `ShardMemberConfig::SECONDARY_CONFIG` |
+| anything else | yours: `"jobs_config"`, `"lock_config"`. The registry builds pools only for the two above. Read yours back with `member.config_for("lock_config")` and build the pool with `ConnectionProvider::from_config(...)` |
 
-In code, spell the names exactly as shown. A config file also accepts `primary-config` and
-`primary_config`, and turns them into these.
+A name may also be written `primaryConfig` or `primary-config`, in code as in a config file:
+the three spellings are one name, and `config_for` finds a config by any of them.
 
 A group needs a `name`. A member's `name` is optional; it names the member in migration logs.
 The member's databases themselves are described on [Connecting](/reference/connecting/).
@@ -115,7 +115,7 @@ layout with `Error::Config` when:
 
 - there is no group, or a group has no member, or a group's name is blank;
 - the same group number appears twice, or the same member number twice in one group;
-- a member has no `primaryConfig`;
+- a member has no `primary_config`;
 - the default shard is not one of the configured shards;
 - any of the member's `DataSourceConfig`s fails its own checks.
 
@@ -427,7 +427,7 @@ chained through the outbox, with a compensating action when a later step fails.
 use ekbatan::migration::Migrator;
 
 Migrator::builder()
-    .with_sharding_config(&layout) // every shard's primaryConfig, in the configured order
+    .with_sharding_config(&layout) // every shard's primary_config, in the configured order
     .locations(["migrations"])
     .migrate()
     .await?;
