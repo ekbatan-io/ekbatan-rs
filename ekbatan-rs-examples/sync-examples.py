@@ -122,12 +122,12 @@ password = "${DATABASE_PASSWORD:-wallet}"
             """# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { application_name = "wallet-service" }""",
+data_source_properties = { application_name = "wallet-service" }""",
             """# SQLite's settings (busy_timeout, journal_mode, synchronous, foreign_keys, cache_size), set on
 # every connection. Without them: WAL, foreign keys on, a write waiting up to 5 seconds for
 # another. synchronous = normal is safe in WAL and saves a disk flush on each commit. Times are
 # written as UTC text without a setting.
-dataSourceProperties = { synchronous = "normal" }""",
+data_source_properties = { synchronous = "normal" }""",
         )
         text = replace(
             text,
@@ -327,11 +327,11 @@ def rewrite(text: str, source: str, db: str, path: Path) -> str:
         """# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. PostgreSQL shows application_name in pg_stat_activity. Every session
 # is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { application_name = "wallet-service" }""",
+data_source_properties = { application_name = "wallet-service" }""",
         """# Extra driver settings, each name exactly as the driver spells it; handed to the driver beside
 # the URL, never printed. init_command runs on each new connection: here a lock wait gives up
 # after ten seconds. Every session is in UTC without a setting: ekbatan's connections set it.
-dataSourceProperties = { init_command = "SET SESSION innodb_lock_wait_timeout = 10" }""",
+data_source_properties = { init_command = "SET SESSION innodb_lock_wait_timeout = 10" }""",
     )
     text = text.replace(
         """("current_setting('application_name')", "wallet-service")""",
