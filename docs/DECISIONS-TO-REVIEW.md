@@ -2649,3 +2649,32 @@ tests in EKB-0154, the examples in EKB-0155, docs, website and these records in 
 13. **Earlier records keep their millisecond values** (items 4 and 5 of the examples' section
     above, `DB-CONFIG-LEDGER.md` C12, C13 and C17, `DIESEL-REWRITE.md`): they record what was
     decided then. This section supersedes them.
+
+## The pool's wait is `pool_timeout` (EKB-0171-)
+
+The user's decision of 2026-12-16: `DataSourceConfig`'s `connection_timeout`, how long a caller
+waits for a connection from the pool, is `pool_timeout`, Python's name; Java's Ekbatan gets
+`poolTimeout` at the same time. The old key, in any spelling (HikariCP's `connectionTimeout`
+too), is refused with a message naming `pool_timeout`; the value rule is unchanged (any duration
+above zero); `connect_timeout`, the driver setting, is untouched. Code and tests in EKB-0171, the
+examples in EKB-0172, docs, website and this section in EKB-0173.
+
+1. **The old key's message**: "...primary_config.connection_timeout means nothing here; rename
+   it to pool_timeout, the wait for a connection from the pool". It opens as any unknown key's
+   does, says what to do, and says what the setting is, so someone bringing HikariCP's
+   `connectionTimeout` knows it is the same wait. It is checked before the other keys, so it is
+   given also when `pool_timeout` is written beside it. Not taken: the plain unknown-key
+   message, which lists `pool_timeout` among the keys without saying it is the same setting.
+2. **A wait that runs out names the setting and the wait** (left to me by the user): "timed out
+   waiting for a connection from the pool after 5s (pool_timeout)", as a connect that runs out
+   says "connecting timed out after 1s (connect_timeout)". The wait is shown as Rust prints a
+   `Duration` (`30s`, `500ms`, `1.5s`): any duration above zero is allowed, and whole seconds
+   would show 500 ms as `0s`. After a failed connect it ends "; the last connect failed:
+   <reason>", where it was "(the last connect failed: <reason>)". To name a wait left out, the
+   pool is now always given one, 30 seconds by default, as bb8's own default: nothing else
+   changes. Not taken: leaving the message as it was, which named no setting.
+3. **The bare-number hint stays for `pool_timeout`**: "a bare number is refused (it used to mean
+   milliseconds: 30000 is PT30S)". This key never read a number here, but an old file's
+   `connection_timeout = 5000`, renamed, is the case the hint is for. ekbatan-py's
+   `pool_timeout: 30` meant seconds before its 0.3.0; anyone copying that is still told to write
+   `PT30S`. Not taken: dropping the hint for this one key.

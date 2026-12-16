@@ -35,9 +35,9 @@ work over a network file system.
 
 What happens when a pool is empty:
 
-- a request waits for a free connection up to `connection_timeout` (ISO-8601, such as
-  `PT5S`; 30 seconds by default), then fails with `Error::Pool` ("no database connection: timed out
-  waiting for a connection from the pool"). The examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
+- a request waits for a free connection up to `pool_timeout` (ISO-8601, such as `PT5S`; 30
+  seconds by default), then fails with `Error::Pool` ("no database connection: timed out waiting
+  for a connection from the pool after 5s (pool_timeout)"). The examples turn that into a 500. In your service, answer 503 with `Retry-After` instead: it is
   load, not a bug;
 - a keyed lock waits for a connection from the lock pool the same way. Every held lock keeps
   one, so `lock_config.maximum_pool_size` is the most locks held at once, per copy;

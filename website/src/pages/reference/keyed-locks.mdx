@@ -254,8 +254,7 @@ let locks = Arc::new(SqlKeyedLockProvider::new(lock_pool));
 Size that pool by **how many leases are held at the same moment**, not by request rate. A
 hundred requests a second, each holding a lease for 20 ms, need two or three connections. Ten
 long imports, each holding one for a minute, need ten. When the pool is used up, the next caller
-waits for a connection, up to the pool's `connection_timeout`, before it even starts waiting for
-the key.
+waits for a connection, up to the pool's `pool_timeout`, before it even starts waiting for the key.
 
 ### How the SQL provider waits
 

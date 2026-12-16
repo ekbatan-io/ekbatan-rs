@@ -315,12 +315,19 @@ URL:
 | `maximum_pool_size` | no | **10** when left out |
 | `minimum_idle` | no | connections kept open even while unused |
 | `idle_timeout` | no | an ISO-8601 duration such as `PT10M`, more than zero |
-| `connection_timeout` | no | an ISO-8601 duration such as `PT30S`, more than zero |
+| `pool_timeout` | no | an ISO-8601 duration such as `PT30S`, more than zero |
 | `data_source_properties` | no | a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
 | `leak_detection_threshold` | no | an ISO-8601 duration; `PT0S` is off. See [Leak detection](/reference/connecting/#leak-detection) |
 
 Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as any unknown key is.
 The URL picks the driver.
+
+The pool's wait was `connection_timeout` until 2026-12-16, HikariCP's name for it. That key is
+refused in any spelling, naming the one to use:
+
+```
+invalid configuration: ekbatan.sharding.groups[0].members[0].configs.primary_config.connection_timeout means nothing here; rename it to pool_timeout, the wait for a connection from the pool
+```
 
 A number may be written as a number or as text: `"maximum_pool_size": 20` and
 `"maximum_pool_size": "${POOL:-20}"` both work. A map or a list inside `data_source_properties` is
@@ -365,7 +372,7 @@ as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a
 
 Every duration Ekbatan reads from a file is **ISO-8601 text**: `PT30S` (30 seconds), `PT10M`
 (10 minutes), `P7D` (7 days), `PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). That is the
-datasource's `idle_timeout`, `connection_timeout` and `leak_detection_threshold`, the `jobs`
+datasource's `idle_timeout`, `pool_timeout` and `leak_detection_threshold`, the `jobs`
 intervals and the `local_event_handler` delays: the same rule in every Ekbatan port.
 
 - It is read exactly as Java's `Duration.parse` reads it: letters in either case, a sign
@@ -383,7 +390,8 @@ intervals and the `local_event_handler` delays: the same rule in every Ekbatan p
 **A file written before 2026-12-15** wrote the datasource's three timeouts in whole
 milliseconds. Each is now refused, with a message saying what the number meant; write it as
 ISO-8601 instead: `600000` is `PT10M`, `30000` is `PT30S`, `5000` is `PT5S`, and `0` (leak
-detection off) is `PT0S`.
+detection off) is `PT0S`. Its `connection_timeout` is `pool_timeout` now (see
+[A datasource](#a-datasource)).
 
 ## Environment variables
 

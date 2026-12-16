@@ -23,7 +23,7 @@ let config = DataSourceConfig {
     username: Some("wallet".to_owned()),
     password: Some(std::env::var("DB_PASSWORD")?),
     minimum_idle: Some(2),
-    connection_timeout: Some(Duration::from_secs(5)),
+    pool_timeout: Some(Duration::from_secs(5)),
     data_source_properties: vec![("application_name".to_owned(), "wallet-service".to_owned())],
     ..DataSourceConfig::new(Dialect::Postgres, "postgres://db:5432/wallet", 20)
 };
@@ -41,7 +41,7 @@ start empty and keep the pool's defaults.
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
 | `minimum_idle` | `None`: 0 | connections kept open even while unused. Not above `maximum_pool_size` |
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
-| `connection_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing |
+| `pool_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing. HikariCP's `connectionTimeout`, Java's `poolTimeout` |
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
 | `leak_detection_threshold` | `None`: off | how long a connection may be held before it is reported as leaked; zero is off. See [Leak detection](#leak-detection) |
 
@@ -149,7 +149,7 @@ host 1 - error connecting to server: Connection refused (os error 111); host 2 -
 **Set `connect_timeout` with several hosts.** It bounds each host's try, as libpq's does, so a
 host that takes the connection and never answers is given up on and the next one is tried.
 Without it nothing gives up on such a host: the hosts after it are never tried, and a caller's
-wait ends at `connection_timeout`.
+wait ends at `pool_timeout`.
 
 Tested on PostgreSQL 17 (`wallet-example/tests/connection_urls.rs`, `tls.rs`,
 `pg_environment.rs`): a first host that refuses the connection, one no DNS finds, and one that
