@@ -1369,10 +1369,10 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
 }
 
 /// A zero wait for a connection, or zero for keeping an idle one, is refused by name: bb8, the
-/// pool, panics on either. Zero for leak detection is off, and less than 2 seconds is refused,
-/// as Java's Hikari refuses it.
+/// pool, panics on either. Leak detection takes any duration, zero for off: Hikari's 2-second
+/// floor is not Rust's.
 #[test]
-fn zero_pool_timeouts_are_refused_and_leak_detection_keeps_its_range() {
+fn zero_pool_timeouts_are_refused_and_leak_detection_takes_any_duration() {
     let url = ("url", "postgres://db.internal:5432/wallet");
     let at = "ekbatan.sharding.groups[0].members[0].configs.primary_config";
     for extension in ["yaml", "toml", "json"] {
@@ -1385,17 +1385,8 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_keeps_its_range() {
                 "connectionTimeout",
                 "connection_timeout must be more than zero (left out, it is 30 seconds)",
             ),
-            (
-                "leakDetectionThreshold",
-                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S)",
-            ),
         ] {
-            let value = if key == "leakDetectionThreshold" {
-                "PT1.999S"
-            } else {
-                "PT0S"
-            };
-            let message = load_one(&format!("zero-{key}"), extension, &[url, (key, value)])
+            let message = load_one(&format!("zero-{key}"), extension, &[url, (key, "PT0S")])
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -1410,6 +1401,16 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_keeps_its_range() {
         )
         .unwrap();
         assert_eq!(pool.leak_detection_threshold, Some(Duration::ZERO));
+        let pool = load_one(
+            "leak-short",
+            extension,
+            &[url, ("leakDetectionThreshold", "PT0.5S")],
+        )
+        .unwrap();
+        assert_eq!(
+            pool.leak_detection_threshold,
+            Some(Duration::from_millis(500))
+        );
     }
 }
 

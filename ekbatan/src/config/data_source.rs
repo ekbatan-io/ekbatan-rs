@@ -120,9 +120,9 @@ pub struct DataSourceConfig {
     /// over the URL's setting of the same name. Refused, as in Java: `user` and `password` in any
     /// letter case (the login goes in `username` and `password`), and a blank name.
     pub data_source_properties: Vec<(String, String)>,
-    /// Java's `leakDetectionThreshold`: 0 (off) or at least 2s, as Hikari accepts. A connection
-    /// held longer than this is reported with a warning showing where it was taken, as Hikari
-    /// does.
+    /// Java's `leakDetectionThreshold`, any duration, zero for off. A connection held longer than
+    /// this is reported with a warning showing where it was taken, as Hikari does. Java refuses
+    /// less than 2 seconds because Hikari turns the alarm off below that; no Hikari runs here.
     pub leak_detection_threshold: Option<Duration>,
 }
 
@@ -227,16 +227,6 @@ impl DataSourceConfig {
                 "minimum_idle cannot exceed maximum_pool_size ({})",
                 self.maximum_pool_size
             )));
-        }
-        if let Some(threshold) = self.leak_detection_threshold
-            && !threshold.is_zero()
-            && threshold < Duration::from_secs(2)
-        {
-            return Err(Error::Config(
-                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
-                 disables anything smaller"
-                    .to_owned(),
-            ));
         }
         // bb8, the pool, panics on either at zero.
         if self.idle_timeout.is_some_and(|t| t.is_zero()) {
@@ -1470,9 +1460,10 @@ mod tests {
     }
 
     /// bb8, the pool, panics on a zero idle timeout or a zero wait for a connection: each is
-    /// refused by name instead. Leak detection keeps Hikari's range: zero (off) or at least 2 s.
+    /// refused by name instead. Leak detection takes any duration, zero for off: the 2-second
+    /// floor is Hikari's, and no Hikari runs here.
     #[test]
-    fn a_zero_pool_timeout_is_refused_by_name_and_leak_detection_keeps_its_range() {
+    fn a_zero_pool_timeout_is_refused_by_name_and_leak_detection_takes_any_duration() {
         let base = DataSourceConfig::new(Dialect::Postgres, "postgres://h/db", 5);
         let refused = |change: fn(&mut DataSourceConfig)| {
             let mut config = base.clone();
@@ -1487,19 +1478,19 @@ mod tests {
             refused(|c| c.connection_timeout = Some(Duration::ZERO))
                 .contains("connection_timeout must be more than zero (left out, it is 30 seconds)")
         );
-        assert!(
-            refused(|c| c.leak_detection_threshold = Some(Duration::from_millis(1_999))).contains(
-                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
-                 disables anything smaller"
-            )
-        );
         let mut fine = base.clone();
         fine.idle_timeout = Some(Duration::from_nanos(1));
         fine.connection_timeout = Some(Duration::from_nanos(1));
         fine.leak_detection_threshold = Some(Duration::ZERO);
         assert!(fine.validate().is_ok());
-        fine.leak_detection_threshold = Some(Duration::from_secs(2));
-        assert!(fine.validate().is_ok());
+        for threshold in [
+            Duration::from_millis(1),
+            Duration::from_millis(1_999),
+            Duration::from_secs(2),
+        ] {
+            fine.leak_detection_threshold = Some(threshold);
+            assert!(fine.validate().is_ok(), "{threshold:?}");
+        }
     }
 
     #[test]
@@ -1514,10 +1505,6 @@ mod tests {
         assert!(refused(|c| c.maximum_pool_size = 0).contains("maximum_pool_size"));
         assert!(refused(|c| c.minimum_idle = Some(6)).contains("minimum_idle"));
         assert!(refused(|c| c.username = Some(" ".to_owned())).contains("username"));
-        assert!(
-            refused(|c| c.leak_detection_threshold = Some(Duration::from_millis(500)))
-                .contains("leak_detection_threshold")
-        );
         let message = refused(|c| {
             c.data_source_properties
                 .push(("PASSWORD".to_owned(), "Wallet-Secret-77".to_owned()))

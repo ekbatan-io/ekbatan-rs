@@ -2,8 +2,9 @@
 //! - with no username, that the driver will log in as the operating-system user (Java's
 //!   `DataSources` warns too), from the app's pool and from the migrator; SQLite has no login, so
 //!   nothing to warn about;
-//! - `leakDetectionThreshold`, as Hikari's: a connection held past it is reported with where it
-//!   was taken, and an INFO line when it comes back; one given back in time never is.
+//! - `leak_detection_threshold`, as Hikari's but below Hikari's 2-second floor: a connection held
+//!   past it is reported with where it was taken, and an INFO line when it comes back; one given
+//!   back in time never is.
 //!
 //! One test in this binary: it installs the process's log subscriber.
 
@@ -84,7 +85,7 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
         }
 
         let config = DataSourceConfig {
-            leak_detection_threshold: Some(Duration::from_secs(2)),
+            leak_detection_threshold: Some(Duration::from_millis(500)),
             ..cluster.config(GLOBAL)
         };
         let provider = ConnectionProvider::from_config(&config).unwrap();
@@ -95,9 +96,9 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
             .unwrap();
         logged();
 
-        // Held for 2.6 seconds: reported once, with where it was taken; then given back.
+        // Held for 1.2 seconds: reported once, with where it was taken; then given back.
         let held = provider.acquire().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(2600)).await;
+        tokio::time::sleep(Duration::from_millis(1200)).await;
         let report = logged();
         assert_eq!(
             report
@@ -122,16 +123,16 @@ async fn a_missing_username_and_a_connection_held_too_long_are_reported() {
         // Given back within the threshold, twice: never reported.
         for _ in 0..2 {
             let quick = provider.acquire().await.unwrap();
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
             drop(quick);
         }
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
         let quiet = logged();
         assert!(!quiet.contains("leak"), "{quiet}");
         provider.close().await;
         println!(
-            "[{dialect:?}] no username: {}; a connection held 2.6s past a 2s threshold: one WARN \
-             with where it was taken, an INFO when given back; two held 0.5s: nothing",
+            "[{dialect:?}] no username: {}; a connection held 1.2s past a 0.5s threshold: one WARN \
+             with where it was taken, an INFO when given back; two held 0.1s: nothing",
             if dialect == Dialect::Sqlite {
                 "no WARN (no login)"
             } else {
