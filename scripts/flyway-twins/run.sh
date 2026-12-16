@@ -4,7 +4,8 @@
 # three servers; SQLite runs on a file, with Flyway on the SQLite JDBC driver (classpath.sh).
 #
 #   scripts/flyway-twins/run.sh              jars from ~/.m2 or Gradle's cache only
-#   scripts/flyway-twins/run.sh --download   jars missing there fetched from Maven Central (CI)
+#   scripts/flyway-twins/run.sh --download   jars missing there fetched (CI): from Google's copy
+#                                            of Maven Central, or Maven Central when it fails
 #
 # EKBATAN_FLYWAY_TWINS_DATABASES=postgres,mysql,mariadb,sqlite and EKBATAN_FLYWAY_TWINS_SCENARIOS=a,b
 # narrow the run. The report and every output land in target/tmp/flyway-twins/.

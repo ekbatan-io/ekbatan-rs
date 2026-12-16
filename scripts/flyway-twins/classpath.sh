@@ -3,9 +3,9 @@
 # twin runs (wallet-example/tests/flyway_twins.rs).
 #
 # Each jar is taken from the local Maven repository (~/.m2) or Gradle's cache when it is there.
-# With --download, a jar found in neither is fetched from Maven Central into
-# target/flyway-twins-jars (CI has no caches); every jar, cached or fetched, must match the
-# SHA-256 written here, or the script stops.
+# With --download, a jar found in neither is fetched from Google's copy of Maven Central, or from
+# Maven Central when the copy fails, into target/flyway-twins-jars (CI has no caches); every jar,
+# cached or fetched, must match the SHA-256 written here, or the script stops.
 set -euo pipefail
 
 # group:artifact:version sha256
@@ -68,7 +68,11 @@ for entry in "${JARS[@]}"; do
       exit 1
     fi
     mkdir -p "$fetched"
-    curl -fsSL "https://repo1.maven.org/maven2/${group//.//}/$artifact/$version/$file" -o "$fetched/$file.part"
+    # Google's copy of Maven Central first: Maven Central answers "429 Too Many Requests" when
+    # GitHub's runners ask it too often. Either way, the SHA-256 below must match.
+    path="${group//.//}/$artifact/$version/$file"
+    curl -fsSL "https://maven-central.storage-download.googleapis.com/maven2/$path" -o "$fetched/$file.part" \
+      || curl -fsSL "https://repo1.maven.org/maven2/$path" -o "$fetched/$file.part"
     mv "$fetched/$file.part" "$fetched/$file"
     jar="$fetched/$file"
   fi

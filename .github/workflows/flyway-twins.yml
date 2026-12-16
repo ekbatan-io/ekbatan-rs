@@ -52,6 +52,9 @@ jobs:
           java-version: "25"
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: workspace }
-      # Flyway's jars and the JDBC drivers (SQLite's too) come from Maven Central, each checked
-      # against the SHA-256 the script pins. The report is printed at the end of the log.
+      # The databases come from Google's copy of Docker Hub, not Docker Hub; see the script.
+      - run: scripts/pull-test-images.sh postgres:17-alpine mysql:8.4 mariadb:11.8
+      # Flyway's jars and the JDBC drivers (SQLite's too) come from Google's copy of Maven Central,
+      # or from Maven Central when the copy fails, each checked against the SHA-256 the script pins.
+      # The report is printed at the end of the log.
       - run: scripts/flyway-twins/run.sh --download

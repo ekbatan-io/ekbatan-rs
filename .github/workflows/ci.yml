@@ -30,6 +30,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: workspace }
       - run: cargo fmt --all --check
+      # The build scripts' databases come from Google's copy of Docker Hub, not Docker Hub; see the
+      # script.
+      - run: scripts/pull-test-images.sh postgres:17-alpine mysql:8.4 mariadb:11.8
       # Every crate, examples included. Building one runs its build.rs, which generates the
       # schema from a throwaway database in Docker (the runner has Docker).
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -46,6 +49,11 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: workspace }
+      # Every image the tests and build scripts start, from Google's copy of Docker Hub, not Docker
+      # Hub; see the script.
+      - run: >-
+          scripts/pull-test-images.sh postgres:17-alpine postgres:17 mysql:8.4 mysql:26.7
+          mariadb:11.8 redis:8.12-alpine valkey/valkey:9.2-alpine
       # --no-fail-fast: a failing test file doesn't stop the others from running and reporting.
       - run: cargo test --no-fail-fast
 
@@ -77,4 +85,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2.9.3
         with: { shared-key: examples }
+      # The example's database, for its build script and its tests, from Google's copy of Docker
+      # Hub, not Docker Hub; see the script. The tags are the ones the examples use.
+      - env:
+          EXAMPLE: ${{ matrix.example }}
+        run: |
+          case "$EXAMPLE" in
+            *-sqlite) ;;
+            *-mysql) scripts/pull-test-images.sh mysql:8.4 ;;
+            *-mariadb) scripts/pull-test-images.sh mariadb:11.8 ;;
+            *) scripts/pull-test-images.sh postgres:17-alpine ;;
+          esac
       - run: cargo test -p ${{ matrix.example }}
