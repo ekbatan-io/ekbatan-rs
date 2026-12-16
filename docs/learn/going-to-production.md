@@ -51,10 +51,10 @@ Two settings help here:
   connect: TCP, TLS and the login together. Without it, a database that takes the connection and
   never answers holds that attempt - and a migration at deploy - until the operating system
   gives up, which can take minutes;
-- **`leak_detection_threshold`** (at least `PT2S`) logs a warning, with where the
-  connection was taken, for any connection held longer. Code that keeps a connection across a
-  slow call shows up there before it drains the pool. See
-  [Leak detection](/reference/connecting/#leak-detection).
+- **`leak_detection_threshold`** logs a warning, with where the connection was taken, for any
+  connection held longer. Code that keeps a connection across a slow call shows up there before
+  it drains the pool. Keep it longer than your slowest normal query, or normal work shows up too.
+  See [Leak detection](/reference/connecting/#leak-detection).
 
 Every copy also runs the job scheduler. That is fine, and it is the point: each job runs once
 per slot across all copies, whichever claims it first. If you would rather not have every web

@@ -43,7 +43,7 @@ start empty and keep the pool's defaults.
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
 | `connection_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing |
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
-| `leak_detection_threshold` | `None`: off | how long a connection may be held before it is reported as leaked: 0 (off) or at least 2 seconds. See [Leak detection](#leak-detection) |
+| `leak_detection_threshold` | `None`: off | how long a connection may be held before it is reported as leaked; zero is off. See [Leak detection](#leak-detection) |
 
 The defaults in the table are the pool's. Two more rules apply and cannot be changed here. A
 connection is closed after 30 minutes however busy it is. And a connection is checked before it
@@ -400,8 +400,12 @@ INFO A connection reported as leaked was given back to the pool after 2.6s (unle
 
 Nothing is closed or taken back: the report only shows where to look. Where it was taken comes
 from a backtrace captured each time a connection is lent, only while this is on: it names the
-functions, and the files and lines too when the binary has debug info. Set it in development and
-tests, or in production at a few times the longest a connection should be held.
+functions, and the files and lines too when the binary has debug info.
+
+Any duration works, and zero is off. Keep it longer than your slowest normal query, or normal work
+is reported as a leak: set it in development and tests, or in production at a few times the
+longest a connection should be held. Ekbatan for Java refuses less than 2 seconds, because HikariCP
+turns the alarm off below that; no HikariCP runs here.
 
 ## TLS
 

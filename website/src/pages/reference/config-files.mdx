@@ -317,7 +317,7 @@ URL:
 | `idle_timeout` | no | an ISO-8601 duration such as `PT10M`, more than zero |
 | `connection_timeout` | no | an ISO-8601 duration such as `PT30S`, more than zero |
 | `data_source_properties` | no | a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
-| `leak_detection_threshold` | no | an ISO-8601 duration, `PT0S` (off) or at least `PT2S`. See [Leak detection](/reference/connecting/#leak-detection) |
+| `leak_detection_threshold` | no | an ISO-8601 duration; `PT0S` is off. See [Leak detection](/reference/connecting/#leak-detection) |
 
 Java's `jdbcUrl` and `driverClassName` are not keys here: each is refused, as any unknown key is.
 The URL picks the driver.
