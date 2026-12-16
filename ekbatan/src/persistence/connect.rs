@@ -101,7 +101,7 @@ impl LeakWatch {
             flag.store(true, Ordering::SeqCst);
             tracing::warn!(
                 "Connection leak detection triggered: a connection taken {threshold:?} ago \
-                 (leakDetectionThreshold) has not been given back to the pool. It was taken \
+                 (leak_detection_threshold) has not been given back to the pool. It was taken \
                  here:\n{taken_at}"
             );
         });
@@ -1065,7 +1065,7 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         }
         _ => {
             return Err(Error::Config(
-                "dataSourceProperties 'sslmode' must be disable, allow, prefer, require, \
+                "data_source_properties 'sslmode' must be disable, allow, prefer, require, \
                  verify-ca or verify-full"
                     .to_owned(),
             ));
@@ -1293,7 +1293,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             "timezone" => {
                 if value.contains(['\'', '\\']) {
                     return Err(Error::Config(
-                        "dataSourceProperties 'timezone' can't contain quotes or backslashes"
+                        "data_source_properties 'timezone' can't contain quotes or backslashes"
                             .to_owned(),
                     ));
                 }
@@ -1322,7 +1322,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
         (None, None) => None,
         _ => {
             return Err(Error::Config(
-                "dataSourceProperties 'sslcert' and 'sslkey' go together".to_owned(),
+                "data_source_properties 'sslcert' and 'sslkey' go together".to_owned(),
             ));
         }
     };
@@ -1372,7 +1372,7 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             "verify_identity" => (builder.ssl_opts(Some(ssl(Verify::ChainAndName))), None),
             _ => {
                 return Err(Error::Config(
-                    "dataSourceProperties 'sslmode' must be DISABLED, PREFERRED, REQUIRED, \
+                    "data_source_properties 'sslmode' must be DISABLED, PREFERRED, REQUIRED, \
                      VERIFY_CA or VERIFY_IDENTITY"
                         .to_owned(),
                 ));
@@ -1399,7 +1399,7 @@ fn channel_binding_said(config: &tokio_postgres::Config, mut message: String) ->
     ) && message.contains("server did not use channel binding")
     {
         message.push_str(
-            " (dataSourceProperties 'channel_binding': tokio-postgres binds no login, over the \
+            " (data_source_properties 'channel_binding': tokio-postgres binds no login, over the \
              TLS Ekbatan gives it (tokio-postgres-rustls) or without TLS, so a login that must be \
              bound is refused)",
         );
@@ -1478,7 +1478,7 @@ fn identifier(name: &str, value: &str) -> Result<String, Error> {
         Ok(value.to_owned())
     } else {
         Err(Error::Config(format!(
-            "dataSourceProperties '{name}' must be letters, digits and underscores"
+            "data_source_properties '{name}' must be letters, digits and underscores"
         )))
     }
 }
@@ -1486,7 +1486,7 @@ fn identifier(name: &str, value: &str) -> Result<String, Error> {
 fn parse<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Error> {
     value.parse().map_err(|_| {
         Error::Config(format!(
-            "dataSourceProperties '{name}' has a value that can't be read"
+            "data_source_properties '{name}' has a value that can't be read"
         ))
     })
 }
@@ -1510,15 +1510,17 @@ fn client_identity(cert: Option<PathBuf>, key: Option<PathBuf>) -> Result<Client
             let certs = CertificateDer::pem_file_iter(&cert)
                 .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
                 .map_err(|_| {
-                    Error::Config("dataSourceProperties 'sslcert' can't be read as PEM".to_owned())
+                    Error::Config(
+                        "data_source_properties 'sslcert' can't be read as PEM".to_owned(),
+                    )
                 })?;
             let key = PrivateKeyDer::from_pem_file(&key).map_err(|_| {
-                Error::Config("dataSourceProperties 'sslkey' can't be read as PEM".to_owned())
+                Error::Config("data_source_properties 'sslkey' can't be read as PEM".to_owned())
             })?;
             Ok(Some((certs, key)))
         }
         _ => Err(Error::Config(
-            "dataSourceProperties 'sslcert' and 'sslkey' go together".to_owned(),
+            "data_source_properties 'sslcert' and 'sslkey' go together".to_owned(),
         )),
     }
 }
@@ -1548,7 +1550,7 @@ fn tls_config(
                         .and_then(|certs| certs.collect::<Result<Vec<_>, _>>())
                         .map_err(|_| {
                             Error::Config(
-                                "dataSourceProperties 'sslrootcert' can't be read as PEM"
+                                "data_source_properties 'sslrootcert' can't be read as PEM"
                                     .to_owned(),
                             )
                         })?;

@@ -154,7 +154,7 @@ async fn run(dialect: Dialect) {
     ] {
         for m in refused("login", &base, &[(name, &format!("\"{SECRET}\""))]) {
             assert!(
-                m.contains("does not belong in dataSourceProperties") && m.contains(pointer),
+                m.contains("does not belong in data_source_properties") && m.contains(pointer),
                 "{m}"
             );
         }

@@ -312,7 +312,7 @@ async fn an_interval_that_would_spin_is_refused() {
     .await;
     assert_eq!(
         message,
-        "heartbeatInterval must be positive: db-scheduler derives its dead-execution window \
+        "heartbeat_interval must be positive: db-scheduler derives its dead-execution window \
          from it"
     );
 }

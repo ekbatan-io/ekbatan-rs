@@ -458,7 +458,7 @@ impl JobRegistryBuilder {
         }
         if self.heartbeat_interval.is_zero() {
             return Err(Error::Config(
-                "heartbeatInterval must be positive: db-scheduler derives its dead-execution \
+                "heartbeat_interval must be positive: db-scheduler derives its dead-execution \
                  window from it"
                     .to_owned(),
             ));

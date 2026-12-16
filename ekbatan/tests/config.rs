@@ -101,13 +101,25 @@ fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
     move |name| vars.get(name).cloned()
 }
 
+/// A key as Ekbatan names it in a message, in snake_case: `idleTimeout` is `idle_timeout`.
+fn snake(key: &str) -> String {
+    let mut out = String::new();
+    for c in key.chars() {
+        if c.is_uppercase() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
 fn read(tree: &Value) -> Result<EkbatanConfig, ekbatan::Error> {
     EkbatanConfig::from_tree_with_env(tree, &env(&[("DB_PASSWORD", PASSWORD)]))
 }
 
 /// What a refused datasource key is told: the keys a datasource has, `url` first.
-const DATASOURCE_KEYS: &str = "known keys: url, username, password, dataSourceProperties, \
-     maximumPoolSize, minimumIdle, idleTimeout, connectionTimeout, leakDetectionThreshold";
+const DATASOURCE_KEYS: &str = "known keys: url, username, password, data_source_properties, \
+     maximum_pool_size, minimum_idle, idle_timeout, connection_timeout, leak_detection_threshold";
 
 /// Java's file as it is is refused, for its URL key, `jdbcUrl`; with its datasources written
 /// Rust's way (`in_rusts_form`), it reads as Java reads it.
@@ -248,7 +260,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
         .unwrap_err()
         .to_string();
     assert!(
-        missing.contains("configs.primaryConfig.url uses ${HOST}, which is not set"),
+        missing.contains("configs.primary_config.url uses ${HOST}, which is not set"),
         "{missing}"
     );
 }
@@ -343,7 +355,7 @@ fn springs_form_and_the_other_forms_are_refused_without_showing_the_fallback() {
     let spring = refused("${DB_PASSWORD:Fallback-Secret-1}");
     assert!(
         spring.contains(
-            "configs.primaryConfig.password uses ${DB_PASSWORD:...}, Spring's form, which is not \
+            "configs.primary_config.password uses ${DB_PASSWORD:...}, Spring's form, which is not \
              read here: write ${DB_PASSWORD:-...}"
         ),
         "{spring}"
@@ -388,7 +400,8 @@ fn mistakes_are_named_by_path_never_by_value() {
             .unwrap() = json!(0)
     });
     assert!(
-        m.contains("groups[1].members[0].configs.primaryConfig") && m.contains("maximumPoolSize"),
+        m.contains("groups[1].members[0].configs.primary_config")
+            && m.contains("maximum_pool_size"),
         "{m}"
     );
     let m = with(&|t| {
@@ -405,7 +418,7 @@ fn mistakes_are_named_by_path_never_by_value() {
     assert!(m.contains("application_name"), "{m}");
     let m = with(&|t| t.pointer_mut(primary).unwrap()["poolSize"] = json!(3));
     assert!(
-        m.contains("primaryConfig.poolSize means nothing here"),
+        m.contains("primary_config.poolSize means nothing here"),
         "{m}"
     );
     let m = with(&|t| {
@@ -415,10 +428,10 @@ fn mistakes_are_named_by_path_never_by_value() {
             .unwrap()
             .remove("primaryConfig");
     });
-    assert!(m.contains("primaryConfig is required"), "{m}");
+    assert!(m.contains("primary_config is required"), "{m}");
     let m = with(&|t| t["ekbatan"]["sharding"]["defaultShard"]["group"] = json!(7));
     assert!(
-        m.contains("defaultShard 7/0 is not one of the configured shards"),
+        m.contains("default_shard 7/0 is not one of the configured shards"),
         "{m}"
     );
     let m = with(&|t| t["ekbatan"]["sharding"]["groups"][1]["group"] = json!(0));
@@ -517,7 +530,7 @@ fn placeholders_fill_in_jobs_and_the_event_handler_too() {
         .unwrap_err()
         .to_string();
     assert!(
-        missing.contains("ekbatan.jobs.pollingInterval uses ${POLL}, which is not set"),
+        missing.contains("ekbatan.jobs.polling_interval uses ${POLL}, which is not set"),
         "{missing}"
     );
 }
@@ -555,7 +568,7 @@ fn a_member_built_in_code_gets_the_same_name_checks() {
         .unwrap_err()
         .to_string();
     assert!(
-        twice.contains("configs.lockConfig is given twice"),
+        twice.contains("configs.lock_config is given twice"),
         "{twice}"
     );
     let blank = member(&["primaryConfig", " "])
@@ -908,7 +921,7 @@ fn no_error_shows_the_password_in_any_format() {
             format!(
                 "[ekbatan.sharding.defaultShard]\ngroup = 0\nmember = 0\n[[ekbatan.sharding.groups]]\ngroup = 0\nname = \"g\"\n[[ekbatan.sharding.groups.members]]\n[ekbatan.sharding.groups.members.configs.primaryConfig]\nurl = \"postgres://db/x\"\npassword = \"{PASSWORD}\"\nmaximumPoolSize = 0\n"
             ),
-            "maximumPoolSize must be at least 1",
+            "maximum_pool_size must be at least 1",
         ),
         (
             "url.yaml",
@@ -950,7 +963,7 @@ fn no_error_shows_the_password_in_any_format() {
                 }}]}]
             }}})
             .to_string(),
-            "dataSourceProperties 'sslpassword' is not a setting read for PostgreSQL",
+            "data_source_properties 'sslpassword' is not a setting read for PostgreSQL",
         ),
     ];
     for (name, text, expected) in cases {
@@ -1066,26 +1079,26 @@ enabled = "${HANDLING:-true}"
         (
             "POOL",
             "twenty",
-            "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.maximumPoolSize must be \
+            "ekbatan.sharding.groups[0].members[0].configs.primary_config.maximum_pool_size must be \
              a whole number",
         ),
         (
             "POOL_TIMEOUT",
             "5s",
-            "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.connectionTimeout must \
+            "ekbatan.sharding.groups[0].members[0].configs.primary_config.connection_timeout must \
              be an ISO-8601 duration such as PT30S",
         ),
         (
             "POOL_TIMEOUT",
             "5000",
-            "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.connectionTimeout must \
+            "ekbatan.sharding.groups[0].members[0].configs.primary_config.connection_timeout must \
              be an ISO-8601 duration such as PT30S; a bare number is refused (it used to mean \
              milliseconds: 30000 is PT30S)",
         ),
         (
             "GROUP",
             "first",
-            "ekbatan.sharding.defaultShard.group must be a whole number",
+            "ekbatan.sharding.default_shard.group must be a whole number",
         ),
     ] {
         let message = read(&[(name, value)]).unwrap_err().to_string();
@@ -1095,7 +1108,7 @@ enabled = "${HANDLING:-true}"
     }
     for (name, value, expected) in [
         ("HANDLING", "yes", "handling.enabled must be true or false"),
-        ("BATCH", "lots", "handlingBatchSize"),
+        ("BATCH", "lots", "handling_batch_size"),
     ] {
         let config = read(&[(name, value)]).unwrap();
         let message = events(&config).unwrap_err().to_string();
@@ -1253,7 +1266,7 @@ fn a_datasources_timeouts_are_iso_8601_durations_in_every_format() {
 /// `Duration` holds. No message shows the value.
 #[test]
 fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
-    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig";
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primary_config";
     let mut case = 0;
     for extension in ["yaml", "toml", "json"] {
         for (key, such_as, old) in [
@@ -1265,7 +1278,10 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
                 "30000 is PT30S",
             ),
         ] {
-            let not_iso = format!("{at}.{key} must be an ISO-8601 duration such as {such_as}");
+            let not_iso = format!(
+                "{at}.{} must be an ISO-8601 duration such as {such_as}",
+                snake(key)
+            );
             // The old examples' values (`connectionTimeout = 5000`, `leakDetectionThreshold = 0`)
             // and the other ways of writing a number: a number of the format's own, or text of
             // digits with a sign or a decimal point at most.
@@ -1327,7 +1343,7 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
                 case += 1;
                 let message = refused_raw(extension, key, raw, case);
                 assert!(
-                    message.contains(&format!("{at}.{key} cannot be negative")),
+                    message.contains(&format!("{at}.{} cannot be negative", snake(key))),
                     "{extension}: {key} = {raw}: {message}"
                 );
                 assert!(!message.contains(raw.trim_matches('"')), "{message}");
@@ -1342,20 +1358,20 @@ fn a_datasources_timeouts_refuse_numbers_saying_they_were_milliseconds() {
 #[test]
 fn zero_pool_timeouts_are_refused_and_leak_detection_keeps_its_range() {
     let url = ("url", "postgres://db.internal:5432/wallet");
-    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig";
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primary_config";
     for extension in ["yaml", "toml", "json"] {
         for (key, expected) in [
             (
                 "idleTimeout",
-                "idleTimeout must be more than zero (left out, it is 10 minutes)",
+                "idle_timeout must be more than zero (left out, it is 10 minutes)",
             ),
             (
                 "connectionTimeout",
-                "connectionTimeout must be more than zero (left out, it is 30 seconds)",
+                "connection_timeout must be more than zero (left out, it is 30 seconds)",
             ),
             (
                 "leakDetectionThreshold",
-                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S)",
+                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S)",
             ),
         ] {
             let value = if key == "leakDetectionThreshold" {
@@ -1433,7 +1449,7 @@ fn url_refused(name: &str, extension: &str, url: &str) -> String {
             "{extension}, '{hidden}' is shown: {message}"
         );
     }
-    let at = "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url: ";
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primary_config.url: ";
     let (_, said) = message
         .split_once(at)
         .unwrap_or_else(|| panic!("{extension}: not by the URL's path: {message}"));
@@ -1557,7 +1573,7 @@ fn javas_driver_class_name_is_refused_as_any_unknown_key() {
             .to_string();
             assert!(
                 message.ends_with(&format!(
-                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} means \
+                    "ekbatan.sharding.groups[0].members[0].configs.primary_config.{key} means \
                      nothing here; {DATASOURCE_KEYS}"
                 )),
                 "{extension}, {key}: {message}"
@@ -1586,7 +1602,7 @@ fn javas_jdbc_url_key_is_refused_in_every_spelling_and_format() {
             .to_string();
             assert!(
                 message.ends_with(&format!(
-                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} means \
+                    "ekbatan.sharding.groups[0].members[0].configs.primary_config.{key} means \
                      nothing here; {DATASOURCE_KEYS}"
                 )),
                 "{extension}, {key}: {message}"
@@ -1608,7 +1624,7 @@ fn a_datasource_without_a_url_is_refused_naming_url() {
             .to_string();
         assert!(
             message.ends_with(
-                "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url is required"
+                "ekbatan.sharding.groups[0].members[0].configs.primary_config.url is required"
             ),
             "{extension}: {message}"
         );

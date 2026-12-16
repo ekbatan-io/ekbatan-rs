@@ -314,7 +314,7 @@ fn javas_jdbc_urls_are_refused_in_each_format() {
             let refused = refused.to_string();
             assert!(
                 refused.contains(&format!(
-                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.url: The URL \
+                    "ekbatan.sharding.groups[0].members[0].configs.primary_config.url: The URL \
                      is a JDBC URL ({scheme}...), which is the Java port's form. {form}"
                 )),
                 "[{dialect:?}] {format}: {refused}"
@@ -330,12 +330,12 @@ fn javas_jdbc_urls_are_refused_in_each_format() {
 #[test]
 fn millisecond_pool_timeouts_are_refused_in_each_format() {
     let urls = [0, 1].map(|group| format!("postgres://db.internal:5432/wallet_shard_{group}"));
-    for (kebab, iso, millis, key, such_as, old) in [
+    for (kebab, iso, millis, snake, such_as, old) in [
         (
             "idle-timeout",
             "PT10M",
             "600000",
-            "idleTimeout",
+            "idle_timeout",
             "PT10M",
             "600000 is PT10M",
         ),
@@ -343,7 +343,7 @@ fn millisecond_pool_timeouts_are_refused_in_each_format() {
             "connection-timeout",
             "PT20S",
             "20000",
-            "connectionTimeout",
+            "connection_timeout",
             "PT30S",
             "30000 is PT30S",
         ),
@@ -351,7 +351,7 @@ fn millisecond_pool_timeouts_are_refused_in_each_format() {
             "leak-detection-threshold",
             "PT30S",
             "30000",
-            "leakDetectionThreshold",
+            "leak_detection_threshold",
             "PT30S, or PT0S for off",
             "30000 is PT30S",
         ),
@@ -374,7 +374,7 @@ fn millisecond_pool_timeouts_are_refused_in_each_format() {
             let refused = EkbatanConfig::load(&path).unwrap_err().to_string();
             assert!(
                 refused.contains(&format!(
-                    "ekbatan.sharding.groups[0].members[0].configs.primaryConfig.{key} must be an \
+                    "ekbatan.sharding.groups[0].members[0].configs.primary_config.{snake} must be an \
                      ISO-8601 duration such as {such_as}; a bare number is refused (it used to \
                      mean milliseconds: {old})"
                 )),

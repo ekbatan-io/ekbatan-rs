@@ -13,6 +13,7 @@ pub(crate) use data_source::{
     MYSQL_TLS_SWITCHES, POSTGRES_SSL_MODES, conninfo_pieces, decoded, os_user, url_encoded,
     url_settings, with_query,
 };
+pub(crate) use sharding::snake_key;
 pub use sharding::{
     EkbatanConfig, ShardGroupConfig, ShardMemberConfig, ShardingConfig, canonical_key,
 };

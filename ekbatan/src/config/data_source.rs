@@ -217,14 +217,14 @@ impl DataSourceConfig {
         }
         if self.maximum_pool_size == 0 {
             return Err(Error::Config(
-                "maximumPoolSize must be at least 1".to_owned(),
+                "maximum_pool_size must be at least 1".to_owned(),
             ));
         }
         if let Some(minimum) = self.minimum_idle
             && minimum > self.maximum_pool_size
         {
             return Err(Error::Config(format!(
-                "minimumIdle cannot exceed maximumPoolSize ({})",
+                "minimum_idle cannot exceed maximum_pool_size ({})",
                 self.maximum_pool_size
             )));
         }
@@ -233,7 +233,7 @@ impl DataSourceConfig {
             && threshold < Duration::from_secs(2)
         {
             return Err(Error::Config(
-                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
+                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
                  disables anything smaller"
                     .to_owned(),
             ));
@@ -241,12 +241,12 @@ impl DataSourceConfig {
         // bb8, the pool, panics on either at zero.
         if self.idle_timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::Config(
-                "idleTimeout must be more than zero (left out, it is 10 minutes)".to_owned(),
+                "idle_timeout must be more than zero (left out, it is 10 minutes)".to_owned(),
             ));
         }
         if self.connection_timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::Config(
-                "connectionTimeout must be more than zero (left out, it is 30 seconds)".to_owned(),
+                "connection_timeout must be more than zero (left out, it is 30 seconds)".to_owned(),
             ));
         }
         let (own, modes) = match self.dialect {
@@ -260,7 +260,7 @@ impl DataSourceConfig {
         for (name, value) in &self.data_source_properties {
             if name.trim().is_empty() {
                 return Err(Error::Config(
-                    "a dataSourceProperties name cannot be blank".to_owned(),
+                    "a data_source_properties name cannot be blank".to_owned(),
                 ));
             }
             // Java's one refusal. The drivers read no other name as the login: tokio-postgres
@@ -272,7 +272,7 @@ impl DataSourceConfig {
                     "password"
                 };
                 return Err(Error::Config(format!(
-                    "'{name}' does not belong in dataSourceProperties, where it would silently \
+                    "'{name}' does not belong in data_source_properties, where it would silently \
                      win over {login}; set {login} instead"
                 )));
             }
@@ -293,7 +293,7 @@ impl DataSourceConfig {
             match key.as_str() {
                 "sslmode" if !modes.contains(&value.to_ascii_lowercase().as_str()) => {
                     return Err(Error::Config(format!(
-                        "dataSourceProperties 'sslmode' must be one of: {}",
+                        "data_source_properties 'sslmode' must be one of: {}",
                         modes.join(", ")
                     )));
                 }
@@ -311,7 +311,7 @@ impl DataSourceConfig {
                     };
                     if !allowed.contains(&value.trim().to_ascii_lowercase().as_str()) {
                         return Err(Error::Config(format!(
-                            "dataSourceProperties '{name}' must be one of: {}",
+                            "data_source_properties '{name}' must be one of: {}",
                             allowed.join(", ")
                         )));
                     }
@@ -377,7 +377,7 @@ impl DataSourceConfig {
             return Ok(());
         }
         Err(Error::Config(format!(
-            "dataSourceProperties give TLS twice: Ekbatan's 'sslmode' and mysql_async's {}, and \
+            "data_source_properties give TLS twice: Ekbatan's 'sslmode' and mysql_async's {}, and \
              each would replace the other. Give one: sslmode, or mysql_async's require_ssl, \
              verify_ca and verify_identity (sslca, sslcert, sslkey and built_in_roots go with \
              either)",
@@ -409,13 +409,13 @@ impl DataSourceConfig {
         if path.starts_with("file:") {
             return Err(Error::Config(
                 "The URL names a SQLite URI (file:...), which Ekbatan does not read: name the \
-                 file's path, sqlite://<path>, and put its settings in dataSourceProperties"
+                 file's path, sqlite://<path>, and put its settings in data_source_properties"
                     .to_owned(),
             ));
         }
         if path.contains('?') {
             return Err(Error::Config(
-                "A SQLite URL names its file only; its settings go in dataSourceProperties \
+                "A SQLite URL names its file only; its settings go in data_source_properties \
                  (DataSourceConfig::from_url reads them from the URL)"
                     .to_owned(),
             ));
@@ -1113,13 +1113,15 @@ fn postgres_property(name: &str, value: &str) -> Result<(), Error> {
         .is_some_and(|cause| cause.to_string().starts_with("unknown option"));
     Err(Error::Config(if unknown {
         format!(
-            "dataSourceProperties '{name}' is not a setting read for PostgreSQL: Ekbatan reads {}, \
+            "data_source_properties '{name}' is not a setting read for PostgreSQL: Ekbatan reads {}, \
              and tokio-postgres (the driver) reads libpq's names, such as target_session_attrs \
              and keepalives. Names are case-sensitive.",
             POSTGRES_PROPERTIES.join(", ")
         )
     } else {
-        format!("dataSourceProperties '{name}' has a value tokio-postgres (the driver) can't read")
+        format!(
+            "data_source_properties '{name}' has a value tokio-postgres (the driver) can't read"
+        )
     }))
 }
 
@@ -1137,7 +1139,7 @@ fn mysql_properties(url: &str, passed: &[(&str, &str)]) -> Result<(), Error> {
     // Where the setting was written, for the message.
     let named = |param: &str| {
         if passed.iter().any(|(name, _)| *name == param) {
-            format!("dataSourceProperties '{param}'")
+            format!("data_source_properties '{param}'")
         } else {
             format!("url's '{param}' setting")
         }
@@ -1185,7 +1187,7 @@ fn sqlite_property(name: &str) -> Result<(), Error> {
         return Ok(());
     }
     Err(Error::Config(format!(
-        "dataSourceProperties '{name}' is not a setting read for SQLite: Ekbatan reads \
+        "data_source_properties '{name}' is not a setting read for SQLite: Ekbatan reads \
          statement-cache-capacity, and runs any other name as a PRAGMA, which SQLite {} must know \
          (PRAGMA pragma_list lists them; any letter case). SQLite would skip one it doesn't know \
          in silence.",
@@ -1256,7 +1258,7 @@ pub(crate) fn url_encoded(text: &str) -> String {
 fn parse<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, Error> {
     value.parse().map_err(|_| {
         Error::Config(format!(
-            "dataSourceProperties '{name}' has a value that can't be read"
+            "data_source_properties '{name}' has a value that can't be read"
         ))
     })
 }
@@ -1479,15 +1481,15 @@ mod tests {
         };
         assert!(
             refused(|c| c.idle_timeout = Some(Duration::ZERO))
-                .contains("idleTimeout must be more than zero (left out, it is 10 minutes)")
+                .contains("idle_timeout must be more than zero (left out, it is 10 minutes)")
         );
         assert!(
             refused(|c| c.connection_timeout = Some(Duration::ZERO))
-                .contains("connectionTimeout must be more than zero (left out, it is 30 seconds)")
+                .contains("connection_timeout must be more than zero (left out, it is 30 seconds)")
         );
         assert!(
             refused(|c| c.leak_detection_threshold = Some(Duration::from_millis(1_999))).contains(
-                "leakDetectionThreshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
+                "leak_detection_threshold must be zero (off) or at least 2 seconds (PT2S); Hikari \
                  disables anything smaller"
             )
         );
@@ -1509,12 +1511,12 @@ mod tests {
             change(&mut config);
             config.validate().unwrap_err().to_string()
         };
-        assert!(refused(|c| c.maximum_pool_size = 0).contains("maximumPoolSize"));
-        assert!(refused(|c| c.minimum_idle = Some(6)).contains("minimumIdle"));
+        assert!(refused(|c| c.maximum_pool_size = 0).contains("maximum_pool_size"));
+        assert!(refused(|c| c.minimum_idle = Some(6)).contains("minimum_idle"));
         assert!(refused(|c| c.username = Some(" ".to_owned())).contains("username"));
         assert!(
             refused(|c| c.leak_detection_threshold = Some(Duration::from_millis(500)))
-                .contains("leakDetectionThreshold")
+                .contains("leak_detection_threshold")
         );
         let message = refused(|c| {
             c.data_source_properties
@@ -2566,7 +2568,7 @@ mod tests {
             ] {
                 let m = checked(dialect, name, PASSWORD).unwrap_err();
                 assert!(
-                    m.contains("does not belong in dataSourceProperties") && m.contains(pointer),
+                    m.contains("does not belong in data_source_properties") && m.contains(pointer),
                     "{dialect:?}: {m}"
                 );
                 assert!(!m.contains(PASSWORD), "{m}");

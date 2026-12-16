@@ -36,7 +36,7 @@ impl ShardMemberConfig {
 
     pub fn primary_config(&self) -> &DataSourceConfig {
         self.config_for(Self::PRIMARY_CONFIG)
-            .expect("checked when built: configs.primaryConfig is required")
+            .expect("checked when built: configs.primary_config is required")
     }
 
     pub fn secondary_config(&self) -> Option<&DataSourceConfig> {
@@ -58,7 +58,7 @@ impl ShardMemberConfig {
     pub fn validate(&self) -> Result<(), Error> {
         if self.config_for(Self::PRIMARY_CONFIG).is_none() {
             return Err(Error::Config(
-                "configs.primaryConfig is required".to_owned(),
+                "configs.primary_config is required".to_owned(),
             ));
         }
         for (index, (name, config)) in self.configs.iter().enumerate() {
@@ -69,7 +69,10 @@ impl ShardMemberConfig {
                 .iter()
                 .any(|(n, _)| canonical_key(n) == canonical_key(name))
             {
-                return Err(Error::Config(format!("configs.{name} is given twice")));
+                return Err(Error::Config(format!(
+                    "configs.{} is given twice",
+                    snake_key(name)
+                )));
             }
             config.validate()?;
         }
@@ -152,7 +155,7 @@ impl ShardingConfig {
         }
         if self.member(self.default_shard).is_none() {
             return Err(Error::Config(format!(
-                "defaultShard {} is not one of the configured shards",
+                "default_shard {} is not one of the configured shards",
                 self.default_shard
             )));
         }
@@ -234,7 +237,7 @@ impl EkbatanConfig {
                 .map(|v| reader.filled(v, "ekbatan.jobs"))
                 .transpose()?,
             local_event_handler: get(section, "localEventHandler")
-                .map(|v| reader.filled(v, "ekbatan.local-event-handler"))
+                .map(|v| reader.filled(v, "ekbatan.local_event_handler"))
                 .transpose()?,
         })
     }
@@ -251,6 +254,25 @@ pub fn canonical_key(key: &str) -> String {
         } else if upper {
             out.extend(c.to_uppercase());
             upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A key as the docs and messages write it, in snake_case: `maximumPoolSize` and
+/// `maximum-pool-size` are shown as `maximum_pool_size`.
+pub(crate) fn snake_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len() + 4);
+    for (index, c) in key.chars().enumerate() {
+        if c == '-' {
+            out.push('_');
+        } else if c.is_uppercase() {
+            if index > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
         } else {
             out.push(c);
         }
@@ -292,7 +314,11 @@ impl Reader<'_> {
             if !known.contains(&canonical.as_str()) {
                 return Err(Error::Config(format!(
                     "{path}.{key} means nothing here; known keys: {}",
-                    known.join(", ")
+                    known
+                        .iter()
+                        .map(|known| snake_key(known))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 )));
             }
             if let Some((_, other)) = seen.iter().find(|(c, _)| *c == canonical) {
@@ -320,7 +346,10 @@ impl Reader<'_> {
             Value::Object(map) => Value::Object(
                 map.iter()
                     .map(|(key, item)| {
-                        Ok((key.clone(), self.filled(item, &format!("{path}.{key}"))?))
+                        Ok((
+                            key.clone(),
+                            self.filled(item, &format!("{path}.{}", snake_key(key)))?,
+                        ))
                     })
                     .collect::<Result<_, Error>>()?,
             ),
@@ -472,13 +501,13 @@ impl Reader<'_> {
         let map = object(value, path)?;
         self.refuse_unknown(map, path, &["defaultShard", "groups", "unknownShardPolicy"])?;
         let default_shard = match get(map, "defaultShard") {
-            Some(shard) => self.shard(shard, &format!("{path}.defaultShard"))?,
-            None => return Err(Error::Config(format!("{path}.defaultShard is required"))),
+            Some(shard) => self.shard(shard, &format!("{path}.default_shard"))?,
+            None => return Err(Error::Config(format!("{path}.default_shard is required"))),
         };
         let unknown_shard_policy = match get(map, "unknownShardPolicy") {
             None => UnknownShardPolicy::UseDefaultShard,
             Some(policy) => {
-                let policy_path = format!("{path}.unknownShardPolicy");
+                let policy_path = format!("{path}.unknown_shard_policy");
                 self.text(policy, &policy_path)?
                     .parse::<UnknownShardPolicy>()
                     .map_err(|_| {
@@ -579,7 +608,7 @@ impl Reader<'_> {
                         written[index]
                     )));
                 }
-                let config_path = format!("{configs_path}.{name}");
+                let config_path = format!("{configs_path}.{}", snake_key(&name));
                 configs.push((name, self.data_source(config, &config_path)?));
                 written.push(key);
             }
@@ -620,7 +649,7 @@ impl Reader<'_> {
             None => return Err(Error::Config(format!("{path}.url is required"))),
         };
         let maximum_pool_size = match get(map, "maximumPoolSize") {
-            Some(size) => self.whole_number(size, &format!("{path}.maximumPoolSize"))? as u32,
+            Some(size) => self.whole_number(size, &format!("{path}.maximum_pool_size"))? as u32,
             None => 10,
         };
         let at = |e: Error| Error::Config(format!("{path}.url: {}", message(e)));
@@ -633,12 +662,12 @@ impl Reader<'_> {
         }
         if let Some(minimum) = get(map, "minimumIdle") {
             config.minimum_idle =
-                Some(self.whole_number(minimum, &format!("{path}.minimumIdle"))? as u32);
+                Some(self.whole_number(minimum, &format!("{path}.minimum_idle"))? as u32);
         }
         if let Some(idle) = get(map, "idleTimeout") {
             config.idle_timeout = Some(self.duration(
                 idle,
-                &format!("{path}.idleTimeout"),
+                &format!("{path}.idle_timeout"),
                 "PT10M",
                 "600000 is PT10M",
             )?);
@@ -646,7 +675,7 @@ impl Reader<'_> {
         if let Some(timeout) = get(map, "connectionTimeout") {
             config.connection_timeout = Some(self.duration(
                 timeout,
-                &format!("{path}.connectionTimeout"),
+                &format!("{path}.connection_timeout"),
                 "PT30S",
                 "30000 is PT30S",
             )?);
@@ -654,13 +683,13 @@ impl Reader<'_> {
         if let Some(threshold) = get(map, "leakDetectionThreshold") {
             config.leak_detection_threshold = Some(self.duration(
                 threshold,
-                &format!("{path}.leakDetectionThreshold"),
+                &format!("{path}.leak_detection_threshold"),
                 "PT30S, or PT0S for off",
                 "30000 is PT30S",
             )?);
         }
         if let Some(properties) = get(map, "dataSourceProperties") {
-            let properties_path = format!("{path}.dataSourceProperties");
+            let properties_path = format!("{path}.data_source_properties");
             // A driver's own names, kept exactly as written.
             for (name, value) in object(properties, &properties_path)? {
                 let value_path = format!("{properties_path}.{name}");

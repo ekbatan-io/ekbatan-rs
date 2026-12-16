@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::config::snake_key;
 use crate::distributed_jobs::parse_iso_duration;
 use crate::{Error, canonical_key};
 
@@ -23,13 +24,13 @@ pub struct LocalEventHandlerConfig {
 impl LocalEventHandlerConfig {
     /// Reads the section as `EkbatanConfig::local_event_handler` holds it.
     pub fn from_value(value: &Value) -> Result<Self, Error> {
-        let root = "ekbatan.local-event-handler";
+        let root = "ekbatan.local_event_handler";
         let map = value
             .as_object()
             .ok_or_else(|| Error::Config(format!("{root} must be a map")))?;
         let mut config = LocalEventHandlerConfig::default();
         for (key, value) in map {
-            let path = format!("{root}.{key}");
+            let path = format!("{root}.{}", snake_key(key));
             let duration = || -> Result<Duration, Error> {
                 value
                     .as_str()
@@ -80,9 +81,9 @@ impl LocalEventHandlerConfig {
                 }
                 _ => {
                     return Err(Error::Config(format!(
-                        "{path} means nothing here; known keys: fanoutPollDelay, \
-                         fanoutBatchSize, handlingPollDelay, handlingBatchSize, \
-                         handlingMaxBackoffCap, handlingRetentionWindow, handling"
+                        "{path} means nothing here; known keys: fanout_poll_delay, \
+                         fanout_batch_size, handling_poll_delay, handling_batch_size, \
+                         handling_max_backoff_cap, handling_retention_window, handling"
                     )));
                 }
             }

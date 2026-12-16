@@ -31,7 +31,7 @@ impl std::str::FromStr for UnknownShardPolicy {
             "" | "usedefaultshard" => Ok(UnknownShardPolicy::UseDefaultShard),
             "fail" => Ok(UnknownShardPolicy::Fail),
             _ => Err(Error::Config(format!(
-                "unknownShardPolicy '{value}' is neither USE_DEFAULT_SHARD nor FAIL"
+                "unknown_shard_policy '{value}' is neither USE_DEFAULT_SHARD nor FAIL"
             ))),
         }
     }

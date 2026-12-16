@@ -29,23 +29,23 @@ impl JobsConfig {
             let (slot, property, positive) = match name.as_str() {
                 "pollingInterval" => (
                     &mut config.polling_interval,
-                    "ekbatan.jobs.polling-interval",
+                    "ekbatan.jobs.polling_interval",
                     true,
                 ),
                 "heartbeatInterval" => (
                     &mut config.heartbeat_interval,
-                    "ekbatan.jobs.heartbeat-interval",
+                    "ekbatan.jobs.heartbeat_interval",
                     true,
                 ),
                 "shutdownMaxWait" => (
                     &mut config.shutdown_max_wait,
-                    "ekbatan.jobs.shutdown-max-wait",
+                    "ekbatan.jobs.shutdown_max_wait",
                     false,
                 ),
                 _ => {
                     return Err(Error::Config(format!(
-                        "ekbatan.jobs.{key} means nothing here; known keys: pollingInterval, \
-                         heartbeatInterval, shutdownMaxWait"
+                        "ekbatan.jobs.{key} means nothing here; known keys: polling_interval, \
+                         heartbeat_interval, shutdown_max_wait"
                     )));
                 }
             };
@@ -304,7 +304,7 @@ mod tests {
     fn a_non_positive_polling_interval_is_rejected() {
         for value in ["PT0S", "PT-1S", "PT-10M"] {
             let error = read(json!({"pollingInterval": value})).unwrap_err();
-            assert!(error.contains("ekbatan.jobs.polling-interval"), "{error}");
+            assert!(error.contains("ekbatan.jobs.polling_interval"), "{error}");
             assert!(error.contains("tight loop"), "{error}");
         }
     }
@@ -313,7 +313,7 @@ mod tests {
     fn a_non_positive_heartbeat_interval_is_rejected() {
         for value in ["PT0S", "PT-1S"] {
             let error = read(json!({"heartbeatInterval": value})).unwrap_err();
-            assert!(error.contains("ekbatan.jobs.heartbeat-interval"), "{error}");
+            assert!(error.contains("ekbatan.jobs.heartbeat_interval"), "{error}");
         }
     }
 
@@ -322,14 +322,14 @@ mod tests {
         let config = read(json!({"shutdownMaxWait": "PT0S"})).unwrap();
         assert_eq!(config.shutdown_max_wait, Some(Duration::ZERO));
         let error = read(json!({"shutdownMaxWait": "PT-1S"})).unwrap_err();
-        assert!(error.contains("ekbatan.jobs.shutdown-max-wait"), "{error}");
+        assert!(error.contains("ekbatan.jobs.shutdown_max_wait"), "{error}");
         assert!(error.contains("cannot be negative"), "{error}");
     }
 
     #[test]
     fn the_error_names_the_property_and_the_offending_value() {
         let error = read(json!({"pollingInterval": "PT0S"})).unwrap_err();
-        assert!(error.contains("ekbatan.jobs.polling-interval"), "{error}");
+        assert!(error.contains("ekbatan.jobs.polling_interval"), "{error}");
         assert!(error.contains("PT0S"), "{error}");
     }
 
