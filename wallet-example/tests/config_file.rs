@@ -47,6 +47,7 @@ x-pool: &pool
 @PASSWORD@  maximum-pool-size: 4
   idle-timeout: PT10M
   pool-timeout: PT20S
+  max-lifetime: PT25M
   leak-detection-threshold: PT30S
   data-source-properties:
 @PROPERTIES@
@@ -93,6 +94,7 @@ username = \"@USER@\"
 @PASSWORD@maximum-pool-size = 4
 idle-timeout = \"PT10M\"
 pool-timeout = \"PT20S\"
+max-lifetime = \"PT25M\"
 leak-detection-threshold = \"PT30S\"
 
 [ekbatan.sharding.groups.members.configs.primary-config.data-source-properties]
@@ -222,6 +224,7 @@ fn files(
             "maximum-pool-size": 4,
             "idle-timeout": "PT10M",
             "pool-timeout": "PT20S",
+            "max-lifetime": "PT25M",
             "leak-detection-threshold": "PT30S"
         });
         if password {
@@ -455,7 +458,7 @@ async fn run(dialect: Dialect) {
     for config in &configs[1..] {
         assert_eq!(everything(config), everything(&configs[0]));
     }
-    // The pools' timeouts, ISO-8601 in each file, as durations (the pools built below use them).
+    // The pools' durations, ISO-8601 in each file, as durations (the pools built below use them).
     for ((format, _), config) in files.iter().zip(&configs) {
         for group in &config.sharding.as_ref().unwrap().groups {
             for member in &group.members {
@@ -464,11 +467,13 @@ async fn run(dialect: Dialect) {
                     (
                         pool.idle_timeout,
                         pool.pool_timeout,
+                        pool.max_lifetime,
                         pool.leak_detection_threshold
                     ),
                     (
                         Some(Duration::from_secs(600)),
                         Some(Duration::from_secs(20)),
+                        Some(Duration::from_secs(1_500)),
                         Some(Duration::from_secs(30))
                     ),
                     "{format}"

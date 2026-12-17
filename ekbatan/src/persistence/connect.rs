@@ -74,6 +74,11 @@ pub(crate) type PooledAnyConnection = bb8::PooledConnection<'static, ConnectionM
 /// How long a caller waits for a connection when `pool_timeout` is left out: bb8's own default.
 const POOL_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How old a connection may get when `max_lifetime` is left out: bb8's own default, and
+/// HikariCP's `maxLifetime` (Java's), given to bb8 all the same so the documented value is the
+/// one used whatever bb8's default becomes.
+const MAX_LIFETIME: Duration = Duration::from_secs(30 * 60);
+
 /// How long after a connection was given back the pool lends it again without asking the
 /// database `SELECT 1`: HikariCP's `aliveBypassWindowMs`, 500 ms. One that sat unused longer is
 /// asked first, as the server may have closed it meanwhile.
@@ -417,7 +422,11 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         .error_sink(Box::new(errors.clone()))
         .max_size(config.maximum_pool_size)
         .min_idle(config.minimum_idle)
-        .connection_timeout(wait);
+        .connection_timeout(wait)
+        // bb8 closes a connection past it when it is given back, and an unused one at its next
+        // check (every 30 seconds); until then it lends an unused one as it is. Never zero:
+        // `validate` refuses it, and bb8 would panic.
+        .max_lifetime(Some(config.max_lifetime.unwrap_or(MAX_LIFETIME)));
     // Unset keeps bb8's 10 minutes (`idle_timeout(None)` would keep idle connections forever).
     if let Some(idle) = config.idle_timeout {
         builder = builder.idle_timeout(Some(idle));

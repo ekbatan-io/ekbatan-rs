@@ -113,6 +113,11 @@ pub struct DataSourceConfig {
     /// left out, any duration above zero. HikariCP's `connectionTimeout`, Java's `poolTimeout`.
     /// Not `connect_timeout`, the driver setting that bounds one connect.
     pub pool_timeout: Option<Duration>,
+    /// How old a connection may get before the pool closes it and opens a fresh one: 30 minutes
+    /// when left out, any duration above zero. Java's `maxLifetime` (HikariCP's), Python's
+    /// `pool_recycle`. bb8 closes a connection past it when it is given back, and an unused one
+    /// at its next check, every 30 seconds: until then an unused one can still be lent.
+    pub max_lifetime: Option<Duration>,
     /// Extra settings for the connection, by the drivers' own names (`application_name`,
     /// `target_session_attrs`, `compression`, a SQLite PRAGMA, ...): Java's
     /// `dataSourceProperties`. Every value is treated as a secret and never printed. Ekbatan
@@ -140,6 +145,7 @@ impl DataSourceConfig {
             minimum_idle: None,
             idle_timeout: None,
             pool_timeout: None,
+            max_lifetime: None,
             data_source_properties: Vec::new(),
             leak_detection_threshold: None,
         }
@@ -239,6 +245,15 @@ impl DataSourceConfig {
         if self.pool_timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::Config(
                 "pool_timeout must be more than zero (left out, it is 30 seconds)".to_owned(),
+            ));
+        }
+        // bb8 panics on it at zero too, and the pools disagree on what zero means: none for
+        // HikariCP, a new connection on every use for SQLAlchemy. A long one says "no limit".
+        if self.max_lifetime.is_some_and(|t| t.is_zero()) {
+            return Err(Error::Config(
+                "max_lifetime must be more than zero (left out, it is 30 minutes); for \
+                 practically no limit, write a long one, such as P30D"
+                    .to_owned(),
             ));
         }
         let (own, modes) = match self.dialect {
@@ -1273,6 +1288,7 @@ impl fmt::Debug for DataSourceConfig {
             .field("minimum_idle", &self.minimum_idle)
             .field("idle_timeout", &self.idle_timeout)
             .field("pool_timeout", &self.pool_timeout)
+            .field("max_lifetime", &self.max_lifetime)
             .field(
                 "data_source_properties",
                 &self
@@ -1492,6 +1508,30 @@ mod tests {
         ] {
             fine.leak_detection_threshold = Some(threshold);
             assert!(fine.validate().is_ok(), "{threshold:?}");
+        }
+    }
+
+    /// A connection's age limit: zero is refused (bb8 panics on it, and HikariCP and SQLAlchemy
+    /// read it two opposite ways), saying how to write "no limit"; any duration above zero is
+    /// taken, with no floor: HikariCP's 30 seconds is HikariCP's, and no HikariCP runs here.
+    #[test]
+    fn a_zero_max_lifetime_is_refused_and_any_other_is_taken() {
+        let mut config = DataSourceConfig::new(Dialect::Postgres, "postgres://h/db", 5);
+        assert_eq!(config.max_lifetime, None);
+        config.max_lifetime = Some(Duration::ZERO);
+        assert_eq!(
+            config.validate().unwrap_err().to_string(),
+            "invalid configuration: max_lifetime must be more than zero (left out, it is 30 \
+             minutes); for practically no limit, write a long one, such as P30D"
+        );
+        for lifetime in [
+            Duration::from_nanos(1),
+            Duration::from_secs(1),
+            Duration::from_secs(29),
+            Duration::from_secs(30 * 24 * 3600),
+        ] {
+            config.max_lifetime = Some(lifetime);
+            assert!(config.validate().is_ok(), "{lifetime:?}");
         }
     }
 

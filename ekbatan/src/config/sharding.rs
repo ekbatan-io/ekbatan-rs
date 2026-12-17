@@ -389,15 +389,16 @@ impl Reader<'_> {
 
     /// A datasource's duration, ISO-8601 text as every Ekbatan duration (`PT30S`, `PT10M`), read
     /// exactly as Java's `Duration.parse` reads it (`parse_iso_duration`). A number is refused,
-    /// never read in some unit: these were whole milliseconds until 2026-12-15, so the message
-    /// says so, with `old` (that many milliseconds is `such_as`). Other text that is not a
-    /// duration, and a negative one, are refused too. No message shows the value.
+    /// never read in some unit. The older ones were whole milliseconds until 2026-12-15, so the
+    /// message says so, with `old` (that many milliseconds is `such_as`); a newer one, `old`
+    /// `None`, never took a number, and its message says only that one is refused. Other text
+    /// that is not a duration, and a negative one, are refused too. No message shows the value.
     fn duration(
         &self,
         value: &Value,
         path: &str,
         such_as: &str,
-        old: &str,
+        old: Option<&str>,
     ) -> Result<Duration, Error> {
         let not_iso = format!("{path} must be an ISO-8601 duration such as {such_as}");
         let text = match value {
@@ -406,9 +407,12 @@ impl Reader<'_> {
             _ => return Err(Error::Config(not_iso)),
         };
         if text.as_deref().is_none_or(is_bare_number) {
-            return Err(Error::Config(format!(
-                "{not_iso}; a bare number is refused (it used to mean milliseconds: {old})"
-            )));
+            return Err(Error::Config(match old {
+                Some(old) => format!(
+                    "{not_iso}; a bare number is refused (it used to mean milliseconds: {old})"
+                ),
+                None => format!("{not_iso}; a bare number is refused"),
+            }));
         }
         let nanos =
             iso_nanos(text.as_deref().unwrap_or_default()).ok_or_else(|| Error::Config(not_iso))?;
@@ -653,6 +657,7 @@ impl Reader<'_> {
                 "minimumIdle",
                 "idleTimeout",
                 "poolTimeout",
+                "maxLifetime",
                 "leakDetectionThreshold",
             ],
         )?;
@@ -681,7 +686,7 @@ impl Reader<'_> {
                 idle,
                 &format!("{path}.idle_timeout"),
                 "PT10M",
-                "600000 is PT10M",
+                Some("600000 is PT10M"),
             )?);
         }
         if let Some(timeout) = get(map, "poolTimeout") {
@@ -689,15 +694,20 @@ impl Reader<'_> {
                 timeout,
                 &format!("{path}.pool_timeout"),
                 "PT30S",
-                "30000 is PT30S",
+                Some("30000 is PT30S"),
             )?);
+        }
+        // New on 2026-12-18, so a number never meant anything here.
+        if let Some(lifetime) = get(map, "maxLifetime") {
+            config.max_lifetime =
+                Some(self.duration(lifetime, &format!("{path}.max_lifetime"), "PT30M", None)?);
         }
         if let Some(threshold) = get(map, "leakDetectionThreshold") {
             config.leak_detection_threshold = Some(self.duration(
                 threshold,
                 &format!("{path}.leak_detection_threshold"),
                 "PT30S, or PT0S for off",
-                "30000 is PT30S",
+                Some("30000 is PT30S"),
             )?);
         }
         if let Some(properties) = get(map, "dataSourceProperties") {

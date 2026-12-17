@@ -119,7 +119,8 @@ fn read(tree: &Value) -> Result<EkbatanConfig, ekbatan::Error> {
 
 /// What a refused datasource key is told: the keys a datasource has, `url` first.
 const DATASOURCE_KEYS: &str = "known keys: url, username, password, data_source_properties, \
-     maximum_pool_size, minimum_idle, idle_timeout, pool_timeout, leak_detection_threshold";
+     maximum_pool_size, minimum_idle, idle_timeout, pool_timeout, max_lifetime, \
+     leak_detection_threshold";
 
 /// Java's file as it is is refused, for its URL key, `jdbcUrl`; with its datasources written
 /// Rust's way (`in_rusts_form`), it reads as Java reads it.
@@ -1414,6 +1415,124 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_takes_any_duration() {
             pool.leak_detection_threshold,
             Some(Duration::from_millis(500))
         );
+    }
+}
+
+/// A connection's age limit, `max_lifetime` (Java's `maxLifetime`), is read in each of its
+/// spellings, one key, in YAML, TOML and JSON, as ISO-8601 text to the nanosecond, the space
+/// around it stripped; left out, the config holds none (the pool then uses 30 minutes).
+#[test]
+fn a_datasources_max_lifetime_is_read_in_every_spelling_and_format() {
+    let url = ("url", "postgres://db.internal:5432/wallet");
+    for extension in ["yaml", "toml", "json"] {
+        for (case, (spelling, written, expected)) in [
+            ("max_lifetime", "PT30M", Duration::from_secs(1_800)),
+            ("maxLifetime", "PT1S", Duration::from_secs(1)),
+            ("max-lifetime", "P1DT2H", Duration::from_secs(93_600)),
+            ("max_lifetime", " pt0.000000001s ", Duration::from_nanos(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pool = load_one(
+                &format!("lifetime-{case}"),
+                extension,
+                &[url, (spelling, written)],
+            )
+            .unwrap();
+            assert_eq!(
+                pool.max_lifetime,
+                Some(expected),
+                "{extension}: {spelling} = {written}"
+            );
+        }
+        let pool = load_one("lifetime-left-out", extension, &[url]).unwrap();
+        assert_eq!(pool.max_lifetime, None, "{extension}");
+        // Two spellings of the one key are refused, as for every key.
+        let message = load_one(
+            "lifetime-twice",
+            extension,
+            &[url, ("max_lifetime", "PT1M"), ("maxLifetime", "PT2M")],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            message.contains("are one key, written twice")
+                && message.contains("'max_lifetime'")
+                && message.contains("'maxLifetime'"),
+            "{extension}: {message}"
+        );
+    }
+}
+
+/// A number, bare or quoted, is refused for `max_lifetime`, never read in some unit. The key is
+/// newer than the change to ISO-8601, so a number never meant anything here and the message says
+/// only that it is refused. Other text gets no word about numbers; a negative one is refused as
+/// such; zero is refused saying how to write "no limit" (bb8 panics on it, and HikariCP and
+/// SQLAlchemy read it two opposite ways). No message shows the value.
+#[test]
+fn a_max_lifetime_refuses_numbers_other_text_and_zero() {
+    let at = "ekbatan.sharding.groups[0].members[0].configs.primary_config";
+    let not_iso = format!("{at}.max_lifetime must be an ISO-8601 duration such as PT30M");
+    let mut case = 0;
+    for extension in ["yaml", "toml", "json"] {
+        for raw in [
+            "1800000",
+            "1800",
+            "0",
+            "1.5",
+            "-5",
+            "\"1800000\"",
+            "\" 1800 \"",
+            "\"+5\"",
+            "\".5\"",
+        ] {
+            case += 1;
+            let message = refused_raw(extension, "maxLifetime", raw, case);
+            assert!(
+                message.ends_with(&format!("{not_iso}; a bare number is refused")),
+                "{extension}: max_lifetime = {raw}: {message}"
+            );
+        }
+        for raw in ["\"30m\"", "\"1h\"", "\"P1W\"", "\"PT\"", "\"\"", "true"] {
+            case += 1;
+            let message = refused_raw(extension, "maxLifetime", raw, case);
+            assert!(
+                message.contains(&not_iso) && !message.contains("bare number"),
+                "{extension}: max_lifetime = {raw}: {message}"
+            );
+            let value = raw.trim_matches('"');
+            if value.len() > 2 {
+                assert!(!message.contains(value), "{extension}: {raw}: {message}");
+            }
+        }
+        for raw in ["\"-PT1S\"", "\"PT-30M\""] {
+            case += 1;
+            let message = refused_raw(extension, "maxLifetime", raw, case);
+            assert!(
+                message.contains(&format!("{at}.max_lifetime cannot be negative")),
+                "{extension}: max_lifetime = {raw}: {message}"
+            );
+        }
+        for zero in ["PT0S", "P0D", "PT0.0S"] {
+            let message = load_one(
+                "lifetime-zero",
+                extension,
+                &[
+                    ("url", "postgres://db.internal:5432/wallet"),
+                    ("max_lifetime", zero),
+                ],
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                message.ends_with(&format!(
+                    "{at}: max_lifetime must be more than zero (left out, it is 30 minutes); for \
+                     practically no limit, write a long one, such as P30D"
+                )),
+                "{extension}: {zero}: {message}"
+            );
+        }
     }
 }
 
