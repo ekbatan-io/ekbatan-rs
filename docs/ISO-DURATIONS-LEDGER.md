@@ -39,6 +39,7 @@ files.
 | S8 | `local-event-handler.handlingPollDelay` | as S7 | as S7 | as S7 | done |
 | S9 | `local-event-handler.handlingMaxBackoffCap` | as S7 | as S7 | as S7 | done |
 | S10 | `local-event-handler.handlingRetentionWindow` | as S7 | as S7 | as S7 | done |
+| S11 | datasource `maxLifetime` (new on 2026-12-18) | - | ISO-8601; a bare number refused, the message saying only that (the key never took one); more than zero | `tests/config.rs` `a_datasources_max_lifetime_is_read_in_every_spelling_and_format`, `a_max_lifetime_refuses_numbers_other_text_and_zero`; `config_file.rs` on the four databases | done |
 
 ## Code
 

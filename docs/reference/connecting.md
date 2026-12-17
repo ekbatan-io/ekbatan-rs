@@ -39,12 +39,12 @@ start empty and keep the pool's defaults.
 | `minimum_idle` | `None`: 0 | connections kept open even while unused. Not above `maximum_pool_size` |
 | `idle_timeout` | `None`: 10 minutes | how long an unused connection stays open |
 | `pool_timeout` | `None`: 30 seconds | how long a caller waits for a free connection before failing. HikariCP's `connectionTimeout`, Java's `poolTimeout` |
+| `max_lifetime` | `None`: 30 minutes | how old a connection may get before the pool closes it and opens a fresh one. More than zero. HikariCP's and Java's `maxLifetime`. See [Connection age](#connection-age) |
 | `data_source_properties` | empty | extra driver settings, by the driver's own names. See [Driver settings](#driver-settings) |
 | `leak_detection_threshold` | `None`: off | how long a connection may be held before it is reported as leaked; zero is off. See [Leak detection](#leak-detection) |
 
-The defaults in the table are the pool's. Two more rules apply and cannot be changed here. A
-connection is closed after 30 minutes however busy it is. And a connection is checked before it
-is handed out, the way Java's HikariCP does it:
+The defaults in the table are the pool's. One more rule applies and cannot be changed here: a
+connection is checked before it is handed out, the way Java's HikariCP does it:
 
 - one its driver knows is broken - closed, or left mid-command by a query cut off halfway (a
   timeout) - is thrown away, without asking the database. The same check runs when a connection
@@ -381,6 +381,36 @@ reads them, for the app's connections and the migrator's alike: both are made by
 | `PGHOST`, `PGPORT`, `PGHOSTADDR`, `PGDATABASE` | the parts the URL leaves out |
 
 The config and the URL always win. MySQL and MariaDB read no environment.
+
+## Connection age
+
+`max_lifetime` is how old a connection may get: once it is that old, the pool closes it and
+opens a fresh one. Left out, it is 30 minutes, as in Java's HikariCP.
+
+Set it below any limit your database or the network puts on a connection's age: a proxy, a
+firewall or a load balancer that cuts connections after a fixed time. Then connections are
+replaced between uses, instead of being cut in the middle of a query. HikariCP's advice is a few
+seconds below such a limit; here, leave at least 30 seconds plus the longest your code holds a
+connection, because of how bb8, the pool, closes connections:
+
+- one that reaches its age while in use is closed when it is given back, never in the middle of
+  a query;
+- one that reaches it while unused is closed at the pool's next check, every 30 seconds. Until
+  then it can still be lent, once: the check before lending asks the database `SELECT 1`, not
+  the connection's age.
+
+Each connection is closed at its own age, with nothing taken off at random, so connections
+opened together are replaced together. (HikariCP takes up to a quarter off each one, so they
+spread out.)
+
+Zero is refused: bb8 can't take it, and pools disagree on what it means - no limit in HikariCP, a
+new connection on every use in Python's SQLAlchemy. For practically no limit, write a long one,
+such as `P30D`. Any duration above zero is taken: HikariCP's 30-second minimum is HikariCP's,
+and no HikariCP runs here.
+
+Tested on PostgreSQL, MySQL, MariaDB and SQLite (`wallet-example/tests/max_lifetime.rs`): a
+connection held past a 1-second `max_lifetime` is closed when it is given back; one that passes
+it unused is lent once more, then closed; left out, a connection held as long is kept.
 
 ## Leak detection
 

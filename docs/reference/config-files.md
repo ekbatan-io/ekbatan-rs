@@ -313,6 +313,7 @@ URL:
 | `minimum_idle` | no | connections kept open even while unused |
 | `idle_timeout` | no | an ISO-8601 duration such as `PT10M`, more than zero |
 | `pool_timeout` | no | an ISO-8601 duration such as `PT30S`, more than zero |
+| `max_lifetime` | no | an ISO-8601 duration such as `PT30M`, more than zero. See [Connection age](/reference/connecting/#connection-age) |
 | `data_source_properties` | no | a map of single values, each going to the driver. Numbers and `true`/`false` are turned into text, as the driver writes them: `true` is `1` on PostgreSQL, as libpq writes it, and `true` on the others |
 | `leak_detection_threshold` | no | an ISO-8601 duration; `PT0S` is off. See [Leak detection](/reference/connecting/#leak-detection) |
 
@@ -369,8 +370,8 @@ as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a
 
 Every duration Ekbatan reads from a file is **ISO-8601 text**: `PT30S` (30 seconds), `PT10M`
 (10 minutes), `P7D` (7 days), `PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). That is the
-datasource's `idle_timeout`, `pool_timeout` and `leak_detection_threshold`, the `jobs`
-intervals and the `local_event_handler` delays: the same rule in every Ekbatan port.
+datasource's `idle_timeout`, `pool_timeout`, `max_lifetime` and `leak_detection_threshold`,
+the `jobs` intervals and the `local_event_handler` delays: the same rule in every Ekbatan port.
 
 - It is read exactly as Java's `Duration.parse` reads it: letters in either case, a sign
   allowed, only the seconds taking a fraction (up to nine digits, after `.` or `,`), and no

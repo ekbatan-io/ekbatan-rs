@@ -2678,3 +2678,40 @@ examples in EKB-0172, docs, website and this section in EKB-0173.
    `connection_timeout = 5000`, renamed, is the case the hint is for. ekbatan-py's
    `pool_timeout: 30` meant seconds before its 0.3.0; anyone copying that is still told to write
    `PT30S`. Not taken: dropping the hint for this one key.
+
+## A connection's age limit is `max_lifetime` (EKB-0175-)
+
+The user's decision of 2026-12-18 ("add to both of them"): `DataSourceConfig` gets
+`max_lifetime`, how old a connection may get before the pool closes it and opens a fresh one,
+and Java's Ekbatan gets `maxLifetime` at the same time (HikariCP's name; Python already has it as
+`pool_recycle`). It was fixed at bb8's 30 minutes here, and at HikariCP's 30 minutes in Java;
+HikariCP's README strongly recommends setting it below any limit the database or network puts on
+connections. Code and tests in EKB-0175, docs, website, ledgers and this section in EKB-0176.
+
+1. **Left out, it is 30 minutes, given to bb8 all the same** (`MAX_LIFETIME`), as `pool_timeout`
+   is: the documented value is the one used whatever bb8's default becomes.
+2. **Zero is refused**, saying how to write "no limit": "max_lifetime must be more than zero
+   (left out, it is 30 minutes); for practically no limit, write a long one, such as P30D". bb8
+   0.9.1 panics on zero, and the pools disagree on what it means: no limit in HikariCP, a new
+   connection on every use in SQLAlchemy 2.1.9 (both measured). Not taken: zero for "no limit",
+   HikariCP's reading, which Python's port reads the opposite way.
+3. **No floor.** HikariCP's minimum is 30 seconds (it quietly uses 30 minutes for less); no
+   HikariCP runs here, so any duration above zero is taken, as with leak detection (EKB-0169).
+4. **No random shortening.** HikariCP takes up to a quarter off each connection's lifetime so
+   connections opened together don't all close together; bb8 has nothing of the kind, and none
+   is added. The docs say connections opened together are replaced together.
+5. **An unused connection past its lifetime can be lent once more, and the docs say so.** bb8
+   0.9.1 checks the age when a connection is given back and at its check every 30 seconds, not
+   when it lends an unused one; Ekbatan's check before lending asks `SELECT 1`, not the age. The
+   live test pins this down (it fails, saying to update the docs, if bb8 starts closing such a
+   connection before lending it). So the docs' advice is to leave at least 30 seconds plus the
+   longest a connection is held below the limit avoided, not HikariCP's "a few seconds". Not
+   taken: checking the age in Ekbatan's own check before lending, which would make HikariCP's
+   advice hold here too: a few lines, but behaviour bb8 doesn't have, beyond what was asked.
+6. **A bare number's message for this key says only that it is refused**: "...max_lifetime must
+   be an ISO-8601 duration such as PT30M; a bare number is refused". The key is newer than the
+   change to ISO-8601, so "it used to mean milliseconds" would be untrue; Java's message for its
+   new `poolTimeout` is worded the same way.
+7. **No builder method.** `DataSourceConfig` has none: code sets its public fields
+   (`max_lifetime: Some(Duration::from_secs(600))`, `..DataSourceConfig::new(...)`), and one
+   method for this field alone would be the only one.
