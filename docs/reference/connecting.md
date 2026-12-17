@@ -49,6 +49,8 @@ connection is checked before it is handed out, the way Java's HikariCP does it:
 - one its driver knows is broken - closed, or left mid-command by a query cut off halfway (a
   timeout) - is thrown away, without asking the database. The same check runs when a connection
   comes back;
+- one that has reached its `max_lifetime` is thrown away, also without asking the database (see
+  [Connection age](#connection-age));
 - one whose query failed because the connection is gone is thrown away when it comes back, even
   if its driver hasn't noticed yet. "Gone" is decided as HikariCP decides it: the driver lost the
   connection, or the database answered with a SQLSTATE of class `08`, `0A000`, `01002`, or
@@ -387,17 +389,15 @@ The config and the URL always win. MySQL and MariaDB read no environment.
 `max_lifetime` is how old a connection may get: once it is that old, the pool closes it and
 opens a fresh one. Left out, it is 30 minutes, as in Java's HikariCP.
 
-Set it below any limit your database or the network puts on a connection's age: a proxy, a
-firewall or a load balancer that cuts connections after a fixed time. Then connections are
-replaced between uses, instead of being cut in the middle of a query. HikariCP's advice is a few
-seconds below such a limit; here, leave at least 30 seconds plus the longest your code holds a
-connection, because of how bb8, the pool, closes connections:
+A connection that has reached it is never lent again, as in HikariCP: the check before lending
+looks at its age first, without asking the database. One in use at that age is closed once it is
+given back, never in the middle of a query. An unused one is thrown away when it would be lent,
+or at the pool's clean-up every 30 seconds, whichever comes first.
 
-- one that reaches its age while in use is closed when it is given back, never in the middle of
-  a query;
-- one that reaches it while unused is closed at the pool's next check, every 30 seconds. Until
-  then it can still be lent, once: the check before lending asks the database `SELECT 1`, not
-  the connection's age.
+Set it shorter than any limit your database or the network puts on a connection's age (a proxy,
+a firewall or a load balancer that cuts connections after a fixed time) by a few seconds plus the
+longest your code holds a connection, since one in use is closed only once it is given back.
+Then connections are replaced between uses, instead of being cut in the middle of a query.
 
 Each connection is closed at its own age, with nothing taken off at random, so connections
 opened together are replaced together. (HikariCP takes up to a quarter off each one, so they
@@ -408,9 +408,10 @@ new connection on every use in Python's SQLAlchemy. For practically no limit, wr
 such as `P30D`. Any duration above zero is taken: HikariCP's 30-second minimum is HikariCP's,
 and no HikariCP runs here.
 
-Tested on PostgreSQL, MySQL, MariaDB and SQLite (`wallet-example/tests/max_lifetime.rs`): a
-connection held past a 1-second `max_lifetime` is closed when it is given back; one that passes
-it unused is lent once more, then closed; left out, a connection held as long is kept.
+Tested on PostgreSQL, MySQL, MariaDB and SQLite (`wallet-example/tests/max_lifetime.rs`), with a
+1-second `max_lifetime`: a connection held past it is closed when it is given back; one that
+passes it unused is not lent again, before the pool's clean-up and even if it was given back
+within the last half second; left out, a connection held as long is kept.
 
 ## Leak detection
 

@@ -2686,7 +2686,8 @@ The user's decision of 2026-12-18 ("add to both of them"): `DataSourceConfig` ge
 and Java's Ekbatan gets `maxLifetime` at the same time (HikariCP's name; Python already has it as
 `pool_recycle`). It was fixed at bb8's 30 minutes here, and at HikariCP's 30 minutes in Java;
 HikariCP's README strongly recommends setting it below any limit the database or network puts on
-connections. Code and tests in EKB-0175, docs, website, ledgers and this section in EKB-0176.
+connections. Code and tests in EKB-0175, docs, website, ledgers and this section in EKB-0176;
+item 5 changed in EKB-0177 (code, live test) and EKB-0178 (docs).
 
 1. **Left out, it is 30 minutes, given to bb8 all the same** (`MAX_LIFETIME`), as `pool_timeout`
    is: the documented value is the one used whatever bb8's default becomes.
@@ -2700,14 +2701,21 @@ connections. Code and tests in EKB-0175, docs, website, ledgers and this section
 4. **No random shortening.** HikariCP takes up to a quarter off each connection's lifetime so
    connections opened together don't all close together; bb8 has nothing of the kind, and none
    is added. The docs say connections opened together are replaced together.
-5. **An unused connection past its lifetime can be lent once more, and the docs say so.** bb8
-   0.9.1 checks the age when a connection is given back and at its check every 30 seconds, not
-   when it lends an unused one; Ekbatan's check before lending asks `SELECT 1`, not the age. The
-   live test pins this down (it fails, saying to update the docs, if bb8 starts closing such a
-   connection before lending it). So the docs' advice is to leave at least 30 seconds plus the
-   longest a connection is held below the limit avoided, not HikariCP's "a few seconds". Not
-   taken: checking the age in Ekbatan's own check before lending, which would make HikariCP's
-   advice hold here too: a few lines, but behaviour bb8 doesn't have, beyond what was asked.
+5. **A connection past its lifetime is never lent: HikariCP's rule, copied like the half-second
+   rule** (EKB-0177, changed the same day, before any release). bb8 0.9.1 checks the age only
+   when a connection is given back and at its clean-up every 30 seconds, so on its own it lends
+   an unused connection past its lifetime until then (EKB-0175's live test showed it on the four
+   databases). HikariCP never does: its end-of-life task closes an idle connection on time, and
+   `getConnection` drops one marked evicted. Ekbatan's check before lending
+   (`ConnectionManager::is_valid`) already adds HikariCP's half-second rule and broken-connection
+   rules on top of bb8, so it now refuses a connection whose age has reached `max_lifetime`,
+   first and with no round trip; bb8 throws it away and lends another. The live test shows it on
+   the four databases, also for a connection given back within the last half second, and fails
+   if the check is removed or moved after the half-second rule (both tried). So the docs give
+   HikariCP's advice: a few seconds below any limit the database or network puts on
+   connections, plus the longest a connection is held. Left as in bb8: an unused connection past
+   its lifetime is closed at the next clean-up, up to 30 seconds late, but never lent meanwhile.
+   Not taken: leaving bb8's behaviour and advising 30 seconds more (EKB-0176's first version).
 6. **A bare number's message for this key says only that it is refused**: "...max_lifetime must
    be an ISO-8601 duration such as PT30M; a bare number is refused". The key is newer than the
    change to ISO-8601, so "it used to mean milliseconds" would be untrue; Java's message for its

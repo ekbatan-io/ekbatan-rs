@@ -51,11 +51,12 @@ Three settings help here:
   connect: TCP, TLS and the login together. Without it, a database that takes the connection and
   never answers holds that attempt - and a migration at deploy - until the operating system
   gives up, which can take minutes;
-- **`max_lifetime`** (30 minutes by default) is how old a connection may get. If a proxy, a
-  firewall or a load balancer between the service and the database cuts connections after a
-  fixed time, set it below that, by at least 30 seconds plus the longest your code holds a
-  connection: connections are then replaced between uses, not cut in the middle of a query.
-  See [Connection age](/reference/connecting/#connection-age);
+- **`max_lifetime`** (30 minutes by default) is how old a connection may get; one that old is
+  never lent again. If a proxy, a firewall or a load balancer between the service and the
+  database cuts connections after a fixed time, set it shorter than that by a few seconds plus
+  the longest your code holds a connection, since one in use is closed only once it is given
+  back: connections are then replaced between uses, not cut in the middle of a query. See
+  [Connection age](/reference/connecting/#connection-age);
 - **`leak_detection_threshold`** logs a warning, with where the connection was taken, for any
   connection held longer. Code that keeps a connection across a slow call shows up there before
   it drains the pool. Keep it longer than your slowest normal query, or normal work shows up too.
