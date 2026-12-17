@@ -1,11 +1,12 @@
-//! `max_lifetime`, a connection's age limit (Java's `maxLifetime`, HikariCP's), on each database,
-//! as bb8 0.9.1, the pool, keeps it:
+//! `max_lifetime`, a connection's age limit (Java's `maxLifetime`, HikariCP's), on each database.
+//! As with HikariCP, a connection past it is never lent again:
 //!
-//! 1. A connection held past its lifetime and given back is closed then: never lent again.
-//! 2. One that passes its lifetime while unused is lent once more, as it is: bb8 closes unused
-//!    ones only at its check every 30 seconds, and Ekbatan's own check before lending asks the
-//!    database `SELECT 1`, not the connection's age. Given back, it is closed.
-//! 3. Left out, it is 30 minutes: a connection held as long is kept.
+//! 1. One held past its lifetime is closed when it is given back.
+//! 2. One that passes it while unused is not lent again, well before bb8's own check, every 30
+//!    seconds: Ekbatan's check before lending refuses it, with no round trip.
+//! 3. So is one given back within the last half second, which is otherwise lent without asking
+//!    the database: the age is checked first.
+//! 4. Left out, it is 30 minutes: a connection held as long is kept.
 //!
 //! Each scenario uses a pool of one connection, so "lent again" can't hide behind a second one.
 //! A connection is told apart by the server's id for its session; SQLite has no server, so a
@@ -13,7 +14,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{Cluster, GLOBAL, start};
 use diesel::sql_types::BigInt;
@@ -89,6 +90,7 @@ async fn scenarios(dialect: Dialect) {
     let say = |what: &str| println!("[{dialect:?}] {what}");
 
     // 1. Held past its lifetime, then given back: closed, never lent again.
+    let before_pool = Instant::now();
     let pool = one_connection(&cluster, Some(LIFETIME));
     let mut held = pool.acquire().await.unwrap();
     let first = id_of(&mut held).await;
@@ -101,22 +103,55 @@ async fn scenarios(dialect: Dialect) {
     );
     say("a connection held 1.3s past a 1s max_lifetime was closed when given back");
 
-    // 2. Unused past its lifetime: lent once more (bb8 closes unused ones every 30 seconds),
-    //    then closed when given back.
+    // 2. Unused past its lifetime: not lent again, though bb8's own check, 30 seconds after the
+    //    pool was made, has not run yet.
     let young = next_id(&pool).await;
     tokio::time::sleep(PAST_IT).await;
-    let once_more = next_id(&pool).await;
-    assert_eq!(
-        young, once_more,
-        "bb8 now closes an unused connection past its lifetime before lending it: say so in the \
-         docs (connecting, config files) and in max_lifetime's own"
+    let later = next_id(&pool).await;
+    assert_ne!(
+        young, later,
+        "a connection unused past its lifetime was lent again"
     );
-    let after = next_id(&pool).await;
-    assert_ne!(once_more, after, "lent once more, it was kept");
-    say("one unused past it was lent once more, as it was, and closed when given back");
+    assert!(
+        before_pool.elapsed() < Duration::from_secs(30),
+        "too slow to test this: bb8's check may have run"
+    );
+    say("one unused 1.3s past a 1s max_lifetime was not lent again, before bb8's own check");
+
     pool.close().await;
 
-    // 3. Left out, it is 30 minutes: held as long, the connection is kept.
+    // 3. Past its lifetime, but given back within the last half second, when it would be lent
+    //    without asking the database: not lent again, the age being checked first.
+    let before_open = Instant::now();
+    let pool = one_connection(&cluster, Some(LIFETIME));
+    let mut held = pool.acquire().await.unwrap();
+    let held_id = id_of(&mut held).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    let before_giving_back = Instant::now();
+    drop(held);
+    let given_back = Instant::now();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut lent = pool.acquire().await.unwrap();
+    // The case needs a connection kept when given back, so younger than its lifetime then, and
+    // asked for again within half a second of that; 0.8s + 0.3s put it past its lifetime.
+    assert!(
+        given_back - before_open < LIFETIME,
+        "too slow to test this: past its lifetime when given back"
+    );
+    assert!(
+        before_giving_back.elapsed() < Duration::from_millis(500),
+        "too slow to test this: asked for over half a second after it was given back"
+    );
+    assert_ne!(
+        held_id,
+        id_of(&mut lent).await,
+        "a connection given back 0.3s before was lent past its lifetime"
+    );
+    drop(lent);
+    say("one past its lifetime, given back 0.3s before, was not lent again");
+    pool.close().await;
+
+    // 4. Left out, it is 30 minutes: held as long, the connection is kept.
     let pool = one_connection(&cluster, None);
     let mut held = pool.acquire().await.unwrap();
     let first = id_of(&mut held).await;

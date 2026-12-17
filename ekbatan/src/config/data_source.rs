@@ -115,8 +115,8 @@ pub struct DataSourceConfig {
     pub pool_timeout: Option<Duration>,
     /// How old a connection may get before the pool closes it and opens a fresh one: 30 minutes
     /// when left out, any duration above zero. Java's `maxLifetime` (HikariCP's), Python's
-    /// `pool_recycle`. bb8 closes a connection past it when it is given back, and an unused one
-    /// at its next check, every 30 seconds: until then an unused one can still be lent.
+    /// `pool_recycle`. A connection past it is never lent again, as with HikariCP; one in use is
+    /// closed when it is given back, never in the middle of a query.
     pub max_lifetime: Option<Duration>,
     /// Extra settings for the connection, by the drivers' own names (`application_name`,
     /// `target_session_attrs`, `compression`, a SQLite PRAGMA, ...): Java's

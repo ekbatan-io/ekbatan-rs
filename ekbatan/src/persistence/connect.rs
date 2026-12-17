@@ -84,9 +84,11 @@ const MAX_LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// asked first, as the server may have closed it meanwhile.
 const CHECK_AFTER_IDLE: Duration = Duration::from_millis(500);
 
-/// A pooled connection, and when it was last given back (or opened).
+/// A pooled connection, when it was opened, and when it was last given back (or opened).
 pub(crate) struct TrackedConnection {
     connection: AnyConnection,
+    /// For `max_lifetime`: a connection this old is never lent again.
+    opened_at: Instant,
     returned_at: Instant,
     /// While lent with leak detection on: the watch that reports it if it is held too long.
     leak: Option<LeakWatch>,
@@ -155,10 +157,13 @@ impl DerefMut for TrackedConnection {
     }
 }
 
-/// bb8's manager: diesel-async's (which opens connections and asks `SELECT 1`), plus Java's
-/// half-second rule and each driver's own check of a connection's health.
+/// bb8's manager: diesel-async's (which opens connections and asks `SELECT 1`), plus HikariCP's
+/// rules: the half-second rule, each driver's own check of a connection's health, and no
+/// connection lent past `max_lifetime`.
 pub(crate) struct ConnectionManager {
     diesel: AsyncDieselConnectionManager<AnyConnection>,
+    /// The pool's `max_lifetime`, 30 minutes when left out.
+    max_lifetime: Duration,
 }
 
 impl bb8::ManageConnection for ConnectionManager {
@@ -167,20 +172,36 @@ impl bb8::ManageConnection for ConnectionManager {
 
     async fn connect(&self) -> Result<TrackedConnection, PoolError> {
         let connection = bb8::ManageConnection::connect(&self.diesel).await?;
+        let now = Instant::now();
         Ok(TrackedConnection {
             connection,
-            returned_at: Instant::now(),
+            opened_at: now,
+            returned_at: now,
             leak: None,
         })
     }
 
-    /// Before lending: a connection its driver knows is broken is thrown away (no round trip);
-    /// one given back within the last half second is lent as it is; any other is asked
-    /// `SELECT 1` first. A failed check makes bb8 throw the connection away and lend another.
+    /// Before lending: a connection its driver knows is broken is thrown away, and so is one
+    /// that has reached `max_lifetime` (neither needs a round trip); one given back within the
+    /// last half second is lent as it is; any other is asked `SELECT 1` first. A failed check
+    /// makes bb8 throw the connection away and lend another.
+    ///
+    /// The age is HikariCP's rule: it never lends a connection past its lifetime. bb8 alone
+    /// checks the age only when a connection is given back and at its check every 30 seconds,
+    /// so it would lend an unused one past it until then.
     async fn is_valid(&self, conn: &mut TrackedConnection) -> Result<(), PoolError> {
         if is_broken(&mut conn.connection) {
             return Err(PoolError::QueryError(
                 diesel::result::Error::BrokenTransactionManager,
+            ));
+        }
+        if conn.opened_at.elapsed() >= self.max_lifetime {
+            // Never shown: bb8 hands a failed check's error to the sink, which keeps only
+            // connect errors.
+            return Err(PoolError::QueryError(
+                diesel::result::Error::QueryBuilderError(
+                    "the connection reached max_lifetime".into(),
+                ),
             ));
         }
         if conn.returned_at.elapsed() < CHECK_AFTER_IDLE {
@@ -407,12 +428,15 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         let setup = setup.clone();
         Box::pin(async move { setup.connect().await })
     });
+    // Never zero: `validate` refuses it, and bb8 would panic.
+    let max_lifetime = config.max_lifetime.unwrap_or(MAX_LIFETIME);
     // The manager keeps a URL for its own use only; ours is never handed to it.
     let manager = ConnectionManager {
         diesel: AsyncDieselConnectionManager::<AnyConnection>::new_with_config(
             "set-up-by-ekbatan",
             manager_config,
         ),
+        max_lifetime,
     };
     let errors = ConnectErrors::new();
     let wait = config.pool_timeout.unwrap_or(POOL_TIMEOUT);
@@ -423,10 +447,9 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
         .max_size(config.maximum_pool_size)
         .min_idle(config.minimum_idle)
         .connection_timeout(wait)
-        // bb8 closes a connection past it when it is given back, and an unused one at its next
-        // check (every 30 seconds); until then it lends an unused one as it is. Never zero:
-        // `validate` refuses it, and bb8 would panic.
-        .max_lifetime(Some(config.max_lifetime.unwrap_or(MAX_LIFETIME)));
+        // bb8 closes a connection past it when it is given back and, unused, at its check every
+        // 30 seconds; the manager refuses to lend one past it meanwhile (`is_valid`).
+        .max_lifetime(Some(max_lifetime));
     // Unset keeps bb8's 10 minutes (`idle_timeout(None)` would keep idle connections forever).
     if let Some(idle) = config.idle_timeout {
         builder = builder.idle_timeout(Some(idle));
