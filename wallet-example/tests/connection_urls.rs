@@ -5,10 +5,13 @@
 //!   YAML and a TOML file and in code, and a `key=value` string in code.
 //!   Each host is tried in turn until one connects - by the app's pool, by the migrator, by the
 //!   distributed jobs (db-scheduler) - past a first host that refuses the connection, one no DNS
-//!   finds, and one that takes the connection and never answers (`connect_timeout` bounds each
-//!   host). When every host fails, the message gives each one's reason. The driver's choices
-//!   among them stay: `target_session_attrs=read-write` passes over a server that only reads,
-//!   `load_balance_hosts=random` tries them in a random order.
+//!   finds, and one that takes the connection and never answers (`connect_timeout`, a property
+//!   or written in the URL, bounds each try). A host name's addresses are each tried, each with
+//!   its own `connect_timeout`. When every host fails, the message gives each one's reason. The
+//!   driver's choices among them stay: `target_session_attrs=read-write` passes over a server
+//!   that only reads, `load_balance_hosts=random` tries them in a random order. The walk goes
+//!   where libpq's goes: a server reached where the connection then fails ends it, one
+//!   starting up or only reading sends it to the next host.
 //! - No login inside the URL: a `key=value` string's `user` and `password`, which tokio-postgres
 //!   read and logged in with, are refused before connecting, as a URL's are; an `@` after the
 //!   host part belongs to its value and ends no login. The password shows nowhere: in no error,
@@ -21,12 +24,13 @@
 mod common;
 
 use std::io::Write;
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use common::{GLOBAL, read_from_files, start};
+use common::{Cluster, GLOBAL, read_from_files, start};
 use diesel::sql_types::Text;
 use ekbatan::aio::AsyncDistributedJob;
 use ekbatan::distributed_jobs::{ExecutionContext, FixedDelay, IntoSchedule, JobRegistry};
@@ -382,6 +386,388 @@ async fn when_every_host_fails_each_ones_reason_is_given() {
     );
     println!("one host, dead: the driver's own message ({app})");
     holder.abort();
+    no_password_logged();
+}
+
+/// The address of a test server's `postgres://127.0.0.1:port/...` URL.
+fn address_of(cluster: &Cluster) -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], port_of(&cluster.config(GLOBAL).url)))
+}
+
+/// `localhost`'s addresses, in the order a lookup gives them; a test of a name's addresses needs
+/// two (IPv6's and IPv4's).
+async fn localhost_addresses() -> Vec<IpAddr> {
+    let addresses: Vec<IpAddr> = tokio::net::lookup_host(("localhost", 0))
+        .await
+        .unwrap()
+        .map(|address| address.ip())
+        .collect();
+    assert!(
+        addresses.len() >= 2,
+        "localhost has one address here ({addresses:?}): this test needs two"
+    );
+    addresses
+}
+
+/// What a name's first address does, in a test of a name with two.
+#[derive(Clone, Copy, Debug)]
+enum FirstAddress {
+    /// Takes the connection and never answers.
+    Silent,
+    /// Gives a connection attempt no reply at all, as a host that drops it does (broken IPv6,
+    /// say): a listener whose queue is full.
+    NoReply,
+    /// Answers the startup message: "the database system is starting up" (57P03).
+    StartingUp,
+    /// Passes the connection on to this server.
+    LeadsTo(SocketAddr),
+}
+
+/// A server at `address` (port 0: any) that does what `first` says; holds what it needs until
+/// its task is stopped.
+async fn first_address_at(
+    address: SocketAddr,
+    first: FirstAddress,
+) -> std::io::Result<(u16, tokio::task::JoinHandle<()>)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if let FirstAddress::NoReply = first {
+        let socket = match address {
+            SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+            SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+        };
+        socket.bind(address)?;
+        let listener = socket.listen(1)?;
+        let bound = listener.local_addr()?;
+        // Filled until an attempt gets no reply; never accepted.
+        let mut fillers = Vec::new();
+        while let Ok(Ok(filler)) = tokio::time::timeout(
+            Duration::from_millis(300),
+            tokio::net::TcpStream::connect(bound),
+        )
+        .await
+        {
+            fillers.push(filler);
+            assert!(fillers.len() < 64, "the queue never filled");
+        }
+        let holder = tokio::spawn(async move {
+            let _kept = (listener, fillers);
+            std::future::pending::<()>().await;
+        });
+        return Ok((bound.port(), holder));
+    }
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    let port = listener.local_addr()?.port();
+    let server = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((mut socket, _)) = listener.accept().await {
+            match first {
+                FirstAddress::NoReply | FirstAddress::Silent => held.push(socket),
+                FirstAddress::LeadsTo(target) => {
+                    tokio::spawn(async move {
+                        if let Ok(mut server) = tokio::net::TcpStream::connect(target).await {
+                            let _ = tokio::io::copy_bidirectional(&mut socket, &mut server).await;
+                        }
+                    });
+                }
+                FirstAddress::StartingUp => {
+                    tokio::spawn(async move {
+                        // A request for TLS (80877103): "no"; then the startup message.
+                        loop {
+                            let mut head = [0u8; 8];
+                            if socket.read_exact(&mut head).await.is_err() {
+                                return;
+                            }
+                            let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+                            if u32::from_be_bytes([head[4], head[5], head[6], head[7]]) == 80877103
+                            {
+                                let _ = socket.write_all(b"N").await;
+                                continue;
+                            }
+                            let mut rest = vec![0u8; (length as usize).saturating_sub(8)];
+                            if socket.read_exact(&mut rest).await.is_err() {
+                                return;
+                            }
+                            break;
+                        }
+                        let body = "SFATAL\0VFATAL\0C57P03\0Mthe database system is starting \
+                                    up\0\0";
+                        let mut out = vec![b'E'];
+                        out.extend((body.len() as u32 + 4).to_be_bytes());
+                        out.extend(body.as_bytes());
+                        let _ = socket.write_all(&out).await;
+                    });
+                }
+            }
+        }
+    });
+    Ok((port, server))
+}
+
+/// `localhost` as a name with two addresses on one port: the first does what `first` says, the
+/// second passes each connection on to `second`. The port, and what to stop afterwards.
+async fn name_with_two_addresses(
+    addresses: &[IpAddr],
+    first: FirstAddress,
+    second: SocketAddr,
+) -> (u16, [tokio::task::JoinHandle<()>; 2]) {
+    // The same port on both addresses: a few tries, in case another program holds it on one.
+    for _ in 0..20 {
+        let (port, first_server) = first_address_at((addresses[0], 0).into(), first)
+            .await
+            .unwrap();
+        match first_address_at((addresses[1], port).into(), FirstAddress::LeadsTo(second)).await {
+            Ok((_, second_server)) => return (port, [first_server, second_server]),
+            Err(_) => first_server.abort(),
+        }
+    }
+    panic!("no port free on both of localhost's addresses");
+}
+
+/// `connect_timeout` written in the URL, where libpq reads it, bounds each try as the property
+/// does: a first host that takes the connection and never answers is given up on after its own
+/// second, in a `postgres://` URL and a `key=value` string, by the app and the migrator. (tokio-
+/// postgres read the URL's as a limit on reaching the server alone: such a host was waited on
+/// for good.)
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_timeout_written_in_the_url_bounds_each_try() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let base = cluster.config(GLOBAL);
+    let live = port_of(&base.url);
+    let (silent, holder) = silent_server().await;
+    for form in ["postgres://", "key=value"] {
+        let database = format!("in_url_{}", if form == "key=value" { 2 } else { 1 });
+        cluster
+            .run_sql(GLOBAL, &format!("CREATE DATABASE {database}"))
+            .await;
+        let url = match form {
+            "postgres://" => format!(
+                "postgres://127.0.0.1:{silent},127.0.0.1:{live}/{database}?connect_timeout=1"
+            ),
+            _ => format!(
+                "host=127.0.0.1,127.0.0.1 port={silent},{live} dbname={database} \
+                 connect_timeout=1"
+            ),
+        };
+        let config = DataSourceConfig {
+            url,
+            ..base.clone()
+        };
+        let started = Instant::now();
+        let app = app_sees(&config, "current_database()").await.unwrap();
+        let took = started.elapsed();
+        let migrator = migrator_saw(&config, "current_database()", &database)
+            .await
+            .unwrap();
+        assert_eq!(
+            (app.as_str(), migrator.as_str()),
+            (&*database, &*database),
+            "{form}"
+        );
+        assert!(
+            took >= Duration::from_millis(900) && took < Duration::from_secs(5),
+            "{form}: {took:?}"
+        );
+        println!(
+            "{form}, connect_timeout=1 in the URL: past a first host that never answers after \
+             {took:.1?}, for the app and the migrator"
+        );
+    }
+    holder.abort();
+    no_password_logged();
+}
+
+/// A host name's addresses are each tried, `connect_timeout` bounding each, as libpq tries them:
+/// `localhost`'s first address takes the connection and never answers, or gives no reply at all,
+/// and its second leads to the server. The app and the migrator reach it after the first's own
+/// second, the name alone in the URL or followed by a host that is dead. (One timer for the
+/// whole name ran out on the first address: the second was never tried, and the walk went on to
+/// the next host.)
+#[tokio::test(flavor = "multi_thread")]
+async fn each_address_of_a_name_gets_its_own_try() {
+    capture_logs();
+    let cluster = start(Dialect::Postgres).await;
+    let base = cluster.config(GLOBAL);
+    let addresses = localhost_addresses().await;
+    let mut n = 0;
+    for first in [FirstAddress::Silent, FirstAddress::NoReply] {
+        for then_dead in [false, true] {
+            n += 1;
+            let (port, servers) =
+                name_with_two_addresses(&addresses, first, address_of(&cluster)).await;
+            let database = format!("addresses_{n}");
+            cluster
+                .run_sql(GLOBAL, &format!("CREATE DATABASE {database}"))
+                .await;
+            let hosts = match then_dead {
+                false => format!("localhost:{port}"),
+                true => format!("localhost:{port},127.0.0.1:1"),
+            };
+            let config = DataSourceConfig {
+                url: format!("postgres://{hosts}/{database}"),
+                data_source_properties: vec![("connect_timeout".to_owned(), "1".to_owned())],
+                ..base.clone()
+            };
+            let started = Instant::now();
+            let app = app_sees(&config, "current_database()").await.unwrap();
+            let took = started.elapsed();
+            let migrator = migrator_saw(&config, "current_database()", &database)
+                .await
+                .unwrap();
+            for server in servers {
+                server.abort();
+            }
+            assert_eq!(
+                (app.as_str(), migrator.as_str()),
+                (&*database, &*database),
+                "{first:?}, then a dead host: {then_dead}"
+            );
+            assert!(
+                took >= Duration::from_millis(900) && took < Duration::from_secs(5),
+                "{first:?}: {took:?}"
+            );
+            println!(
+                "localhost ({addresses:?}), its first address {first:?}{}: the app and the \
+                 migrator reached the server by its second address, after {took:.1?}",
+                if then_dead {
+                    ", a dead host after it"
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+    no_password_logged();
+}
+
+/// The walk goes where libpq's goes (measured against libpq 18):
+/// - a server reached where the connection then fails ends it: here a first host without
+///   the database, so the host after it - a live server - is never tried, by the app or the
+///   migrator;
+/// - a server starting up (57P03), or one only reading with `target_session_attrs=read-write`,
+///   sends it to the next host, passing over the name's other addresses: `localhost`'s first
+///   address is such a server, its second leads to server A, the next host is server B, and the
+///   app and the migrator end up on B.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_walk_goes_where_libpqs_goes() {
+    capture_logs();
+    let (a, b, reading) = tokio::join!(
+        start(Dialect::Postgres),
+        start(Dialect::Postgres),
+        start(Dialect::Postgres)
+    );
+    let base = a.config(GLOBAL);
+    // Each server says which it is.
+    for n in [1, 2] {
+        for (cluster, name) in [(&a, "A"), (&b, "B"), (&reading, "reading")] {
+            cluster
+                .run_sql(GLOBAL, &format!("CREATE DATABASE walk_{n}"))
+                .await;
+            cluster
+                .run_sql(
+                    GLOBAL,
+                    &format!("ALTER DATABASE walk_{n} SET ekbatan_test.server = '{name}'"),
+                )
+                .await;
+        }
+    }
+    reading
+        .run_sql(
+            GLOBAL,
+            "ALTER SYSTEM SET default_transaction_read_only = on",
+        )
+        .await;
+    reading.run_sql(GLOBAL, "SELECT pg_reload_conf()").await;
+
+    // A first host without the database: the walk ends there.
+    a.run_sql(GLOBAL, "CREATE DATABASE only_on_a").await;
+    let (counted, seen) = {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(AtomicU32::new(0));
+        let (counter, target) = (seen.clone(), address_of(&a));
+        let server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    if let Ok(mut server) = tokio::net::TcpStream::connect(target).await {
+                        let _ = tokio::io::copy_bidirectional(&mut socket, &mut server).await;
+                    }
+                });
+            }
+        });
+        ((port, server), seen)
+    };
+    let config = DataSourceConfig {
+        url: format!(
+            "postgres://127.0.0.1:{},127.0.0.1:{}/only_on_a",
+            address_of(&b).port(),
+            counted.0
+        ),
+        ..base.clone()
+    };
+    let app = app_sees(&config, "current_database()").await.unwrap_err();
+    let migrator = Migrator::migrate(&config, [a.migrations()])
+        .await
+        .unwrap_err();
+    for failed in [app.to_string(), migrator.to_string()] {
+        assert!(
+            failed.contains(
+                "connecting stopped at host 1: its server was reached but the connection \
+                 failed, so the host after it was not tried (as with libpq): host 1 - db error: \
+                 FATAL: database \"only_on_a\" does not exist"
+            ),
+            "{failed}"
+        );
+    }
+    assert_eq!(
+        seen.load(Ordering::SeqCst),
+        0,
+        "the host after it was tried"
+    );
+    counted.1.abort();
+    println!(
+        "a first host without the database: the app and the migrator stopped there, the live \
+         host after it untried ({app})"
+    );
+
+    // localhost's first address starting up, or only reading: the next host, not the name's
+    // second address.
+    let addresses = localhost_addresses().await;
+    for (n, first, properties) in [
+        (1, FirstAddress::StartingUp, &[][..]),
+        (
+            2,
+            FirstAddress::LeadsTo(address_of(&reading)),
+            &[("target_session_attrs", "read-write")],
+        ),
+    ] {
+        let (port, servers) = name_with_two_addresses(&addresses, first, address_of(&a)).await;
+        let config = DataSourceConfig {
+            url: format!(
+                "postgres://localhost:{port},127.0.0.1:{}/walk_{n}",
+                address_of(&b).port()
+            ),
+            data_source_properties: properties
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect(),
+            ..base.clone()
+        };
+        let which = "current_setting('ekbatan_test.server')";
+        let app = app_sees(&config, which).await.unwrap();
+        let migrator = migrator_saw(&config, which, &format!("walk-{n}"))
+            .await
+            .unwrap();
+        for server in servers {
+            server.abort();
+        }
+        assert_eq!((app.as_str(), migrator.as_str()), ("B", "B"), "{first:?}");
+        println!(
+            "localhost's first address {first:?}, its second server A, then host B: the app and \
+             the migrator went on to B, as libpq does"
+        );
+    }
     no_password_logged();
 }
 

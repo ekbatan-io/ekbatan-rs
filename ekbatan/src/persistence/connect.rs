@@ -23,8 +23,13 @@
 //!
 //! A PostgreSQL config may name several hosts (in the URL, a `key=value` string or the `host`
 //! setting): each is tried in turn, as libpq tries them, until one connects - with its own port
-//! and address, its own name for the certificate check, its own `.pgpass` line, and
-//! `connect_timeout` for each.
+//! and address, its own name for the certificate check and its own `.pgpass` line. A host name's
+//! addresses are tried in turn too, and `connect_timeout` bounds each address's try. As with
+//! libpq, the walk passes over a server it can't reach (refused, no answer, no address found);
+//! one that is starting up, or is not the kind `target_session_attrs` asks for, sends it to the
+//! next host; a server reached where the connection then fails for any other reason (a wrong
+//! password, no such database, too many clients, no TLS where TLS is required, a certificate
+//! that fails the check) ends it there, the hosts after it untried (`each_host`).
 
 use std::backtrace::Backtrace;
 use std::ops::{Deref, DerefMut};
@@ -391,6 +396,144 @@ fn timed_out(limit: Duration) -> String {
     )
 }
 
+/// Where the walk over PostgreSQL's hosts goes after one try failed: where libpq's goes (as
+/// measured against libpq 18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// The server wasn't reached - the connection refused, no answer, `connect_timeout` run out:
+    /// the name's next address, then the next host.
+    Address,
+    /// The server was reached but is no use now: it is starting up (57P03), or is not the kind
+    /// `target_session_attrs` asks for. The next host, passing over the name's other addresses.
+    Host,
+    /// The server was reached and the connection then failed - a wrong password, no such
+    /// database, too many clients, no TLS where TLS is required, a certificate that fails the
+    /// check, an answer that is no PostgreSQL's: the walk ends there, the hosts after it untried.
+    Stop,
+}
+
+/// One try at an address that failed: why, and where the walk goes next.
+struct Failed {
+    reason: String,
+    next: Next,
+}
+
+impl Failed {
+    /// A failure after the login: Ekbatan's own set-up of a session the server took.
+    fn after_login(reason: String) -> Self {
+        Failed {
+            reason,
+            next: Next::Stop,
+        }
+    }
+}
+
+/// Where libpq's walk goes after tokio-postgres's connect failed with `error`, told apart by the
+/// error itself: a server's own error (its SQLSTATE), else tokio-postgres's words for the step
+/// that failed. `tls_required`: `sslmode` is `require` or stricter.
+fn next_after(error: &tokio_postgres::Error, tls_required: bool) -> Next {
+    if let Some(db) = error.as_db_error() {
+        return if *db.code() == tokio_postgres::error::SqlState::CANNOT_CONNECT_NOW {
+            Next::Host
+        } else {
+            Next::Stop
+        };
+    }
+    let text = error.to_string();
+    // tokio-postgres's step that reaches the server, which also turns away a server of the wrong
+    // kind for `target_session_attrs`, in its own words.
+    if text.starts_with("error connecting to server") {
+        let wrong_kind = std::error::Error::source(error)
+            .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+            .is_some_and(|cause| {
+                cause.kind() == std::io::ErrorKind::PermissionDenied
+                    && matches!(
+                        cause.to_string().as_str(),
+                        "database does not allow writes" | "database is not read only"
+                    )
+            });
+        return if wrong_kind {
+            Next::Host
+        } else {
+            Next::Address
+        };
+    }
+    // With `prefer`, libpq tries the same server again without TLS; tokio-postgres can't, so the
+    // walk goes on to the next address, as it went before.
+    if text.starts_with("error performing TLS handshake") && !tls_required {
+        return Next::Address;
+    }
+    Next::Stop
+}
+
+/// One failed try, for the message when the walk ends without a connection.
+struct Tried {
+    /// The host's place as written.
+    host: usize,
+    /// The address's place among its name's, and their number, when the name has several.
+    address: Option<(usize, usize)>,
+    reason: String,
+}
+
+/// The addresses to try for one host's config, as libpq tries them: each address of a host
+/// name, looked up now; `None` alone for a config tokio-postgres is given as it is - a socket
+/// directory, an address written as `hostaddr`, or a list that goes to it whole.
+async fn addresses_of(
+    config: &tokio_postgres::Config,
+) -> Result<Vec<Option<std::net::IpAddr>>, String> {
+    use tokio_postgres::config::Host;
+    let ([Host::Tcp(name)], []) = (config.get_hosts(), config.get_hostaddrs()) else {
+        return Ok(vec![None]);
+    };
+    let port = config.get_ports().first().copied().unwrap_or(5432);
+    // tokio-postgres's own words when its lookup fails.
+    let found: Vec<_> = tokio::net::lookup_host((name.as_str(), port))
+        .await
+        .map_err(|e| format!("error connecting to server: {e}"))?
+        .map(|address| Some(address.ip()))
+        .collect();
+    if found.is_empty() {
+        return Err("error connecting to server: could not resolve any addresses".to_owned());
+    }
+    Ok(found)
+}
+
+/// The message of a walk over `hosts` hosts that found no connection: each try's reason, a host
+/// named by its place as written (its name can be a setting's value, and no value is ever
+/// printed), an address by its place among its name's. `untried`: the hosts not tried because
+/// the connection failed at the last try's server. One try alone, with no host untried,
+/// keeps the driver's own message.
+fn walk_failed(tried: &[Tried], hosts: usize, untried: usize) -> String {
+    let label = |t: &Tried| match (hosts, t.address) {
+        (1, Some((address, count))) => format!("address {address} of {count}"),
+        (_, Some((address, count))) => format!("host {}, address {address} of {count}", t.host),
+        (_, None) => format!("host {}", t.host),
+    };
+    let reasons = tried
+        .iter()
+        .map(|t| format!("{} - {}", label(t), t.reason))
+        .collect::<Vec<_>>()
+        .join("; ");
+    if untried > 0 {
+        let at = tried.last().map_or(0, |t| t.host);
+        let after = match untried {
+            1 => "the host after it was not tried".to_owned(),
+            n => format!("the {n} hosts after it were not tried"),
+        };
+        return format!(
+            "connecting stopped at host {at}: its server was reached but the connection failed, \
+             so {after} (as with libpq): {reasons}"
+        );
+    }
+    match tried {
+        [one] => one.reason.clone(),
+        _ if hosts == 1 => {
+            format!("connecting failed on the host's addresses, tried in turn: {reasons}")
+        }
+        _ => format!("connecting failed on each of the {hosts} hosts, tried in turn: {reasons}"),
+    }
+}
+
 /// Runs a tokio-postgres connection, handing its notices over; it ends when the client is
 /// dropped or the connection fails (the client then sees the failure).
 fn drive_postgres<S, T>(
@@ -468,7 +611,8 @@ pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error
 struct Setup {
     target: Target,
     cache: Option<CacheSize>,
-    /// `connect_timeout`: the most one connect (TCP, TLS, login) may take.
+    /// `connect_timeout`: the most one connect (TCP, TLS, login) may take; on PostgreSQL, each
+    /// address's try (`each_host`).
     connect_timeout: Option<Duration>,
 }
 
@@ -483,6 +627,8 @@ enum Target {
         random: bool,
         /// `None`: no TLS (`sslmode=disable`).
         tls: Option<ClientConfig>,
+        /// `connect_timeout`: the property's, else the URL's own, as libpq reads it there.
+        connect_timeout: Option<Duration>,
     },
     MySql {
         options: mysql_async::Opts,
@@ -526,10 +672,17 @@ impl Setup {
                 settings: config.sqlite_settings()?,
             },
         };
+        let connect_timeout = match &target {
+            // PostgreSQL's may be written in the URL too (`postgres`).
+            Target::Postgres {
+                connect_timeout, ..
+            } => *connect_timeout,
+            _ => config.connect_timeout()?,
+        };
         Ok(Setup {
             target,
             cache,
-            connect_timeout: config.connect_timeout()?,
+            connect_timeout,
         })
     }
 
@@ -544,9 +697,12 @@ impl Setup {
     }
 
     /// PostgreSQL's hosts tried in turn, as libpq tries them (in a random order with
-    /// `load_balance_hosts=random`): `attempt` with each host's own config, `connect_timeout`
-    /// bounding each attempt on its own, as libpq's bounds each host. The first that connects is
-    /// kept; when none does, the message gives each host's reason.
+    /// `load_balance_hosts=random`), and a host name's addresses in turn too, looked up each time
+    /// (a name can move) and shuffled with the hosts: `attempt` with each address's own config,
+    /// `connect_timeout` bounding each address's try on its own, as libpq bounds each. The first
+    /// that connects is kept. After a try fails the walk goes where libpq's goes (`Next`): on past
+    /// a server it didn't reach, to the next host past one starting up or of the wrong kind, and
+    /// nowhere past one where the connection failed. The message gives each try's reason.
     async fn each_host<T, F>(
         &self,
         hosts: &[PostgresHost],
@@ -554,38 +710,74 @@ impl Setup {
         attempt: impl Fn(tokio_postgres::Config) -> F,
     ) -> Result<T, String>
     where
-        F: Future<Output = Result<T, String>>,
+        F: Future<Output = Result<T, Failed>>,
     {
         let mut order: Vec<&PostgresHost> = hosts.iter().collect();
         if random {
             shuffle(&mut order);
         }
-        let mut failed = Vec::new();
-        for host in order {
-            let tried = attempt(host.config.clone());
-            let tried = match self.connect_timeout {
-                None => tried.await,
-                Some(limit) => tokio::time::timeout(limit, tried)
+        let mut tried = Vec::new();
+        for (done, host) in order.iter().enumerate() {
+            let found = addresses_of(&host.config);
+            let found = match self.connect_timeout {
+                None => found.await,
+                Some(limit) => tokio::time::timeout(limit, found)
                     .await
                     .unwrap_or_else(|_| Err(timed_out(limit))),
             };
-            match tried {
-                Ok(connected) => return Ok(connected),
-                Err(reason) => failed.push((host, reason)),
+            let mut addresses = match found {
+                Ok(addresses) => addresses,
+                Err(reason) => {
+                    tried.push(Tried {
+                        host: host.position,
+                        address: None,
+                        reason,
+                    });
+                    continue;
+                }
+            };
+            if random {
+                shuffle(&mut addresses);
+            }
+            let count = addresses.len();
+            for (i, address) in addresses.into_iter().enumerate() {
+                let mut config = host.config.clone();
+                if let Some(address) = address {
+                    config.hostaddr(address);
+                }
+                let outcome = attempt(config);
+                let outcome = match self.connect_timeout {
+                    None => outcome.await,
+                    Some(limit) => {
+                        tokio::time::timeout(limit, outcome)
+                            .await
+                            .unwrap_or_else(|_| {
+                                Err(Failed {
+                                    reason: timed_out(limit),
+                                    next: Next::Address,
+                                })
+                            })
+                    }
+                };
+                let failed = match outcome {
+                    Ok(connected) => return Ok(connected),
+                    Err(failed) => failed,
+                };
+                tried.push(Tried {
+                    host: host.position,
+                    address: (count > 1).then_some((i + 1, count)),
+                    reason: failed.reason,
+                });
+                match failed.next {
+                    Next::Address => {}
+                    Next::Host => break,
+                    Next::Stop => {
+                        return Err(walk_failed(&tried, hosts.len(), order.len() - done - 1));
+                    }
+                }
             }
         }
-        if let [(_, reason)] = &mut failed[..] {
-            return Err(std::mem::take(reason));
-        }
-        let reasons: Vec<String> = failed
-            .iter()
-            .map(|(host, reason)| format!("host {} - {reason}", host.position))
-            .collect();
-        Err(format!(
-            "connecting failed on each of the {} hosts, tried in turn: {}",
-            failed.len(),
-            reasons.join("; ")
-        ))
+        Err(walk_failed(&tried, hosts.len(), 0))
     }
 
     /// A `DriverConnection`: the steps of `connect_now`, without Diesel's wrapper and with
@@ -605,11 +797,17 @@ impl Setup {
             message
         };
         match &self.target {
-            Target::Postgres { hosts, random, tls } => {
+            Target::Postgres {
+                hosts, random, tls, ..
+            } => {
                 let (client, notices) = self
                     .each_host(hosts, *random, |config| async move {
-                        let failed =
-                            |e: &tokio_postgres::Error| channel_binding_said(&config, chain(e));
+                        let tls_required =
+                            config.get_ssl_mode() == tokio_postgres::config::SslMode::Require;
+                        let failed = |e: &tokio_postgres::Error| Failed {
+                            reason: channel_binding_said(&config, chain(e)),
+                            next: next_after(e, tls_required),
+                        };
                         let (client, notices) = match tls {
                             None => {
                                 let (client, connection) = config
@@ -630,7 +828,7 @@ impl Setup {
                             client
                                 .batch_execute(statement)
                                 .await
-                                .map_err(|e| chain(&e))?;
+                                .map_err(|e| Failed::after_login(chain(&e)))?;
                         }
                         Ok((client, notices))
                     })
@@ -696,11 +894,17 @@ impl Setup {
         };
         let bad = |error: &dyn std::error::Error| ConnectionError::BadConnection(message(error));
         let mut connection = match &self.target {
-            Target::Postgres { hosts, random, tls } => {
+            Target::Postgres {
+                hosts, random, tls, ..
+            } => {
                 let connection = self
                     .each_host(hosts, *random, |config| async move {
-                        let failed =
-                            |e: &tokio_postgres::Error| channel_binding_said(&config, message(e));
+                        let tls_required =
+                            config.get_ssl_mode() == tokio_postgres::config::SslMode::Require;
+                        let failed = |e: &tokio_postgres::Error| Failed {
+                            reason: channel_binding_said(&config, message(e)),
+                            next: next_after(e, tls_required),
+                        };
                         let connected = match tls {
                             None => {
                                 let (client, connection) = config
@@ -723,7 +927,7 @@ impl Setup {
                                 .await
                             }
                         };
-                        connected.map_err(|e| e.to_string())
+                        connected.map_err(|e| Failed::after_login(e.to_string()))
                     })
                     .await
                     .map_err(ConnectionError::BadConnection)?;
@@ -1119,10 +1323,19 @@ fn postgres(config: &DataSourceConfig) -> Result<Target, Error> {
         tls.alpn_protocols = vec![b"postgresql".to_vec()];
         tls
     });
+    // `connect_timeout`: the property, else the URL's own, which libpq reads there too (tokio-
+    // postgres read it as a limit on reaching the server alone, so a server that took the
+    // connection and never answered was waited on). Ekbatan's own timer is the one limit, on
+    // each address's whole try (`each_host`): the hosts' configs carry none (`without_hosts`).
+    let connect_timeout = match config.property("connect_timeout") {
+        Some(_) => config.connect_timeout()?,
+        None => every.get_connect_timeout().copied(),
+    };
     Ok(Target::Postgres {
         hosts: per_host(&every, &pg, from_pgpass),
         random: pg.get_load_balance_hosts() == tokio_postgres::config::LoadBalanceHosts::Random,
         tls,
+        connect_timeout,
     })
 }
 
@@ -1210,10 +1423,10 @@ fn per_host(
 }
 
 /// The URL or `key=value` string tokio-postgres is given, without its hosts, ports and
-/// addresses: what every host's config shares. An empty login before an `@` stays, as
-/// tokio-postgres reads it.
+/// addresses: what every host's config shares. Without `connect_timeout` too: Ekbatan's own timer
+/// bounds each try (`each_host`). An empty login before an `@` stays, as tokio-postgres reads it.
 fn without_hosts(url: &str, is_url: bool) -> String {
-    const NAMES: [&str; 3] = ["host", "hostaddr", "port"];
+    const NAMES: [&str; 4] = ["host", "hostaddr", "port", "connect_timeout"];
     if !is_url {
         return match crate::config::conninfo_pieces(url) {
             Some(pieces) => pieces
@@ -2245,5 +2458,303 @@ mod tests {
             )
         );
         assert!(took >= Duration::from_millis(300), "{took:?}");
+    }
+
+    /// `connect_timeout`: the property's, else the URL's own, which libpq reads there too (tokio-
+    /// postgres read the URL's as a limit on reaching the server alone). A property wins, `0` (no
+    /// limit) too; zero or less in the URL is no limit, as with libpq. The hosts' configs carry
+    /// none for tokio-postgres: Ekbatan's own timer bounds each try.
+    #[test]
+    fn connect_timeout_is_the_propertys_else_the_urls() {
+        for (url, properties, expected) in [
+            ("postgres://h1,h2/app?connect_timeout=7", &[][..], Some(7)),
+            ("host=h1,h2 dbname=app connect_timeout=7", &[], Some(7)),
+            (
+                "postgres://h1/app?connect_timeout=7",
+                &[("connect_timeout", "3")],
+                Some(3),
+            ),
+            (
+                "postgres://h1/app?connect_timeout=7",
+                &[("connect_timeout", "0")],
+                None,
+            ),
+            ("postgres://h1/app?connect_timeout=0", &[], None),
+            ("postgres://h1/app?connect_timeout=-1", &[], None),
+            ("postgres://h1/app", &[("connect_timeout", "4")], Some(4)),
+            ("postgres://h1/app", &[], None),
+        ] {
+            let mut config = DataSourceConfig::new(Dialect::Postgres, url, 1);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            let setup = Setup::from_config(&config).unwrap();
+            assert_eq!(
+                setup.connect_timeout,
+                expected.map(Duration::from_secs),
+                "{url} {properties:?}"
+            );
+            let Target::Postgres { hosts, .. } = &setup.target else {
+                panic!("a PostgreSQL target");
+            };
+            for host in hosts {
+                assert_eq!(host.config.get_connect_timeout(), None, "{url}");
+            }
+        }
+    }
+
+    /// The message of a walk that found no connection: one try alone is the driver's own
+    /// message; else each try's reason, a host by its place as written, an address by its place
+    /// among its name's. A walk a server ended says so, and how many hosts it left untried.
+    #[test]
+    fn a_walk_without_a_connection_gives_each_trys_reason() {
+        let t = |host, address, reason: &str| Tried {
+            host,
+            address,
+            reason: reason.to_owned(),
+        };
+        assert_eq!(walk_failed(&[t(1, None, "refused")], 1, 0), "refused");
+        assert_eq!(
+            walk_failed(
+                &[
+                    t(1, None, "refused"),
+                    t(2, None, "no address"),
+                    t(3, None, "timed out")
+                ],
+                3,
+                0
+            ),
+            "connecting failed on each of the 3 hosts, tried in turn: host 1 - refused; host 2 - \
+             no address; host 3 - timed out"
+        );
+        assert_eq!(
+            walk_failed(
+                &[
+                    t(1, Some((1, 2)), "timed out"),
+                    t(1, Some((2, 2)), "refused")
+                ],
+                1,
+                0
+            ),
+            "connecting failed on the host's addresses, tried in turn: address 1 of 2 - timed \
+             out; address 2 of 2 - refused"
+        );
+        assert_eq!(
+            walk_failed(&[t(1, None, "db error: FATAL: too many")], 3, 2),
+            "connecting stopped at host 1: its server was reached but the connection failed, \
+             so the 2 hosts after it were not tried (as with libpq): host 1 - db error: FATAL: \
+             too many"
+        );
+        assert_eq!(
+            walk_failed(
+                &[
+                    t(1, None, "refused"),
+                    t(2, Some((1, 2)), "db error: FATAL: no such database")
+                ],
+                3,
+                1
+            ),
+            "connecting stopped at host 2: its server was reached but the connection failed, \
+             so the host after it was not tried (as with libpq): host 1 - refused; host 2, \
+             address 1 of 2 - db error: FATAL: no such database"
+        );
+    }
+
+    /// A fake PostgreSQL server at `address` (port 0: any), counting the connections it takes.
+    /// With a reply, it says "no" to TLS, reads the startup message and answers a FATAL error
+    /// with that SQLSTATE and message; without one it never answers.
+    async fn fake_server(
+        address: std::net::SocketAddr,
+        reply: Option<(&'static str, &'static str)>,
+    ) -> std::io::Result<(
+        u16,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    )> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let port = listener.local_addr()?.port();
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = seen.clone();
+        let server = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let Some((code, message)) = reply else {
+                    held.push(socket);
+                    continue;
+                };
+                tokio::spawn(async move {
+                    loop {
+                        let mut head = [0u8; 8];
+                        if socket.read_exact(&mut head).await.is_err() {
+                            return;
+                        }
+                        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
+                        let request = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+                        // A request for TLS (80877103) or GSS encryption (80877104): "no".
+                        if request == 80877103 || request == 80877104 {
+                            if socket.write_all(b"N").await.is_err() {
+                                return;
+                            }
+                            continue;
+                        }
+                        let mut rest = vec![0u8; (length as usize).saturating_sub(8)];
+                        if socket.read_exact(&mut rest).await.is_err() {
+                            return;
+                        }
+                        break;
+                    }
+                    let body = format!("SFATAL\0VFATAL\0C{code}\0M{message}\0\0");
+                    let mut out = vec![b'E'];
+                    out.extend((body.len() as u32 + 4).to_be_bytes());
+                    out.extend(body.as_bytes());
+                    let _ = socket.write_all(&out).await;
+                });
+            }
+        });
+        Ok((port, seen, server))
+    }
+
+    /// A server reached where the connection then fails ends the walk there, as libpq's does -
+    /// a wrong password, no such database, too many clients, no TLS where TLS is required - the
+    /// host after it never tried. One starting up (57P03) sends the walk on to the next host,
+    /// as libpq's.
+    #[tokio::test]
+    async fn the_walk_ends_at_a_server_where_the_connection_fails() {
+        let any = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        let (next, seen, next_server) = fake_server(any, None).await.unwrap();
+        for (code, message, tls, stops) in [
+            (
+                "28P01",
+                "password authentication failed for user \"app\"",
+                "prefer",
+                true,
+            ),
+            ("3D000", "database \"x\" does not exist", "prefer", true),
+            ("53300", "sorry, too many clients already", "disable", true),
+            (
+                "57P03",
+                "the database system is starting up",
+                "prefer",
+                false,
+            ),
+            // The server says "no" to TLS, which `require` must have.
+            (
+                "57P03",
+                "the database system is starting up",
+                "require",
+                true,
+            ),
+        ] {
+            let (first, _, first_server) = fake_server(any, Some((code, message))).await.unwrap();
+            let before = seen.load(Ordering::SeqCst);
+            let mut config = DataSourceConfig::new(
+                Dialect::Postgres,
+                format!("postgres://127.0.0.1:{first},127.0.0.1:{next}/x"),
+                1,
+            );
+            config.username = Some("app".to_owned());
+            config.data_source_properties = vec![
+                ("connect_timeout".to_owned(), "1".to_owned()),
+                ("sslmode".to_owned(), tls.to_owned()),
+            ];
+            let failed = driver_connection(&config).await.err().unwrap().to_string();
+            let next_tried = seen.load(Ordering::SeqCst) > before;
+            first_server.abort();
+            if stops {
+                assert!(
+                    !next_tried,
+                    "{code}, sslmode={tls}: the next host was tried"
+                );
+                let reason = match tls {
+                    "require" => {
+                        "error performing TLS handshake: server does not support TLS".to_owned()
+                    }
+                    _ => format!("db error: FATAL: {message}"),
+                };
+                assert_eq!(
+                    failed,
+                    format!(
+                        "no database connection: connecting stopped at host 1: its server was \
+                         reached but the connection failed, so the host after it was not tried \
+                         (as with libpq): host 1 - {reason}"
+                    )
+                );
+            } else {
+                assert!(next_tried, "{code}: the next host was not tried");
+                assert_eq!(
+                    failed,
+                    format!(
+                        "no database connection: connecting failed on each of the 2 hosts, tried \
+                         in turn: host 1 - db error: FATAL: {message}; host 2 - connecting timed \
+                         out after 1s (connect_timeout)"
+                    )
+                );
+            }
+        }
+        next_server.abort();
+    }
+
+    /// A host name's addresses are each tried, each with its own `connect_timeout`, as libpq
+    /// tries them: `localhost`'s first address takes the connection and never answers, so after
+    /// its own second the next address is tried (here a server starting up). A timer for the
+    /// whole name ran out on the first address, and the next was never tried.
+    #[tokio::test]
+    async fn each_address_of_a_name_gets_its_own_try() {
+        let addresses: Vec<std::net::IpAddr> = tokio::net::lookup_host(("localhost", 0))
+            .await
+            .unwrap()
+            .map(|address| address.ip())
+            .collect();
+        assert!(
+            addresses.len() >= 2,
+            "localhost has one address here ({addresses:?}): this test needs two"
+        );
+        // The same port on both addresses: a few tries, in case another program holds it.
+        let mut servers = None;
+        for _ in 0..20 {
+            let (port, _, silent) = fake_server((addresses[0], 0).into(), None).await.unwrap();
+            match fake_server(
+                (addresses[1], port).into(),
+                Some(("57P03", "the database system is starting up")),
+            )
+            .await
+            {
+                Ok((_, seen, starting)) => {
+                    servers = Some((port, silent, seen, starting));
+                    break;
+                }
+                Err(_) => silent.abort(),
+            }
+        }
+        let (port, silent, seen, starting) = servers.expect("one port free on both addresses");
+        let mut config = DataSourceConfig::new(
+            Dialect::Postgres,
+            format!("postgres://localhost:{port}/x"),
+            1,
+        );
+        config.username = Some("app".to_owned());
+        config.data_source_properties = vec![("connect_timeout".to_owned(), "1".to_owned())];
+        let started = Instant::now();
+        let failed = driver_connection(&config).await.err().unwrap().to_string();
+        let took = started.elapsed();
+        silent.abort();
+        starting.abort();
+        assert_eq!(seen.load(Ordering::SeqCst), 1, "{failed}");
+        let count = addresses.len();
+        assert_eq!(
+            failed,
+            format!(
+                "no database connection: connecting failed on the host's addresses, tried in \
+                 turn: address 1 of {count} - connecting timed out after 1s (connect_timeout); \
+                 address 2 of {count} - db error: FATAL: the database system is starting up"
+            )
+        );
+        assert!(
+            took >= Duration::from_millis(900) && took < Duration::from_secs(5),
+            "{took:?}"
+        );
     }
 }

@@ -668,8 +668,10 @@ async fn postgres_tls_and_certificate_checks() {
 /// Several hosts with `sslmode=verify-full`: each host's own name is checked against the
 /// server's certificate, as libpq checks it. The certificate, signed by a CA made when the
 /// container starts, is valid for `127.0.0.1` alone. The hosts `localhost` and `127.0.0.1` reach
-/// the same server (`hostaddr` 127.0.0.1 for both): `localhost` is refused by the name check,
-/// `127.0.0.1` passes it - for the app's connections and the migrations' alike.
+/// the same server (`hostaddr` 127.0.0.1 for both): `127.0.0.1` passes the name check;
+/// `localhost` fails it, and the walk ends there, as libpq's does (measured: libpq 18 tries no
+/// host after one whose certificate fails the check) - for the app's connections and the
+/// migrations' alike.
 #[tokio::test(flavor = "multi_thread")]
 async fn postgres_verify_full_checks_each_hosts_own_name() {
     let container = Postgres::default()
@@ -739,13 +741,37 @@ async fn postgres_verify_full_checks_each_hosts_own_name() {
         .to_string();
     assert!(refused.contains("not valid for name"), "{refused}");
 
-    // localhost first: refused by its name; then 127.0.0.1, which passes.
-    let both = checked(&format!("localhost:{port},127.0.0.1:{port}"));
-    assert_eq!(session_tls(&both, encrypted).await.unwrap(), "true");
-    assert_eq!(sessions.record(&both, encrypted).await.unwrap(), "true");
+    // 127.0.0.1 first: it passes.
+    let passes = checked(&format!("127.0.0.1:{port},localhost:{port}"));
+    assert_eq!(session_tls(&passes, encrypted).await.unwrap(), "true");
+    assert_eq!(sessions.record(&passes, encrypted).await.unwrap(), "true");
+    // localhost first: refused by its name, and the walk ends there, as libpq's does; 127.0.0.1
+    // after it is not tried.
+    let stops = checked(&format!("localhost:{port},127.0.0.1:{port}"));
+    let app = session_tls(&stops, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    let migrations = sessions
+        .record(&stops, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(!refused.contains("wallet-secret"), "{refused}");
+        assert!(
+            refused.contains(
+                "connecting stopped at host 1: its server was reached but the connection failed, \
+                 so the host after it was not tried (as with libpq): host 1 - error performing \
+                 TLS handshake"
+            ) && refused.contains("not valid for name"),
+            "{refused}"
+        );
+    }
     println!(
-        "PostgreSQL, verify-full, hosts localhost then 127.0.0.1 on one server: localhost refused \
-         by the name check ({refused}), 127.0.0.1 connected encrypted - app and migrations"
+        "PostgreSQL, verify-full, one server as 127.0.0.1 and as localhost: 127.0.0.1 first \
+         connected encrypted; localhost first refused by the name check ({refused}), the walk \
+         ending there as libpq's does ({app}) - app and migrations"
     );
 
     // A dead first host, then localhost: both fail, each for its own reason.
