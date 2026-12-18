@@ -11,7 +11,7 @@ lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fu
 | --- | --- |
 | dialect | `Dialect::MySql` |
 | driver | mysql_async, through diesel-async |
-| url | `mysql://host:3306/db`, in code and in a config file alike |
+| url | `mysql://host:3306/db`, in code and in a config file alike; [several hosts](/reference/connecting/#several-hosts): `mysql://db1,db2:3307/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `CHAR(36) CHARACTER SET ascii` |
 | json | `JSON` |

@@ -32,7 +32,7 @@ start empty and keep the pool's defaults.
 | field | default | what it is |
 | --- | --- | --- |
 | `dialect` | - | `Dialect::Postgres`, `Dialect::MySql`, `Dialect::MariaDb` or `Dialect::Sqlite` |
-| `url` | - | `postgres://host:port/database` (or `postgresql://`), `mysql://host:port/database` for MySQL, `mariadb://host:port/database` (or `mysql://`) for MariaDB. No login and no secret in it. PostgreSQL's may name [several hosts](#several-hosts), MySQL's and MariaDB's one. For SQLite, `sqlite://<path>` - see [A SQLite file](#a-sqlite-file). No other form is read - see [From a URL](#from-a-url) |
+| `url` | - | `postgres://host:port/database` (or `postgresql://`), `mysql://host:port/database` for MySQL, `mariadb://host:port/database` (or `mysql://`) for MariaDB. No login and no secret in it. PostgreSQL's, MySQL's and MariaDB's may name [several hosts](#several-hosts). For SQLite, `sqlite://<path>` - see [A SQLite file](#a-sqlite-file). No other form is read - see [From a URL](#from-a-url) |
 | `username` | `None` | the user to log in as. A blank one is refused. Left out, see [No username](#no-username). SQLite has no login: refused there |
 | `password` | `None` | the login password. Leave it out for a login that has none, and on SQLite |
 | `maximum_pool_size` | - (10 in a config file) | the most connections the pool opens. At least 1 |
@@ -190,8 +190,61 @@ the check stops connecting) and `.pgpass` line; `target_session_attrs` and `load
 on two servers. The other stop and next-host cases (a wrong password, too many clients, no TLS
 where it is required, a server starting up) against a fake server: `ekbatan`'s unit tests.
 
-MySQL and MariaDB take one host. mysql_async, their driver here, reads one host from a URL, so a
-URL naming several is refused, with that reason. (Java's MySQL and MariaDB drivers read several.)
+MySQL and MariaDB take several hosts too, in a `mysql://` or `mariadb://` URL, in code or in a
+config file: `mysql://db1:3306,db2:3307/wallet`. A host written without a port is on 3306.
+mysql_async, their driver here, reads one host from a URL, so Ekbatan reads the list and gives
+mysql_async one host at a time. The app's connections, the migrator's and the distributed jobs'
+all try them in turn: each host with its own name for the certificate check
+(`sslmode=verify_identity`), and a host name's addresses each tried in turn, each with its own
+`connect_timeout`. Set `connect_timeout` here too, for the same reason as above.
+
+**When the next host is tried** on MySQL and MariaDB, as Java's two drivers go when they fail
+over (MySQL Connector/J after the first host, MariaDB Connector/J's `sequential:` form; measured
+against both):
+
+| what happened | what is tried next |
+| --- | --- |
+| no server reached: the connection refused, no answer within `connect_timeout`, no address found | the host's next address, then the next host |
+| a server reached that failed before it answered the login: it hung up, it is not MySQL, TLS failed or is missing where `sslmode` requires it, a certificate failed the check | the next host |
+| a server that says "not now": too many connections, shutting down (SQLSTATE class `08`), MySQL's offline mode | the next host |
+| a server that only reads, for a pool that writes (below) | the next host |
+| any other answer from the server: a wrong password, no such database | nothing: connecting stops there, and the hosts after it are not tried |
+
+**A server that only reads is passed over** by a pool that writes, when the URL names several
+hosts. After connecting, Ekbatan asks `SELECT @@global.read_only, @@global.innodb_read_only`; if
+either is on, it closes the connection and tries the next host. So after a failover, when the old
+primary has become a replica that only reads, the app finds the new primary wherever it is in the
+list. The app's pools, the migrator and the jobs write. A shard's `secondary_config`, a replica,
+reads, and takes a server that only reads. The `target_session_attrs` setting, libpq's name as on
+PostgreSQL, changes this: `read-write` checks (with one host too), `any` doesn't. A replica's pool
+made in code with `ConnectionProvider::from_config` needs `target_session_attrs: any`.
+
+When no host connects, the error gives each try's reason, as on PostgreSQL. When a server stopped
+it:
+
+```
+no database connection: connecting stopped at host 1: its server was reached but the
+connection failed, so the host after it was not tried: host 1 - Server error: `ERROR 1045
+(28000): Access denied for user 'wallet'@'10.0.0.7' (using password: YES)'
+```
+
+Where Java's drivers differ: Connector/J goes on past any error at the first host, and MariaDB's
+plain form (`jdbc:mariadb://h1,h2`) past any error anywhere; both try the whole list again, up to
+120 times, and MariaDB's skips hosts that failed lately. Connector/J makes a connection to a later
+host read-only (`failOverReadOnly`). Ekbatan stops at a login turned down wherever it is, goes
+through the list once per new connection (the pool tries again for its caller until
+`pool_timeout`), checks whether the server only reads instead, and has no random order (their
+`loadbalance:`; `load_balance_hosts` is PostgreSQL's).
+
+Tested on MySQL 8.4 and MariaDB 11.8 (`wallet-example/tests/mysql_hosts.rs`, `tls.rs`): a first
+host that refuses the connection, one no DNS finds, and one that never answers, each followed by
+a live one, from a YAML and a TOML file and in code, for the app and the migrator; the
+distributed jobs past a dead first host; a wrong password, an unknown database, and a refused
+host then a wrong password (connecting stops); too many connections, said during the login and
+in place of the server's greeting (the next host); a server that only reads, passed over by the
+app and the migrator, taken with `target_session_attrs=any` and by a shard's secondary; a name
+whose first address never answers, gives no reply, or turns the login down; every host dead; each
+host's own certificate name. The other cases against fake servers: `ekbatan`'s unit tests.
 
 ### A SQLite file
 
@@ -319,7 +372,7 @@ Ekbatan reads these itself, as it always has.
 | `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
 | `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet`. A `TimeZone` here is overridden: each session is in UTC - see [Always UTC](/reference/multi-database/#always-utc) |
-| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit. On PostgreSQL it can be written in the URL too (a setting wins), and with several hosts, or a host name with several addresses, it bounds each address's try |
+| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit. With several hosts, or a host name with several addresses, it bounds each address's try. On PostgreSQL it can be written in the URL too (a setting wins) |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):
 
@@ -334,6 +387,7 @@ Ekbatan reads these itself, as it always has.
 | `timezone` | the session's `time_zone`. Each session is set to `+00:00` (UTC) unless told otherwise; leave it - see [Always UTC](/reference/multi-database/#always-utc) |
 | `init_command` | one SQL statement run on every new connection, after the settings above: `SET SESSION wait_timeout = 600` |
 | `connect_timeout` | as above |
+| `target_session_attrs` | `read-write`: pass over a server that only reads; `any`: don't. Left out, a pool that writes checks when the URL names several hosts, a replica's doesn't - see [Several hosts](#several-hosts) |
 
 **SQLite** (`SQLITE_PROPERTIES`), each set on every new connection, its name in any letter case:
 

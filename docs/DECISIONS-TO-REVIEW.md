@@ -2774,3 +2774,77 @@ EKB-0179; docs, website, ledger and this section in EKB-0180.
    failed, so the host after it was not tried (as with libpq): host 1 - ...". Not taken: "the
    server turned the connection down", untrue when it is Ekbatan's side that refuses the
    server's certificate.
+
+## MySQL and MariaDB: several hosts (EKB-0181-)
+
+The user's decision of 2026-12-18 ("yes"): MySQL and MariaDB get several hosts in one URL, as
+PostgreSQL has them, starting from what Java's two drivers do (MySQL Connector/J 26.10.0 and
+MariaDB Connector/J 4.0.0, the versions Ekbatan Java uses), measured case by case on MySQL 8.4,
+MariaDB 11.8 and fake servers, then run again beside Ekbatan: `docs/MYSQL-HOSTS-LEDGER.md`.
+Items 1 and 4 are the ones to look at; the rest follow from them or from the PostgreSQL work.
+
+1. **Where the walk goes after a try fails: the rule of Java's drivers when they fail over**
+   (Connector/J after the first host, MariaDB Connector/J's `sequential:` form everywhere). A
+   server not reached: the name's next address, then the next host. A server reached that failed
+   before it answered the login (it hung up, it is not MySQL, TLS failed or is missing where
+   required, a certificate failed the check): the next host. A server's "not now" (SQLSTATE class
+   `08`: too many connections, shutting down): the next host. Any other answer (a wrong password,
+   no such database), or Ekbatan's own session set-up failing: the walk stops there. **To look at:** Java's default forms differ - Connector/J goes
+   on past any error at the first host, and MariaDB's plain `jdbc:mariadb://h1,h2` past any error
+   anywhere. Taken anyway: a refused login is an answer from a server that is up; replicas share
+   their accounts, so the next one refuses too, and going on hides the real error behind the
+   last host's. It is also PostgreSQL's rule (libpq's), so the two read alike.
+2. **An answer that came without its state has the state of its code**, from MySQL's own table as
+   Connector/J carries it (24 codes in class `08`: 1040, 1053, the network errors ...). Measured:
+   a real server with every slot taken, the admin's too, sends "Too many connections" in place of
+   its greeting with no state; mysql_async then says HY000. Connector/J takes 08004 from the code
+   and goes on; MariaDB's plain form goes on; MariaDB's `sequential:` form stops
+   (`SQLException[HY000/1040]`), while the same error during the login (08004) sends all three
+   on. Taken: on, as two of the three, and as the error means. A state the server did send wins.
+3. **MySQL's offline mode (3032, HY000) sends the walk on**: the server turns away all but its
+   admins for now, as PostgreSQL's "starting up" (57P03), which libpq passes over. Connector/J
+   goes on past it at the first host only (any error there); after it, HY000 stops it.
+4. **A pool that writes passes over a server that only reads, by default, when the URL names
+   several hosts.** After connecting, `SELECT @@global.read_only, @@global.innodb_read_only`;
+   either on, the connection is closed and the next host tried. On for the app's pools
+   (`ConnectionProvider::from_config`), the migrator and the jobs; off for a shard's
+   `secondary_config` (`ConnectionProvider::replica_from_config`, crate-only, used by
+   `from_sharding_config`). `target_session_attrs` changes it: `read-write` checks (one host
+   too), `any` doesn't. **To look at:** PostgreSQL's default stays libpq's `any`, and neither Java
+   driver checks (Connector/J marks a connection to a later host read-only instead, item 7).
+   Taken: after a failover the old primary is often a replica at host 1; without the check the
+   app lands there and every write fails although a writable primary is in the list. The cost:
+   one query per new connection, only with several hosts. Not taken: the check off by default
+   (as libpq), which leaves that trap. A replica's pool made in code with `from_config` needs
+   `target_session_attrs: any`; the message of a server passed over says so, and the docs.
+   Not taken: a public `replica_from_config`, more API for a case the setting covers.
+5. **`target_session_attrs` is the name**, libpq's, already PostgreSQL's here, with the two
+   values that mean something on MySQL: `any` and `read-write`, in that letter case as libpq's.
+   Any other value is refused when the config is read, the value not repeated. Not taken: a name
+   of Ekbatan's own, or Connector/J's (it has no such setting).
+6. **Each address of a host name its own try and its own `connect_timeout`**, as on PostgreSQL:
+   Ekbatan looks the name up and gives mysql_async one address (`resolved_ips`), the name kept
+   for the certificate check. Connector/J gives up on a name after a timeout at its first
+   address, and MariaDB shares one limit among a name's addresses; both measured (H14, H15).
+   The session's set-up (Ekbatan's `SET`s, `init_command`) is part of each try, under its
+   `connect_timeout`, as PostgreSQL's set-up is; with one host the limit covers what it always
+   covered.
+7. **No retry rounds, no deny list, no remembered address, no read-only marking.** Java's
+   drivers try the whole list up to 120 times (`retriesAllDown`), MariaDB's skips hosts that
+   failed lately and tries a name's last good address first, and Connector/J makes a connection
+   to a later host read-only (`failOverReadOnly`). Each new connection here walks the list once
+   from host 1, and the pool tries again for its caller until `pool_timeout`: no state hidden
+   between connections. The read-only check (item 4) instead of the marking.
+8. **No random order** for MySQL and MariaDB (Java's `loadbalance:` form): not asked for, and it
+   would need a name; `load_balance_hosts` stays PostgreSQL's.
+9. **The host list is split as Ekbatan's own check reads the host part** (Java's reading, which
+   the check already used to count hosts): `(host=a,port=1)` is one host, however many commas.
+   An empty host (`mysql://h1,/db`) goes to mysql_async as written, as one host's URL does: it
+   and Connector/J read it as the local machine. Not refused: no rule Java has.
+10. **One wording for a walk a server ended**, on every database: "connecting stopped at host 1:
+    its server was reached but the connection failed, so the host after it was not tried: ...",
+    without PostgreSQL's "(as with libpq)". Not taken: "its server turned the connection down",
+    untrue when Ekbatan's `init_command` is what failed.
+11. **mysql_async's words are kept**, its prefix twice included ("Input/output error:
+    Input/output error: Connection refused"), and given to a lookup Ekbatan does itself, so a
+    URL of one host says what it said before.
