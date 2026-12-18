@@ -30,8 +30,18 @@
 //! next host; a server reached where the connection then fails for any other reason (a wrong
 //! password, no such database, too many clients, no TLS where TLS is required, a certificate
 //! that fails the check) ends it there, the hosts after it untried (`each_host`).
+//!
+//! A MySQL or MariaDB URL may name several hosts too. mysql_async reads one host from a URL, so
+//! Ekbatan splits the list and gives it one host, and one address of a host name, at a time, the
+//! name kept for the certificate check; `connect_timeout` bounds each try. The walk goes where
+//! Java's drivers go when they fail over (`next_after_mysql`): on past a server it can't reach,
+//! one that failed before it answered the login, and one that says "not now" (too many
+//! connections, shutting down, offline); any other answer, or the session's set-up failing, ends
+//! it. A pool that writes passes over a server that only reads (`only_reads`), unless
+//! `target_session_attrs` says otherwise.
 
 use std::backtrace::Backtrace;
+use std::net::IpAddr;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -375,12 +385,13 @@ const MYSQL_SETUP: [&str; 4] = [
 pub(crate) async fn driver_connection(
     config: &DataSourceConfig,
 ) -> Result<DriverConnection, Error> {
-    let setup = Setup::from_config(config)?;
+    // The migrator's and the jobs' set-up: they write.
+    let setup = Setup::from_config(config, Role::Writes)?;
     config.warn_without_username();
     let connect = setup.connect_driver();
     let connected = match (&setup.target, setup.connect_timeout) {
-        // PostgreSQL's hosts are each given `connect_timeout` on their own (`each_host`).
-        (Target::Postgres { .. }, _) | (_, None) => connect.await,
+        // Each try at a host's address is given `connect_timeout` on its own (`each_host`).
+        (Target::Postgres { .. } | Target::MySql { .. }, _) | (_, None) => connect.await,
         (_, Some(limit)) => tokio::time::timeout(limit, connect)
             .await
             .unwrap_or_else(|_| Err(timed_out(limit))),
@@ -475,27 +486,247 @@ struct Tried {
     reason: String,
 }
 
-/// The addresses to try for one host's config, as libpq tries them: each address of a host
-/// name, looked up now; `None` alone for a config tokio-postgres is given as it is - a socket
-/// directory, an address written as `hostaddr`, or a list that goes to it whole.
-async fn addresses_of(
-    config: &tokio_postgres::Config,
-) -> Result<Vec<Option<std::net::IpAddr>>, String> {
-    use tokio_postgres::config::Host;
-    let ([Host::Tcp(name)], []) = (config.get_hosts(), config.get_hostaddrs()) else {
+/// One host of a walk over several (`Setup::each_host`): its place as written, the addresses to
+/// try, and its options for one of them.
+trait WalkHost {
+    /// What one try connects with.
+    type Options;
+    /// 1 for the first host written, 2 for the second ...
+    fn position(&self) -> usize;
+    /// The addresses to try: each of a host name's, looked up now; `None` alone for a host tried
+    /// as it is written. A failed lookup's reason, in the driver's words.
+    fn addresses(&self) -> impl Future<Output = Result<Vec<Option<IpAddr>>, String>> + Send;
+    /// The options for one try: at `address`, or as written for `None`.
+    fn at(&self, address: Option<IpAddr>) -> Self::Options;
+}
+
+impl WalkHost for PostgresHost {
+    type Options = tokio_postgres::Config;
+
+    fn position(&self) -> usize {
+        self.position
+    }
+
+    /// As libpq tries them: each address of a host name; `None` alone for a config
+    /// tokio-postgres is given as it is - a socket directory, an address written as `hostaddr`,
+    /// or a list that goes to it whole.
+    fn addresses(&self) -> impl Future<Output = Result<Vec<Option<IpAddr>>, String>> + Send {
+        use tokio_postgres::config::Host;
+        let name = match (self.config.get_hosts(), self.config.get_hostaddrs()) {
+            ([Host::Tcp(name)], []) => Some(name.clone()),
+            _ => None,
+        };
+        let port = self.config.get_ports().first().copied().unwrap_or(5432);
+        // tokio-postgres's own words when its lookup fails.
+        look_up(
+            name,
+            port,
+            "error connecting to server",
+            "could not resolve any addresses",
+        )
+    }
+
+    fn at(&self, address: Option<IpAddr>) -> Self::Options {
+        let mut config = self.config.clone();
+        if let Some(address) = address {
+            config.hostaddr(address);
+        }
+        config
+    }
+}
+
+/// `name`'s addresses at `port`, looked up now (`None` alone without a name), a failure said as
+/// the driver says it: after `words`, and `none_found` for a lookup that finds no address.
+async fn look_up(
+    name: Option<String>,
+    port: u16,
+    words: &'static str,
+    none_found: &'static str,
+) -> Result<Vec<Option<IpAddr>>, String> {
+    let Some(name) = name else {
         return Ok(vec![None]);
     };
-    let port = config.get_ports().first().copied().unwrap_or(5432);
-    // tokio-postgres's own words when its lookup fails.
     let found: Vec<_> = tokio::net::lookup_host((name.as_str(), port))
         .await
-        .map_err(|e| format!("error connecting to server: {e}"))?
+        .map_err(|e| format!("{words}: {e}"))?
         .map(|address| Some(address.ip()))
         .collect();
     if found.is_empty() {
-        return Err("error connecting to server: could not resolve any addresses".to_owned());
+        return Err(format!("{words}: {none_found}"));
     }
     Ok(found)
+}
+
+/// One MySQL or MariaDB host of the URL, with its own options.
+struct MysqlHost {
+    /// 1 for the first host written, 2 for the second ... As on PostgreSQL, a message names a
+    /// host by its place only.
+    position: usize,
+    /// The name to look up and its port, for a try at each of its addresses; `None` for an
+    /// address written as such, or a socket.
+    name: Option<(String, u16)>,
+    options: mysql_async::Opts,
+    /// For `PREFERRED`: the same options without TLS, for a server that has none.
+    plain: Option<mysql_async::Opts>,
+}
+
+/// What one try at a MySQL or MariaDB host connects with.
+struct MysqlTry {
+    options: mysql_async::Opts,
+    plain: Option<mysql_async::Opts>,
+}
+
+impl WalkHost for MysqlHost {
+    type Options = MysqlTry;
+
+    fn position(&self) -> usize {
+        self.position
+    }
+
+    fn addresses(&self) -> impl Future<Output = Result<Vec<Option<IpAddr>>, String>> + Send {
+        let (name, port) = match &self.name {
+            Some((name, port)) => (Some(name.clone()), *port),
+            None => (None, 0),
+        };
+        // mysql_async's own words when its lookup (tokio's) fails.
+        look_up(
+            name,
+            port,
+            "Input/output error: Input/output error",
+            "could not resolve to any address",
+        )
+    }
+
+    /// The address given to mysql_async as already looked up (`resolved_ips`): the host's name
+    /// stays its name for the certificate check.
+    fn at(&self, address: Option<IpAddr>) -> Self::Options {
+        let at = |options: &mysql_async::Opts| match address {
+            None => options.clone(),
+            Some(address) => mysql_async::OptsBuilder::from_opts(options.clone())
+                .resolved_ips(Some(vec![address]))
+                .into(),
+        };
+        MysqlTry {
+            options: at(&self.options),
+            plain: self.plain.as_ref().map(at),
+        }
+    }
+}
+
+/// Where the walk over MySQL's or MariaDB's hosts goes after mysql_async's connect failed with
+/// `error`: where Java's drivers go when they fail over (MariaDB Connector/J's `sequential:`
+/// form, and Connector/J's after the first host, measured: MYSQL-HOSTS-LEDGER.md). A server not
+/// reached: the name's next address. A server reached that failed before it answered the login
+/// (it hung up, it is not MySQL, TLS failed or is missing where required): the next host. A
+/// server's own answer: "not now" (SQLSTATE `08...`, too many connections or shutting down, and
+/// MySQL's offline mode, 3032) the next host, any other the end of the walk. An answer that came
+/// without its state - as one sent in place of the greeting comes, "Too many connections" when
+/// every slot is taken - has the state of its code (`CONNECTION_EXCEPTIONS`), as Connector/J
+/// gives it one.
+fn next_after_mysql(error: &mysql_async::Error) -> Next {
+    match error {
+        mysql_async::Error::Server(server) => {
+            // mysql_async says HY000 for an answer that came without a state.
+            let not_now = server.state.starts_with("08")
+                || (server.state == "HY000" && CONNECTION_EXCEPTIONS.contains(&server.code))
+                || server.code == ER_SERVER_OFFLINE_MODE;
+            if not_now { Next::Host } else { Next::Stop }
+        }
+        mysql_async::Error::Io(mysql_async::IoError::Io(cause))
+            if matches!(
+                cause.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::HostUnreachable
+                    | std::io::ErrorKind::NetworkUnreachable
+                    | std::io::ErrorKind::AddrNotAvailable
+            ) =>
+        {
+            Next::Address
+        }
+        _ => Next::Host,
+    }
+}
+
+/// MySQL's "the server is currently in offline mode": it turns away all but its admins.
+const ER_SERVER_OFFLINE_MODE: u16 = 3032;
+
+/// The server errors whose SQLSTATE is in class 08, a connection exception, in MySQL's table of
+/// states as Connector/J carries it (`MysqlErrorNumbers`): too many connections (1040), the server
+/// shutting down (1053), its network errors ... For an answer that came without its state.
+const CONNECTION_EXCEPTIONS: &[u16] = &[
+    1040, 1042, 1043, 1047, 1053, 1080, 1081, 1152, 1153, 1154, 1155, 1156, 1157, 1158, 1159, 1160,
+    1161, 1184, 1189, 1190, 1218, 1251, 3068, 13130,
+];
+
+/// The reason given for a MySQL or MariaDB server passed over because it only reads.
+const ONLY_READS: &str = "the server only reads (read_only or innodb_read_only is ON); a pool \
+                          that only reads takes it with target_session_attrs=any";
+
+/// Whether the server `connection` reached only reads: `read_only` or `innodb_read_only` on (a
+/// replica, a cluster's secondary, an Aurora reader). Read as plain values, 0 or 1 on both
+/// databases, `OFF` or `ON` taken too.
+async fn only_reads(connection: &mut mysql_async::Conn) -> Result<bool, mysql_async::Error> {
+    use mysql_async::prelude::Queryable;
+    let row: Option<mysql_async::Row> = connection
+        .query_first("SELECT @@global.read_only, @@global.innodb_read_only")
+        .await?;
+    let on = |value: &mysql_async::Value| match value {
+        mysql_async::Value::Int(n) => *n != 0,
+        mysql_async::Value::UInt(n) => *n != 0,
+        mysql_async::Value::Bytes(text) => {
+            !matches!(text.to_ascii_uppercase().as_slice(), b"0" | b"OFF")
+        }
+        _ => false,
+    };
+    Ok(row.is_some_and(|row| row.unwrap_raw().iter().flatten().any(on)))
+}
+
+/// One try at a MySQL or MariaDB host: a connection with TLS as configured (for `PREFERRED`,
+/// without it when the server has none), then, when the pool `writes`, a server that only reads
+/// passed over. `said` words an error as its caller does.
+async fn mysql_try(
+    one: MysqlTry,
+    writes: bool,
+    said: impl Fn(&mysql_async::Error) -> String,
+) -> Result<mysql_async::Conn, Failed> {
+    let failed = |e: &mysql_async::Error| Failed {
+        reason: said(e),
+        next: next_after_mysql(e),
+    };
+    let mut connection = match mysql_async::Conn::new(one.options).await {
+        Err(mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer))
+            if one.plain.is_some() =>
+        {
+            let plain = one.plain.expect("checked above");
+            mysql_async::Conn::new(plain)
+                .await
+                .map_err(|e| failed(&e))?
+        }
+        other => other.map_err(|e| failed(&e))?,
+    };
+    if writes {
+        match only_reads(&mut connection).await {
+            Ok(false) => {}
+            Ok(true) => {
+                let _ = connection.disconnect().await;
+                return Err(Failed {
+                    reason: ONLY_READS.to_owned(),
+                    next: Next::Host,
+                });
+            }
+            Err(e) => return Err(Failed::after_login(said(&e))),
+        }
+    }
+    Ok(connection)
+}
+
+/// Whose rules a walk follows, for the message of one a server ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rules {
+    /// PostgreSQL's: libpq's.
+    Libpq,
+    /// MySQL's and MariaDB's: Java's drivers' when they fail over.
+    Java,
 }
 
 /// The message of a walk over `hosts` hosts that found no connection: each try's reason, a host
@@ -503,7 +734,7 @@ async fn addresses_of(
 /// printed), an address by its place among its name's. `untried`: the hosts not tried because
 /// the connection failed at the last try's server. One try alone, with no host untried,
 /// keeps the driver's own message.
-fn walk_failed(tried: &[Tried], hosts: usize, untried: usize) -> String {
+fn walk_failed(tried: &[Tried], hosts: usize, untried: usize, rules: Rules) -> String {
     let label = |t: &Tried| match (hosts, t.address) {
         (1, Some((address, count))) => format!("address {address} of {count}"),
         (_, Some((address, count))) => format!("host {}, address {address} of {count}", t.host),
@@ -520,9 +751,13 @@ fn walk_failed(tried: &[Tried], hosts: usize, untried: usize) -> String {
             1 => "the host after it was not tried".to_owned(),
             n => format!("the {n} hosts after it were not tried"),
         };
+        let whose = match rules {
+            Rules::Libpq => " (as with libpq)",
+            Rules::Java => "",
+        };
         return format!(
             "connecting stopped at host {at}: its server was reached but the connection failed, \
-             so {after} (as with libpq): {reasons}"
+             so {after}{whose}: {reasons}"
         );
     }
     match tried {
@@ -560,8 +795,8 @@ where
 
 /// The pool for `config`. Opens no connection yet; the first use does (as Java's Hikari with
 /// `initializationFailTimeout = -1`).
-pub(crate) fn diesel_pool(config: &DataSourceConfig) -> Result<DieselPool, Error> {
-    let setup = Arc::new(Setup::from_config(config)?);
+pub(crate) fn diesel_pool(config: &DataSourceConfig, role: Role) -> Result<DieselPool, Error> {
+    let setup = Arc::new(Setup::from_config(config, role)?);
     config.warn_without_username();
     let mut manager_config = ManagerConfig::default();
     // What "check" means when a connection that sat unused is lent (see `ConnectionManager`):
@@ -616,6 +851,15 @@ struct Setup {
     connect_timeout: Option<Duration>,
 }
 
+/// What a pool is for. One that writes - the app's, the migrator's, the jobs' - passes over a
+/// MySQL or MariaDB server that only reads when its URL names several hosts (`only_reads`), so a
+/// connection never lands on a replica by mistake; a shard's `secondary_config`, a replica, reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Writes,
+    Reads,
+}
+
 // Made once per pool and never moved around, so the size gap between the variants costs nothing.
 #[allow(clippy::large_enum_variant)]
 enum Target {
@@ -631,9 +875,12 @@ enum Target {
         connect_timeout: Option<Duration>,
     },
     MySql {
-        options: mysql_async::Opts,
-        /// For `PREFERRED`: the same options without TLS, for a server that has none.
-        plain: Option<mysql_async::Opts>,
+        /// One for each host of the URL, in the order written, each with its own options: tried
+        /// in turn until one connects, as Java's drivers try them when they fail over.
+        hosts: Vec<MysqlHost>,
+        /// A server that only reads is passed over (`only_reads`): `target_session_attrs`, else
+        /// on for a pool that writes over several hosts.
+        writes: bool,
         mariadb: bool,
         /// The session settings, run after diesel-async's own (which set `time_zone` to UTC and
         /// the character sets to `utf8mb4`), so a configured `timezone`, `charset` or
@@ -650,7 +897,7 @@ enum Target {
 }
 
 impl Setup {
-    fn from_config(config: &DataSourceConfig) -> Result<Self, Error> {
+    fn from_config(config: &DataSourceConfig, role: Role) -> Result<Self, Error> {
         config.validate()?;
         let mut cache = None;
         for (name, value) in &config.data_source_properties {
@@ -663,7 +910,7 @@ impl Setup {
         }
         let target = match config.dialect {
             Dialect::Postgres => postgres(config)?,
-            Dialect::MySql | Dialect::MariaDb => mysql(config)?,
+            Dialect::MySql | Dialect::MariaDb => mysql(config, role)?,
             Dialect::Sqlite => Target::Sqlite {
                 path: config
                     .sqlite_path()
@@ -688,37 +935,41 @@ impl Setup {
 
     async fn connect(&self) -> Result<AnyConnection, ConnectionError> {
         match (&self.target, self.connect_timeout) {
-            // PostgreSQL's hosts are each given `connect_timeout` on their own (`each_host`).
-            (Target::Postgres { .. }, _) | (_, None) => self.connect_now().await,
+            // Each try at a host's address is given `connect_timeout` on its own (`each_host`).
+            (Target::Postgres { .. } | Target::MySql { .. }, _) | (_, None) => {
+                self.connect_now().await
+            }
             (_, Some(limit)) => tokio::time::timeout(limit, self.connect_now())
                 .await
                 .unwrap_or_else(|_| Err(ConnectionError::BadConnection(timed_out(limit)))),
         }
     }
 
-    /// PostgreSQL's hosts tried in turn, as libpq tries them (in a random order with
+    /// The hosts tried in turn, as libpq tries PostgreSQL's (in a random order with
     /// `load_balance_hosts=random`), and a host name's addresses in turn too, looked up each time
-    /// (a name can move) and shuffled with the hosts: `attempt` with each address's own config,
+    /// (a name can move) and shuffled with the hosts: `attempt` with each address's own options,
     /// `connect_timeout` bounding each address's try on its own, as libpq bounds each. The first
-    /// that connects is kept. After a try fails the walk goes where libpq's goes (`Next`): on past
-    /// a server it didn't reach, to the next host past one starting up or of the wrong kind, and
-    /// nowhere past one where the connection failed. The message gives each try's reason.
-    async fn each_host<T, F>(
+    /// that connects is kept. After a try fails the walk goes where `attempt`'s `Next` says - on
+    /// past a server it didn't reach, to the next host past one that can't serve now, nowhere
+    /// past one where the connection failed - by `rules`: libpq's for PostgreSQL, Java's
+    /// drivers' for MySQL and MariaDB. The message gives each try's reason.
+    async fn each_host<H: WalkHost, T, F>(
         &self,
-        hosts: &[PostgresHost],
+        hosts: &[H],
         random: bool,
-        attempt: impl Fn(tokio_postgres::Config) -> F,
+        rules: Rules,
+        attempt: impl Fn(H::Options) -> F,
     ) -> Result<T, String>
     where
         F: Future<Output = Result<T, Failed>>,
     {
-        let mut order: Vec<&PostgresHost> = hosts.iter().collect();
+        let mut order: Vec<&H> = hosts.iter().collect();
         if random {
             shuffle(&mut order);
         }
         let mut tried = Vec::new();
         for (done, host) in order.iter().enumerate() {
-            let found = addresses_of(&host.config);
+            let found = host.addresses();
             let found = match self.connect_timeout {
                 None => found.await,
                 Some(limit) => tokio::time::timeout(limit, found)
@@ -729,7 +980,7 @@ impl Setup {
                 Ok(addresses) => addresses,
                 Err(reason) => {
                     tried.push(Tried {
-                        host: host.position,
+                        host: host.position(),
                         address: None,
                         reason,
                     });
@@ -741,11 +992,7 @@ impl Setup {
             }
             let count = addresses.len();
             for (i, address) in addresses.into_iter().enumerate() {
-                let mut config = host.config.clone();
-                if let Some(address) = address {
-                    config.hostaddr(address);
-                }
-                let outcome = attempt(config);
+                let outcome = attempt(host.at(address));
                 let outcome = match self.connect_timeout {
                     None => outcome.await,
                     Some(limit) => {
@@ -764,7 +1011,7 @@ impl Setup {
                     Err(failed) => failed,
                 };
                 tried.push(Tried {
-                    host: host.position,
+                    host: host.position(),
                     address: (count > 1).then_some((i + 1, count)),
                     reason: failed.reason,
                 });
@@ -772,12 +1019,13 @@ impl Setup {
                     Next::Address => {}
                     Next::Host => break,
                     Next::Stop => {
-                        return Err(walk_failed(&tried, hosts.len(), order.len() - done - 1));
+                        let untried = order.len() - done - 1;
+                        return Err(walk_failed(&tried, hosts.len(), untried, rules));
                     }
                 }
             }
         }
-        Err(walk_failed(&tried, hosts.len(), 0))
+        Err(walk_failed(&tried, hosts.len(), 0, rules))
     }
 
     /// A `DriverConnection`: the steps of `connect_now`, without Diesel's wrapper and with
@@ -801,7 +1049,7 @@ impl Setup {
                 hosts, random, tls, ..
             } => {
                 let (client, notices) = self
-                    .each_host(hosts, *random, |config| async move {
+                    .each_host(hosts, *random, Rules::Libpq, |config| async move {
                         let tls_required =
                             config.get_ssl_mode() == tokio_postgres::config::SslMode::Require;
                         let failed = |e: &tokio_postgres::Error| Failed {
@@ -836,30 +1084,33 @@ impl Setup {
                 Ok(DriverConnection::Postgres { client, notices })
             }
             Target::MySql {
-                options,
-                plain,
+                hosts,
+                writes,
                 session,
                 init,
                 ..
             } => {
                 use mysql_async::prelude::Queryable;
-                let mut conn = match mysql_async::Conn::new(options.clone()).await {
-                    Err(mysql_async::Error::Driver(
-                        mysql_async::DriverError::NoClientSslFlagFromServer,
-                    )) if plain.is_some() => {
-                        let plain = plain.clone().expect("checked above");
-                        mysql_async::Conn::new(plain).await.map_err(|e| chain(&e))?
-                    }
-                    other => other.map_err(|e| chain(&e))?,
-                };
-                for statement in MYSQL_SETUP.iter().copied().chain([session.as_str()]) {
-                    conn.query_drop(statement).await.map_err(|e| chain(&e))?;
-                }
-                if let Some(init) = init {
-                    conn.query_drop(init.as_str())
-                        .await
-                        .map_err(|e| chain(&e))?;
-                }
+                // The session's set-up is part of each try, under its `connect_timeout`, as on
+                // PostgreSQL.
+                let conn = self
+                    .each_host(hosts, false, Rules::Java, |one| async move {
+                        let mut conn =
+                            mysql_try(one, *writes, |e: &mysql_async::Error| chain(e)).await?;
+                        let after_login = |e: &mysql_async::Error| Failed::after_login(chain(e));
+                        for statement in MYSQL_SETUP.iter().copied().chain([session.as_str()]) {
+                            conn.query_drop(statement)
+                                .await
+                                .map_err(|e| after_login(&e))?;
+                        }
+                        if let Some(init) = init {
+                            conn.query_drop(init.as_str())
+                                .await
+                                .map_err(|e| after_login(&e))?;
+                        }
+                        Ok(conn)
+                    })
+                    .await?;
                 Ok(DriverConnection::MySql(conn))
             }
             Target::Sqlite { path, settings } => {
@@ -892,13 +1143,12 @@ impl Setup {
             }
             message
         };
-        let bad = |error: &dyn std::error::Error| ConnectionError::BadConnection(message(error));
         let mut connection = match &self.target {
             Target::Postgres {
                 hosts, random, tls, ..
             } => {
                 let connection = self
-                    .each_host(hosts, *random, |config| async move {
+                    .each_host(hosts, *random, Rules::Libpq, |config| async move {
                         let tls_required =
                             config.get_ssl_mode() == tokio_postgres::config::SslMode::Require;
                         let failed = |e: &tokio_postgres::Error| Failed {
@@ -934,37 +1184,40 @@ impl Setup {
                 AnyConnection::Postgresql(connection)
             }
             Target::MySql {
-                options,
-                plain,
+                hosts,
+                writes,
                 mariadb,
                 session,
                 init,
             } => {
-                let conn = match mysql_async::Conn::new(options.clone()).await {
-                    Err(mysql_async::Error::Driver(
-                        mysql_async::DriverError::NoClientSslFlagFromServer,
-                    )) if plain.is_some() => {
-                        let plain = plain.clone().expect("checked above");
-                        mysql_async::Conn::new(plain).await.map_err(|e| bad(&e))?
+                // Diesel's set-up and the session's are part of each try, under its
+                // `connect_timeout`, as on PostgreSQL.
+                self.each_host(hosts, false, Rules::Java, |one| async move {
+                    let conn = mysql_try(one, *writes, |e: &mysql_async::Error| message(e)).await?;
+                    let after_login = |e: &dyn std::error::Error| Failed::after_login(message(e));
+                    let mut connection = if *mariadb {
+                        AnyConnection::Mariadb(
+                            AsyncMariadbConnection::try_from(conn)
+                                .await
+                                .map_err(|e| after_login(&e))?,
+                        )
+                    } else {
+                        AnyConnection::Mysql(
+                            AsyncMysqlConnection::try_from(conn)
+                                .await
+                                .map_err(|e| after_login(&e))?,
+                        )
+                    };
+                    for statement in [Some(session), init.as_ref()].into_iter().flatten() {
+                        diesel::sql_query(statement.clone())
+                            .execute(&mut connection)
+                            .await
+                            .map_err(|e| after_login(&e))?;
                     }
-                    other => other.map_err(|e| bad(&e))?,
-                };
-                let mut connection = if *mariadb {
-                    AnyConnection::Mariadb(AsyncMariadbConnection::try_from(conn).await?)
-                } else {
-                    AnyConnection::Mysql(AsyncMysqlConnection::try_from(conn).await?)
-                };
-                diesel::sql_query(session.clone())
-                    .execute(&mut connection)
-                    .await
-                    .map_err(ConnectionError::CouldntSetupConfiguration)?;
-                if let Some(init) = init {
-                    diesel::sql_query(init.clone())
-                        .execute(&mut connection)
-                        .await
-                        .map_err(ConnectionError::CouldntSetupConfiguration)?;
-                }
-                connection
+                    Ok(connection)
+                })
+                .await
+                .map_err(ConnectionError::BadConnection)?
             }
             Target::Sqlite { path, settings } => {
                 let (path, settings) = (path.clone(), settings.clone());
@@ -1479,20 +1732,83 @@ fn shuffle<T>(items: &mut [T]) {
     }
 }
 
-fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
+/// The MySQL or MariaDB target: one set of options for each host of the URL, tried in turn
+/// (`Setup::each_host`). A pool that writes passes over a server that only reads when the URL
+/// names several hosts; `target_session_attrs` (libpq's name, as on PostgreSQL) says otherwise:
+/// `read-write` checks, `any` doesn't.
+fn mysql(config: &DataSourceConfig, role: Role) -> Result<Target, Error> {
+    let mut hosts = Vec::new();
+    let mut shared = None;
+    for (position, url) in mysql_host_urls(&config.url).iter().enumerate() {
+        let one = mysql_one(config, url)?;
+        let options = &one.options;
+        // A name is looked up by Ekbatan, for a try at each of its addresses; an address written
+        // as such, or a socket, is tried as written.
+        let host = options.ip_or_hostname();
+        let name = (options.socket().is_none()
+            && host.trim_matches(['[', ']']).parse::<IpAddr>().is_err())
+        .then(|| (host.to_owned(), options.tcp_port()));
+        hosts.push(MysqlHost {
+            position: position + 1,
+            name,
+            options: one.options,
+            plain: one.plain,
+        });
+        shared.get_or_insert((one.session, one.init));
+    }
+    let (session, init) = shared.expect("a URL names a host");
+    let writes = match config.property("target_session_attrs") {
+        // `any` or `read-write`, the values `validate` lets through.
+        Some(value) => value == "read-write",
+        None => hosts.len() > 1 && role == Role::Writes,
+    };
+    Ok(Target::MySql {
+        hosts,
+        writes,
+        mariadb: config.dialect == Dialect::MariaDb,
+        session,
+        init,
+    })
+}
+
+/// One host's options, and what every host's session shares.
+struct MysqlOne {
+    options: mysql_async::Opts,
+    plain: Option<mysql_async::Opts>,
+    session: String,
+    init: Option<String>,
+}
+
+/// A MySQL URL's hosts, as Ekbatan's check of the URL reads them (Java's reading), each in a URL
+/// of its own with the rest of the URL: `mysql://h1:3306,h2/db?x=1` is `mysql://h1:3306/db?x=1`
+/// and `mysql://h2/db?x=1`. mysql_async reads one host from a URL (`h1,h2` as one name). A URL of
+/// one host is itself; an empty host goes to mysql_async as such, as one host's URL does.
+fn mysql_host_urls(url: &str) -> Vec<String> {
+    let hosts = crate::config::url_hosts(url);
+    let [first, .., last] = hosts.as_slice() else {
+        return vec![url.to_owned()];
+    };
+    let (before, after) = (&url[..first.start], &url[last.end..]);
+    hosts
+        .iter()
+        .map(|host| format!("{before}{}{after}", &url[host.clone()]))
+        .collect()
+}
+
+fn mysql_one(config: &DataSourceConfig, url: &str) -> Result<MysqlOne, Error> {
     // mysql_async reads the driver's settings as URL parameters, added to the URL (the later of
     // two of one name wins).
     let passed = passed(config, crate::config::MYSQL_PROPERTIES);
     // mysql_async reads `mysql://` alone; a MariaDB config's `mariadb://` names the same driver.
-    let url = match config.url.strip_prefix("mariadb://") {
+    let url = match url.strip_prefix("mariadb://") {
         Some(rest) => format!("mysql://{rest}"),
-        None => config.url.clone(),
+        None => url.to_owned(),
     };
     let base = mysql_async::Opts::from_url(&crate::config::with_query(&url, &passed))
         .map_err(|_| Error::Config("url is not a MySQL URL mysql_async can read".to_owned()))?;
     // What the config says to mysql_async itself, in a property or else in the URL's query.
     // Ekbatan's own choices below give way to it: the property wins, never a later builder call.
-    let in_url = crate::config::url_settings(&config.url);
+    let in_url = crate::config::url_settings(&url);
     let given = |name: &str| -> Option<&str> {
         passed
             .iter()
@@ -1633,10 +1949,9 @@ fn mysql(config: &DataSourceConfig) -> Result<Target, Error> {
             }
         }
     };
-    Ok(Target::MySql {
+    Ok(MysqlOne {
         options: options.into(),
         plain: plain.map(Into::into),
-        mariadb: config.dialect == Dialect::MariaDb,
         session,
         init,
     })
@@ -2334,10 +2649,17 @@ mod tests {
             .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
             .collect();
         config.validate().unwrap();
-        let Target::MySql { options, .. } = mysql(&config).unwrap() else {
+        one_host(mysql(&config, Role::Writes).unwrap()).0
+    }
+
+    /// The options of a MySQL target of one host, and its fallback without TLS.
+    fn one_host(target: Target) -> (mysql_async::Opts, Option<mysql_async::Opts>) {
+        let Target::MySql { mut hosts, .. } = target else {
             panic!("a MySQL target");
         };
-        options
+        assert_eq!(hosts.len(), 1);
+        let host = hosts.remove(0);
+        (host.options, host.plain)
     }
 
     /// A MariaDB config's `mariadb://` URL reaches mysql_async, which reads `mysql://` alone, as
@@ -2350,9 +2672,7 @@ mod tests {
         ] {
             let config = DataSourceConfig::new(Dialect::MariaDb, url, 1);
             config.validate().unwrap();
-            let Target::MySql { options, .. } = mysql(&config).unwrap() else {
-                panic!("a MySQL target");
-            };
+            let (options, _) = one_host(mysql(&config, Role::Writes).unwrap());
             assert_eq!(options.ip_or_hostname(), "db.internal", "{url}");
             assert_eq!(options.tcp_port(), 3307, "{url}");
             assert_eq!(options.db_name(), Some("app"), "{url}");
@@ -2390,33 +2710,26 @@ mod tests {
                 .iter()
                 .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
                 .collect();
-            mysql(&config).unwrap()
+            mysql(&config, Role::Writes).unwrap()
         };
-        let Target::MySql { options, plain, .. } = config(&[
+        let (options, plain) = one_host(config(&[
             ("require_ssl", "true"),
             ("verify_identity", "false"),
             ("sslca", "/ca.pem"),
-        ]) else {
-            panic!("a MySQL target");
-        };
+        ]));
         let tls = options.ssl_opts().unwrap();
         assert!(!tls.accept_invalid_certs() && tls.skip_domain_validation());
         assert_eq!(tls.root_certs().len(), 1);
         assert!(plain.is_none());
-        let Target::MySql { options, plain, .. } = config(&[("require_ssl", "false")]) else {
-            panic!("a MySQL target");
-        };
+        let (options, plain) = one_host(config(&[("require_ssl", "false")]));
         assert!(options.ssl_opts().is_none() && plain.is_none());
-        let Target::MySql { options, .. } = config(&[("verify_ca", "false")]) else {
-            panic!("a MySQL target");
-        };
+        let (options, _) = one_host(config(&[("verify_ca", "false")]));
         assert!(options.ssl_opts().is_none());
         // `built_in_roots` goes with Ekbatan's sslmode too.
-        let Target::MySql { options, .. } =
-            config(&[("sslmode", "verify_identity"), ("built_in_roots", "false")])
-        else {
-            panic!("a MySQL target");
-        };
+        let (options, _) = one_host(config(&[
+            ("sslmode", "verify_identity"),
+            ("built_in_roots", "false"),
+        ]));
         let tls = options.ssl_opts().unwrap();
         assert!(tls.disable_built_in_roots() && !tls.accept_invalid_certs());
     }
@@ -2442,7 +2755,7 @@ mod tests {
         config.username = Some("app".to_owned());
         config.pool_timeout = Some(Duration::from_millis(300));
         let started = Instant::now();
-        let refused = diesel_pool(&config)
+        let refused = diesel_pool(&config, Role::Writes)
             .unwrap()
             .get()
             .await
@@ -2489,7 +2802,7 @@ mod tests {
                 .iter()
                 .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
                 .collect();
-            let setup = Setup::from_config(&config).unwrap();
+            let setup = Setup::from_config(&config, Role::Writes).unwrap();
             assert_eq!(
                 setup.connect_timeout,
                 expected.map(Duration::from_secs),
@@ -2514,7 +2827,10 @@ mod tests {
             address,
             reason: reason.to_owned(),
         };
-        assert_eq!(walk_failed(&[t(1, None, "refused")], 1, 0), "refused");
+        assert_eq!(
+            walk_failed(&[t(1, None, "refused")], 1, 0, Rules::Libpq),
+            "refused"
+        );
         assert_eq!(
             walk_failed(
                 &[
@@ -2523,7 +2839,8 @@ mod tests {
                     t(3, None, "timed out")
                 ],
                 3,
-                0
+                0,
+                Rules::Libpq
             ),
             "connecting failed on each of the 3 hosts, tried in turn: host 1 - refused; host 2 - \
              no address; host 3 - timed out"
@@ -2535,13 +2852,19 @@ mod tests {
                     t(1, Some((2, 2)), "refused")
                 ],
                 1,
-                0
+                0,
+                Rules::Libpq
             ),
             "connecting failed on the host's addresses, tried in turn: address 1 of 2 - timed \
              out; address 2 of 2 - refused"
         );
         assert_eq!(
-            walk_failed(&[t(1, None, "db error: FATAL: too many")], 3, 2),
+            walk_failed(
+                &[t(1, None, "db error: FATAL: too many")],
+                3,
+                2,
+                Rules::Libpq
+            ),
             "connecting stopped at host 1: its server was reached but the connection failed, \
              so the 2 hosts after it were not tried (as with libpq): host 1 - db error: FATAL: \
              too many"
@@ -2553,7 +2876,8 @@ mod tests {
                     t(2, Some((1, 2)), "db error: FATAL: no such database")
                 ],
                 3,
-                1
+                1,
+                Rules::Libpq
             ),
             "connecting stopped at host 2: its server was reached but the connection failed, \
              so the host after it was not tried (as with libpq): host 1 - refused; host 2, \
@@ -2756,5 +3080,341 @@ mod tests {
             took >= Duration::from_millis(900) && took < Duration::from_secs(5),
             "{took:?}"
         );
+    }
+
+    /// A MySQL URL's hosts, each in a URL of its own with the rest of the URL, as Ekbatan's check
+    /// of the URL reads the host part (Java's reading): a MySQL host setting in parentheses is one
+    /// host however many commas it holds; an empty host goes to mysql_async as it is.
+    #[test]
+    fn a_mysql_url_is_split_into_one_url_for_each_host() {
+        for (url, expected) in [
+            (
+                "mysql://h1:3306,h2/db?x=1",
+                &["mysql://h1:3306/db?x=1", "mysql://h2/db?x=1"][..],
+            ),
+            (
+                "mariadb://db1.internal,[::1]:3307/app#end",
+                &[
+                    "mariadb://db1.internal/app#end",
+                    "mariadb://[::1]:3307/app#end",
+                ],
+            ),
+            (
+                "mysql://h1,h2,h3",
+                &["mysql://h1", "mysql://h2", "mysql://h3"],
+            ),
+            ("mysql://h1,/db", &["mysql://h1/db", "mysql:///db"]),
+            (
+                "mysql://db.internal:3306/app",
+                &["mysql://db.internal:3306/app"],
+            ),
+            ("mysql://(host=a,port=1)/x", &["mysql://(host=a,port=1)/x"]),
+        ] {
+            assert_eq!(mysql_host_urls(url), expected, "{url}");
+        }
+    }
+
+    /// A MySQL target has a host for each written, in order, each with its own options: a name
+    /// is looked up by the walk (its addresses each tried, the name kept for the certificate
+    /// check), an address is tried as written. A pool that writes, over several hosts, passes over
+    /// a server that only reads; a replica's pool and a pool of one host don't check, and
+    /// `target_session_attrs` says otherwise either way.
+    #[test]
+    fn a_mysql_target_has_each_hosts_own_options() {
+        let target = |url: &str, properties: &[(&str, &str)], role: Role| {
+            let mut config = DataSourceConfig::new(Dialect::MariaDb, url, 1);
+            config.data_source_properties = properties
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+                .collect();
+            config.validate()?;
+            mysql(&config, role)
+        };
+        let two = "mariadb://db1.internal:3307,127.0.0.1/app?stmt_cache_size=64";
+        let Target::MySql { hosts, writes, .. } =
+            target(two, &[("sslmode", "verify_identity")], Role::Writes).unwrap()
+        else {
+            panic!("a MySQL target");
+        };
+        assert!(writes);
+        assert_eq!(hosts.len(), 2);
+        let (first, second) = (&hosts[0], &hosts[1]);
+        assert_eq!((first.position, second.position), (1, 2));
+        assert_eq!(first.name, Some(("db1.internal".to_owned(), 3307)));
+        assert_eq!(second.name, None);
+        for (host, address, port) in [(first, "db1.internal", 3307), (second, "127.0.0.1", 3306)] {
+            assert_eq!(host.options.ip_or_hostname(), address);
+            assert_eq!(host.options.tcp_port(), port);
+            assert_eq!(host.options.db_name(), Some("app"));
+            assert_eq!(host.options.stmt_cache_size(), 64);
+            assert!(!host.options.ssl_opts().unwrap().skip_domain_validation());
+        }
+        // A try at one of the name's addresses: that address, the name kept for the check.
+        let one = first.at(Some([10, 0, 0, 7].into()));
+        assert_eq!(one.options.ip_or_hostname(), "db1.internal");
+        assert_eq!(
+            one.options.resolved_ips(),
+            &Some(vec![[10, 0, 0, 7].into()])
+        );
+        assert_eq!(first.at(None).options.resolved_ips(), &None);
+
+        let writes = |url: &str, properties: &[(&str, &str)], role: Role| match target(
+            url, properties, role,
+        ) {
+            Ok(Target::MySql { writes, .. }) => Ok(writes),
+            Ok(_) => panic!("a MySQL target"),
+            Err(e) => Err(e.to_string()),
+        };
+        let one = "mysql://db1.internal/app";
+        assert_eq!(writes(two, &[], Role::Reads), Ok(false));
+        assert_eq!(writes(one, &[], Role::Writes), Ok(false));
+        let any = [("target_session_attrs", "any")];
+        let read_write = [("target_session_attrs", "read-write")];
+        assert_eq!(writes(two, &any, Role::Writes), Ok(false));
+        assert_eq!(writes(one, &read_write, Role::Writes), Ok(true));
+        assert_eq!(writes(two, &read_write, Role::Reads), Ok(true));
+        let refused = writes(two, &[("target_session_attrs", "read-only")], Role::Writes);
+        assert_eq!(
+            refused,
+            Err(
+                "invalid configuration: data_source_properties 'target_session_attrs' must be \
+                 any or read-write on MySQL and MariaDB"
+                    .to_owned()
+            )
+        );
+    }
+
+    /// Where the walk over MySQL's hosts goes after each kind of failure, as Java's drivers go
+    /// when they fail over: a server not reached, the name's next address; reached and failing
+    /// before it answered the login, the next host; a server's "not now" (class 08, offline mode),
+    /// the next host, its state taken from its code when it came without one; any other answer,
+    /// nowhere.
+    #[test]
+    fn where_the_mysql_walk_goes_after_each_failure() {
+        let server = |code: u16, state: &str| {
+            mysql_async::Error::Server(mysql_async::ServerError {
+                code,
+                message: "m".to_owned(),
+                state: state.to_owned(),
+            })
+        };
+        let io = |kind: std::io::ErrorKind| {
+            mysql_async::Error::Io(mysql_async::IoError::Io(std::io::Error::from(kind)))
+        };
+        for (error, expected) in [
+            // Too many connections: during the login (08004), in place of the greeting (none).
+            (server(1040, "08004"), Next::Host),
+            (server(1040, "HY000"), Next::Host),
+            // Shutting down, unknown to the server's table of states but class 08 here.
+            (server(1053, "08S01"), Next::Host),
+            (server(1053, "HY000"), Next::Host),
+            (server(1251, "08004"), Next::Host),
+            (server(3032, "HY000"), Next::Host),
+            // The login turned down: a wrong password, no such database, the host not allowed or
+            // blocked, the account locked.
+            (server(1045, "28000"), Next::Stop),
+            (server(1049, "42000"), Next::Stop),
+            (server(1130, "HY000"), Next::Stop),
+            (server(1129, "HY000"), Next::Stop),
+            (server(3118, "HY000"), Next::Stop),
+            // A state of its own wins over the code's.
+            (server(1040, "42000"), Next::Stop),
+            (io(std::io::ErrorKind::ConnectionRefused), Next::Address),
+            (io(std::io::ErrorKind::HostUnreachable), Next::Address),
+            (io(std::io::ErrorKind::NetworkUnreachable), Next::Address),
+            (io(std::io::ErrorKind::AddrNotAvailable), Next::Address),
+            (io(std::io::ErrorKind::UnexpectedEof), Next::Host),
+            (io(std::io::ErrorKind::ConnectionReset), Next::Host),
+            (
+                mysql_async::Error::Driver(mysql_async::DriverError::NoClientSslFlagFromServer),
+                Next::Host,
+            ),
+        ] {
+            assert_eq!(next_after_mysql(&error), expected, "{error}");
+        }
+    }
+
+    /// What a fake MySQL server answers each connection.
+    #[derive(Clone, Copy, Debug)]
+    enum MysqlReply {
+        /// Never answers.
+        Silent,
+        /// An error in place of the greeting, without a state, as a real server sends one when
+        /// every slot is taken.
+        InPlaceOfGreeting(u16, &'static str),
+        /// A greeting that offers no TLS, then, after the login, this error and its state.
+        AfterLogin(u16, &'static str, &'static str),
+    }
+
+    /// A MySQL packet: its length, its sequence number, `payload`.
+    fn mysql_packet(sequence: u8, payload: &[u8]) -> Vec<u8> {
+        let mut out = (payload.len() as u32).to_le_bytes()[..3].to_vec();
+        out.push(sequence);
+        out.extend(payload);
+        out
+    }
+
+    /// A fake MySQL server at `address` (port 0: any) that answers each connection as `reply`
+    /// says, counting the connections it takes.
+    async fn fake_mysql(
+        address: std::net::SocketAddr,
+        reply: MysqlReply,
+    ) -> std::io::Result<(
+        u16,
+        Arc<std::sync::atomic::AtomicUsize>,
+        tokio::task::JoinHandle<()>,
+    )> {
+        use std::sync::atomic::Ordering;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        let port = listener.local_addr()?.port();
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = seen.clone();
+        let server = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                match reply {
+                    MysqlReply::Silent => held.push(socket),
+                    MysqlReply::InPlaceOfGreeting(code, message) => {
+                        let mut error = vec![0xff];
+                        error.extend(code.to_le_bytes());
+                        error.extend(message.as_bytes());
+                        let _ = socket.write_all(&mysql_packet(0, &error)).await;
+                    }
+                    MysqlReply::AfterLogin(code, state, message) => {
+                        tokio::spawn(async move {
+                            // Protocol 10, mysql_native_password; no CLIENT_SSL: no TLS offered.
+                            let lower: u16 =
+                                0x0001 | 0x0002 | 0x0004 | 0x0008 | 0x0200 | 0x2000 | 0x8000;
+                            let upper: u16 = 0x003f;
+                            let salt = b"abcdefghijklmnopqrst";
+                            let mut greeting = b"\x0a8.4.0-fake\0".to_vec();
+                            greeting.extend(7u32.to_le_bytes());
+                            greeting.extend(&salt[..8]);
+                            greeting.push(0);
+                            greeting.extend(lower.to_le_bytes());
+                            greeting.push(0xff);
+                            greeting.extend(0x0002u16.to_le_bytes());
+                            greeting.extend(upper.to_le_bytes());
+                            greeting.push(21);
+                            greeting.extend([0; 10]);
+                            greeting.extend(&salt[8..]);
+                            greeting.push(0);
+                            greeting.extend(b"mysql_native_password\0");
+                            if socket.write_all(&mysql_packet(0, &greeting)).await.is_err() {
+                                return;
+                            }
+                            let mut head = [0u8; 4];
+                            if socket.read_exact(&mut head).await.is_err() {
+                                return;
+                            }
+                            let length = u32::from_le_bytes([head[0], head[1], head[2], 0]);
+                            let mut login = vec![0u8; length as usize];
+                            if socket.read_exact(&mut login).await.is_err() {
+                                return;
+                            }
+                            let mut error = vec![0xff];
+                            error.extend(code.to_le_bytes());
+                            error.push(b'#');
+                            error.extend(state.as_bytes());
+                            error.extend(message.as_bytes());
+                            let _ = socket.write_all(&mysql_packet(head[3] + 1, &error)).await;
+                        });
+                    }
+                }
+            }
+        });
+        Ok((port, seen, server))
+    }
+
+    /// The walk over MySQL's hosts goes where Java's drivers go when they fail over: a server's
+    /// "not now" - too many connections, during the login or in place of the greeting; offline
+    /// mode - sends it on to the next host; a login turned down ends it there, the host after it
+    /// never tried, and the message says so. The migrator's connection and the app's pool alike.
+    #[tokio::test]
+    async fn the_mysql_walk_goes_where_javas_drivers_go() {
+        use std::sync::atomic::Ordering;
+        let any = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        let (next, seen, next_server) = fake_mysql(any, MysqlReply::Silent).await.unwrap();
+        for (reply, reason, stops) in [
+            (
+                MysqlReply::InPlaceOfGreeting(1040, "Too many connections"),
+                "Server error: `ERROR 1040 (HY000): Too many connections'",
+                false,
+            ),
+            (
+                MysqlReply::AfterLogin(1040, "08004", "Too many connections"),
+                "Server error: `ERROR 1040 (08004): Too many connections'",
+                false,
+            ),
+            (
+                MysqlReply::AfterLogin(
+                    3032,
+                    "HY000",
+                    "The server is currently in the offline mode",
+                ),
+                "Server error: `ERROR 3032 (HY000): The server is currently in the offline mode'",
+                false,
+            ),
+            (
+                MysqlReply::AfterLogin(1045, "28000", "Access denied for user 'app'"),
+                "Server error: `ERROR 1045 (28000): Access denied for user 'app''",
+                true,
+            ),
+            (
+                MysqlReply::AfterLogin(1049, "42000", "Unknown database 'x'"),
+                "Server error: `ERROR 1049 (42000): Unknown database 'x''",
+                true,
+            ),
+            (
+                MysqlReply::InPlaceOfGreeting(
+                    1130,
+                    "Host '127.0.0.1' is not allowed to connect to this MySQL server",
+                ),
+                "Server error: `ERROR 1130 (HY000): Host '127.0.0.1' is not allowed to connect \
+                 to this MySQL server'",
+                true,
+            ),
+        ] {
+            let (first, _, first_server) = fake_mysql(any, reply).await.unwrap();
+            let mut config = DataSourceConfig::new(
+                Dialect::MySql,
+                format!("mysql://127.0.0.1:{first},127.0.0.1:{next}/x"),
+                1,
+            );
+            config.username = Some("app".to_owned());
+            config.password = Some("app-pw".to_owned());
+            config.pool_timeout = Some(Duration::from_secs(10));
+            config.data_source_properties = vec![
+                ("connect_timeout".to_owned(), "1".to_owned()),
+                ("sslmode".to_owned(), "disabled".to_owned()),
+            ];
+            let before = seen.load(Ordering::SeqCst);
+            let migrator = driver_connection(&config).await.err().unwrap().to_string();
+            let pool = diesel_pool(&config, Role::Writes).unwrap();
+            let app = match pool.get().await {
+                Ok(_) => panic!("{reply:?}: connected"),
+                Err(e) => e.to_string(),
+            };
+            let next_tried = seen.load(Ordering::SeqCst) > before;
+            first_server.abort();
+            assert_eq!(next_tried, !stops, "{reply:?}: the next host tried");
+            let expected = if stops {
+                format!(
+                    "connecting stopped at host 1: its server was reached but the connection \
+                     failed, so the host after it was not tried: host 1 - {reason}"
+                )
+            } else {
+                format!(
+                    "connecting failed on each of the 2 hosts, tried in turn: host 1 - {reason}; \
+                     host 2 - connecting timed out after 1s (connect_timeout)"
+                )
+            };
+            for failed in [&migrator, &app] {
+                assert!(failed.contains(&expected), "{reply:?}: {failed}");
+            }
+        }
+        next_server.abort();
     }
 }

@@ -30,6 +30,7 @@ pub const MYSQL_PROPERTIES: &[&str] = &[
     "timezone",
     "init_command",
     "connect_timeout",
+    "target_session_attrs",
 ];
 
 /// The `data_source_properties` Ekbatan reads itself for SQLite: the PRAGMAs it sets on every
@@ -96,10 +97,10 @@ pub struct DataSourceConfig {
     /// `postgres://host:port/database` (or `postgresql://`), `mysql://host:port/database` (MySQL,
     /// and MariaDB, which reads `mariadb://` too), or `sqlite://<path>` (a file, from the working
     /// directory when relative, `sqlite:///var/data/wallet.db` in full; created when missing). A
-    /// PostgreSQL URL may name several hosts, `postgres://db1:5432,db2:5433/database`, tried in
-    /// turn, or be libpq's `key=value` connection string (`host=db1,db2 dbname=database`). No
-    /// other form is read: `validate` refuses it, a JDBC URL (Java's form) with a message of its
-    /// own.
+    /// PostgreSQL, MySQL or MariaDB URL may name several hosts,
+    /// `postgres://db1:5432,db2:5433/database`, tried in turn; a PostgreSQL one may be libpq's
+    /// `key=value` connection string (`host=db1,db2 dbname=database`). No other form is read:
+    /// `validate` refuses it, a JDBC URL (Java's form) with a message of its own.
     pub url: String,
     pub username: Option<String>,
     pub password: Option<String>,
@@ -309,6 +310,15 @@ impl DataSourceConfig {
                 }
                 "cache_size" => {
                     parse::<i64>(name, value)?;
+                }
+                // MySQL's and MariaDB's (PostgreSQL's goes to tokio-postgres): whether a pool
+                // over several hosts passes over a server that only reads.
+                "target_session_attrs" if !matches!(value.as_str(), "any" | "read-write") => {
+                    return Err(Error::Config(
+                        "data_source_properties 'target_session_attrs' must be any or read-write \
+                         on MySQL and MariaDB"
+                            .to_owned(),
+                    ));
                 }
                 "journal_mode" | "synchronous" | "foreign_keys" => {
                     let allowed = match key.as_str() {
@@ -715,9 +725,8 @@ const WHY: &str = ": a URL is logged and repeated where user names and secrets m
 
 /// Refuses a URL whose text carries a login or a secret - a user or a password before an `@`, or
 /// a setting that holds one - read where Java's `JdbcUrlCredentials` reads a URL's text, and in
-/// a PostgreSQL `key=value` connection string given as the URL; and, on MySQL and MariaDB, one
-/// naming several hosts, which their driver doesn't read. Only names are read, never values;
-/// each refused setting is named once.
+/// a PostgreSQL `key=value` connection string given as the URL. Only names are read, never
+/// values; each refused setting is named once.
 fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
     let mut refusals: Vec<(String, &str)> = Vec::new();
     let mut found = Found::default();
@@ -790,16 +799,6 @@ fn check_url(url: &str, dialect: Dialect) -> Result<(), Error> {
             listed.join("; ")
         )));
     }
-    // PostgreSQL's driver tries several hosts in turn; MySQL's and MariaDB's reads one.
-    if found.hosts > 1 && matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
-        return Err(Error::Config(
-            "The URL names several hosts, and mysql_async, the driver for MySQL and MariaDB \
-             here, reads one host from a URL: a list such as db1,db2 it takes as the name of a \
-             single host, and one with ports, db1:3306,db2:3307, it can't read. Name one host. \
-             The URL is not repeated here."
-                .to_owned(),
-        ));
-    }
     Ok(())
 }
 
@@ -822,13 +821,22 @@ fn conninfo_shaped(text: &str) -> bool {
 }
 
 /// What a URL's text carries: its settings, each name as written with whether a value follows
-/// it; a user or a password before an `@`; and how many hosts its host part names.
+/// it; a user or a password before an `@`; and where each host of its host part is written.
 #[derive(Default)]
 struct Found {
     settings: Vec<(String, bool)>,
     user: bool,
     password: bool,
-    hosts: usize,
+    hosts: Vec<std::ops::Range<usize>>,
+}
+
+/// Where each host of `url`'s host part is written, as Java's drivers read a host part
+/// (`read_hosts`): `h1:3306,h2` names two, `(host=a,port=1)` one. None for a URL without a host
+/// part after `//`.
+pub(crate) fn url_hosts(url: &str) -> Vec<std::ops::Range<usize>> {
+    let mut found = Found::default();
+    read_url(url, &mut found);
+    found.hosts
 }
 
 /// Java's `JdbcUrlCredentials.read`: a URL's text read where the drivers Java accepts read
@@ -910,14 +918,14 @@ fn read_semicolon_settings(settings: &str, found: &mut Found) {
 /// The host part, read as MySQL's driver reads it: it ends at the first `/`, `?` or `#`, or at a
 /// `;` or the end outside parentheses. Each host of a list (`h1,h2`) can carry its own user and
 /// password before an `@`. Inside parentheses are MySQL's host settings: separated by `,` in
-/// `(host=h1,user=a)`, one to each pair in `address=(host=h1)(user=a)`. Where it ends, and how
-/// many hosts it names.
-fn read_hosts(url: &str, start: usize, found: &mut Found) -> (usize, usize) {
+/// `(host=h1,user=a)`, one to each pair in `address=(host=h1)(user=a)`. Where it ends, and where
+/// each host it names is written.
+fn read_hosts(url: &str, start: usize, found: &mut Found) -> (usize, Vec<std::ops::Range<usize>>) {
     let mut depth = 0;
     let mut host_start = start;
     let mut at: Option<usize> = None;
     let mut parenthesis = start;
-    let mut hosts = 1;
+    let mut hosts = Vec::new();
     for (i, c) in url[start..].char_indices().map(|(i, c)| (i + start, c)) {
         if matches!(c, '/' | '?' | '#') || (depth == 0 && matches!(c, ';' | ',')) {
             if depth > 0 {
@@ -928,10 +936,10 @@ fn read_hosts(url: &str, start: usize, found: &mut Found) -> (usize, usize) {
             if let Some(at) = at {
                 read_user_info(&url[host_start..at], found);
             }
+            hosts.push(host_start..i);
             if c != ',' {
                 return (i, hosts);
             }
-            hosts += 1;
             host_start = i + 1;
             at = None;
         } else if c == '(' {
@@ -954,6 +962,7 @@ fn read_hosts(url: &str, start: usize, found: &mut Found) -> (usize, usize) {
     if let Some(at) = at {
         read_user_info(&url[host_start..at], found);
     }
+    hosts.push(host_start..url.len());
     (url.len(), hosts)
 }
 
@@ -2020,11 +2029,10 @@ mod tests {
         }
     }
 
-    /// Several hosts in one URL: PostgreSQL's driver tries each in turn, in every form of URL
-    /// read here, as Java's accepts them; MySQL's and MariaDB's, mysql_async, reads one host from
-    /// a URL, so there a URL naming several is refused, saying so. No URL is repeated.
+    /// Several hosts in one URL, in every form of URL read here, as Java's drivers accept them:
+    /// PostgreSQL's and, since Ekbatan tries them in turn itself, MySQL's and MariaDB's.
     #[test]
-    fn several_hosts_on_postgresql_one_on_mysql() {
+    fn several_hosts_on_postgresql_mysql_and_mariadb() {
         for (url, kept) in [
             (
                 "postgres://h1:5432,h2:5433/app",
@@ -2052,32 +2060,21 @@ mod tests {
                 .validate()
                 .unwrap();
         }
-        let refused = |message: String| {
-            assert!(
-                message.contains(
-                    "The URL names several hosts, and mysql_async, the driver for MySQL and \
-                     MariaDB here, reads one host from a URL"
-                ),
-                "{message}"
-            );
-            assert!(!message.contains("db1.internal"), "{message}");
-        };
         for url in [
             "mysql://db1.internal:3306,db2.internal:3307/app",
             "mariadb://db1.internal,db2.internal/app",
-            "mysql://db1.internal,db2.internal/app",
+            "mysql://db1.internal,[::1]:3307/app?sslmode=required",
         ] {
-            refused(DataSourceConfig::from_url(url, 5).unwrap_err().to_string());
+            let config = DataSourceConfig::from_url(url, 5).unwrap();
+            config.validate().unwrap();
         }
         for dialect in [Dialect::MySql, Dialect::MariaDb] {
-            refused(
-                DataSourceConfig::new(dialect, "mysql://db1.internal,db2.internal/app", 5)
-                    .validate()
-                    .unwrap_err()
-                    .to_string(),
-            );
+            DataSourceConfig::new(dialect, "mysql://db1.internal,db2.internal/app", 5)
+                .validate()
+                .unwrap();
         }
-        // What mysql_async does with them, as the message says.
+        // Why Ekbatan splits the list itself: mysql_async reads one host from a URL, `h1,h2` as
+        // one name, and one with ports not at all.
         let one = mysql_async::Opts::from_url("mysql://h1,h2/app").unwrap();
         assert_eq!(one.ip_or_hostname(), "h1,h2");
         assert!(mysql_async::Opts::from_url("mysql://h1:3306,h2:3307/app").is_err());

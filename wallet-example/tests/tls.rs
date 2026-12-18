@@ -800,6 +800,159 @@ async fn postgres_verify_full_checks_each_hosts_own_name() {
     );
 }
 
+/// Several hosts with `sslmode=verify_identity` on MySQL and MariaDB: each host's own name is
+/// checked against the server's certificate, the name kept when the walk connects to an address
+/// it looked up for it. The certificate, signed by a CA made when the container starts, is valid
+/// for `127.0.0.1` alone; the hosts `localhost` and `127.0.0.1` reach the same server.
+/// `127.0.0.1` passes the check; `localhost` fails it, and the walk goes on to the next host, as
+/// Java's drivers go on past a certificate that fails - for the app's connections and the
+/// migrations' alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_verify_identity_checks_each_hosts_own_name() {
+    verify_identity_checks_each_hosts_own_name(Dialect::MySql).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mariadb_verify_identity_checks_each_hosts_own_name() {
+    verify_identity_checks_each_hosts_own_name(Dialect::MariaDb).await;
+}
+
+async fn verify_identity_checks_each_hosts_own_name(dialect: Dialect) {
+    // A CA, and a certificate it signs for 127.0.0.1 alone, made in the container, then the
+    // server started with them.
+    let script = |server: &str| {
+        format!(
+            "mkdir -p /tls && cd /tls \
+             && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.pem \
+                -subj /CN=test-authority \
+             && openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr \
+                -subj /CN=test-server \
+             && echo subjectAltName=IP:127.0.0.1 > server.ext \
+             && openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial \
+                -days 2 -extfile server.ext -out server.pem \
+             && chown -R mysql:mysql /tls \
+             && exec docker-entrypoint.sh {server} --ssl-ca=/tls/ca.pem \
+                --ssl-cert=/tls/server.pem --ssl-key=/tls/server.key"
+        )
+    };
+    let cat = ExecCommand::new(["cat", "/tls/ca.pem"]);
+    let (port, authority, _container): (u16, Vec<u8>, Box<dyn std::any::Any>) = match dialect {
+        Dialect::MySql => {
+            let container = Mysql::default()
+                .with_tag("8.4")
+                .with_cmd(["sh".to_owned(), "-c".to_owned(), script("mysqld")])
+                .start()
+                .await
+                .unwrap();
+            let port = container.get_host_port_ipv4(3306).await.unwrap();
+            let ca = container
+                .exec(cat)
+                .await
+                .unwrap()
+                .stdout_to_vec()
+                .await
+                .unwrap();
+            (port, ca, Box::new(container))
+        }
+        _ => {
+            let container = Mariadb::default()
+                .with_tag("11.8")
+                .with_cmd(["sh".to_owned(), "-c".to_owned(), script("mariadbd")])
+                .start()
+                .await
+                .unwrap();
+            let port = container.get_host_port_ipv4(3306).await.unwrap();
+            let ca = container
+                .exec(cat)
+                .await
+                .unwrap()
+                .stdout_to_vec()
+                .await
+                .unwrap();
+            (port, ca, Box::new(container))
+        }
+    };
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("tls-hosts-{dialect:?}-ca.pem"));
+    std::fs::write(&path, authority).unwrap();
+    let authority = path.to_str().unwrap();
+    let encrypted = match dialect {
+        Dialect::MySql => {
+            "(SELECT VARIABLE_VALUE FROM performance_schema.session_status \
+             WHERE VARIABLE_NAME = 'Ssl_version')"
+        }
+        _ => {
+            "(SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS \
+             WHERE VARIABLE_NAME = 'Ssl_version')"
+        }
+    };
+    let checked = |hosts: &str| {
+        let mut config = config(
+            dialect,
+            format!("mysql://{hosts}/test"),
+            &[("sslmode", "verify_identity"), ("sslca", authority)],
+        );
+        config.username = Some("root".to_owned());
+        config.password = None;
+        config
+    };
+    let mut sessions = MigrationSessions::new(if dialect == Dialect::MySql {
+        "mysql-two-hosts"
+    } else {
+        "mariadb-two-hosts"
+    });
+
+    // One host each: the certificate is valid for 127.0.0.1, not for localhost.
+    let one = session_tls(&checked(&format!("127.0.0.1:{port}")), encrypted)
+        .await
+        .unwrap();
+    assert!(one.starts_with("TLSv1."), "{one:?}");
+    let refused = session_tls(&checked(&format!("localhost:{port}")), encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("not valid for name"), "{refused}");
+
+    // Either first: localhost fails its check and the walk goes on; 127.0.0.1 passes.
+    for hosts in [
+        format!("localhost:{port},127.0.0.1:{port}"),
+        format!("127.0.0.1:{port},localhost:{port}"),
+    ] {
+        let app = session_tls(&checked(&hosts), encrypted).await.unwrap();
+        let migrations = sessions.record(&checked(&hosts), encrypted).await.unwrap();
+        assert!(
+            app.starts_with("TLSv1.") && migrations.starts_with("TLSv1."),
+            "{app:?}, {migrations:?}"
+        );
+    }
+
+    // A dead first host, then localhost: both fail, each for its own reason.
+    let neither = checked(&format!("127.0.0.1:1,localhost:{port}"));
+    let app = session_tls(&neither, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    let migrations = sessions
+        .record(&neither, encrypted)
+        .await
+        .unwrap_err()
+        .to_string();
+    for refused in [&app, &migrations] {
+        assert!(
+            refused.contains("connecting failed on each of the 2 hosts, tried in turn: ")
+                && refused.contains("host 1 - Input/output error: Input/output error: Connection")
+                // localhost: one try per address it has here.
+                && refused.contains("; host 2")
+                && refused.contains("not valid for name"),
+            "{refused}"
+        );
+    }
+    println!(
+        "{dialect:?}, verify_identity, one server as 127.0.0.1 and as localhost: localhost alone \
+         refused by the name check ({refused}); with 127.0.0.1 after it or before it, the app \
+         and the migrations connected encrypted; a dead host then localhost: refused ({app})"
+    );
+}
+
 /// A server without TLS: a URL asking for it is refused by the app's connections and by the
 /// migrations' alike. (The app's used to drop the URL's `sslmode` and connect without TLS.)
 #[tokio::test(flavor = "multi_thread")]

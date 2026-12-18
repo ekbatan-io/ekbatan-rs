@@ -26,7 +26,7 @@ pub(crate) mod blocking;
 
 pub use any_connection::{AnyConnection, MultiBackend};
 pub(crate) use connect::PooledAnyConnection;
-pub(crate) use connect::{DieselPool, DriverConnection, diesel_pool, driver_connection};
+pub(crate) use connect::{DieselPool, DriverConnection, Role, diesel_pool, driver_connection};
 pub use connection::{Connection, ConnectionProvider};
 pub use db::Dialect;
 pub use decimal::{DbDecimal, DbDecimalSql};

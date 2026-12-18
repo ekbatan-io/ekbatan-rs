@@ -11,7 +11,7 @@ mod sharding;
 pub use data_source::{DataSourceConfig, MYSQL_PROPERTIES, POSTGRES_PROPERTIES, SQLITE_PROPERTIES};
 pub(crate) use data_source::{
     MYSQL_TLS_SWITCHES, POSTGRES_SSL_MODES, conninfo_pieces, decoded, os_user, url_encoded,
-    url_settings, with_query,
+    url_hosts, url_settings, with_query,
 };
 pub(crate) use sharding::snake_key;
 pub use sharding::{

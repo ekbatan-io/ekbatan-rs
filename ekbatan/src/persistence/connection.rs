@@ -4,7 +4,7 @@ use diesel::QueryableByName;
 use diesel::sql_types::{BigInt, Nullable};
 use diesel_async::{AsyncConnection, RunQueryDsl, TransactionManager};
 
-use crate::persistence::{DieselPool, PooledAnyConnection, diesel_pool};
+use crate::persistence::{DieselPool, PooledAnyConnection, Role, diesel_pool};
 use crate::{AnyConnection, AsyncDb, DataSourceConfig, Dialect, Error};
 
 /// A pool of connections to one database: Java's `ConnectionProvider` (a HikariCP pool there, a
@@ -21,7 +21,19 @@ impl ConnectionProvider {
     /// Java's `hikariConnectionProvider(config)`. Opens no connection yet, the first use does,
     /// so an app can start while a database is still coming up (Java sets Hikari's
     /// `initializationFailTimeout` to -1 for the same reason).
+    /// On MySQL and MariaDB, with several hosts in the URL, a server that only reads is passed
+    /// over (`target_session_attrs` says otherwise): this pool writes.
     pub fn from_config(config: &DataSourceConfig) -> Result<Self, Error> {
+        Self::for_role(config, Role::Writes)
+    }
+
+    /// A pool for a shard's `secondary_config`, a replica: on MySQL and MariaDB it takes a server
+    /// that only reads, where `from_config`'s passes over one when the URL names several hosts.
+    pub(crate) fn replica_from_config(config: &DataSourceConfig) -> Result<Self, Error> {
+        Self::for_role(config, Role::Reads)
+    }
+
+    fn for_role(config: &DataSourceConfig, role: Role) -> Result<Self, Error> {
         if config.maximum_pool_size == 0 {
             return Err(Error::Config(
                 "maximum_pool_size must be at least 1".to_owned(),
@@ -37,7 +49,7 @@ impl ConnectionProvider {
         }
         config.validate()?;
         Ok(ConnectionProvider {
-            pool: diesel_pool(config)?,
+            pool: diesel_pool(config, role)?,
             dialect: config.dialect,
             max_size: config.maximum_pool_size,
         })

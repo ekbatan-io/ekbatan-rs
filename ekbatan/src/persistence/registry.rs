@@ -72,9 +72,10 @@ impl Shards {
         let mut pools = Vec::new();
         for (shard, _, member) in config.shards() {
             let primary = ConnectionProvider::from_config(member.primary_config())?;
+            // A replica only reads: its pool takes a server that only reads.
             let secondary = member
                 .secondary_config()
-                .map(ConnectionProvider::from_config)
+                .map(ConnectionProvider::replica_from_config)
                 .transpose()?;
             pools.push(ShardPools::new(shard, primary, secondary));
         }
