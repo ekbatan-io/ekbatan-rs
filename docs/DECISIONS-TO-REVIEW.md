@@ -2723,3 +2723,54 @@ item 5 changed in EKB-0177 (code, live test) and EKB-0178 (docs).
 7. **No builder method.** `DataSourceConfig` has none: code sets its public fields
    (`max_lifetime: Some(Duration::from_secs(600))`, `..DataSourceConfig::new(...)`), and one
    method for this field alone would be the only one.
+
+## Several hosts: connecting goes where libpq's goes (EKB-0179-)
+
+The user's decision of 2026-12-18 ("yes"), after the same cases were run through libpq 18
+(psycopg's), tokio-postgres's own loop and Ekbatan's: fix two gaps in Ekbatan's walk over the
+hosts, and make a server that is reached but refuses the login stop it, as libpq does. Gap 1:
+`connect_timeout` written in the URL was not Ekbatan's limit, so a server that never answers was
+waited on for good. Gap 2: one limit for a host name, where libpq gives each of its addresses
+one, so a name whose first address never answers had its second never tried. After the fix,
+Ekbatan ends where libpq ends in 27 of the 28 cases (item 4 is the other). Code and tests in
+EKB-0179; docs, website, ledger and this section in EKB-0180.
+
+1. **"Stop" is every failure after a server is reached, not only a refused login**: a wrong
+   password, no such database, too many clients, the server hanging up, no TLS where TLS is
+   required, a TLS handshake that fails under `require` or `verify-*`, a certificate that fails
+   the name check, and a failure in Ekbatan's own set-up after the login. libpq 18 stops on each
+   (ran). Not taken: stopping on a refused login alone, which leaves Ekbatan going on where
+   libpq stops. One older test changed with it: in `tls.rs`, hosts `localhost,127.0.0.1` under
+   `verify-full` reached the server as `127.0.0.1` after `localhost` failed the name check;
+   libpq 18 stops at `localhost` (ran), and Ekbatan now does too. The test now shows both orders.
+2. **A server starting up (57P03), or of the kind `target_session_attrs` doesn't want, sends
+   the walk to the next host, passing over the name's other addresses**, as libpq does (ran: it
+   went to the next host, not to the name's second address).
+3. **TLS failing under `sslmode=prefer` moves on** to the next address, then the next host.
+   libpq tries the same server again without TLS; tokio-postgres falls back only when the server
+   says no to TLS, not when the handshake fails. Moving on ends, like libpq's retry, on a server
+   that works, if another one does. In the docs as a difference from libpq.
+4. **A port that answers with something that is not PostgreSQL**: libpq stops at once ("expected
+   authentication request from server"); here the try waits for `connect_timeout`, then the walk
+   moves on, because tokio-postgres reads the bytes as the start of a longer message and waits
+   for the rest. Left to the driver: when it can tell ("unexpected message from server"), it is
+   a stop, as in libpq. In the docs as a difference from libpq.
+5. **One limit, Ekbatan's.** The configs given to tokio-postgres carry no `connect_timeout`, so
+   Ekbatan's timer is the only one: TCP, TLS and the login together, and one message when it
+   runs out, "connecting timed out after 2s (connect_timeout)". Not taken: leaving
+   tokio-postgres's too, which bounds only reaching the server, with a message of its own.
+6. **A setting wins over the URL's, `0` included**, as every setting replaces the URL's of the
+   same name (C78): `connect_timeout=0` as a setting is no limit even when the URL says 5. The
+   URL's own is read as tokio-postgres reads it: whole seconds, zero or less no limit, as libpq.
+7. **Ekbatan looks the addresses up**, as tokio-postgres did (`tokio::net::lookup_host`), each
+   time it connects, so a name that moves is followed; each address goes to the driver as
+   `hostaddr`, the host's name kept for the certificate check and `.pgpass`. A host given with
+   its own `hostaddr`, or a socket directory, is one try, as before. With
+   `load_balance_hosts=random` the addresses are shuffled too, as libpq and tokio-postgres
+   shuffle them. A failed lookup is a host not reached: the next host.
+8. **The messages name a host by its place, an address by its place among its name's** ("host
+   2, address 1 of 2"), never by its name or number, the existing rule for hosts. A walk a server
+   ended says so: "connecting stopped at host 1: its server was reached but the connection
+   failed, so the host after it was not tried (as with libpq): host 1 - ...". Not taken: "the
+   server turned the connection down", untrue when it is Ekbatan's side that refuses the
+   server's certificate.

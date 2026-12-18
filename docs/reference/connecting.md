@@ -134,28 +134,61 @@ in turn until one connects:
 
 The app's connections, the migrator's and the distributed jobs' all try them in turn, as libpq
 does: each host with its own port and address, its own name for the certificate check
-(`sslmode=verify-full`), and its own `.pgpass` line. The driver's own settings choose among them:
-`target_session_attrs=read-write` passes over a server that only reads, and
-`load_balance_hosts=random` tries the hosts in a random order. When every host fails, the error
-gives each one's reason, naming each host by its place in the list (a host's name can be a
-setting's value, and no value is printed):
+(`sslmode=verify-full`), and its own `.pgpass` line. A host name with several addresses has each
+one tried in turn too (`localhost` is often two: `::1` and `127.0.0.1`). The driver's own settings
+choose among them: `target_session_attrs=read-write` passes over a server that only reads, and
+`load_balance_hosts=random` tries the hosts in a random order.
+
+**When the next host is tried.** As with libpq (measured against libpq 18):
+
+| what happened | what is tried next |
+| --- | --- |
+| no server reached: the connection refused, no answer within `connect_timeout`, no address found | the host's next address, then the next host |
+| a server reached that is starting up, or is not the kind `target_session_attrs` asks for | the next host |
+| a server reached, and connecting then failed: a wrong password, no such database, too many clients, no TLS where TLS is required, a certificate that fails the check, the server hanging up | nothing: connecting stops there, and the hosts after it are not tried |
+
+The last row is libpq's rule: those are answers from a server that is up, not signs that it is
+down.
+
+When no host connects, the error gives each try's reason, naming each host by its place in the
+list (a host's name can be a setting's value, and no value is printed):
 
 ```
 no database connection: connecting failed on each of the 2 hosts, tried in turn:
 host 1 - error connecting to server: Connection refused (os error 111); host 2 - ...
 ```
 
-**Set `connect_timeout` with several hosts.** It bounds each host's try, as libpq's does, so a
-host that takes the connection and never answers is given up on and the next one is tried.
-Without it nothing gives up on such a host: the hosts after it are never tried, and a caller's
-wait ends at `pool_timeout`.
+and when a server stopped it:
+
+```
+no database connection: connecting stopped at host 1: its server was reached but the
+connection failed, so the host after it was not tried (as with libpq): host 1 - db error:
+FATAL: password authentication failed for user "wallet"
+```
+
+**Set `connect_timeout` with several hosts.** It bounds each address's try, as libpq's does, so
+a host that takes the connection and never answers is given up on and the next one is tried. It
+can be a setting or written in the URL, as libpq reads it: `?connect_timeout=5`, or
+`connect_timeout=5` in a `key=value` string. A setting wins. Without it nothing gives up on such
+a host: the hosts after it are never tried, and a caller's wait ends at `pool_timeout`.
+
+Two differences from libpq remain, both in the driver (tokio-postgres):
+
+- a port that answers with something that is not PostgreSQL: libpq stops at once; here the try
+  waits for `connect_timeout`, then the next host is tried.
+- `sslmode=prefer` and a TLS handshake that fails: libpq tries the same server again without TLS;
+  here the next host is tried.
 
 Tested on PostgreSQL 17 (`wallet-example/tests/connection_urls.rs`, `tls.rs`,
 `pg_environment.rs`): a first host that refuses the connection, one no DNS finds, and one that
-never answers (with `connect_timeout`), each followed by a live one, in each form, for the app
-and the migrator; the distributed jobs past a dead first host; every host dead; each host's own
-certificate name and `.pgpass` line; `target_session_attrs` and `load_balance_hosts` on two
-servers.
+never answers (with `connect_timeout` as a setting and in the URL), each followed by a live one,
+in each form, for the app and the migrator; a name whose first address never answers or gives no
+reply at all, its second address live; a first host without the database (connecting stops
+there), and a first address starting up or only reading (the next host is used); the distributed
+jobs past a dead first host; every host dead; each host's own certificate name (one that fails
+the check stops connecting) and `.pgpass` line; `target_session_attrs` and `load_balance_hosts`
+on two servers. The other stop and next-host cases (a wrong password, too many clients, no TLS
+where it is required, a server starting up) against a fake server: `ekbatan`'s unit tests.
 
 MySQL and MariaDB take one host. mysql_async, their driver here, reads one host from a URL, so a
 URL naming several is refused, with that reason. (Java's MySQL and MariaDB drivers read several.)
@@ -286,7 +319,7 @@ Ekbatan reads these itself, as it always has.
 | `statement-cache-capacity` | `0` turns off each connection's cache of prepared statements; any other number leaves it on (it has no size limit) |
 | `application_name` | the name the server shows for the session |
 | `options` | settings sent when the session starts, as libpq's: `-c statement_timeout=5000 -c search_path=wallet`. A `TimeZone` here is overridden: each session is in UTC - see [Always UTC](/reference/multi-database/#always-utc) |
-| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together; with several hosts, each host's try. `0` or none: no limit |
+| `connect_timeout` | the most seconds one connect may take - TCP, TLS and the login together. `0` or none: no limit. On PostgreSQL it can be written in the URL too (a setting wins), and with several hosts, or a host name with several addresses, it bounds each address's try |
 
 **MySQL and MariaDB** (`MYSQL_PROPERTIES`):
 
