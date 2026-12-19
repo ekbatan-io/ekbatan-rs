@@ -1,0 +1,75 @@
+# Each rule a label (String(10NN) = rule NN), probing one spelling of a type; the first
+# that takes a column wins. What no rule takes shows the built-in forced types.
+[tool.ekbatan.schemagen]
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1001)"
+include-types = 'VARCHAR\(36\)'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1002)"
+include-types = 'CHAR\(3\)'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1003)"
+include-types = '(NUMERIC|DECIMAL)\(19, ?4\)'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1004)"
+include-types = '(TIMESTAMP|DATETIME)\(3\)'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1005)"
+include-types = 'TIMESTAMPTZ'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1006)"
+include-types = 'JSONB'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1007)"
+include-types = 'INTEGER'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1008)"
+include-types = 'BIGINT UNSIGNED'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1009)"
+include-types = 'SMALLINT'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1010)"
+include-types = 'BOOLEAN|BOOL|TINYINT\(1\)'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1011)"
+include-types = 'DOUBLE( PRECISION)?'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1012)"
+include-types = 'REAL|FLOAT'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1013)"
+include-types = 'BYTEA|BLOB'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1014)"
+include-types = 'DATE'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1015)"
+include-types = 'TIME( WITHOUT TIME ZONE)?'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1016)"
+include-types = 'LONGTEXT'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1017)"
+include-types = 'TEXT'
+
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1018)"
+include-types = 'BIGINT'

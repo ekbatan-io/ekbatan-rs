@@ -1,0 +1,25 @@
+[package]
+name = "schemagen-roundtrip"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The proof that schemagen's forced types generate code that compiles and round-trips on every
+# database: built-in kinds, kinds of the crate's own, converters and a type binding.
+[dependencies]
+chrono.workspace = true
+diesel.workspace = true
+diesel-async.workspace = true
+ekbatan = { path = "../ekbatan" }
+rust_decimal.workspace = true
+serde.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+ekbatan-schemagen = { path = "../ekbatan-schemagen" }
+testcontainers-modules.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+ekbatan = { path = "../ekbatan" }
+ekbatan-schemagen = { path = "../ekbatan-schemagen" }

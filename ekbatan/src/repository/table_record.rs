@@ -211,7 +211,10 @@ pub fn insert_all_sql(
 /// - PostgreSQL: `UPDATE t SET version = v.version + 1, c = v.c, ... FROM (VALUES (...), ...)
 ///   AS v (id, version, c, ...) WHERE t.id = v.id AND t.version = v.version [RETURNING t.*]`
 /// - MySQL and MariaDB: `UPDATE t JOIN (SELECT ? AS id, ? AS version, ... UNION ALL SELECT ...)
-///   AS v ON t.id = v.id AND t.version = v.version SET t.version = v.version + 1, t.c = v.c, ...`
+///   AS v ON t.id = v.id AND t.version = v.version SET t.version = v.version + 1, t.c = v.c, ...`,
+///   the value of each column in `casts` read as its type there (`CAST(? AS DATETIME(6))`):
+///   MySQL keeps only the whole seconds of a `DATETIME(6)` or `TIME(6)` value in such a SELECT
+///   once another row's value of the column is NULL (measured on MySQL 8.4).
 /// - SQLite: `WITH v (id, version, c, ...) AS (VALUES (...), ...) UPDATE t SET version =
 ///   v.version + 1, c = v.c, ... FROM v WHERE t.id = v.id AND t.version = v.version
 ///   [RETURNING *]`
@@ -220,6 +223,7 @@ pub fn update_all_sql(
     dialect: crate::Dialect,
     table: &str,
     columns: &[&str],
+    casts: &[(&str, &str)],
     rows: usize,
     returning: bool,
 ) -> String {
@@ -295,7 +299,15 @@ pub fn update_all_sql(
                 .map(|_| {
                     let fields: Vec<String> = columns
                         .iter()
-                        .map(|c| format!("{} AS {}", placeholder(), quote(c)))
+                        .map(|c| {
+                            let value = match casts.iter().find(|(name, _)| name == c) {
+                                Some((_, sql_type)) => {
+                                    format!("CAST({} AS {sql_type})", placeholder())
+                                }
+                                None => placeholder(),
+                            };
+                            format!("{value} AS {}", quote(c))
+                        })
                         .collect();
                     format!("SELECT {}", fields.join(", "))
                 })
@@ -357,16 +369,41 @@ mod tests {
     #[test]
     fn sqlite_s_bulk_update_names_its_values_in_a_with() {
         assert_eq!(
-            update_all_sql(Dialect::Sqlite, "w", &["id", "version", "c"], 2, true),
+            update_all_sql(Dialect::Sqlite, "w", &["id", "version", "c"], &[], 2, true),
             "WITH \"v\" (\"id\", \"version\", \"c\") AS (VALUES (?, ?, ?), (?, ?, ?)) UPDATE \"w\" \
              SET \"version\" = \"v\".\"version\" + 1, \"c\" = \"v\".\"c\" FROM \"v\" WHERE \
              \"w\".\"id\" = \"v\".\"id\" AND \"w\".\"version\" = \"v\".\"version\" RETURNING *"
         );
         assert_eq!(
-            update_all_sql(Dialect::Sqlite, "w", &["id", "version"], 1, false),
+            update_all_sql(Dialect::Sqlite, "w", &["id", "version"], &[], 1, false),
             "WITH \"v\" (\"id\", \"version\") AS (VALUES (?, ?)) UPDATE \"w\" SET \"version\" = \
              \"v\".\"version\" + 1 FROM \"v\" WHERE \"w\".\"id\" = \"v\".\"id\" AND \
              \"w\".\"version\" = \"v\".\"version\""
+        );
+    }
+
+    #[test]
+    fn mysql_s_bulk_update_casts_the_values_it_is_told_to() {
+        let casts = [("at", "DATETIME(6)")];
+        let expected = "UPDATE `w` JOIN (SELECT ? AS `id`, ? AS `version`, CAST(? AS DATETIME(6)) \
+                        AS `at` UNION ALL SELECT ? AS `id`, ? AS `version`, CAST(? AS DATETIME(6)) \
+                        AS `at`) AS `v` ON `w`.`id` = `v`.`id` AND `w`.`version` = `v`.`version` \
+                        SET `w`.`version` = `v`.`version` + 1, `w`.`at` = `v`.`at`";
+        for dialect in [Dialect::MySql, Dialect::MariaDb] {
+            let sql = update_all_sql(dialect, "w", &["id", "version", "at"], &casts, 2, false);
+            assert_eq!(sql, expected);
+        }
+        // PostgreSQL's and SQLite's values carry their types already
+        assert!(
+            !update_all_sql(
+                Dialect::Postgres,
+                "w",
+                &["id", "version", "at"],
+                &casts,
+                1,
+                false
+            )
+            .contains("CAST")
         );
     }
 }

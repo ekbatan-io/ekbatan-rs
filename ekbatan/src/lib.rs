@@ -56,6 +56,9 @@ pub use persistence::{
 #[cfg(feature = "redis")]
 pub use redis;
 pub use repository::{AbstractRepository, Condition, RepositoryDatabases, TableRecord};
+/// The JSON crate ekbatan runs on, which a generated schema's JSON columns are read with
+/// (`ekbatan::serde_json::Value`), so an app needs no version of its own to match.
+pub use serde_json;
 pub use shard::{DefaultShard, ShardIdentifier, ShardKey, ShardedId, ShardingStrategy};
 
 /// The async twins, by their short path inside the crate.

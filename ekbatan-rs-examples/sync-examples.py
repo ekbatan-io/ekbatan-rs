@@ -309,15 +309,6 @@ def rewrite(text: str, source: str, db: str, path: Path) -> str:
     text = text.replace(f"twin of [`{twin}-pg`](../{twin}-pg)", f"twin of [`{twin}-{db}`](../{twin}-{db})")
     text = text.replace("ekbatan::Dialect::Postgres", f"ekbatan::Dialect::{d['dialect']}")
     text = text.replace("postgres://localhost:5432/wallet", d["url"])
-    # What each database calls the currency's CHAR(3) type, for the forced type in build.rs.
-    text = text.replace(
-        "        // PostgreSQL names the type `character`, MySQL and MariaDB `char(3)`.\n",
-        "        // " + {
-            "mysql": "MySQL and MariaDB name the type `char(3)`.",
-            "mariadb": "MySQL and MariaDB name the type `char(3)`.",
-            "sqlite": "SQLite names it as the migration declares it: `CHAR(3)`.",
-        }[db] + "\n",
-    )
     if db == "sqlite":
         return rewrite_sqlite(text, path).replace("PostgreSQL", d["name"])
     # The driver setting each database's twins in Java and Python set, read back by the test:

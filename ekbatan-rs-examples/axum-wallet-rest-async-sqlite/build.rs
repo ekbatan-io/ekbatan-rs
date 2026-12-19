@@ -7,13 +7,9 @@ use ekbatan_schemagen::{ForcedType, Schemagen};
 fn main() {
     Schemagen::new(ekbatan::Dialect::Sqlite)
         .migrations("migrations")
-        // A forced type: every CHAR(3) column becomes the app's `Currency` (`src/currency.rs`).
-        // SQLite names it as the migration declares it: `CHAR(3)`.
-        .forced_type(
-            ForcedType::new("crate::currency::Currency")
-                .include_types(r"character|char\(3\)")
-                .sql_type("Text"),
-        )
+        // A forced type with a converter: every CHAR(3) column becomes the app's `Currency`
+        // (`src/currency.rs`), made from the column's text and written back as text.
+        .forced_type(ForcedType::converter("crate::currency::Currency").include_types(r"CHAR\(3\)"))
         .write_for_build()
         .expect("schema generated from the migrations");
 }

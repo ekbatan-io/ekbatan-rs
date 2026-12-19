@@ -1,0 +1,22 @@
+CREATE TABLE kinds (
+    id       UUID PRIMARY KEY,
+    vc       VARCHAR(36) NOT NULL,
+    ch       CHAR(3) NOT NULL,
+    num      NUMERIC(19,4) NOT NULL,
+    ts       TIMESTAMP(3) NOT NULL,
+    ts_plain TIMESTAMP,
+    tstz     TIMESTAMPTZ,
+    jb       JSONB NOT NULL,
+    js       JSON,
+    txt      TEXT,
+    i4       INTEGER NOT NULL,
+    i8       BIGINT NOT NULL,
+    i2       SMALLINT,
+    b        BOOLEAN,
+    dbl      DOUBLE PRECISION,
+    r4       REAL,
+    bin      BYTEA,
+    d        DATE,
+    t        TIME,
+    owner_id UUID
+);

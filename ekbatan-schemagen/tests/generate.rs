@@ -149,8 +149,9 @@ async fn awkward_column_names_get_rust_names_and_keep_their_sql_names() {
     assert!(!code.contains("#[sql_name = \"type\"]"));
     assert!(code.contains("pub r#type: ::std::string::String,"));
     assert!(code.contains("impl ::ekbatan::TableRecord for AwkwardRecord"));
-    // TIMESTAMPTZ goes through the framework's instant wrapper.
-    assert!(code.contains("pub seen_at: ::core::option::Option<::ekbatan::DbInstant>,"));
+    // TIMESTAMPTZ is a moment: the built-in forced type makes it an Instant, which crosses
+    // Diesel as the framework's instant wrapper.
+    assert!(code.contains("pub seen_at: ::core::option::Option<::ekbatan::Instant>,"));
     assert!(code.contains("seen_at -> Nullable<DbInstantSql>,"));
 }
 

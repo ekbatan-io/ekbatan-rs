@@ -1,0 +1,12 @@
+# run column rust python - why
+# Rust's built-in CHAR(36) rule: a CHAR(36) named id or *_id is a UUID on MySQL, MariaDB and
+# SQLite. Python has no such built-in (each project adds its own rule, as each Java MySQL build).
+1-spellings-mysql kinds.id Kind::Uuid default
+1-spellings-mysql kinds.owner_id Kind::Uuid default
+1-spellings-mariadb kinds.id Kind::Uuid default
+1-spellings-mariadb kinds.owner_id Kind::Uuid default
+1-spellings-sqlite kinds.id Kind::Uuid default
+1-spellings-sqlite kinds.owner_id Kind::Uuid default
+# TIMESTAMPTZ: Rust's built-in makes it an Instant (PostgreSQL keeps the moment, not the offset);
+# Python's an OffsetDateTime, as jOOQ's.
+2-names-postgres people.seen Kind::Instant OffsetDateTime

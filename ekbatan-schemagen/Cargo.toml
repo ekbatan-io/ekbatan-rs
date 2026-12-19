@@ -12,3 +12,7 @@ libsqlite3-sys.workspace = true
 regex = "1.13.1"
 testcontainers-modules.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+# The twin run's scenarios (scripts/schemagen-twins) are Python's TOML.
+toml.workspace = true

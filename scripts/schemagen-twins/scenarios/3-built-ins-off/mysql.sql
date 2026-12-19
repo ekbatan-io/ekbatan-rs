@@ -1,0 +1,21 @@
+CREATE TABLE kinds (
+    id       CHAR(36) PRIMARY KEY,
+    vc       VARCHAR(36) NOT NULL,
+    ch       CHAR(3) NOT NULL,
+    num      DECIMAL(19,4) NOT NULL,
+    ts       DATETIME(3) NOT NULL,
+    ts_plain DATETIME,
+    js       JSON,
+    txt      TEXT,
+    i4       INT NOT NULL,
+    i8       BIGINT NOT NULL,
+    i2       SMALLINT,
+    b        TINYINT(1),
+    dbl      DOUBLE,
+    r4       FLOAT,
+    bin      BLOB,
+    d        DATE,
+    t        TIME,
+    owner_id CHAR(36),
+    lt       LONGTEXT
+);

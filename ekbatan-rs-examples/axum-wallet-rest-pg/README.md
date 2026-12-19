@@ -26,7 +26,7 @@ built from a plain `fn main`, and axum, which is async, runs each request's work
 | Migrations | `migrations/`, run by the app at startup |
 | Local database | `compose.yaml` |
 | Generated schema | `build.rs` (needs Docker) |
-| A forced type | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`) instead of plain text |
+| A forced type with a converter | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`: two `From` impls, no Diesel code) instead of plain text |
 | A driver setting | `data_source_properties` in `ekbatan.toml` (`application_name`); the test reads it back from a live connection |
 | Test against a real database | `tests/api.rs` |
 

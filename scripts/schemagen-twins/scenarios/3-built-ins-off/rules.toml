@@ -1,0 +1,4 @@
+# Ekbatan's built-in forced types turned off, no rule of the project's: every column as the
+# default mapping has it.
+[tool.ekbatan.schemagen]
+default-forced-types = false

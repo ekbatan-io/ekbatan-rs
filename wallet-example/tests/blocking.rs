@@ -342,8 +342,8 @@ fn run(dialect: Dialect) {
                     .bind::<ekbatan::DbUuidSql, _>(record.owner_id)
                     .bind::<Text, _>(record.currency)
                     .bind::<ekbatan::DbDecimalSql, _>(ekbatan::DbDecimal(record.balance))
-                    .bind::<Timestamp, _>(record.created_date)
-                    .bind::<Timestamp, _>(record.updated_date)
+                    .bind::<Timestamp, _>(record.created_date.naive_utc())
+                    .bind::<Timestamp, _>(record.updated_date.naive_utc())
                     .execute(connection)
                     .await?
                 }

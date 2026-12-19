@@ -26,7 +26,7 @@ the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan:
 | Migrations | `migrations/`, run by the app at startup; `V0005__keyed_locks.sql` makes the table SQLite's keyed locks are rows of |
 | Local database | a file, `wallet.db`, made in the working directory on first start |
 | Generated schema | `build.rs` (a throwaway SQLite file; no Docker) |
-| A forced type | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`) instead of plain text |
+| A forced type with a converter | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`: two `From` impls, no Diesel code) instead of plain text |
 | A driver setting | `data_source_properties` in `ekbatan.toml` (`synchronous`); the test reads it back from a live connection |
 | Test against a real database | `tests/api.rs` |
 

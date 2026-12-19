@@ -1,0 +1,58 @@
+# Each rule a label (String(10NN) = rule NN), probing how a column's name is matched: as
+# `column`, `table.column` and `schema.table.column`, case kept, with excludes and nullability.
+[tool.ekbatan.schemagen]
+
+# table.column
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1001)"
+include-expression = 'people\.name'
+
+# a bare column name: the other table's
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1002)"
+include-expression = 'name'
+
+# schema.table.column: PostgreSQL's public, MySQL's and MariaDB's database, SQLite's main
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1003)"
+include-expression = '(public|test|main)\.pets\.note'
+
+# case kept: takes nothing
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1004)"
+include-expression = 'NOTE'
+
+# by type, NULL columns only
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1005)"
+include-types = 'VARCHAR\(50\)'
+nullability = "NULL"
+
+# an exclude by name
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1006)"
+include-expression = '.*_id'
+exclude-expression = 'legacy_id'
+
+# an exclude by type: takes nothing
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1007)"
+include-expression = 'legacy_id'
+exclude-types = 'VARCHAR\(36\)'
+
+# NOT NULL columns only: the TEXT ones allow NULL, so nothing
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1008)"
+include-types = 'TEXT'
+nullability = "NOT_NULL"
+
+# a pattern across the dot
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1009)"
+include-expression = 'pe.*\.cre.*'
+
+# both includes
+[[tool.ekbatan.schemagen.forced-types]]
+name = "String(1010)"
+include-expression = 'id'
+include-types = 'UUID|CHAR\(36\)'
