@@ -20,7 +20,7 @@ database for you. Get the column types right and the rest follows.
 | what | PostgreSQL | MySQL | MariaDB | SQLite | Rust type in the row |
 | --- | --- | --- | --- | --- | --- |
 | an id (uuid) | `UUID` | `CHAR(36) CHARACTER SET ascii` | `UUID`, or `CHAR(36) CHARACTER SET ascii` | `CHAR(36)` | `ekbatan::DbUuid` |
-| a moment | `TIMESTAMP` | `DATETIME(6)` | `DATETIME(6)` | `TIMESTAMP` (UTC as text) | `chrono::NaiveDateTime`, holding UTC |
+| a moment | `TIMESTAMP` | `DATETIME(6)` | `DATETIME(6)` | `TIMESTAMP` (UTC as text) | `ekbatan::Instant`, the column holding UTC |
 | money, exact numbers | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `DECIMAL(p, s)` | `DECIMAL_TEXT(p, s) COLLATE decimal` | `rust_decimal::Decimal` |
 | the version | `BIGINT` | `BIGINT` | `BIGINT` | `BIGINT` | `i64` |
 | a state, short text | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `String` |
@@ -74,22 +74,23 @@ The framework's own JSON columns - `action_params` and `payload` in the event ta
 `JSONB` on PostgreSQL, `JSON` on MySQL and MariaDB, and `TEXT` on SQLite, which keeps them
 exactly as written. The framework reads and writes them itself.
 
-For JSON columns in your own tables, there is no built-in Rust type: schemagen stops at one and
-asks for a [forced type](/reference/schemagen/#forced-types).
+A JSON column in your own tables (`JSONB` on PostgreSQL, `JSON` elsewhere) comes as a
+`serde_json::Value`, by one of schemagen's
+[built-in forced types](/reference/schemagen/#built-in-forced-types).
 
 ## Always UTC
 
 ### What the clock gives is what is stored
 
 **The framework never shifts a time.** A model's `created_date` is an `Instant` - chrono's
-`DateTime<Utc>` - and the repository writes its UTC digits into a zone-less column, and reads them
-back as UTC:
+`DateTime<Utc>` - and so is the record's: the generated code writes its UTC digits into a
+zone-less column, and reads them back as UTC. The repository just hands it over:
 
 ```rust
 // to_record
-created_date: wallet.created_date().naive_utc(),
+created_date: wallet.created_date(),
 // from_record
-.created_date(record.created_date.and_utc())
+.created_date(record.created_date)
 ```
 
 No zone is added, removed or moved anywhere: not in models, repositories, the outbox, the event

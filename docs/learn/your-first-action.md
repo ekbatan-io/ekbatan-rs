@@ -210,8 +210,8 @@ impl AbstractRepository for WalletRepository {
             .owner_id(record.owner_id.0)
             .currency(record.currency)
             .balance(record.balance)
-            .created_date(record.created_date.and_utc())
-            .updated_date(record.updated_date.and_utc())
+            .created_date(record.created_date)
+            .updated_date(record.updated_date)
             .build()
     }
 
@@ -223,8 +223,8 @@ impl AbstractRepository for WalletRepository {
             owner_id: DbUuid(*wallet.owner_id()),
             currency: wallet.currency().clone(),
             balance: *wallet.balance(),
-            created_date: wallet.created_date().naive_utc(),
-            updated_date: wallet.updated_date().naive_utc(),
+            created_date: wallet.created_date(),
+            updated_date: wallet.updated_date(),
         }
     }
 }

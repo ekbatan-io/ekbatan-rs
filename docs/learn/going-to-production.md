@@ -249,8 +249,6 @@ databases run with `TZ: UTC`.
 - **A panic in a job or a handler is caught** and counts as a failure: a job's run is recorded
   as failed and its next slot is scheduled; a handler's delivery is retried with backoff. Still,
   return an `Err` for anything that can fail and keep panics for bugs.
-- **JSON columns in your own tables are not mapped yet** by the schema generator; it refuses
-  them unless a `ForcedType` rule names a Rust type.
 
 **And one thing that is not a gap in the code:** this port has not run in production yet. Its
 tests pass on PostgreSQL, MySQL, MariaDB and SQLite, against real databases, but a passing test

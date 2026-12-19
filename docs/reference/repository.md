@@ -22,8 +22,8 @@ impl AbstractRepository for WalletRepository {
             .owner_id(record.owner_id.0)
             .currency(record.currency)
             .balance(record.balance)
-            .created_date(record.created_date.and_utc())
-            .updated_date(record.updated_date.and_utc())
+            .created_date(record.created_date)
+            .updated_date(record.updated_date)
             .build()
     }
 
@@ -35,8 +35,8 @@ impl AbstractRepository for WalletRepository {
             owner_id: DbUuid(*wallet.owner_id()),
             currency: wallet.currency().clone(),
             balance: *wallet.balance(),
-            created_date: wallet.created_date().naive_utc(),
-            updated_date: wallet.updated_date().naive_utc(),
+            created_date: wallet.created_date(),
+            updated_date: wallet.updated_date(),
         }
     }
 }
@@ -86,11 +86,14 @@ The compiler checks each query against the tables: a value of the wrong type for
 columns of different types compared, or a column of a table the query doesn't read is refused
 before anything runs.
 
-The ready-made methods need the table to have an `id`, a `version` and a `state` column.
+The ready-made methods need the table to have an `id` (a UUID), a `version` (a `BIGINT`) and a
+`state` (text), each `NOT NULL`. A table with those three columns in another shape gets a build
+warning naming the column, and no ready-made methods.
 
 UUID columns come as `DbUuid`, Ekbatan's type for a UUID column (`record.id.0` is the
-`Uuid`). Timestamp columns come as `chrono::NaiveDateTime`: a model's
-`Instant` goes in with `.naive_utc()` and comes out with `.and_utc()`, the digits unchanged. See
+`Uuid`). Timestamp columns come as `ekbatan::Instant`, the model's own type: the column's UTC
+digits, unchanged. JSON columns come as `serde_json::Value`. Your own types come by a
+[forced type](/reference/schemagen/#forced-types): every `CHAR(3)` a `Currency`, say. See
 [Multi-database](/reference/multi-database/).
 
 ## `#[repository]`: the databases

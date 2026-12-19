@@ -2848,3 +2848,63 @@ Items 1 and 4 are the ones to look at; the rest follow from them or from the Pos
 11. **mysql_async's words are kept**, its prefix twice included ("Input/output error:
     Input/output error: Connection refused"), and given to a lookup Ekbatan does itself, so a
     URL of one host says what it said before.
+
+## schemagen: forced types (EKB-0183-)
+
+The user's request of 2026-12-19: "i want the rust to be as powerful as java and python", about
+schemagen's forced types. Each capability of jOOQ 3.21.9's `forcedTypes`, Ekbatan Java's recipes
+and ekbatan-py's schemagen, with Rust's state, is in `docs/SCHEMAGEN-FORCED-TYPES-LEDGER.md`;
+`scripts/schemagen-twins/run.sh` runs the same migrations and rules through Python's schemagen
+and Rust's. Items 1 to 3 are the ones to look at.
+
+1. **A `TIMESTAMPTZ` is an `Instant`, not a time with an offset.** Java and Python give
+   `OffsetDateTime`. **To look at:** PostgreSQL keeps the moment only; the offset read back is
+   the session's (UTC on Ekbatan's connections), never the one written, which Python's own
+   schemagen warns about. A `DateTime<FixedOffset>` would always say `+00:00` and suggest a kept
+   offset that isn't there; `Instant` is what the model holds anyway. The twin run lists it as
+   an expected difference. Not taken: `DateTime<FixedOffset>`, Java's and Python's shape.
+2. **`CHAR(36)` named `id` or `*_id` is a built-in forced type** (MySQL, MariaDB, SQLite), which
+   Python has not: there each project writes the rule, as each Java MySQL build does. **To look
+   at:** Rust had the rule in its default mapping from the start, with no way out; as a built-in
+   it stays on by default, and a rule of the project's or `.default_forced_types(false)`
+   overrides it. Removing it would break every MySQL, MariaDB and SQLite app's ids. The twin run
+   lists it (6 columns).
+3. **Expressions mind letter case, and a forced type needs an include**, as jOOQ and Python.
+   **To look at:** both are breaking: Rust ignored case before, and a rule with neither include
+   took every column. No release of the crates exists, and the repository's rules all still
+   match. Not taken: keeping Rust's old rules, which would make a rule copied from Java or
+   Python match other columns.
+4. **`include_types` is tried against the database's spellings and Python's short names**
+   (`TIMESTAMP`, `TIMESTAMPTZ`, `TIMETZ`, `VARCHAR`, `CHAR`, `INTEGER`, `BOOLEAN`, MariaDB's
+   `JSON`), each with and without arguments, plus jOOQ's `(p, s)`. Diesel's SQL type names
+   (`BigInt`, `Bool`, `Double`) are not added: Java and Python users write the database's
+   names, which match in any case (`Timestamp`, `Text` already do), and more names would take
+   columns a rule copied from them doesn't take. The twin run caught a spelling taken out.
+5. **A built-in kind that doesn't fit a column leaves it alone; a kind of the project's that
+   doesn't fit stops the build** naming the rule and the column, as Python does for its time
+   kinds, here for every kind.
+6. **PostgreSQL's plain `json` stays `DbJson`** (its text as written), as Python's built-ins take
+   `JSONB` only there; before, Rust refused both. `Kind::Json` takes it on request.
+7. **A table with `id`, `version` and `state` gets `TableRecord` only if they are a `NOT NULL`
+   UUID, `BIGINT` and text**; otherwise a warning names the column. Before, the impl was always
+   written and failed to compile deep in the generated code; with the built-ins off a `CHAR(36)`
+   id is a `String`, so this would be common.
+8. **A rule of the project's that takes no column is a warning**, shown by cargo from build.rs,
+   with `.ignore_unused()` per rule, as jOOQ logs it; Python is silent. Built-ins never warn.
+9. **The record's `Queryable` and `QueryableByName` are written out, not derived**: Diesel's
+   `QueryableByName` derive can't run a conversion that may fail, which a converter's `TryFrom`
+   needs. The generated impls carry the clippy allows their shape trips
+   (`unnecessary_fallible_conversions` and five more), so a project's clippy stays quiet.
+10. **`ekbatan::serde_json` is re-exported**, so a JSON column needs no dependency of the app's
+    own and no version to match.
+11. **The REST examples' `Currency` is a converter now** (two `From` impls, no Diesel code)
+    instead of a type with `ToSql`/`FromSql` and `.sql_type("Text")`: the easier way, and the
+    one Java's and Python's examples show. schemagen-roundtrip keeps the `sql_type` way covered.
+12. **Found on the way, fixed: MySQL's bulk update lost fractions of a second.** MySQL 8.4 cut
+    them off every `DATETIME(6)` and `TIME(6)` value in `update_all`'s
+    `UPDATE ... JOIN (SELECT ? ... UNION ALL ...)` once one row's value was `NULL`; MariaDB was
+    fine. It was there before this work, in every app's `update_all` on MySQL. Such values are
+    now written `CAST(? AS DATETIME(6))` / `CAST(? AS TIME(6))` on MySQL and MariaDB, and
+    `update_all_sql` takes the columns to cast (a new argument, which the generated code passes).
+    Java's and Python's MySQL drivers put the values into the SQL text by default, as text
+    MySQL turns into the column's type, so they should not meet it; not run there.
