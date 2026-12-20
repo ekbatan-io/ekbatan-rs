@@ -2908,3 +2908,23 @@ and Rust's. Items 1 to 3 are the ones to look at.
     `update_all_sql` takes the columns to cast (a new argument, which the generated code passes).
     Java's and Python's MySQL drivers put the values into the SQL text by default, as text
     MySQL turns into the column's type, so they should not meet it; not run there.
+
+## Events as Java's (EKB-0185-)
+
+The user's request of 2026-12-20: the state of writing and consuming events in Rust, and which
+problems the Python port had against Java could live on here. Each item, with its proof, is in
+`docs/EVENTS-PARITY-LEDGER.md`; `scripts/events-twins/run.sh` runs Java's probes from a
+throwaway clone, and `cargo test -p wallet-example --test events_twins` compares Rust with
+Java's recorded lines on every run.
+
+1. **The fan-out reads the events from the replica, before its transaction begins.** Java reads
+   them from the replica too (the twin shows it: an event only on the primary is not fanned out
+   through a registry with a replica), inside its transaction's lambda but on another
+   connection. Reading first and then opening the primary's transaction is the same thing with
+   one connection fewer held at once. A replica that is behind can show an event that was
+   fanned out already; its notifications are then skipped by the INSERT (EKB-0186), so nothing
+   is handed out twice. Not taken: reading the primary, as Rust did.
+2. **SQLite skips an existing notification with `ON CONFLICT DO NOTHING`**, as PostgreSQL does,
+   not with `INSERT OR IGNORE` as the plan said: `OR IGNORE` would also drop a row that breaks a
+   `NOT NULL` or `CHECK` rule without a word. MySQL and MariaDB use `INSERT IGNORE`, Java's
+   (jOOQ's `onConflictDoNothing` there).

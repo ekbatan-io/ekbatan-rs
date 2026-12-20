@@ -116,15 +116,22 @@ impl EventFanoutJob {
         if handled.is_empty() {
             return Ok(0);
         }
+        // The events are read from the shard's replica (its primary when it has none), as
+        // Java's fan-out reads them; a replica behind the primary may show an event that was
+        // fanned out already, whose notifications the INSERT then skips. Read before the
+        // transaction begins, so one connection at a time is enough.
+        let events = EventEntityRepository::find_undelivered(
+            &mut self.database_registry.secondary(shard)?,
+            &handled,
+            self.batch_size,
+        )
+        .await?;
+        if events.is_empty() {
+            return Ok(0);
+        }
         let manager = self.database_registry.transaction_manager(shard)?;
         let mut tx = manager.begin().await?;
         let result = async {
-            let events =
-                EventEntityRepository::find_undelivered(&mut tx.db(), &handled, self.batch_size)
-                    .await?;
-            if events.is_empty() {
-                return Ok((0, 0));
-            }
             let now = self.clock.instant();
             let mut notifications = Vec::new();
             for event in &events {

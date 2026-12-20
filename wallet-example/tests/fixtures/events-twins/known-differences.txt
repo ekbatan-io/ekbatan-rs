@@ -24,10 +24,6 @@ w.sentinel.action_params	mariadb	{"kind":"probe","count":5,"amount":1.50,"localA
 w.refused.list_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
 w.refused.scalar_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
 w.refused.rows_written	all	3	BUG (ledger W10): the two params rows above were written
-r.fanout.any	all	true	BUG (ledger C3): the fan-out reads the primary, not the replica
-r.fanout.primary_notifications	all	1	BUG (ledger C3): the fan-out reads the primary, not the replica
-r.fanout_from_replica.result	all	false	BUG (ledger C3): the fan-out reads the primary, not the replica
-r.fanout_from_replica.primary_notifications	all	[00000000-0000-0000-0000-000000000001]	BUG (ledger C3): the fan-out reads the primary, not the replica
 c.max_concurrent_handlers	all	1	BUG (ledger C12): blocking handlers of one batch run one after another
 n.e2_handle_round.log.0	all	WARN Handler 'error-handler' failed while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): handler 'error-handler' panicked: error boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them
 n.e2_handle_round.log.1	all	WARN Handler 'error-handler' failed while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): handler 'error-handler' panicked: error boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them

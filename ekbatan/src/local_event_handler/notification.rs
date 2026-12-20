@@ -219,9 +219,10 @@ impl EventNotificationRepository {
     /// One multi-row INSERT (on each database's own connection: the multi-connection can't
     /// write one); more rows than one statement can carry go in several, one after another, on
     /// the db it was given. A notification whose (event, handler) has a row already is skipped,
-    /// as Java's: a fan-out reading a replica that is behind may meet an event twice. No transaction is opened for them: inside the caller's transaction
-    /// (an action's, the fan-out job's) they join it; with none open, a failed one leaves the
-    /// ones before it saved.
+    /// as Java's: a fan-out reading a replica that is behind may meet an event twice. No
+    /// transaction is opened for them: inside the caller's transaction (an action's, the
+    /// fan-out job's) they join it; with none open, a failed one leaves the ones before it
+    /// saved.
     pub async fn add_all_no_result(
         db: &mut AsyncDb<'_>,
         notifications: &[EventNotification],
