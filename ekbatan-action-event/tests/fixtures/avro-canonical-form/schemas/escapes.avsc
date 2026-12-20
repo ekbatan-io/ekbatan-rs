@@ -1,0 +1,1 @@
+{"type":"record","name":"Esc","namespace":"n","fields":[{"name":"f","type":"string","doc":"café \"quoted\""}]}

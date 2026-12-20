@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "ekbatan",
+    "ekbatan-action-event",
     "ekbatan-macros",
     "ekbatan-schemagen",
     "ekbatan-test-support",
@@ -31,6 +32,7 @@ members = [
 # example with `-p <name>`.
 default-members = [
     "ekbatan",
+    "ekbatan-action-event",
     "ekbatan-macros",
     "ekbatan-schemagen",
     "ekbatan-test-support",
@@ -92,8 +94,12 @@ whoami = "2.1.3"
 # its messages can leave out the file's text (docs/DECISIONS-TO-REVIEW.md).
 serde-saphyr = { version = "=3.0.0", default-features = false, features = ["deserialize"] }
 toml = { version = "=1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+# The streaming readers (ekbatan-action-event, features `avro` and `protobuf`): Avro's
+# single-object messages, and Protobuf's wire format for a hand-written envelope (no protoc).
+apache-avro = { version = "0.23.0", default-features = false }
+prost = { version = "0.14.4", default-features = false, features = ["std"] }
 tokio = { version = "=1.53.3", features = ["macros", "rt-multi-thread"] }
-uuid = { version = "=1.28.0", features = ["v4", "serde"] }
+uuid = { version = "=1.29.3", features = ["v4", "serde"] }
 # The Redis keyed lock provider (ekbatan's `redis` feature): tokio, the reconnecting connection,
 # scripts, and TLS on rustls with Mozilla's roots, as the database connections have it.
 redis = { version = "1.8.4", default-features = false, features = [

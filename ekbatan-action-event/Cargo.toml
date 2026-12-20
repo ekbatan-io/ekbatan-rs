@@ -1,0 +1,39 @@
+[package]
+name = "ekbatan-action-event"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Reads the outbox events Ekbatan's Kafka Connect transforms publish: JSON, Avro and Protobuf, as Java's ekbatan-action-event-json, -avro and -protobuf."
+publish = false
+
+# JSON is always on. Each binary format is a feature of its own, so a consumer pulls in only the
+# library its topic needs. No database crate is used: this is the consumer's side.
+[features]
+avro = ["dep:apache-avro"]
+protobuf = ["dep:prost"]
+
+[dependencies]
+chrono.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+apache-avro = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The app's own payload types, as a consumer declares them: a prost message, and the payload
+# descriptors Java's probes wrote, read with prost-types.
+prost = { workspace = true, features = ["derive"] }
+prost-types = "0.14.4"
+serde.workspace = true
+
+[[test]]
+name = "avro"
+required-features = ["avro"]
+
+[[test]]
+name = "protobuf"
+required-features = ["protobuf"]
+
+[[test]]
+name = "robustness"
+required-features = ["avro", "protobuf"]

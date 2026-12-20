@@ -1,0 +1,29 @@
+{
+  "type": "record", "name": "Outer", "namespace": "a.b", "doc": "stripped",
+  "aliases": ["Old"],
+  "fields": [
+    {"name": "inner", "type": {"type": "record", "name": "Inner", "fields": [
+      {"name": "x", "type": "int", "default": 1, "order": "descending"}
+    ]}},
+    {"name": "elsewhere", "type": {"type": "record", "name": "Other", "namespace": "x.y", "fields": [
+      {"name": "back", "type": ["null", "a.b.Inner"], "default": null}
+    ]}},
+    {"name": "again", "type": "Inner"},
+    {"name": "nons", "type": {"type": "record", "name": "Bare", "namespace": "", "fields": []}},
+    {"name": "colour", "type": {"type": "enum", "name": "Colour", "symbols": ["RED", "GREEN"], "default": "RED"}},
+    {"name": "money", "type": {"type": "fixed", "name": "Money", "size": 16, "logicalType": "decimal", "precision": 20, "scale": 4}},
+    {"name": "raw", "type": {"type": "fixed", "name": "Raw", "namespace": "z", "size": 3}},
+    {"name": "uuid", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "uuid_fixed", "type": {"type": "fixed", "name": "U16", "size": 16, "logicalType": "uuid"}},
+    {"name": "lists", "type": {"type": "array", "items": {"type": "map", "values": {"type": "long", "logicalType": "local-timestamp-micros"}}}},
+    {"name": "day", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "clock", "type": {"type": "int", "logicalType": "time-millis"}},
+    {"name": "clock_us", "type": {"type": "long", "logicalType": "time-micros"}},
+    {"name": "nanos", "type": {"type": "long", "logicalType": "timestamp-nanos"}},
+    {"name": "local_ms", "type": {"type": "long", "logicalType": "local-timestamp-millis"}},
+    {"name": "span", "type": {"type": "fixed", "name": "Span", "size": 12, "logicalType": "duration"}},
+    {"name": "big", "type": {"type": "bytes", "logicalType": "big-decimal"}},
+    {"name": "money_again", "type": "Money"},
+    {"name": "mixed", "type": ["null", "boolean", "float", "double", "bytes", "Colour", {"type": "array", "items": "string"}]}
+  ]
+}

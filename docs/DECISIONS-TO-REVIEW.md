@@ -2949,3 +2949,46 @@ Java's recorded lines on every run.
    to be `'static` and moved to another thread, a bigger change to the handler trait for the
    same result. On a current-thread runtime `block_in_place` panics; there the handler now runs
    in place, one at a time (a test shows the old panic).
+
+## Streaming readers (EKB-0200-)
+
+The `ekbatan-action-event` crate reads what Java's Kafka Connect transforms write, and Debezium's
+raw rows (EVENTS-PARITY-LEDGER.md, section R).
+
+1. **Fields are typed as Java's JSON `ActionEvent` types them, so seven inputs Java's generated
+   Avro and Protobuf classes read are refused here** (AE18-AE20, PE03, PE12-PE14: an id that is
+   not a UUID, `action_params` that is not a JSON object). Java's generated classes hold each
+   field as the text it was sent as and leave checking to the app; every Java consumer then
+   parses the same fields as `UUID` and `JsonNode`, as Java's JSON reader does. The transforms
+   never write such a message from a row Ekbatan wrote. Python made the same call (its ledger,
+   part 2). Not taken: string fields, which would hand every app the parsing and its errors.
+2. **One generic `ActionEvent<P>`**: the payload is a JSON object for the JSON reader and the
+   encoded bytes for Avro and Protobuf, read with the event type's own schema or prost type. Not
+   taken: three envelope types, one per format, with the same twelve fields.
+3. **Function names follow Python's (`from_row`, `from_message`, `from_avro`, `from_protobuf`,
+   `read_avro_payload`)**, as Java's generated classes have no reader of the raw row to copy
+   from. `from_avro_with_writer_schemas` is Java's `createDecoder(SchemaStore)` and Python's
+   `writer_schemas=`.
+4. **Avro's canonical form and fingerprint are this crate's own code, not apache-avro's.**
+   apache-avro 0.23.0's canonical form keeps logical types and a decimal's precision and scale,
+   so its fingerprints are not Java's: every message Java wrote was refused. The crate writes
+   Java's `SchemaNormalization.toParsingForm` over apache-avro's parsed schema, and its own
+   CRC-64-AVRO; `scripts/events-twins/streaming/canonical-form.sh` shows the same form and
+   fingerprint as Java's Avro 1.12.2 on 15 schemas.
+5. **`uuid` moved from `=1.28.0` to `=1.29.3`**: apache-avro 0.23.0 needs 1.29 or newer. The old
+   pin came from the two-week rule (EKB-0001), which is suspended; 1.29.3 is from 2026-11-17.
+6. **A UUID must be the 36-character form with dashes** (upper or lower case), which is what
+   every Ekbatan writer writes. Measured: Java's `UUID.fromString` refuses the 32-digit and
+   braced forms too, but takes short groups (`1-1-1-1-1` reads as
+   `00000001-0001-0001-0001-000000000001`); Rust refuses those, where the `uuid` crate alone
+   would take the 32-digit and braced forms.
+7. **`delivered` reads a boolean, or a number where anything but 0 is true**: MySQL's and
+   MariaDB's `BOOLEAN` is `TINYINT(1)`, which Debezium sends as a number. Java's transforms
+   (`OutboxColumns.bool`) take it the same way.
+8. **A refusal names a fingerprint as Java's signed number** (`Cannot resolve schema for
+   fingerprint: <n>` in Java), so the number can be looked up next to Java's logs.
+9. **A known Protobuf field with another wire type is skipped, as protobuf-java skips it**
+   (robustness PE08 reads in Java); prost's derive would refuse it.
+10. **A Protobuf Timestamp with nanos outside 0..999,999,999 is refused.** Java's generated
+    classes read it and leave it unnormalised; chrono cannot hold it, and no transform writes
+    one.

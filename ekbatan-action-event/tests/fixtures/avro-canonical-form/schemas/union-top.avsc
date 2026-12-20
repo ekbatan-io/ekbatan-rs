@@ -1,0 +1,1 @@
+["null", {"type": "record", "name": "InUnion", "namespace": "u", "fields": [{"name": "f", "type": {"type": "bytes", "logicalType": "decimal", "precision": 5, "scale": 1}}]}]

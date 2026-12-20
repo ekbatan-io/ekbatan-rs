@@ -2,8 +2,8 @@
 
 The user's request of 2026-12-20: what state Rust is in for Avro/Protobuf/JSON, for writing events
 and for consuming them, and which problems the Python port had against Java could live on in
-Rust. This ledger covers writing events and consuming them (the plan's steps 1-3); the streaming
-readers (step 4) and Python's other lessons (step 5) are later rows.
+Rust. This ledger covers writing events and consuming them (the plan's steps 1-3) and the streaming
+readers (step 4, section R); Python's other lessons (step 5) are a later row.
 
 A row is done only when a run shows it. Java is Ekbatan 1.3.2 (af8bc16), run from a throwaway
 clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviour-parity/`,
@@ -75,9 +75,37 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | --- | --- | --- | --- |
 | D1 | docs and their website twins for every change a user can see | `check-twins.py`, website build and check | model-event (the seal, Java's shapes, own serde lines), action (params' shapes and the object rule), action-plan (models handed back without events), local-event-handler (registry rules, replica read, skipped duplicates, tasks per delivery, the log lines, tests), event-notifications, consuming-events, models-and-entities, blocking-and-async; `check-twins.py` 40 pages in both, `npm run build` 51 pages, `npm run check` 0 broken, `sync-examples.py --check` clean | done (EKB-0197) |
 
+## R. Streaming readers: the `ekbatan-action-event` crate (step 4)
+
+What Java ships for consumers (`ekbatan-action-event-json`, `-avro`, `-protobuf`) and what ekbatan-py
+got as Dracula 78 (EKB-0579-0581), for Rust: read the messages Java's Kafka Connect transforms write,
+and Debezium's raw rows. Java's transforms themselves run in Kafka Connect (a JVM), so they are not
+ported; rows Rust writes must go through them unchanged. Python's ledger
+(`ekbatan-py/docs/STREAMING-FORMATS-LEDGER.md`) records the 62 robustness inputs and every
+Java-vs-Python difference already measured. Judgement calls: DECISIONS-TO-REVIEW.md, "Streaming
+readers (EKB-0200-)".
+
+| row | what | proof that settles it | status |
+| --- | --- | --- | --- |
+| R1 | a workspace crate `ekbatan-action-event`: JSON always on, `avro` and `protobuf` cargo features, no database crates | `cargo tree -p ekbatan-action-event --all-features` has no diesel, driver or tokio; builds with no features, each alone, and both | done (EKB-0200): the tree has none of them; the four builds pass |
+| R2 | the envelope schemas are Java's byte for byte: `ActionEvent.avsc`, `ActionEvent.proto` | a test compares the crate's copies with Java's (fixtures copied from the Java clone) and `cmp` with ekbatan-py's copies | done (EKB-0200): `cmp` equal to Java's sources (af8bc16) and ekbatan-py's copies; `the_envelope_schema_is_java_s_byte_for_byte`; the hand-written Protobuf envelope checked field by field against Java's compiled `ActionEvent.desc` |
+| R3 | `ActionEvent`: Java's 13 fields, typed (UUID ids, a JSON object for `action_params`, UTC instants), the payload a JSON object or the encoded bytes | the tests below read into it | done (EKB-0200) |
+| R4 | JSON: Debezium's raw row, as Python's `from_row` / `from_message` (ids as text, JSON columns as objects or as strings, times as ISO-8601 or epoch microseconds, `delivered` as a boolean or 0/1 as Java's transform takes it) | unit tests; the end-to-end run's raw JSON rows (R12) | done (EKB-0200): `tests/json.rs`, 9 tests; R11 reads the rows of three databases with it; R12 to come |
+| R5 | Avro envelope: single-object encoding, the marker and the fingerprint checked before a byte is read; the messages Java's transform wrote are read whole | `event.bin` and `no-model.bin`, written by Java (ekbatan-py's fixtures) | done (EKB-0200): read whole; the envelope's fingerprint is Java's, 1367077760564417907. apache-avro's own canonical form gave 1666656450235063054 and refused every Java message, so the crate writes Java's (DECISIONS 4), the same as Java's on 15 schemas (`scripts/events-twins/streaming/canonical-form.sh`) |
+| R6 | Avro payload: read with the event type's own schema, fingerprint checked; other versions given as writer schemas (Java's `addSchema`) | the same fixtures; robustness rows AP01-AP14 | done (EKB-0200): AP01-AP14 as Java, AP11 (a decimal with no bytes) refused as Java refuses it, where Python read it |
+| R7 | Protobuf envelope: a hand-written prost message (no `protoc`), times exact to the nanosecond; the payload left as bytes for the app's own prost type | `event.bin`, `no-model.bin`; robustness rows PE01-PE18, PP01-PP03 | done (EKB-0200): as Java but PE03, PE12-PE14 (R8); PE15 (+789 ns) and PE16 (year 10000) read to Java's values, where Python could not |
+| R8 | robustness: on the 62 inputs Java's generated classes were run on (Java's `java.out`), Rust reads what Java reads to the same values and refuses what Java refuses; every difference listed, and where Rust is closer to Java than Python | `ekbatan-action-event/tests/robustness.rs`, one case per input | done (EKB-0200): 55 of 62 as Java, with the same fingerprint numbers in refusals; 7 refused where Java's generated classes read text (AE18-AE20, PE03, PE12-PE14: an id that is not a UUID, `action_params` that is not an object; DECISIONS 1). Closer to Java than Python: AE21, PE15, PE16, AP11 |
+| R9 | one error type; a refusal names the field and never repeats the value | a test with a password in `action_params` | done (EKB-0200): `a_refused_json_column_is_not_repeated_in_the_error`, and `a_refused_binary_message_never_repeats_what_it_holds` (Java's Avro and Protobuf messages with a secret, refused four ways each); a mutant that quotes the id fails it. apache-avro's own messages can print a value, so each is mapped to the crate's own words |
+| R10 | mutation checks of the refusals: the marker, the fingerprint, a missing field, bad bytes | each mutant fails a test | done (EKB-0200): 12 mutants, 11 caught: the marker, a short header, any fingerprint taken, apache-avro's canonical form, the JSON required-field check gone, a Protobuf or Avro decode error ignored, wire types strict, the UUID form loosened, nanoseconds dropped, the id quoted in an error. The 12th (a default for an absent `delivered`) cannot be reached: schema resolution refuses first, which `an_envelope_from_a_schema_lacking_fields_is_refused_even_when_given` shows |
+| R11 | Java's transforms on rows Rust wrote, on PostgreSQL, MySQL and MariaDB: an event with bytes, a decimal, an instant, a local date-time and an optional field; the Rust readers read what the transforms wrote | `scripts/events-twins/streaming/run.sh` | todo |
+| R12 | end to end, by hand, on PostgreSQL and MySQL: Rust writes, Debezium 3.7.0.Final with Java's transform jars, Kafka; the Rust readers read the Avro, the Protobuf and the raw JSON topics | `scripts/events-twins/streaming/e2e.sh`, its output recorded here | todo |
+| R13 | docs: Path B of the consuming-events guide rewritten, a reference page for the readers, website twins, the front page still true | `check-twins.py`, website build and check | todo |
+| R14 | the dependency check's report runs with the new crates and finds no known vulnerability | `.github/dependency-check/report.py` run locally | todo |
+| R15 | full `cargo test --no-fail-fast`, clippy (workspace, and `-p ekbatan --no-default-features`), fmt; commits from EKB-0200, not pushed | the runs | todo |
+
 ## Later
 
 | row | what | status |
 | --- | --- | --- |
-| L1 | step 4: the `ekbatan-action-event` crate (JSON, Avro, Protobuf readers) and Java's transforms on Rust-written rows | later |
+| L1 | step 4: the `ekbatan-action-event` crate (JSON, Avro, Protobuf readers) and Java's transforms on Rust-written rows | section R |
 | L2 | step 5: Python's other lessons (locks, cron, transactions, retries, errors, config, Java's own doc mistakes) | later |
