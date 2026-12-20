@@ -232,6 +232,8 @@ mod tests {
 
     macro_rules! event {
         ($($ty:ty),*) => {$(
+            impl crate::__private::ModelEventSeal for $ty {}
+
             impl AnyModelEvent for $ty {
                 fn to_json(&self) -> Result<String, Error> {
                     Ok("{}".to_owned())

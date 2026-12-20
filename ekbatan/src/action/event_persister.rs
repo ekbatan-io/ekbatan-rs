@@ -422,9 +422,13 @@ mod tests {
 
     use super::*;
 
-    /// An event whose JSON is given as is: what a hand-written `to_json` can produce.
+    /// An event whose JSON is given as is. Only `#[model_event]` implements the trait outside
+    /// this crate, and its events are structs with named fields, but a `#[serde(transparent)]` on
+    /// one still writes something else.
     #[derive(Debug)]
     struct Written(&'static str);
+
+    impl crate::__private::ModelEventSeal for Written {}
 
     impl AnyModelEvent for Written {
         fn to_json(&self) -> Result<String, Error> {

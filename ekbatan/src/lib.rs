@@ -75,6 +75,11 @@ pub use ekbatan_macros::{
 #[doc(hidden)]
 pub mod __private {
     pub use serde;
+
+    /// What makes `AnyModelEvent` the macro's alone: `#[model_event]` implements it, and nothing
+    /// else should. An event written by hand could name itself otherwise than its type, and the
+    /// handlers, which subscribe by the type's name, would never be given it.
+    pub trait ModelEventSeal {}
 }
 
 /// The module `ekbatan-schemagen` wrote in `build.rs` (`$OUT_DIR/schema.rs`): put it in the

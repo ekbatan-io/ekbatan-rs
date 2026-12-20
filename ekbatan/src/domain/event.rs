@@ -60,8 +60,31 @@ use crate::Error;
 pub trait ModelEvent<M>: AnyModelEvent {}
 
 /// What every event can do whatever its model: name its type, write its JSON, be downcast.
-/// `#[model_event]` implements it.
-pub trait AnyModelEvent: fmt::Debug + Send + Sync + 'static {
+/// `#[model_event]` implements it, and only it: an event is not written by hand, so each is named
+/// by its type, as the handlers that subscribe to it name it, and written as the macro writes it.
+///
+/// ```compile_fail
+/// # struct Wallet;
+/// #[derive(Debug)]
+/// pub struct WalletRenamedEvent {}
+///
+/// impl ekbatan::AnyModelEvent for WalletRenamedEvent {
+///     fn event_type(&self) -> &'static str {
+///         "Renamed"
+///     }
+///
+///     fn to_json(&self) -> Result<String, ekbatan::Error> {
+///         Ok("{}".to_owned())
+///     }
+///
+///     fn as_any(&self) -> &dyn std::any::Any {
+///         self
+///     }
+/// }
+/// ```
+pub trait AnyModelEvent:
+    crate::__private::ModelEventSeal + fmt::Debug + Send + Sync + 'static
+{
     /// The event's type name, as Java uses the simple class name: `WalletCreatedEvent`.
     fn event_type(&self) -> &'static str {
         short_name(std::any::type_name::<Self>())

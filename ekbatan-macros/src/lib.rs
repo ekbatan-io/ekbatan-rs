@@ -385,6 +385,8 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
     quote! {
         #input
 
+        impl ::ekbatan::__private::ModelEventSeal for #name {}
+
         impl ::ekbatan::AnyModelEvent for #name {
             fn to_json(&self) -> ::core::result::Result<::std::string::String, ::ekbatan::Error> {
                 ::ekbatan::json::to_string(self)
