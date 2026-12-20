@@ -14,6 +14,11 @@
 //! the row, and the payload the event this app wrote. A plain `cargo test` reads the messages
 //! recorded in `tests/fixtures/streaming-twins/`; `STREAMING_TWINS_JAVA_DIR` names a fresh run's.
 //! `STREAMING_TWINS_OUT` makes `rows_on_<db>` write the rows it read, for Java's probes.
+//!
+//! The `e2e_*` tests are the end-to-end run, by hand (R12): `scripts/events-twins/streaming/e2e.sh`
+//! starts PostgreSQL or MySQL, Kafka and Debezium with Java's transforms, and runs them in turn:
+//! `e2e_migrate` and `e2e_write` are the app, and `e2e_read` reads what Kafka holds: the raw JSON
+//! topic with `from_message`, the Avro and Protobuf topics with this port's readers.
 
 mod common;
 
@@ -23,9 +28,13 @@ use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use ekbatan::action::{ActionPlan, ActionRegistry};
-use ekbatan::aio::AsyncActionExecutor;
+use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncTransactionManager};
+use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
-use ekbatan::{Clock, Dialect, Error, Instant, action, action_params, model_event};
+use ekbatan::{
+    Clock, ConnectionProvider, DataSourceConfig, Dialect, Error, Instant, action, action_params,
+    model_event,
+};
 use ekbatan_action_event::avro::apache_avro::Schema;
 use ekbatan_action_event::avro::apache_avro::types::Value as Avro;
 use ekbatan_action_event::avro::read_avro_payload;
@@ -145,7 +154,36 @@ async fn rows_on_mariadb() {
 
 async fn rows(dialect: Dialect, db: &str) {
     let cluster = start(dialect).await;
-    let registry = cluster.registry().await;
+    write_events(cluster.registry().await).await;
+
+    let rows = debezium_rows(&cluster, dialect).await;
+    assert_eq!(rows.len(), 4, "three events and a sentinel");
+    check_the_json_reader(&rows);
+
+    let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+    if let Ok(dir) = std::env::var("STREAMING_TWINS_OUT")
+        && !dir.is_empty()
+    {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(format!("{dir}/rows.{db}.jsonl"), lines.join("\n") + "\n").unwrap();
+    }
+    // The recorded rows are this test's, with other ids: what Java's recorded messages hold.
+    let recorded = std::fs::read_to_string(format!("{}/rows.{db}.jsonl", fixtures()))
+        .unwrap_or_else(|e| panic!("the recorded rows for {db}: {e}"));
+    let recorded: Vec<Value> = recorded
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        rows.iter().map(without_ids).collect::<Vec<_>>(),
+        recorded.iter().map(without_ids).collect::<Vec<_>>(),
+        "the rows differ from the recorded ones: record them again with \
+         scripts/events-twins/streaming/run.sh, and see what Java makes of them"
+    );
+}
+
+/// The app's two actions: the probe's three events, then the sentinel row.
+async fn write_events(registry: AsyncDatabaseRegistry) {
     let clock = Arc::new(VirtualClock::new());
     clock.pause_at(t0());
     let executor = AsyncActionExecutor::builder()
@@ -188,31 +226,6 @@ async fn rows(dialect: Dialect, db: &str) {
         )
         .await
         .unwrap();
-
-    let rows = debezium_rows(&cluster, dialect).await;
-    assert_eq!(rows.len(), 4, "three events and a sentinel");
-    check_the_json_reader(&rows);
-
-    let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
-    if let Ok(dir) = std::env::var("STREAMING_TWINS_OUT")
-        && !dir.is_empty()
-    {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(format!("{dir}/rows.{db}.jsonl"), lines.join("\n") + "\n").unwrap();
-    }
-    // The recorded rows are this test's, with other ids: what Java's recorded messages hold.
-    let recorded = std::fs::read_to_string(format!("{}/rows.{db}.jsonl", fixtures()))
-        .unwrap_or_else(|e| panic!("the recorded rows for {db}: {e}"));
-    let recorded: Vec<Value> = recorded
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(
-        rows.iter().map(without_ids).collect::<Vec<_>>(),
-        recorded.iter().map(without_ids).collect::<Vec<_>>(),
-        "the rows differ from the recorded ones: record them again with \
-         scripts/events-twins/streaming/run.sh, and see what Java makes of them"
-    );
 }
 
 /// The outbox rows, as Debezium's JSON converter carries them, in a fixed order.
@@ -401,14 +414,7 @@ fn java_s_messages(db: &str) {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    let schemas: BTreeMap<String, Schema> = ["StreamingProbeEvent", "WalletCreatedEvent"]
-        .into_iter()
-        .map(|event_type| {
-            let path = format!("{}/schemas/{NAMESPACE}.avro.{event_type}.avsc", fixtures());
-            let text = std::fs::read_to_string(path).unwrap();
-            (event_type.to_owned(), Schema::parse_str(&text).unwrap())
-        })
-        .collect();
+    let schemas = payload_schemas();
     let mut checked = 0;
     for format in ["avro", "protobuf"] {
         let index = std::fs::read_to_string(format!("{dir}/java.{format}.{db}.out"))
@@ -427,27 +433,53 @@ fn java_s_messages(db: &str) {
             }
             assert_eq!(answer, format!("{n}\tWRITTEN"), "{format} row {n}");
             let bytes = std::fs::read(format!("{dir}/{format}.{db}.{n}.bin")).unwrap();
-            let read = match format {
-                "avro" => ActionEvent::from_avro(&bytes),
-                _ => ActionEvent::from_protobuf(&bytes),
-            }
-            .unwrap_or_else(|e| panic!("{format} row {n}: {e}"));
-            // The envelope is the row.
-            assert_eq!(envelope(&read), envelope(&expected), "{format} row {n}");
-            // The payload is the event the app wrote.
-            let written = expected.payload.unwrap();
-            let payload = read.payload.unwrap();
-            let event_type = read.event_type.unwrap();
-            match format {
-                "avro" => {
-                    check_avro_payload(&event_type, &payload, &schemas[&event_type], &written)
-                }
-                _ => check_protobuf_payload(&event_type, &payload, &written),
-            }
+            check_message(
+                &format!("{format} row {n}"),
+                format,
+                &bytes,
+                &expected,
+                &schemas,
+            );
             checked += 1;
         }
     }
     assert_eq!(checked, 6, "three events, in two formats");
+}
+
+/// The payload schemas of the event types, by event type.
+fn payload_schemas() -> BTreeMap<String, Schema> {
+    ["StreamingProbeEvent", "WalletCreatedEvent"]
+        .into_iter()
+        .map(|event_type| {
+            let path = format!("{}/schemas/{NAMESPACE}.avro.{event_type}.avsc", fixtures());
+            let text = std::fs::read_to_string(path).unwrap();
+            (event_type.to_owned(), Schema::parse_str(&text).unwrap())
+        })
+        .collect()
+}
+
+/// A message Java's transform wrote, read with this port's reader: the envelope must be the row,
+/// and the payload the event the app wrote.
+fn check_message(
+    what: &str,
+    format: &str,
+    bytes: &[u8],
+    expected: &ActionEvent<JsonObject>,
+    schemas: &BTreeMap<String, Schema>,
+) {
+    let read = match format {
+        "avro" => ActionEvent::from_avro(bytes),
+        _ => ActionEvent::from_protobuf(bytes),
+    }
+    .unwrap_or_else(|e| panic!("{what}: {e}"));
+    assert_eq!(envelope(&read), envelope(expected), "{what}");
+    let written = expected.payload.as_ref().unwrap();
+    let payload = read.payload.unwrap();
+    let event_type = read.event_type.unwrap();
+    match format {
+        "avro" => check_avro_payload(&event_type, &payload, &schemas[&event_type], written),
+        _ => check_protobuf_payload(&event_type, &payload, written),
+    }
 }
 
 /// The event without its payload's value, whichever type that is.
@@ -500,7 +532,10 @@ fn check_avro_payload(event_type: &str, payload: &[u8], schema: &Schema, written
                 panic!("raw")
             };
             assert_eq!(base64(&raw), written["raw"].as_str().unwrap());
-            assert_eq!(avro_decimal("amount"), decimal(&written["amount"]));
+            assert_eq!(
+                avro_decimal("amount"),
+                as_java_scales_it(&written["amount"])
+            );
             assert_eq!(
                 field("at"),
                 Avro::TimestampMicros(instant(&written["at"]).timestamp_micros())
@@ -519,7 +554,7 @@ fn check_avro_payload(event_type: &str, payload: &[u8], schema: &Schema, written
             assert_eq!(text("currency"), written["currency"].as_str().unwrap());
             assert_eq!(
                 avro_decimal("initialBalance"),
-                decimal(&written["initialBalance"])
+                as_java_scales_it(&written["initialBalance"])
             );
         }
         other => panic!("no schema for {other}"),
@@ -556,6 +591,21 @@ fn check_protobuf_payload(event_type: &str, payload: &[u8], written: &JsonObject
     }
 }
 
+/// What Java's Avro transform makes of a JSON number for a `decimal` field: Jackson reads it as
+/// a double, whose shortest form the transform then scales; text is taken exactly. It matters on
+/// MySQL, whose JSON column keeps a number as a double, and Debezium prints that double in full:
+/// the app's 12345678.91 reaches Kafka's raw JSON as 12345678.9100000001490116119384765625, and the
+/// Avro decimal is 12345678.91 again.
+fn as_java_scales_it(value: &Value) -> Decimal {
+    match value {
+        Value::Number(number) => {
+            let double: f64 = number.to_string().parse().unwrap();
+            decimal(&Value::String(double.to_string()))
+        }
+        other => decimal(other),
+    }
+}
+
 /// A decimal written as a JSON number, or as text (a Protobuf `string` holds it so).
 fn decimal(value: &Value) -> Decimal {
     let text = match value {
@@ -587,4 +637,119 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+// ---------------------------------------------------------------------- end to end, by hand (R12)
+
+/// The database `scripts/events-twins/streaming/e2e.sh` started: its dialect, name, and a
+/// config with the login it was given.
+fn e2e_database() -> (Dialect, String, DataSourceConfig) {
+    let var = |name: &str| {
+        std::env::var(name).unwrap_or_else(|_| panic!("{name} is set: run e2e.sh, not this test"))
+    };
+    let db = var("STREAMING_E2E_DB");
+    let dialect = match db.as_str() {
+        "pg" => Dialect::Postgres,
+        "mysql" => Dialect::MySql,
+        other => panic!("no end-to-end run for {other}"),
+    };
+    let config = DataSourceConfig {
+        username: Some(var("STREAMING_E2E_USER")),
+        password: Some(var("STREAMING_E2E_PASSWORD")),
+        ..DataSourceConfig::new(dialect, var("STREAMING_E2E_URL"), 2)
+    };
+    (dialect, db, config)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "end to end, by hand: scripts/events-twins/streaming/e2e.sh"]
+async fn e2e_migrate() {
+    let (_, db, config) = e2e_database();
+    let folder = if db == "pg" { "postgres" } else { "mysql" };
+    Migrator::builder()
+        .with_targets([Migrator::target(GLOBAL, config)])
+        .locations([format!(
+            "{}/migrations/{folder}",
+            env!("CARGO_MANIFEST_DIR")
+        )])
+        .migrate()
+        .await
+        .expect("migrations apply");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "end to end, by hand: scripts/events-twins/streaming/e2e.sh"]
+async fn e2e_write() {
+    let (_, _, config) = e2e_database();
+    let primary = ConnectionProvider::from_config(&config).expect("a pool");
+    let manager = AsyncTransactionManager::new(GLOBAL, primary, None);
+    write_events(AsyncDatabaseRegistry::new(GLOBAL, vec![manager]).expect("a registry")).await;
+}
+
+/// Kafka's console consumer, given `BytesDeserializer`, prints one message a line: printable
+/// ASCII as itself, any other byte (a backslash and a line break included) as `\xHH`.
+fn kafka_messages(path: &str) -> Vec<Vec<u8>> {
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    text.lines()
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let line = line.as_bytes();
+            let mut bytes = Vec::with_capacity(line.len());
+            let mut i = 0;
+            while i < line.len() {
+                if line[i] == b'\\' {
+                    assert_eq!(line[i + 1], b'x', "an escape is \\xHH");
+                    let hex = std::str::from_utf8(&line[i + 2..i + 4]).unwrap();
+                    bytes.push(u8::from_str_radix(hex, 16).unwrap());
+                    i += 4;
+                } else {
+                    bytes.push(line[i]);
+                    i += 1;
+                }
+            }
+            bytes
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "end to end, by hand: scripts/events-twins/streaming/e2e.sh"]
+fn e2e_read() {
+    let (_, db, _) = e2e_database();
+    let dir = std::env::var("STREAMING_E2E_DIR").expect("STREAMING_E2E_DIR is set");
+    // The raw JSON topic: Debezium's change events, the row under `after`.
+    let mut rows: Vec<Value> = kafka_messages(&format!("{dir}/json.{db}.txt"))
+        .iter()
+        .map(|message| serde_json::from_slice::<Value>(message).expect("a JSON message"))
+        .inspect(|message| assert_eq!(message["op"], "c", "an insert"))
+        .map(|message| message["after"].clone())
+        .collect();
+    rows.sort_by_key(|row| {
+        (
+            row["action_name"].to_string(),
+            row["event_type"].to_string(),
+        )
+    });
+    assert_eq!(rows.len(), 4, "three events and a sentinel");
+    check_the_json_reader(&rows);
+    let by_id: BTreeMap<Uuid, ActionEvent<JsonObject>> = rows
+        .iter()
+        .map(|row| ActionEvent::from_message(row, DEBEZIUM).unwrap())
+        .map(|event| (event.id, event))
+        .collect();
+    // The Avro and Protobuf topics: Java's transforms on the same rows, the sentinel dropped.
+    let schemas = payload_schemas();
+    for format in ["avro", "protobuf"] {
+        let messages = kafka_messages(&format!("{dir}/{format}.{db}.txt"));
+        assert_eq!(messages.len(), 3, "{format}: the three events");
+        for (n, bytes) in messages.iter().enumerate() {
+            let id = match format {
+                "avro" => ActionEvent::from_avro(bytes).map(|event| event.id),
+                _ => ActionEvent::from_protobuf(bytes).map(|event| event.id),
+            }
+            .unwrap_or_else(|e| panic!("{format} message {n}: {e}"));
+            let what = format!("{format} message {n}");
+            check_message(&what, format, bytes, &by_id[&id], &schemas);
+        }
+    }
 }

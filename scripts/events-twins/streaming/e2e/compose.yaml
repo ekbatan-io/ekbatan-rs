@@ -1,0 +1,58 @@
+# The end-to-end run's servers (scripts/events-twins/streaming/e2e.sh): Kafka, Kafka Connect with
+# Debezium and Java's transforms, and the database, PostgreSQL or MySQL (one profile each).
+# E2E_FILES names a folder with the two transform jars, the envelope's schema and descriptor set,
+# and the payload schemas; e2e.sh fills it. The logins are throwaway test values.
+name: ekbatan-streaming-e2e
+
+services:
+  kafka:
+    image: mirror.gcr.io/apache/kafka:4.2.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+  connect:
+    image: quay.io/debezium/connect:3.7.0.Final
+    depends_on: [kafka]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: ekbatan-e2e
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+    ports: ["127.0.0.1::8083"]
+    volumes:
+      - ${E2E_FILES:?e2e.sh sets E2E_FILES}/ekbatan-debezium-smt-avro.jar:/kafka/connect/ekbatan-smt-avro/ekbatan-debezium-smt-avro.jar:ro
+      - ${E2E_FILES:?e2e.sh sets E2E_FILES}/ekbatan-debezium-smt-protobuf.jar:/kafka/connect/ekbatan-smt-protobuf/ekbatan-debezium-smt-protobuf.jar:ro
+      - ${E2E_FILES:?e2e.sh sets E2E_FILES}/schemas:/opt/ekbatan:ro
+
+  postgres:
+    profiles: [pg]
+    image: mirror.gcr.io/postgres:17-alpine
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: wallet
+      TZ: UTC
+    ports: ["127.0.0.1::5432"]
+
+  mysql:
+    profiles: [mysql]
+    image: mirror.gcr.io/mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: test
+      MYSQL_DATABASE: wallet
+      TZ: UTC
+    ports: ["127.0.0.1::3306"]
