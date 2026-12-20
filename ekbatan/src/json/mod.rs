@@ -2,8 +2,11 @@
 //! pipeline or a Python port reading the event log sees the same text.
 //!
 //! serde already writes fields in declaration order, strings with Jackson's escaping, and
-//! `Instant` (`DateTime<Utc>`) as Java's `Instant.toString()`. What differs is numbers, so this
-//! writer changes only those:
+//! `Instant` (`DateTime<Utc>`) as Java's `Instant.toString()`. Bytes, local date-times, local
+//! times and date-times with an offset take the `with` modules here ([`bytes`],
+//! [`local_date_time`], [`local_time`], [`offset_date_time`]), which `#[model_event]` and
+//! `#[action_params]` put on such fields themselves. Numbers differ too, so this writer changes
+//! those:
 //!
 //! - a `Decimal` is a JSON number in Java's `BigDecimal.toString()` form: `10.50`, `0.00`, and
 //!   `1E-7` once the exponent is below -6; never `-0`;
@@ -13,6 +16,11 @@
 //! Proven against values Jackson wrote (`tests/fixtures`).
 
 mod ids;
+mod with;
+
+#[doc(hidden)]
+pub use with::JavaField;
+pub use with::{bytes, local_date_time, local_time, offset_date_time};
 
 use std::io;
 

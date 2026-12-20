@@ -71,12 +71,10 @@ async fn on_mariadb() {
 }
 
 /// One database at a time: the log lines and metrics are the process's.
-static SERIAL: Mutex<()> = Mutex::new(());
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn run(dialect: Dialect, db: &'static str) {
-    let _one_at_a_time = SERIAL
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one_at_a_time = SERIAL.lock().await;
     install_log_capture();
     LOGS.lock().unwrap().clear();
     let lines = Probe::start(dialect, db).await.run().await;

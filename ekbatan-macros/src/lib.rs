@@ -364,6 +364,13 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
             .into();
         }
     }
+    if let Data::Struct(syn::DataStruct {
+        fields: Fields::Named(fields),
+        ..
+    }) = &mut input.data
+    {
+        java_shapes(fields);
+    }
     input.attrs.push(syn::parse_quote! {
         #[derive(
             ::core::clone::Clone,
@@ -478,6 +485,13 @@ pub fn action_params(args: TokenStream, item: TokenStream) -> TokenStream {
             };
             return refuse(attr, why);
         }
+    }
+    if let Data::Struct(syn::DataStruct {
+        fields: Fields::Named(fields),
+        ..
+    }) = &mut input.data
+    {
+        java_shapes(fields);
     }
     // First, so a `#[serde(..)]` of the app's below the macro (`deny_unknown_fields`) comes after
     // the derive that introduces it.
@@ -797,6 +811,109 @@ fn names_self(ty: &syn::Type) -> bool {
 /// The JSON key serde writes an event's field under, given the `rename_all = "camelCase"` the
 /// event gets: the field's `#[serde(rename = "..")]` (or `rename(serialize = "..")`) if it has
 /// one, else its name in camelCase. `None` if serde skips writing it.
+/// Puts Ekbatan's serde `with` module on each field whose type serde writes otherwise than Java's
+/// Jackson (`ekbatan::json`): `Vec<u8>` (base64), `NaiveDateTime`, `NaiveTime` and
+/// `DateTime<FixedOffset>` (fractions with no trailing zeros), and their `Option`s, which also get
+/// `default` so a missing key reads as `None`, as serde's own `Option` does. A field with a
+/// `with`, `serialize_with` or `deserialize_with` of its own, or skipped, is left alone. Seen by
+/// the type's written name: an alias of one of these types is not.
+fn java_shapes(fields: &mut syn::FieldsNamed) {
+    for field in &mut fields.named {
+        let (inner, optional) = match option_inner(&field.ty) {
+            Some(inner) => (inner, true),
+            None => (&field.ty, false),
+        };
+        let Some(module) = java_module(inner) else {
+            continue;
+        };
+        if serde_words(field).iter().any(|word| {
+            [
+                "with",
+                "serialize_with",
+                "deserialize_with",
+                "skip",
+                "skip_serializing",
+                "skip_deserializing",
+            ]
+            .contains(&word.as_str())
+        }) {
+            continue;
+        }
+        let path = syn::LitStr::new(
+            &format!("::ekbatan::json::{module}"),
+            proc_macro2::Span::call_site(),
+        );
+        let default = optional && !serde_words(field).iter().any(|word| word == "default");
+        field.attrs.push(syn::parse_quote!(#[serde(with = #path)]));
+        if default {
+            field.attrs.push(syn::parse_quote!(#[serde(default)]));
+        }
+    }
+}
+
+/// `T` of an `Option<T>`.
+fn option_inner(ty: &Type) -> Option<&Type> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    let last = path.path.segments.last()?;
+    if last.ident != "Option" {
+        return None;
+    }
+    single_type_argument(last)
+}
+
+fn single_type_argument(segment: &syn::PathSegment) -> Option<&Type> {
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return None;
+    };
+    match args.args.first()? {
+        syn::GenericArgument::Type(ty) if args.args.len() == 1 => Some(ty),
+        _ => None,
+    }
+}
+
+/// The `ekbatan::json` module for a type serde writes otherwise than Jackson.
+fn java_module(ty: &Type) -> Option<&'static str> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    if path.qself.is_some() {
+        return None;
+    }
+    let last = path.path.segments.last()?;
+    let argument_is = |name: &str| {
+        matches!(single_type_argument(last), Some(Type::Path(p))
+            if p.path.segments.last().is_some_and(|s| s.ident == name))
+    };
+    match last.ident.to_string().as_str() {
+        "Vec" if argument_is("u8") => Some("bytes"),
+        "NaiveDateTime" => Some("local_date_time"),
+        "NaiveTime" => Some("local_time"),
+        "DateTime" if argument_is("FixedOffset") => Some("offset_date_time"),
+        _ => None,
+    }
+}
+
+/// The words in a field's `#[serde(..)]` attributes: `rename`, `with`, `default`, ...
+fn serde_words(field: &Field) -> Vec<String> {
+    let mut words = Vec::new();
+    for attr in &field.attrs {
+        if !attr.path().is_ident("serde") {
+            continue;
+        }
+        let syn::Meta::List(list) = &attr.meta else {
+            continue;
+        };
+        for token in list.tokens.clone() {
+            if let proc_macro2::TokenTree::Ident(word) = token {
+                words.push(word.to_string());
+            }
+        }
+    }
+    words
+}
+
 fn serialized_name(field: &Field) -> Option<String> {
     use proc_macro2::TokenTree;
 

@@ -38,9 +38,9 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | W1 | every column of an outbox row, per database | BP-B (twin) | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.persister.*`, `w.executor.*` (the JSON columns' formats are W4-W6) | done |
 | W2 | an action that changes nothing writes one row: model, event type and payload NULL | BP-B 13 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.noop.rows`, `w.sentinel.*` | done |
 | W3 | a cross-shard action: one `action_id` on every shard | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.cross_shard.*` | done |
-| W4 | bytes written as base64 (Jackson), and read back | DR 1, EKB-0290 | twin + test | todo |
-| W5 | a `NaiveDateTime` written as Jackson's `ISO_LOCAL_DATE_TIME` (`.6`, not `.600`) | time kinds, EKB-0419- | twin + test | todo |
-| W6 | a `DateTime<FixedOffset>` (Java's `OffsetDateTime`), offset zero included | BP-G | twin + test | todo |
+| W4 | bytes written as base64 (Jackson), and read back | DR 1, EKB-0290 | twin: `raw` is `"AQL/"` as Java's on pg/mysql (MariaDB: only Java's spacing, listed); `java_json::bytes_match_jackson` (1500 of Jackson's values, both ways), `java_shapes` (the macros put it on, old arrays still read); mutation: macro without it fails 2 tests | done (EKB-0192) |
+| W5 | a `NaiveDateTime` written as Jackson's `ISO_LOCAL_DATE_TIME` (`.6`, not `.600`) | time kinds, EKB-0419- | twin: `localAt` `.6` as Java's; `java_json::local_date_times_match_jackson`, `local_times_match_jackson` (1500 each, both ways); `java_shapes` | done (EKB-0192) |
+| W6 | a `DateTime<FixedOffset>` (Java's `OffsetDateTime`), offset zero included | BP-G | `java_json::offset_date_times_match_jackson` (1500, `Z` and offsets with seconds included, both ways); `java_shapes` (old `+00:00` still reads) | done (EKB-0192) |
 | W7 | the event type is the simple type name and cannot be changed (final in Java) | DR 70 (fan-out silently missed events) | a run shows the miss, then a compile-fail test | todo |
 | W8 | a model an action handed back, used in the next action: are its events written again? | DR 64 | Java and Rust runs; regression test if Rust does it | todo |
 | W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.refused.simple_name_collision` | done |
