@@ -2,14 +2,6 @@
 # fixed: key, databases (all, or e.g. mysql,mariadb), Rust's value, why; tab-separated. The
 # events_twins test fails on any other difference, and on a line here whose difference is gone.
 # Java's lines are java.<db>.out, from scripts/events-twins/run.sh.
-g.same_handler_twice	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.duplicate_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.alias_equals_other_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.name_equals_other_alias	all	refused: invalid configuration: AsyncEventHandler name or alias 'a-old' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.alias_equals_own_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'c' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.blank_alias	all	refused: invalid configuration: an AsyncEventHandler name or alias is blank	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.blank_name	all	refused: invalid configuration: an AsyncEventHandler name or alias is blank	BUG (ledger C4): the registry's refusals don't say what Java's say
-g.simple_name_collision	all		BUG (ledger C4): the registry takes two event types with one simple name
 g.lookup_alias	all	missing	the registry's lookup by name stays inside the crate; e.alias.* shows an alias reaching its handler
 g.lookup_unknown	all	missing	the registry's lookup by name stays inside the crate; e.alias.* shows an alias reaching its handler
 w.persister.action_params	pg	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits

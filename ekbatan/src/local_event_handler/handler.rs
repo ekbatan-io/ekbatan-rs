@@ -1,5 +1,6 @@
 //! Java's `EventHandler`, `EventEnvelope` and `EventHandlerRegistry`.
 
+use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -30,7 +31,11 @@ pub struct EventEnvelope<E> {
 
 /// A handler, whatever its event type.
 pub(crate) trait AnyEventHandler: Send + Sync {
+    /// The event type's simple name: what the event log's `event_type` holds.
     fn event_type(&self) -> &'static str;
+    /// The event type itself, and its full path, to tell two types with one simple name apart.
+    fn event_type_id(&self) -> TypeId;
+    fn event_type_path(&self) -> &'static str;
     fn handle<'a>(
         &'a self,
         notification: &'a EventNotification,
@@ -42,6 +47,14 @@ struct Erased<H>(H);
 impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
     fn event_type(&self) -> &'static str {
         event_type_name::<H::Event>()
+    }
+
+    fn event_type_id(&self) -> TypeId {
+        TypeId::of::<H::Event>()
+    }
+
+    fn event_type_path(&self) -> &'static str {
+        std::any::type_name::<H::Event>()
     }
 
     fn handle<'a>(&'a self, n: &'a EventNotification) -> BoxFuture<'a, Result<(), Error>> {
@@ -123,24 +136,61 @@ impl EventHandlerRegistryBuilder {
         self
     }
 
-    /// Names and aliases must be non-blank and unique across all handlers.
+    /// Java's rules, checked in Java's order with Java's words, each handler in turn: its name
+    /// is not blank and not taken (by a name or an alias); its event type's simple name is not
+    /// another type's (the event log knows an event by that name alone); each alias is not
+    /// blank, not its own name, and not taken.
     pub fn build(self) -> Result<EventHandlerRegistry, Error> {
         let mut registry = EventHandlerRegistry::default();
+        let mut types_by_simple_name: HashMap<&'static str, (TypeId, &'static str)> =
+            HashMap::new();
+        let taken = |registry: &EventHandlerRegistry, key: &str| {
+            if registry.by_name.contains_key(key) {
+                Err(Error::Invalid(format!(
+                    "Handler name or alias already registered: {key} (handler names and aliases \
+                     must be globally unique)"
+                )))
+            } else {
+                Ok(())
+            }
+        };
         for (name, aliases, handler) in self.handlers {
-            for key in std::iter::once(&name).chain(&aliases) {
-                if key.trim().is_empty() {
-                    return Err(Error::Config(
-                        "an AsyncEventHandler name or alias is blank".to_owned(),
-                    ));
-                }
-                if registry.by_name.contains_key(key) {
-                    return Err(Error::Config(format!(
-                        "AsyncEventHandler name or alias '{key}' is used twice"
+            if name.trim().is_empty() {
+                return Err(Error::Invalid("handler.name() cannot be blank".to_owned()));
+            }
+            taken(&registry, &name)?;
+            let event_type = handler.event_type();
+            match types_by_simple_name.get(event_type) {
+                Some((type_id, path)) if *type_id != handler.event_type_id() => {
+                    return Err(Error::Invalid(format!(
+                        "Event type simple name collision: {event_type} maps to both {path} and \
+                         {}",
+                        handler.event_type_path()
                     )));
                 }
-                registry.by_name.insert(key.clone(), handler.clone());
+                Some(_) => {}
+                None => {
+                    types_by_simple_name.insert(
+                        event_type,
+                        (handler.event_type_id(), handler.event_type_path()),
+                    );
+                }
             }
-            let event_type = handler.event_type();
+            registry.by_name.insert(name.clone(), handler.clone());
+            for alias in &aliases {
+                if alias.trim().is_empty() {
+                    return Err(Error::Invalid(
+                        "handler.aliases() cannot contain blank values".to_owned(),
+                    ));
+                }
+                if *alias == name {
+                    return Err(Error::Invalid(format!(
+                        "Handler alias duplicates canonical name: {name}"
+                    )));
+                }
+                taken(&registry, alias)?;
+                registry.by_name.insert(alias.clone(), handler.clone());
+            }
             match registry
                 .subscribers
                 .iter_mut()
@@ -151,5 +201,218 @@ impl EventHandlerRegistryBuilder {
             }
         }
         Ok(registry)
+    }
+}
+
+/// Java's `EventHandlerRegistryBuilderTest`, case for case.
+#[cfg(test)]
+mod tests {
+    use std::any::Any;
+
+    use serde::Deserialize;
+
+    use super::*;
+    use crate::AnyModelEvent;
+
+    #[derive(Debug, Deserialize)]
+    struct FooEvent {}
+
+    #[derive(Debug, Deserialize)]
+    struct BarEvent {}
+
+    mod first_namespace {
+        #[derive(Debug, serde::Deserialize)]
+        pub struct CollidingEvent {}
+    }
+
+    mod second_namespace {
+        #[derive(Debug, serde::Deserialize)]
+        pub struct CollidingEvent {}
+    }
+
+    macro_rules! event {
+        ($($ty:ty),*) => {$(
+            impl AnyModelEvent for $ty {
+                fn to_json(&self) -> Result<String, Error> {
+                    Ok("{}".to_owned())
+                }
+
+                fn as_any(&self) -> &dyn Any {
+                    self
+                }
+            }
+        )*};
+    }
+
+    event!(
+        FooEvent,
+        BarEvent,
+        first_namespace::CollidingEvent,
+        second_namespace::CollidingEvent
+    );
+
+    struct TestHandler<E> {
+        name: &'static str,
+        aliases: Vec<String>,
+        event: std::marker::PhantomData<fn() -> E>,
+    }
+
+    fn handler<E>(name: &'static str, aliases: &[&str]) -> TestHandler<E> {
+        TestHandler {
+            name,
+            aliases: aliases.iter().map(|a| (*a).to_owned()).collect(),
+            event: std::marker::PhantomData,
+        }
+    }
+
+    impl<E: AnyModelEvent + serde::de::DeserializeOwned + Send> AsyncEventHandler for TestHandler<E> {
+        type Event = E;
+
+        fn name(&self) -> String {
+            self.name.to_owned()
+        }
+
+        fn aliases(&self) -> Vec<String> {
+            self.aliases.clone()
+        }
+
+        async fn handle(&self, _: EventEnvelope<E>) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// Whether two lookup names lead to one handler.
+    fn same(registry: &EventHandlerRegistry, a: &str, b: &str) -> bool {
+        std::ptr::addr_eq(
+            registry.handler_for(a).expect("a handler"),
+            registry.handler_for(b).expect("a handler"),
+        )
+    }
+
+    fn refusal(builder: EventHandlerRegistryBuilder) -> String {
+        match builder.build() {
+            Ok(_) => panic!("built"),
+            Err(Error::Invalid(message)) => message,
+            Err(other) => panic!("not Invalid: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn with_handlers_indexes_handlers_by_name_and_event_type() {
+        let registry = EventHandlerRegistry::builder()
+            .with_handler(handler::<FooEvent>("alpha", &[]))
+            .with_handler(handler::<FooEvent>("beta", &[]))
+            .with_handler(handler::<BarEvent>("gamma", &[]))
+            .build()
+            .unwrap();
+
+        for name in ["alpha", "beta", "gamma"] {
+            assert!(registry.handler_for(name).is_some(), "{name}");
+        }
+        assert!(!same(&registry, "alpha", "beta"));
+        assert!(!same(&registry, "beta", "gamma"));
+        assert!(registry.handler_for("missing").is_none());
+
+        assert_eq!(registry.subscribers_for("FooEvent"), ["alpha", "beta"]);
+        assert_eq!(registry.subscribers_for("BarEvent"), ["gamma"]);
+        assert!(registry.subscribers_for("UnknownEvent").is_empty());
+        assert_eq!(registry.handled_event_types(), ["FooEvent", "BarEvent"]);
+    }
+
+    #[test]
+    fn with_handler_resolves_aliases_without_using_them_for_fanout() {
+        let registry = EventHandlerRegistry::builder()
+            .with_handler(handler::<FooEvent>("alpha", &["old-alpha", "older-alpha"]))
+            .build()
+            .unwrap();
+
+        assert!(same(&registry, "alpha", "old-alpha"));
+        assert!(same(&registry, "alpha", "older-alpha"));
+        assert_eq!(registry.subscribers_for("FooEvent"), ["alpha"]);
+    }
+
+    #[test]
+    fn with_handler_rejects_alias_that_duplicates_canonical_name() {
+        let message = refusal(
+            EventHandlerRegistry::builder().with_handler(handler::<FooEvent>("alpha", &["alpha"])),
+        );
+        assert_eq!(message, "Handler alias duplicates canonical name: alpha");
+    }
+
+    #[test]
+    fn with_handler_rejects_alias_collision_with_existing_lookup_name() {
+        let message = refusal(
+            EventHandlerRegistry::builder()
+                .with_handler(handler::<FooEvent>("alpha", &["old-alpha"]))
+                .with_handler(handler::<FooEvent>("beta", &["old-alpha"])),
+        );
+        assert_eq!(
+            message,
+            "Handler name or alias already registered: old-alpha (handler names and aliases \
+             must be globally unique)"
+        );
+    }
+
+    #[test]
+    fn with_handler_rejects_name_collision_with_existing_alias() {
+        let message = refusal(
+            EventHandlerRegistry::builder()
+                .with_handler(handler::<FooEvent>("alpha", &["old-alpha"]))
+                .with_handler(handler::<FooEvent>("old-alpha", &[])),
+        );
+        assert!(
+            message.starts_with("Handler name or alias already registered: old-alpha"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn with_handler_rejects_different_event_classes_with_same_simple_name() {
+        let message = refusal(
+            EventHandlerRegistry::builder()
+                .with_handler(handler::<first_namespace::CollidingEvent>("first", &[]))
+                .with_handler(handler::<second_namespace::CollidingEvent>("second", &[])),
+        );
+        assert!(
+            message.starts_with("Event type simple name collision: CollidingEvent"),
+            "{message}"
+        );
+        assert!(
+            message.contains(std::any::type_name::<first_namespace::CollidingEvent>()),
+            "{message}"
+        );
+        assert!(
+            message.contains(std::any::type_name::<second_namespace::CollidingEvent>()),
+            "{message}"
+        );
+    }
+
+    /// Rust's own: blank names and aliases, Java's words.
+    #[test]
+    fn blank_names_and_aliases_are_refused() {
+        assert_eq!(
+            refusal(EventHandlerRegistry::builder().with_handler(handler::<FooEvent>(" ", &[]))),
+            "handler.name() cannot be blank"
+        );
+        assert_eq!(
+            refusal(
+                EventHandlerRegistry::builder().with_handler(handler::<FooEvent>("alpha", &[""]))
+            ),
+            "handler.aliases() cannot contain blank values"
+        );
+    }
+
+    /// Rust's own: one event type under two handlers is no collision.
+    #[test]
+    fn one_event_type_for_two_handlers_is_fine() {
+        let registry = EventHandlerRegistry::builder()
+            .with_handler(handler::<first_namespace::CollidingEvent>("first", &[]))
+            .with_handler(handler::<first_namespace::CollidingEvent>("again", &[]))
+            .build()
+            .unwrap();
+        assert_eq!(
+            registry.subscribers_for("CollidingEvent"),
+            ["first", "again"]
+        );
     }
 }

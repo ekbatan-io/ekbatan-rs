@@ -35,8 +35,8 @@ use ekbatan::local_event_handler::{
 use ekbatan::migration::Migrator;
 use ekbatan::repository::RepositoryRegistry;
 use ekbatan::{
-    AnyModelEvent, Clock, ConnectionProvider, Dialect, Error, Instant, Model, Persistable,
-    action, action_params, model_event,
+    AnyModelEvent, Clock, ConnectionProvider, Dialect, Error, Instant, Model, Persistable, action,
+    action_params, model_event,
 };
 use ekbatan_test_support::VirtualClock;
 use opentelemetry::global;
@@ -74,7 +74,9 @@ async fn on_mariadb() {
 static SERIAL: Mutex<()> = Mutex::new(());
 
 async fn run(dialect: Dialect, db: &'static str) {
-    let _one_at_a_time = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _one_at_a_time = SERIAL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     install_log_capture();
     LOGS.lock().unwrap().clear();
     let lines = Probe::start(dialect, db).await.run().await;
@@ -132,7 +134,11 @@ fn compare(db: &str, java_dir: &str, rust: &[String]) {
         );
         if fields[1] == "all" || fields[1].split(',').any(|d| d == db) {
             let listed = known.insert(fields[0].to_owned(), fields[2].to_owned());
-            assert!(listed.is_none(), "known-differences.txt lists {} twice for {db}", fields[0]);
+            assert!(
+                listed.is_none(),
+                "known-differences.txt lists {} twice for {db}",
+                fields[0]
+            );
         }
     }
     let mut problems = Vec::new();
@@ -153,7 +159,9 @@ fn compare(db: &str, java_dir: &str, rust: &[String]) {
         }
     }
     for key in known.keys() {
-        problems.push(format!("{key}: listed as a difference, but neither side prints it"));
+        problems.push(format!(
+            "{key}: listed as a difference, but neither side prints it"
+        ));
     }
     assert!(
         problems.is_empty(),
@@ -175,7 +183,9 @@ struct Capture {
 
 impl Subscriber for Capture {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.target().starts_with("ekbatan::local_event_handler")
+        metadata
+            .target()
+            .starts_with("ekbatan::local_event_handler")
     }
 
     fn new_span(&self, _: &Attributes<'_>) -> Id {
@@ -200,11 +210,9 @@ impl Subscriber for Capture {
         let mut message = Message(String::new());
         event.record(&mut message);
         let scenario = SCENARIO.lock().unwrap().clone();
-        LOGS.lock().unwrap().push((
-            scenario,
-            event.metadata().level().to_string(),
-            message.0,
-        ));
+        LOGS.lock()
+            .unwrap()
+            .push((scenario, event.metadata().level().to_string(), message.0));
     }
 
     fn enter(&self, _: &Id) {}
@@ -525,8 +533,8 @@ fn norm(value: Option<String>) -> String {
     let Some(value) = value else {
         return "null".to_owned();
     };
-    let shape = value.len() >= 19
-        && value.as_bytes()[10] == b' ' || value.len() >= 19 && value.as_bytes()[10] == b'T';
+    let shape = value.len() >= 19 && value.as_bytes()[10] == b' '
+        || value.len() >= 19 && value.as_bytes()[10] == b'T';
     if shape {
         let spaced = value.replacen('T', " ", 1);
         let parsed = NaiveDateTime::parse_from_str(&spaced, "%Y-%m-%d %H:%M:%S%.f")
@@ -555,9 +563,7 @@ fn bool_sql(expression: &str) -> String {
 }
 
 fn widget_payload(n: u64, extra: &str) -> String {
-    format!(
-        r#"{{"modelId":"m-{n}","modelName":"Widget","name":"name-{n}","color":"red"{extra}}}"#
-    )
+    format!(r#"{{"modelId":"m-{n}","modelName":"Widget","name":"name-{n}","color":"red"{extra}}}"#)
 }
 
 fn note_payload(n: u64) -> String {
@@ -583,7 +589,13 @@ fn event_sql(n: u64, event_type: Option<&str>, date: Instant, payload: Option<&s
     )
 }
 
-fn notif_sql(n: u64, event_n: u64, handler: &str, next_retry: Instant, event_date: Instant) -> String {
+fn notif_sql(
+    n: u64,
+    event_n: u64,
+    handler: &str,
+    next_retry: Instant,
+    event_date: Instant,
+) -> String {
     format!(
         "INSERT INTO {NT} (id, event_id, handler_name, namespace, action_id, action_name, \
          action_params, started_date, completion_date, model_id, model_type, event_type, payload, \
@@ -599,7 +611,8 @@ fn notif_sql(n: u64, event_n: u64, handler: &str, next_retry: Instant, event_dat
     )
 }
 
-const NCOLS: &str = "event_id, handler_name, state, attempts, next_retry_at, created_date, updated_date";
+const NCOLS: &str =
+    "event_id, handler_name, state, attempts, next_retry_at, created_date, updated_date";
 
 /// Java's `err`: "ok", or "refused: " and the error.
 fn err<T>(result: Result<T, Error>) -> String {
@@ -707,12 +720,7 @@ impl Probe {
             .rows(database, sql)
             .await
             .into_iter()
-            .map(|row| {
-                row.into_iter()
-                    .map(norm)
-                    .collect::<Vec<_>>()
-                    .join(" | ")
-            })
+            .map(|row| row.into_iter().map(norm).collect::<Vec<_>>().join(" | "))
             .collect()
     }
 
@@ -728,8 +736,16 @@ impl Probe {
         }
     }
 
-    async fn event(&self, on: On, n: u64, event_type: Option<&str>, date: Instant, payload: Option<&str>) {
-        self.exec(on, &event_sql(n, event_type, date, payload)).await;
+    async fn event(
+        &self,
+        on: On,
+        n: u64,
+        event_type: Option<&str>,
+        date: Instant,
+        payload: Option<&str>,
+    ) {
+        self.exec(on, &event_sql(n, event_type, date, payload))
+            .await;
     }
 
     async fn dump_notifs(&self, prefix: &str, on: On) {
@@ -796,7 +812,11 @@ impl Probe {
             .max_backoff_cap(cap)
     }
 
-    fn handling(&self, handlers: &EventHandlerRegistry, clock: &Arc<VirtualClock>) -> EventHandlingJob {
+    fn handling(
+        &self,
+        handlers: &EventHandlerRegistry,
+        clock: &Arc<VirtualClock>,
+    ) -> EventHandlingJob {
         self.handling_with(
             &self.reg,
             handlers,
@@ -902,7 +922,10 @@ impl Probe {
             .build()
             .unwrap();
         self.p("g.handled_event_types", list(r.handled_event_types()));
-        self.p("g.subscribers_widget", list(r.subscribers_for("WidgetCreatedEvent")));
+        self.p(
+            "g.subscribers_widget",
+            list(r.subscribers_for("WidgetCreatedEvent")),
+        );
         self.p("g.subscribers_unknown", list(r.subscribers_for("Nope")));
     }
 
@@ -919,7 +942,15 @@ impl Probe {
             let mut tx = manager.begin().await.unwrap();
             let written = persister
                 .persist_action_events(
-                    &mut tx, "probe.ns", name, started, completed, params, events, GLOBAL, id(action),
+                    &mut tx,
+                    "probe.ns",
+                    name,
+                    started,
+                    completed,
+                    params,
+                    events,
+                    GLOBAL,
+                    id(action),
                 )
                 .await;
             match written {
@@ -956,7 +987,11 @@ impl Probe {
             )
             .await;
         let row: Vec<&str> = row.split(" | ").collect();
-        self.p("w.persister.rows", self.one(On::S0, &format!("SELECT count(*) FROM {EV}")).await);
+        self.p(
+            "w.persister.rows",
+            self.one(On::S0, &format!("SELECT count(*) FROM {EV}"))
+                .await,
+        );
         self.p("w.persister.id_version", &row[0][14..15]);
         let names = [
             "namespace",
@@ -976,7 +1011,10 @@ impl Probe {
             self.p(&format!("w.persister.{name}"), row[i + 1]);
         }
         let payload = self
-            .one(On::S0, &format!("SELECT {} FROM {EV}", self.json_text("payload")))
+            .one(
+                On::S0,
+                &format!("SELECT {} FROM {EV}", self.json_text("payload")),
+            )
             .await;
         let back: Result<FormatsProbeEvent, _> = serde_json::from_str(&payload);
         let read_back = match back {
@@ -1063,7 +1101,8 @@ impl Probe {
         );
         self.p(
             "w.refused.rows_written",
-            self.one(On::S0, &format!("SELECT count(*) FROM {EV}")).await,
+            self.one(On::S0, &format!("SELECT count(*) FROM {EV}"))
+                .await,
         );
     }
 
@@ -1079,7 +1118,11 @@ impl Probe {
             .namespace("probe.ns")
             .database_registry(self.reg.clone())
             .clock(clock.clone())
-            .repository_registry(RepositoryRegistry::builder().with_repository(wallets).build())
+            .repository_registry(
+                RepositoryRegistry::builder()
+                    .with_repository(wallets)
+                    .build(),
+            )
             .action_registry(
                 ActionRegistry::builder()
                     .with_action(WalletCreateAction {
@@ -1123,16 +1166,29 @@ impl Probe {
             )
             .await;
         let r: Vec<&str> = r.split(" | ").collect();
-        self.p("w.executor.rows", self.one(On::S0, &format!("SELECT count(*) FROM {EV}")).await);
+        self.p(
+            "w.executor.rows",
+            self.one(On::S0, &format!("SELECT count(*) FROM {EV}"))
+                .await,
+        );
         self.p("w.executor.id_version", &r[0][14..15]);
         self.p("w.executor.namespace", r[1]);
         self.p("w.executor.action_id_version", &r[2][14..15]);
-        self.p("w.executor.action_name_is_the_action_type", r[3] == "WalletCreateAction");
+        self.p(
+            "w.executor.action_name_is_the_action_type",
+            r[3] == "WalletCreateAction",
+        );
         self.p("w.executor.started_date", r[4]);
         self.p("w.executor.completion_date", r[5]);
-        self.p("w.executor.model_id_is_the_model_id", r[6] == created.id().to_string());
+        self.p(
+            "w.executor.model_id_is_the_model_id",
+            r[6] == created.id().to_string(),
+        );
         self.p("w.executor.model_type_is_the_model_type", r[7] == "Wallet");
-        self.p("w.executor.event_type_is_the_event_type", r[8] == "WalletCreatedEvent");
+        self.p(
+            "w.executor.event_type_is_the_event_type",
+            r[8] == "WalletCreatedEvent",
+        );
         self.p("w.executor.event_date", r[9]);
         self.p("w.executor.delivered", r[10]);
         let payload: serde_json::Value = serde_json::from_str(r[11]).unwrap();
@@ -1184,8 +1240,12 @@ impl Probe {
             )
             .await
             .unwrap();
-        let a0 = self.rows(On::S0, &format!("SELECT action_id FROM {EV}")).await;
-        let a1 = self.rows(On::S1, &format!("SELECT action_id FROM {EV}")).await;
+        let a0 = self
+            .rows(On::S0, &format!("SELECT action_id FROM {EV}"))
+            .await;
+        let a1 = self
+            .rows(On::S1, &format!("SELECT action_id FROM {EV}"))
+            .await;
         self.p("w.cross_shard.rows", format!("{},{}", a0.len(), a1.len()));
         self.p("w.cross_shard.one_action_id", a0 == a1);
 
@@ -1218,7 +1278,10 @@ impl Probe {
             .await
             .unwrap();
         let written = self
-            .rows(On::S0, &format!("SELECT event_type FROM {EV} ORDER BY event_type"))
+            .rows(
+                On::S0,
+                &format!("SELECT event_type FROM {EV} ORDER BY event_type"),
+            )
             .await;
         let mut roles: Vec<String> = written
             .into_iter()
@@ -1247,18 +1310,56 @@ impl Probe {
             .build()
             .unwrap();
         let t0 = t0();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0 - secs(300), Some(&widget_payload(1, ""))).await;
-        self.event(On::S0, 2, Some("WidgetCreatedEvent"), t0 - secs(600), Some(&widget_payload(2, ""))).await;
-        self.event(On::S0, 3, Some("NoteCreatedEvent"), t0 - secs(420), Some(&note_payload(3))).await;
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(300),
+            Some(&widget_payload(1, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            2,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(600),
+            Some(&widget_payload(2, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            3,
+            Some("NoteCreatedEvent"),
+            t0 - secs(420),
+            Some(&note_payload(3)),
+        )
+        .await;
         self.event(On::S0, 4, None, t0 - secs(60), None).await;
-        self.event(On::S1, 5, Some("WidgetCreatedEvent"), t0 - secs(180), Some(&widget_payload(5, ""))).await;
-        self.event(On::S0, 6, Some("WidgetCreatedEvent"), t0 - secs(200), Some(&widget_payload(6, ",\"extra\":1"))).await;
+        self.event(
+            On::S1,
+            5,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(180),
+            Some(&widget_payload(5, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            6,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(200),
+            Some(&widget_payload(6, ",\"extra\":1")),
+        )
+        .await;
 
         let fj = self.fanout(&self.reg, &hr, &clock, 200);
         self.p("f.round1.any", show(fj.drain_one_round().await));
         for on in [On::S0, On::S1] {
             for r in self
-                .rows(on, &format!("SELECT id, {} FROM {EV} ORDER BY id", bool_sql("delivered")))
+                .rows(
+                    on,
+                    &format!("SELECT id, {} FROM {EV} ORDER BY id", bool_sql("delivered")),
+                )
                 .await
             {
                 let (event, delivered) = r.split_once(" | ").unwrap();
@@ -1324,12 +1425,20 @@ impl Probe {
             self.p("f.refanout.any", any);
         }
         self.p("f.refanout.outcome", err(refanout));
-        self.p("f.refanout.count", self.one(On::S0, &format!("SELECT count(*) FROM {NT}")).await);
+        self.p(
+            "f.refanout.count",
+            self.one(On::S0, &format!("SELECT count(*) FROM {NT}"))
+                .await,
+        );
         self.p(
             "f.refanout.e1_delivered",
             self.one(
                 On::S0,
-                &format!("SELECT {} FROM {EV} WHERE id = '{}'", bool_sql("delivered"), id(1)),
+                &format!(
+                    "SELECT {} FROM {EV} WHERE id = '{}'",
+                    bool_sql("delivered"),
+                    id(1)
+                ),
             )
             .await,
         );
@@ -1378,13 +1487,21 @@ impl Probe {
             .unwrap();
         self.p(
             "f.late.any",
-            show(self.fanout(&self.reg, &hr2, &clock, 200).drain_one_round().await),
+            show(
+                self.fanout(&self.reg, &hr2, &clock, 200)
+                    .drain_one_round()
+                    .await,
+            ),
         );
         self.p(
             "f.late.e3_delivered",
             self.one(
                 On::S0,
-                &format!("SELECT {} FROM {EV} WHERE id = '{}'", bool_sql("delivered"), id(3)),
+                &format!(
+                    "SELECT {} FROM {EV} WHERE id = '{}'",
+                    bool_sql("delivered"),
+                    id(3)
+                ),
             )
             .await,
         );
@@ -1393,7 +1510,11 @@ impl Probe {
             "f.late.e4_sentinel_delivered",
             self.one(
                 On::S0,
-                &format!("SELECT {} FROM {EV} WHERE id = '{}'", bool_sql("delivered"), id(4)),
+                &format!(
+                    "SELECT {} FROM {EV} WHERE id = '{}'",
+                    bool_sql("delivered"),
+                    id(4)
+                ),
             )
             .await,
         );
@@ -1418,33 +1539,74 @@ impl Probe {
             .build()
             .unwrap();
         let t0 = t0();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
-        self.event(On::S0, 2, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(2, ""))).await;
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(1, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            2,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(2, "")),
+        )
+        .await;
         self.exec(On::S0, &notif_sql(1, 1, "email", t0, t0)).await;
-        let existing = self.fanout(&self.reg, &hr, &clock, 200).drain_one_round().await;
+        let existing = self
+            .fanout(&self.reg, &hr, &clock, 200)
+            .drain_one_round()
+            .await;
         if let Ok(any) = &existing {
             self.p("d.existing.any", any);
         }
         self.p("d.existing.outcome", err(existing));
-        self.p("d.existing.count", self.one(On::S0, &format!("SELECT count(*) FROM {NT}")).await);
+        self.p(
+            "d.existing.count",
+            self.one(On::S0, &format!("SELECT count(*) FROM {NT}"))
+                .await,
+        );
         self.p(
             "d.existing.undelivered",
-            self.one(On::S0, &format!("SELECT count(*) FROM {EV} WHERE NOT (delivered)"))
-                .await,
+            self.one(
+                On::S0,
+                &format!("SELECT count(*) FROM {EV} WHERE NOT (delivered)"),
+            )
+            .await,
         );
         self.clean().await;
         for i in 1..=50 {
-            self.event(On::S0, i, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(i, ""))).await;
+            self.event(
+                On::S0,
+                i,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(i, "")),
+            )
+            .await;
         }
         let one = self.fanout(&self.reg, &hr, &clock, 200);
         let two = self.fanout(&self.reg, &hr, &clock, 200);
         let _ = tokio::join!(one.drain_one_round(), two.drain_one_round());
-        self.p("d.concurrent.then_one_more_round", err(one.drain_one_round().await));
-        self.p("d.concurrent.count", self.one(On::S0, &format!("SELECT count(*) FROM {NT}")).await);
+        self.p(
+            "d.concurrent.then_one_more_round",
+            err(one.drain_one_round().await),
+        );
+        self.p(
+            "d.concurrent.count",
+            self.one(On::S0, &format!("SELECT count(*) FROM {NT}"))
+                .await,
+        );
         self.p(
             "d.concurrent.undelivered",
-            self.one(On::S0, &format!("SELECT count(*) FROM {EV} WHERE NOT (delivered)"))
-                .await,
+            self.one(
+                On::S0,
+                &format!("SELECT count(*) FROM {EV} WHERE NOT (delivered)"),
+            )
+            .await,
         );
     }
 
@@ -1459,8 +1621,18 @@ impl Probe {
             .build()
             .unwrap();
         let t0 = t0();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
-        self.fanout(&self.reg, &hr, &clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(1, "")),
+        )
+        .await;
+        self.fanout(&self.reg, &hr, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.p("b.initial", self.state(On::S0, 1, "failing").await);
         let hj = self.handling(&hr, &clock);
         for step in 1..=8 {
@@ -1470,9 +1642,15 @@ impl Probe {
                 next_retry = t0;
             }
             clock.pause_at(next_retry - secs(1));
-            self.p(&format!("b.step{step}.early_any"), show(hj.drain_one_round().await));
+            self.p(
+                &format!("b.step{step}.early_any"),
+                show(hj.drain_one_round().await),
+            );
             clock.pause_at(next_retry);
-            self.p(&format!("b.step{step}.any"), show(hj.drain_one_round().await));
+            self.p(
+                &format!("b.step{step}.any"),
+                show(hj.drain_one_round().await),
+            );
             let state = self.state(On::S0, 1, "failing").await;
             let st: Vec<&str> = state.split(" | ").collect();
             self.p(
@@ -1502,8 +1680,18 @@ impl Probe {
             .with_handler(failing.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
-        self.fanout(&self.reg, &hr, &clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(1, "")),
+        )
+        .await;
+        self.fanout(&self.reg, &hr, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         let hj = self.handling_with(&self.reg, &hr, &clock, 100, retention, cap);
         for step in 1..=8 {
             let state = self.state(On::S0, 1, "failing").await;
@@ -1539,18 +1727,48 @@ impl Probe {
             .build()
             .unwrap();
         let window = TimeDelta::from_std(retention).unwrap();
-        self.event(On::S0, 11, Some("WidgetCreatedEvent"), t0 - window, Some(&widget_payload(11, ""))).await;
-        self.event(On::S0, 12, Some("WidgetCreatedEvent"), t0 - window - secs(1), Some(&widget_payload(12, ""))).await;
-        self.event(On::S0, 13, Some("WidgetCreatedEvent"), t0 - window + secs(1), Some(&widget_payload(13, ""))).await;
+        self.event(
+            On::S0,
+            11,
+            Some("WidgetCreatedEvent"),
+            t0 - window,
+            Some(&widget_payload(11, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            12,
+            Some("WidgetCreatedEvent"),
+            t0 - window - secs(1),
+            Some(&widget_payload(12, "")),
+        )
+        .await;
+        self.event(
+            On::S0,
+            13,
+            Some("WidgetCreatedEvent"),
+            t0 - window + secs(1),
+            Some(&widget_payload(13, "")),
+        )
+        .await;
         clock.pause_at(t0);
-        self.fanout(&self.reg, &hr2, &clock, 200).drain_one_round().await.unwrap();
+        self.fanout(&self.reg, &hr2, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.handling_with(&self.reg, &hr2, &clock, 100, retention, cap)
             .drain_one_round()
             .await
             .unwrap();
         self.p("x.boundary.exact", self.state(On::S0, 11, "ok").await);
-        self.p("x.boundary.one_second_older", self.state(On::S0, 12, "ok").await);
-        self.p("x.boundary.one_second_younger", self.state(On::S0, 13, "ok").await);
+        self.p(
+            "x.boundary.one_second_older",
+            self.state(On::S0, 12, "ok").await,
+        );
+        self.p(
+            "x.boundary.one_second_younger",
+            self.state(On::S0, 13, "ok").await,
+        );
         let mut calls: Vec<String> = ok
             .received
             .lock()
@@ -1567,14 +1785,27 @@ impl Probe {
             .with_handler(f2.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 21, Some("WidgetCreatedEvent"), t0 - secs(590), Some(&widget_payload(21, ""))).await;
+        self.event(
+            On::S0,
+            21,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(590),
+            Some(&widget_payload(21, "")),
+        )
+        .await;
         clock.pause_at(t0);
-        self.fanout(&self.reg, &hr3, &clock, 200).drain_one_round().await.unwrap();
+        self.fanout(&self.reg, &hr3, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.handling_with(&self.reg, &hr3, &clock, 100, retention, cap)
             .drain_one_round()
             .await
             .unwrap();
-        self.p("x.near_deadline.first_failure", self.state(On::S0, 21, "failing").await);
+        self.p(
+            "x.near_deadline.first_failure",
+            self.state(On::S0, 21, "failing").await,
+        );
 
         self.clean().await;
         let slow_clock = Arc::new(VirtualClock::new());
@@ -1585,13 +1816,26 @@ impl Probe {
             })
             .build()
             .unwrap();
-        self.event(On::S0, 31, Some("WidgetCreatedEvent"), t0 - secs(500), Some(&widget_payload(31, ""))).await;
-        self.fanout(&self.reg, &hr4, &slow_clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            31,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(500),
+            Some(&widget_payload(31, "")),
+        )
+        .await;
+        self.fanout(&self.reg, &hr4, &slow_clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.handling_with(&self.reg, &hr4, &slow_clock, 100, retention, cap)
             .drain_one_round()
             .await
             .unwrap();
-        self.p("x.clock_after_handlers.row", self.state(On::S0, 31, "mover").await);
+        self.p(
+            "x.clock_after_handlers.row",
+            self.state(On::S0, 31, "mover").await,
+        );
     }
 
     // ------------------------------------------------------------------ errors, missing handler, aliases
@@ -1611,8 +1855,18 @@ impl Probe {
             .with_handler(ghost.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
-        self.fanout(&self.reg, &hr, &clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(1, "")),
+        )
+        .await;
+        self.fanout(&self.reg, &hr, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         let without = EventHandlerRegistry::builder()
             .with_handler(ok.clone())
             .with_handler(error.clone())
@@ -1640,10 +1894,20 @@ impl Probe {
         self.clean().await;
         clock.pause_at(t0);
         let old = rec::<NoteCreatedEvent>("old-name", "ok");
-        self.event(On::S0, 2, Some("NoteCreatedEvent"), t0, Some(&note_payload(2))).await;
+        self.event(
+            On::S0,
+            2,
+            Some("NoteCreatedEvent"),
+            t0,
+            Some(&note_payload(2)),
+        )
+        .await;
         self.fanout(
             &self.reg,
-            &EventHandlerRegistry::builder().with_handler(old).build().unwrap(),
+            &EventHandlerRegistry::builder()
+                .with_handler(old)
+                .build()
+                .unwrap(),
             &clock,
             200,
         )
@@ -1658,8 +1922,18 @@ impl Probe {
         self.handling(&hr2, &clock).drain_one_round().await.unwrap();
         self.p("e.alias.old_row", self.state(On::S0, 2, "old-name").await);
         self.p("e.alias.calls", renamed.calls());
-        self.event(On::S0, 3, Some("NoteCreatedEvent"), t0, Some(&note_payload(3))).await;
-        self.fanout(&self.reg, &hr2, &clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            3,
+            Some("NoteCreatedEvent"),
+            t0,
+            Some(&note_payload(3)),
+        )
+        .await;
+        self.fanout(&self.reg, &hr2, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.p(
             "e.alias.new_rows",
             list(
@@ -1714,16 +1988,35 @@ impl Probe {
             .with_handler(fail.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 3, Some("WidgetCreatedEvent"), t0(), Some(&widget_payload(3, ""))).await;
-        self.fanout(&self.reg, &hr, &clock, 200).drain_one_round().await.unwrap();
+        self.event(
+            On::S0,
+            3,
+            Some("WidgetCreatedEvent"),
+            t0(),
+            Some(&widget_payload(3, "")),
+        )
+        .await;
+        self.fanout(&self.reg, &hr, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         let threw = self.handling(&hr, &clock).drain_one_round().await.is_err();
         self.p("t.outcome_write_failed.threw", threw);
         let ok_row = self.state(On::S0, 3, "ok").await;
-        self.p("t.outcome_write_failed.ok_row", ok_row.split(" | ").next().unwrap());
+        self.p(
+            "t.outcome_write_failed.ok_row",
+            ok_row.split(" | ").next().unwrap(),
+        );
         let fail_row = self.state(On::S0, 3, "fail").await;
-        self.p("t.outcome_write_failed.fail_row", fail_row.split(" | ").next().unwrap());
+        self.p(
+            "t.outcome_write_failed.fail_row",
+            fail_row.split(" | ").next().unwrap(),
+        );
         let _ = self.handling(&hr, &clock).drain_one_round().await;
-        self.p("t.outcome_write_failed.ok_calls_after_two_rounds", ok.calls());
+        self.p(
+            "t.outcome_write_failed.ok_calls_after_two_rounds",
+            ok.calls(),
+        );
         let drop = if self.dialect == Dialect::Postgres {
             format!("DROP TRIGGER refuse_failed ON {NT}")
         } else {
@@ -1743,18 +2036,35 @@ impl Probe {
             .with_handler(ok.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0,
+            Some(&widget_payload(1, "")),
+        )
+        .await;
         self.p(
             "r.fanout.any",
-            show(self.fanout(&self.replica_reg, &hr, &clock, 200).drain_one_round().await),
+            show(
+                self.fanout(&self.replica_reg, &hr, &clock, 200)
+                    .drain_one_round()
+                    .await,
+            ),
         );
         self.p(
             "r.fanout.primary_notifications",
-            self.one(On::S0, &format!("SELECT count(*) FROM {NT}")).await,
+            self.one(On::S0, &format!("SELECT count(*) FROM {NT}"))
+                .await,
         );
         self.exec(
             On::Replica,
-            &event_sql(2, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(2, ""))),
+            &event_sql(
+                2,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(2, "")),
+            ),
         )
         .await;
         let from_replica = self
@@ -1768,8 +2078,11 @@ impl Probe {
         self.p(
             "r.fanout_from_replica.primary_notifications",
             list(
-                self.rows(On::S0, &format!("SELECT event_id FROM {NT} ORDER BY event_id"))
-                    .await,
+                self.rows(
+                    On::S0,
+                    &format!("SELECT event_id FROM {NT} ORDER BY event_id"),
+                )
+                .await,
             ),
         );
         self.exec(On::S0, &format!("DELETE FROM {NT}")).await;
@@ -1820,7 +2133,11 @@ impl Probe {
             .unwrap();
         self.p(
             "c.default_fanout_batch",
-            self.one(On::S0, &format!("SELECT count(*) FROM {EV} WHERE delivered")).await,
+            self.one(
+                On::S0,
+                &format!("SELECT count(*) FROM {EV} WHERE delivered"),
+            )
+            .await,
         );
         self.p(
             "c.fanout_took_oldest",
@@ -1859,13 +2176,33 @@ impl Probe {
             .build()
             .unwrap();
         for i in 1..=3 {
-            self.event(On::S0, i, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(i, ""))).await;
+            self.event(
+                On::S0,
+                i,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(i, "")),
+            )
+            .await;
         }
         for i in 4..=5 {
-            self.event(On::S1, i, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(i, ""))).await;
+            self.event(
+                On::S1,
+                i,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(i, "")),
+            )
+            .await;
         }
-        self.fanout(&self.reg, &hr_slow, &clock, 200).drain_one_round().await.unwrap();
-        self.handling(&hr_slow, &clock).drain_one_round().await.unwrap();
+        self.fanout(&self.reg, &hr_slow, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
+        self.handling(&hr_slow, &clock)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.p("c.max_concurrent_handlers", MAX.load(Ordering::SeqCst));
         self.p("c.slow_calls", slow.calls());
 
@@ -1875,12 +2212,32 @@ impl Probe {
             .with_handler(r.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0 - secs(300), Some(&widget_payload(1, ""))).await;
+        self.event(
+            On::S0,
+            1,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(300),
+            Some(&widget_payload(1, "")),
+        )
+        .await;
         clock.pause_at(t0);
-        self.fanout(&self.reg, &hr_rec, &clock, 200).drain_one_round().await.unwrap();
-        self.event(On::S0, 2, Some("WidgetCreatedEvent"), t0 - secs(600), Some(&widget_payload(2, ""))).await;
+        self.fanout(&self.reg, &hr_rec, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
+        self.event(
+            On::S0,
+            2,
+            Some("WidgetCreatedEvent"),
+            t0 - secs(600),
+            Some(&widget_payload(2, "")),
+        )
+        .await;
         clock.pause_at(t0 + secs(60));
-        self.fanout(&self.reg, &hr_rec, &clock, 200).drain_one_round().await.unwrap();
+        self.fanout(&self.reg, &hr_rec, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.dump_notifs("c.order", On::S0).await;
         clock.pause_at(t0 + secs(120));
         let one_at_a_time = self.handling_with(
@@ -1901,10 +2258,23 @@ impl Probe {
             .with_handler(fut.clone())
             .build()
             .unwrap();
-        self.event(On::S0, 9, Some("WidgetCreatedEvent"), t0 + secs(3600), Some(&widget_payload(9, ""))).await;
+        self.event(
+            On::S0,
+            9,
+            Some("WidgetCreatedEvent"),
+            t0 + secs(3600),
+            Some(&widget_payload(9, "")),
+        )
+        .await;
         clock.pause_at(t0);
-        self.fanout(&self.reg, &hr_fut, &clock, 200).drain_one_round().await.unwrap();
-        self.handling(&hr_fut, &clock).drain_one_round().await.unwrap();
+        self.fanout(&self.reg, &hr_fut, &clock, 200)
+            .drain_one_round()
+            .await
+            .unwrap();
+        self.handling(&hr_fut, &clock)
+            .drain_one_round()
+            .await
+            .unwrap();
         self.p("c.future_event.row", self.state(On::S0, 9, "fut").await);
         self.p("c.future_event.calls", fut.calls());
     }
@@ -1923,7 +2293,10 @@ impl Probe {
         self.p("j.fanout.name", AsyncDistributedJob::name(&fj));
         self.p("j.handling.name", AsyncDistributedJob::name(&hj));
         self.p("j.fanout.schedule", fj.schedule().unwrap().into_schedule());
-        self.p("j.handling.schedule", hj.schedule().unwrap().into_schedule());
+        self.p(
+            "j.handling.schedule",
+            hj.schedule().unwrap().into_schedule(),
+        );
         self.p(
             "j.empty_registry_fanout.any",
             show(
@@ -1985,29 +2358,52 @@ impl Probe {
         );
         let day = TimeDelta::days(1);
         self.scenario("n.e1_fanout", async {
-            self.event(On::S0, 1, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(1, ""))).await;
-            self.event(On::S0, 2, Some("WidgetCreatedEvent"), t0, Some(&widget_payload(2, ""))).await;
+            self.event(
+                On::S0,
+                1,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(1, "")),
+            )
+            .await;
+            self.event(
+                On::S0,
+                2,
+                Some("WidgetCreatedEvent"),
+                t0,
+                Some(&widget_payload(2, "")),
+            )
+            .await;
             fj.drain_one_round().await.map(|_| ())
         })
         .await;
-        self.scenario("n.e2_handle_round", async { hj.drain_one_round().await.map(|_| ()) })
-            .await;
+        self.scenario("n.e2_handle_round", async {
+            hj.drain_one_round().await.map(|_| ())
+        })
+        .await;
         self.scenario("n.e3_expired_preflight", async {
             self.exec(On::S0, &format!("DELETE FROM {NT}")).await;
-            self.exec(On::S0, &notif_sql(1, 1, "ok-handler", t0, t0 - day - day)).await;
-            self.exec(On::S0, &notif_sql(2, 2, "ok-handler", t0, t0 - day - day)).await;
+            self.exec(On::S0, &notif_sql(1, 1, "ok-handler", t0, t0 - day - day))
+                .await;
+            self.exec(On::S0, &notif_sql(2, 2, "ok-handler", t0, t0 - day - day))
+                .await;
             hj.drain_one_round().await.map(|_| ())
         })
         .await;
         self.scenario("n.e4_expired_postfailure", async {
             self.exec(On::S0, &format!("DELETE FROM {NT}")).await;
-            self.exec(On::S0, &notif_sql(3, 3, "fail-handler", t0, t0 - day + secs(1))).await;
+            self.exec(
+                On::S0,
+                &notif_sql(3, 3, "fail-handler", t0, t0 - day + secs(1)),
+            )
+            .await;
             hj.drain_one_round().await.map(|_| ())
         })
         .await;
         self.scenario("n.e5_missing_handler", async {
             self.exec(On::S0, &format!("DELETE FROM {NT}")).await;
-            self.exec(On::S0, &notif_sql(4, 4, "ghost-handler", t0, t0)).await;
+            self.exec(On::S0, &notif_sql(4, 4, "ghost-handler", t0, t0))
+                .await;
             hj.drain_one_round().await.map(|_| ())
         })
         .await;
@@ -2039,11 +2435,7 @@ impl Probe {
                                 + &format!(" monotonic={}", sum.is_monotonic());
                             for point in sum.data_points() {
                                 all.insert(
-                                    format!(
-                                        "{} {}",
-                                        m.name(),
-                                        attributes(&mut point.attributes())
-                                    ),
+                                    format!("{} {}", m.name(), attributes(&mut point.attributes())),
                                     format!("value={}", point.value()),
                                 );
                             }
@@ -2052,11 +2444,7 @@ impl Probe {
                             head = head.replace("{}", "HISTOGRAM");
                             for point in histogram.data_points() {
                                 all.insert(
-                                    format!(
-                                        "{} {}",
-                                        m.name(),
-                                        attributes(&mut point.attributes())
-                                    ),
+                                    format!("{} {}", m.name(), attributes(&mut point.attributes())),
                                     format!(
                                         "count={} boundaries={}",
                                         point.count(),
