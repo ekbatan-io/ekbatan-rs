@@ -197,12 +197,19 @@ async fn run(dialect: Dialect) {
     );
     say("lease dropped on a thread with no runtime: lock freed");
 
-    // A release cancelled part way (its future dropped mid-query) still frees the lock.
-    let lease = a.acquire("wallet:8", LONG).await.unwrap();
-    assert!(
-        lease.release().now_or_never().is_none(),
-        "a release waits for the database"
-    );
+    // A release cancelled part way (its future dropped mid-query) still frees the lock. The
+    // first poll sends the query, and on a busy machine the answer can arrive within it: then
+    // the release just finished. So try until one is cut off before the database answers.
+    let cut_off = async {
+        for _ in 0..20 {
+            let lease = a.acquire("wallet:8", LONG).await.unwrap();
+            if lease.release().now_or_never().is_none() {
+                return true;
+            }
+        }
+        false
+    };
+    assert!(cut_off.await, "a release waits for the database");
     assert!(
         b.try_acquire("wallet:8", Duration::from_secs(3), LONG)
             .await
