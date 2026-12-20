@@ -418,25 +418,17 @@ impl EventEntityRepository {
 
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
-
     use super::*;
 
-    /// An event whose JSON is given as is. Only `#[model_event]` implements the trait outside
-    /// this crate, and its events are structs with named fields, but a `#[serde(transparent)]` on
-    /// one still writes something else.
+    /// An event written by hand, whose JSON is given as is: a `to_json` of an app's own, or a
+    /// `#[serde(transparent)]` on a `#[model_event]` struct, can write something other than an
+    /// object of its fields.
     #[derive(Debug)]
     struct Written(&'static str);
-
-    impl crate::__private::ModelEventSeal for Written {}
 
     impl AnyModelEvent for Written {
         fn to_json(&self) -> Result<String, Error> {
             Ok(self.0.to_owned())
-        }
-
-        fn as_any(&self) -> &dyn Any {
-            self
         }
     }
 

@@ -1,6 +1,7 @@
 //! `ModelEvent`: what a model emits with a change, written to the event log. Java's
 //! `ModelEvent`.
 
+use std::any::Any;
 use std::fmt;
 
 use crate::Error;
@@ -59,12 +60,40 @@ use crate::Error;
 /// ```
 pub trait ModelEvent<M>: AnyModelEvent {}
 
-/// What every event can do whatever its model: name its type, write its JSON, be downcast.
-/// `#[model_event]` implements it, and only it: an event is not written by hand, so each is named
-/// by its type, as the handlers that subscribe to it name it, and written as the macro writes it.
+/// What every event can do whatever its model: write its JSON. `#[model_event]` implements it,
+/// and an impl written by hand works the same.
 ///
-/// ```compile_fail
+/// The rest comes from the event's type, through [`EventTypeInfo`], which no event writes: an
+/// event is named by its type, as Java's is by its class, and its handlers subscribe by that name.
+///
+/// ```
+/// use ekbatan::{AnyModelEvent, ModelEvent};
+/// use serde::{Deserialize, Serialize};
 /// # struct Wallet;
+///
+/// #[derive(Clone, Debug, Serialize, Deserialize)]
+/// #[serde(rename_all = "camelCase")]
+/// pub struct WalletNoteAddedEvent {
+///     pub note_text: String,
+/// }
+///
+/// impl AnyModelEvent for WalletNoteAddedEvent {
+///     fn to_json(&self) -> Result<String, ekbatan::Error> {
+///         ekbatan::json::to_string(self)
+///     }
+/// }
+///
+/// impl ModelEvent<Wallet> for WalletNoteAddedEvent {}
+///
+/// let event: &dyn AnyModelEvent = &WalletNoteAddedEvent { note_text: "hi".to_owned() };
+/// assert_eq!(event.event_type(), "WalletNoteAddedEvent");
+/// assert_eq!(ekbatan::event_type_name::<WalletNoteAddedEvent>(), "WalletNoteAddedEvent");
+/// assert_eq!(event.to_json().unwrap(), r#"{"noteText":"hi"}"#);
+/// ```
+///
+/// An event can't name itself: `event_type` is not a method it writes.
+///
+/// ```compile_fail,E0407
 /// #[derive(Debug)]
 /// pub struct WalletRenamedEvent {}
 ///
@@ -76,29 +105,65 @@ pub trait ModelEvent<M>: AnyModelEvent {}
 ///     fn to_json(&self) -> Result<String, ekbatan::Error> {
 ///         Ok("{}".to_owned())
 ///     }
+/// }
+/// ```
+pub trait AnyModelEvent: EventTypeInfo + fmt::Debug + Send + Sync + 'static {
+    /// The event's own fields as JSON text, in declaration order.
+    fn to_json(&self) -> Result<String, Error>;
+}
+
+/// What Ekbatan takes from an event's type alone: the name it is written and handled under, its
+/// full path, and the event as `Any`. Implemented here for every event and by nothing else, so an
+/// event is always named by its type, the name its handlers subscribe by. An impl of an app's own
+/// conflicts with this one:
+///
+/// ```compile_fail,E0119
+/// #[derive(Debug)]
+/// pub struct WalletRenamedEvent {}
+///
+/// impl ekbatan::AnyModelEvent for WalletRenamedEvent {
+///     fn to_json(&self) -> Result<String, ekbatan::Error> {
+///         Ok("{}".to_owned())
+///     }
+/// }
+///
+/// impl ekbatan::EventTypeInfo for WalletRenamedEvent {
+///     fn event_type(&self) -> &'static str {
+///         "Renamed"
+///     }
+///
+///     fn type_path(&self) -> &'static str {
+///         "Renamed"
+///     }
 ///
 ///     fn as_any(&self) -> &dyn std::any::Any {
 ///         self
 ///     }
 /// }
 /// ```
-pub trait AnyModelEvent:
-    crate::__private::ModelEventSeal + fmt::Debug + Send + Sync + 'static
-{
+pub trait EventTypeInfo {
     /// The event's type name, as Java uses the simple class name: `WalletCreatedEvent`.
-    fn event_type(&self) -> &'static str {
-        short_name(std::any::type_name::<Self>())
-    }
+    fn event_type(&self) -> &'static str;
 
     /// The full type path, to tell apart two event types with one simple name.
-    fn type_path(&self) -> &'static str {
-        std::any::type_name::<Self>()
+    fn type_path(&self) -> &'static str;
+
+    /// The event itself, for a handler or a test to downcast to its type.
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<E: AnyModelEvent> EventTypeInfo for E {
+    fn event_type(&self) -> &'static str {
+        event_type_name::<E>()
     }
 
-    /// The event's own fields as JSON text, in declaration order.
-    fn to_json(&self) -> Result<String, Error>;
+    fn type_path(&self) -> &'static str {
+        std::any::type_name::<E>()
+    }
 
-    fn as_any(&self) -> &dyn std::any::Any;
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
 }
 
 /// `wallet_example::model::WalletCreatedEvent` -> `WalletCreatedEvent`: Java's simple class name.

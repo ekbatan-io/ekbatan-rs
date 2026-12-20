@@ -207,8 +207,6 @@ impl EventHandlerRegistryBuilder {
 /// Java's `EventHandlerRegistryBuilderTest`, case for case.
 #[cfg(test)]
 mod tests {
-    use std::any::Any;
-
     use serde::Deserialize;
 
     use super::*;
@@ -232,15 +230,9 @@ mod tests {
 
     macro_rules! event {
         ($($ty:ty),*) => {$(
-            impl crate::__private::ModelEventSeal for $ty {}
-
             impl AnyModelEvent for $ty {
                 fn to_json(&self) -> Result<String, Error> {
                     Ok("{}".to_owned())
-                }
-
-                fn as_any(&self) -> &dyn Any {
-                    self
                 }
             }
         )*};
