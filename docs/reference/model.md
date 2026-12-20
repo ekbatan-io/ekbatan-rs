@@ -190,6 +190,10 @@ one. If someone else saved first, no row matches, and the write fails with
 `Error::StaleRecord`. In an action this rolls everything back, and the executor
 [retries once](/reference/action-executor/#retries) by default.
 
+**A row at the largest version, `i64::MAX`, can't be updated again**: `ActionPlan::update` and
+every repository update refuse it with `Error::Invalid`, before any SQL, as Ekbatan for Java
+refuses it. Nothing gets there by saving: it would take 2^63 updates of one row.
+
 **No row is ever locked to make a write.** Losing the race is caught by failing. When failing is
 the wrong outcome, take a [keyed lock](/reference/keyed-locks/) first, so the second caller waits
 and then succeeds.
