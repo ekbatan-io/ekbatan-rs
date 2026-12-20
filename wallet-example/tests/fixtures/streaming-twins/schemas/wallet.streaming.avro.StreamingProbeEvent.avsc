@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "StreamingProbeEvent",
+  "namespace": "wallet.streaming.avro",
+  "fields": [
+    {"name": "modelId", "type": "string"},
+    {"name": "modelName", "type": "string"},
+    {"name": "raw", "type": "bytes"},
+    {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}},
+    {"name": "at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "localAt", "type": "string"},
+    {"name": "note", "type": ["null", "string"], "default": null}
+  ]
+}

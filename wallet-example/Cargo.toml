@@ -16,6 +16,9 @@ uuid.workspace = true
 [dev-dependencies]
 # The tests take the Redis keyed lock provider too.
 ekbatan = { path = "../ekbatan", features = ["redis"] }
+# streaming_twins reads what Java's Kafka Connect transforms made of this app's rows, in both
+# binary formats (and so turns both on for the crate's own tests in a workspace run).
+ekbatan-action-event = { path = "../ekbatan-action-event", features = ["avro", "protobuf"] }
 ekbatan-test-support = { path = "../ekbatan-test-support" }
 futures-util.workspace = true
 # The SQLite tests read rows through SQLite's own calls, outside Ekbatan.
@@ -23,6 +26,9 @@ libsqlite3-sys.workspace = true
 mysql_async.workspace = true
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
+# The Protobuf payloads' own types, as an app declares them.
+prost = { workspace = true, features = ["derive"] }
+prost-types = "0.14.4"
 serde_json = { workspace = true }
 sha2 = "0.10.9"
 testcontainers-modules.workspace = true

@@ -1,0 +1,29 @@
+// The Protobuf payload types of the streaming twin check, as an app writes them: package
+// <namespace>.proto, one message per event type. Java's transform fills each field from the
+// payload's camelCase JSON key through the field's JSON name (local_at from "localAt"). The Java
+// probe builds the same descriptors in code (no protoc); the Rust test declares them for prost.
+syntax = "proto3";
+
+package wallet.streaming.proto;
+
+import "google/protobuf/timestamp.proto";
+
+message StreamingProbeEvent {
+  string model_id = 1;
+  string model_name = 2;
+  bytes raw = 3;
+  // A decimal travels as text: JSON's number keeps its digits there, where a double would not.
+  string amount = 4;
+  google.protobuf.Timestamp at = 5;
+  // A local date-time has no Protobuf type of its own; it stays the text the app wrote.
+  string local_at = 6;
+  optional string note = 7;
+}
+
+message WalletCreatedEvent {
+  string model_id = 1;
+  string model_name = 2;
+  string owner_id = 3;
+  string currency = 4;
+  string initial_balance = 5;
+}

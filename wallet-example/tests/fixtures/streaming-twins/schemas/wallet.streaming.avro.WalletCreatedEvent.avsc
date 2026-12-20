@@ -1,0 +1,12 @@
+{
+  "type": "record",
+  "name": "WalletCreatedEvent",
+  "namespace": "wallet.streaming.avro",
+  "fields": [
+    {"name": "modelId", "type": "string"},
+    {"name": "modelName", "type": "string"},
+    {"name": "ownerId", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "currency", "type": "string"},
+    {"name": "initialBalance", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}}
+  ]
+}
