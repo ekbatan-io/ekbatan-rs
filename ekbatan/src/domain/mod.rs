@@ -43,6 +43,13 @@ pub trait Persistable: Clone + Send + Sync + 'static {
     fn emitted_events(&self) -> Vec<&dyn AnyModelEvent> {
         Vec::new()
     }
+
+    /// The same object without the events it carries: what `ActionPlan::add` and `update` hand
+    /// back, so a model an action returned can go into the next action without its events being
+    /// written a second time. An entity carries none.
+    fn without_events(&self) -> Self {
+        self.clone()
+    }
 }
 
 /// An id: a UUID that may know its shard. Java's `ModelId`.

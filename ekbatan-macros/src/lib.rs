@@ -161,6 +161,13 @@ fn expand_persistable(
                     .map(|event| &**event as &dyn ::ekbatan::AnyModelEvent)
                     .collect()
             }
+
+            fn without_events(&self) -> Self {
+                #name {
+                    base: self.base.without_events(),
+                    ..::core::clone::Clone::clone(self)
+                }
+            }
         }
     });
     let model_setters = (kind == Kind::Model).then(|| {

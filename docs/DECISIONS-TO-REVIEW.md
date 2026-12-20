@@ -2928,3 +2928,17 @@ Java's recorded lines on every run.
    not with `INSERT OR IGNORE` as the plan said: `OR IGNORE` would also drop a row that breaks a
    `NOT NULL` or `CHECK` rule without a word. MySQL and MariaDB use `INSERT IGNORE`, Java's
    (jOOQ's `onConflictDoNothing` there).
+3. **Only `#[model_event]` implements `AnyModelEvent`** (a hidden supertrait the macro writes).
+   A run showed the problem: an event written by hand that overrode `event_type` was logged
+   under its own name and reached no handler, without a word. Not taken: keeping the trait open
+   and making only the name unchangeable (a separate trait with a blanket impl): it would still
+   let a hand-written event skip the macro's other rules (named fields, no `modelId` key, Java's
+   JSON).
+4. **The plan hands models back without their events: a difference from Java, on purpose.**
+   The twin shows Java and Rust (before) alike: a model one action returned, handed to the next
+   action, writes its old events again (`[created, first, second]`), so handlers get them twice
+   under new ids. In Rust, handing a returned model on is the natural thing to do (Python's DR
+   64 hit it). `ActionPlan::add` / `update` now return it without events; the staged one keeps
+   them, so this action still writes each once. Listed in the twin's known differences.
+   Not taken: Java's behaviour; clearing events in `next_version` (a model's own API, which
+   Java's `nextVersion` keeps).

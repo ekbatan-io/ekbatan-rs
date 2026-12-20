@@ -20,26 +20,30 @@ impl ActionPlan {
         ActionPlan::default()
     }
 
-    /// Stages a model or entity for insert. Returns it unchanged, for fluent use.
+    /// Stages a model or entity for insert. Returns it without its events, which this action
+    /// writes: a model returned from an action and handed to the next one is not written with
+    /// them again. (Java returns it as given, and its next action writes them again.)
     pub fn add<E: Persistable>(&mut self, persistable: E) -> Result<E, Error> {
-        self.changes_mut::<E>().add(persistable.clone())?;
-        Ok(persistable)
+        let returned = persistable.without_events();
+        self.changes_mut::<E>().add(persistable)?;
+        Ok(returned)
     }
 
-    /// Stages several for insert.
+    /// Stages several for insert; returns them without their events, as `add`.
     pub fn add_all<E: Persistable>(&mut self, persistables: Vec<E>) -> Result<Vec<E>, Error> {
         persistables.into_iter().map(|p| self.add(p)).collect()
     }
 
     /// Stages one for update. Returns it at `version + 1`, as it will be once written, so the
-    /// action can go on from there.
+    /// action can go on from there, and without its events, as `add`.
     pub fn update<E: Persistable>(&mut self, persistable: E) -> Result<E, Error> {
-        let next = persistable.next_version();
+        let next = persistable.next_version().without_events();
         self.changes_mut::<E>().update(persistable)?;
         Ok(next)
     }
 
-    /// Stages several for update; returns them at `version + 1`, in the same order.
+    /// Stages several for update; returns them at `version + 1` without their events, in the same
+    /// order.
     pub fn update_all<E: Persistable>(&mut self, persistables: Vec<E>) -> Result<Vec<E>, Error> {
         persistables.into_iter().map(|p| self.update(p)).collect()
     }

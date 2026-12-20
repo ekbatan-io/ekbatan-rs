@@ -4,8 +4,8 @@
 mod common;
 
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ekbatan::action::{
@@ -56,6 +56,7 @@ struct App {
     wallets: Arc<WalletRepository>,
     executor: AsyncActionExecutor,
     flaky_calls: Arc<AtomicU32>,
+    handed: Arc<Mutex<Option<Wallet>>>,
 }
 
 fn app(registry: AsyncDatabaseRegistry) -> App {
@@ -63,6 +64,7 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
     let notifications = Arc::new(NotificationRepository::new(registry.clone()));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let flaky_calls = Arc::new(AtomicU32::new(0));
+    let handed = Arc::new(Mutex::new(None));
     let actions = ActionRegistry::builder()
         .with_action(WalletCreateAction {
             clock: clock.clone(),
@@ -85,6 +87,9 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
         .with_action(Echo::<Wallet>(PhantomData))
         .with_action(StagesTwice)
         .with_action(WritesItsOwnModelId)
+        .with_action(DepositsHanded {
+            handed: handed.clone(),
+        })
         .build();
     let repositories = RepositoryRegistry::builder()
         .with_repository(wallets.clone())
@@ -103,6 +108,7 @@ fn app(registry: AsyncDatabaseRegistry) -> App {
         wallets,
         executor,
         flaky_calls,
+        handed,
     }
 }
 
@@ -364,6 +370,40 @@ async fn run(dialect: Dialect) {
     assert_eq!(rows.len(), 1);
     say("no changes: one action row on the default shard");
 
+    // A wallet an action returned, handed as it is to the next action: its creation event is
+    // not written again. (Java's would be: its plan hands models back with their events.)
+    let fresh = app
+        .executor
+        .execute::<WalletCreateAction>(
+            None,
+            wallet_create_action::Params {
+                country_code: None,
+                owner_id: owner,
+                currency: "EUR".to_owned(),
+                initial_balance: Decimal::ONE,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(fresh.events().is_empty());
+    *app.handed.lock().unwrap() = Some(fresh.clone());
+    let deposited = app
+        .executor
+        .execute::<DepositsHanded>(None, OwnerParams { owner_id: owner })
+        .await
+        .unwrap();
+    assert!(deposited.events().is_empty());
+    let mut written: Vec<String> = events_where(&app.registry, GLOBAL, |e| {
+        e.model_id.as_deref() == Some(&*fresh.id().to_string())
+    })
+    .await
+    .into_iter()
+    .filter_map(|e| e.event_type)
+    .collect();
+    written.sort();
+    assert_eq!(written, ["WalletCreatedEvent", "WalletMoneyDepositedEvent"]);
+    say("a wallet an action returned, used by the next one: each event written once");
+
     // A generic action is named without its generic arguments, as Java's `getSimpleName()`.
     app.executor
         .execute::<Echo<Wallet>>(None, OwnerParams { owner_id: owner })
@@ -522,6 +562,19 @@ struct OwnerParams {
 #[action_params]
 struct WalletParams {
     wallet_id: Uuid,
+}
+
+/// Deposits into the wallet it was handed, as it is, not read again.
+struct DepositsHanded {
+    handed: Arc<Mutex<Option<Wallet>>>,
+}
+
+#[action]
+impl DepositsHanded {
+    async fn perform(&self, plan: &mut ActionPlan, _params: &OwnerParams) -> Result<Wallet, Error> {
+        let wallet = self.handed.lock().unwrap().clone().expect("a wallet");
+        plan.update(wallet.deposit(Decimal::ONE)?)
+    }
 }
 
 /// Opens one wallet on each shard.
