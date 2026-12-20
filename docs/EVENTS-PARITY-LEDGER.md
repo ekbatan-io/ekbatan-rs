@@ -35,15 +35,15 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 
 | row | what (Java's behaviour) | Python's lesson | proof | status |
 | --- | --- | --- | --- | --- |
-| W1 | every column of an outbox row, per database | BP-B (twin) | twin | todo |
-| W2 | an action that changes nothing writes one row: model, event type and payload NULL | BP-B 13 | twin | todo |
-| W3 | a cross-shard action: one `action_id` on every shard | BP-B | twin | todo |
+| W1 | every column of an outbox row, per database | BP-B (twin) | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.persister.*`, `w.executor.*` (the JSON columns' formats are W4-W6) | done |
+| W2 | an action that changes nothing writes one row: model, event type and payload NULL | BP-B 13 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.noop.rows`, `w.sentinel.*` | done |
+| W3 | a cross-shard action: one `action_id` on every shard | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.cross_shard.*` | done |
 | W4 | bytes written as base64 (Jackson), and read back | DR 1, EKB-0290 | twin + test | todo |
 | W5 | a `NaiveDateTime` written as Jackson's `ISO_LOCAL_DATE_TIME` (`.6`, not `.600`) | time kinds, EKB-0419- | twin + test | todo |
 | W6 | a `DateTime<FixedOffset>` (Java's `OffsetDateTime`), offset zero included | BP-G | twin + test | todo |
 | W7 | the event type is the simple type name and cannot be changed (final in Java) | DR 70 (fan-out silently missed events) | a run shows the miss, then a compile-fail test | todo |
 | W8 | a model an action handed back, used in the next action: are its events written again? | DR 64 | Java and Rust runs; regression test if Rust does it | todo |
-| W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin | todo |
+| W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.refused.simple_name_collision` | done |
 | W10 | params and events must be JSON objects: Java's messages | BP-B | twin | todo |
 | W11 | Java's `BaseSingleTableJsonEventPersisterTest` cases, ported, on the four databases | port tests | test names | todo |
 | W12 | left as they are, documented: Decimal's 28 digits, `HashMap` key order, MySQL's JSON type rewriting numbers | DIV JSON limits | docs | todo |
@@ -52,22 +52,22 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 
 | row | what (Java's behaviour) | Python's lesson | proof | status |
 | --- | --- | --- | --- | --- |
-| C1 | fan-out: a notification is due at `event_date`; types nobody handles stay undelivered; empty-action rows are never picked | BP-D 5/19/20 | twin | todo |
+| C1 | fan-out: a notification is due at `event_date`; types nobody handles stay undelivered; empty-action rows are never picked | BP-D 5/19/20 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `f.*` | done |
 | C2 | a notification that exists already is skipped (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`), not an error | - | the twin showed the failure on all three (`d.existing`, `f.refanout`, `f.late`); `local_event_handler` fans out again: failed on all four before, passes after | done (EKB-0186) |
 | C3 | fan-out reads the replica (falling back to the primary); handling reads the primary | BP-D 25 | the twin showed Rust reading the primary (`r.*`); after: Java's values on all three; decision 1 | done (EKB-0187) |
 | C4 | the registry refuses: the same handler twice, an alias equal to a name, two event types with one simple name; Java's messages | bug 4, EKB-0251 | twin; `EventHandlerRegistryBuilderTest` ported | todo |
-| C5 | the registry: handled types in registration order, subscribers, lookup by alias | BP-D 34 | twin | todo |
-| C6 | backoff 30, 60, 120, 240, then 300 s | BP-D | twin | todo |
-| C7 | expiry before the call: `now > event_date + retention` (strict), attempts kept | BP-D 16 | twin | todo |
-| C8 | expiry after a failure: the next retry would pass the deadline, attempts + 1; one clock reading after the batch | BP-D 18 | twin | todo |
-| C9 | outcomes written one UPDATE per bucket, each on its own, in Java's order | BP-D 21 | twin | todo |
-| C10 | a row whose handler is gone is a failed attempt, with Java's message | DR 73 | twin | todo |
-| C11 | an alias drains rows written under the old name | BP-D | twin | todo |
+| C5 | the registry: handled types in registration order, subscribers, lookup by alias | BP-D 34 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `g.handled_event_types`, `g.subscribers_*`; the lookup is inside the crate (`g.lookup_*` listed), an alias's routing is C11 | done |
+| C6 | backoff 30, 60, 120, 240, then 300 s | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `b.*` | done |
+| C7 | expiry before the call: `now > event_date + retention` (strict), attempts kept | BP-D 16 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `x.boundary.*` | done |
+| C8 | expiry after a failure: the next retry would pass the deadline, attempts + 1; one clock reading after the batch | BP-D 18 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `x.step*`, `x.near_deadline.*`, `x.clock_after_handlers.row` | done |
+| C9 | outcomes written one UPDATE per bucket, each on its own, in Java's order | BP-D 21 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `t.outcome_write_failed.*` | done |
+| C10 | a row whose handler is gone is a failed attempt, with Java's message | DR 73 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `e.round*.ghost`; its log line is C13 | done |
+| C11 | an alias drains rows written under the old name | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `e.alias.*` | done |
 | C12 | a batch's handlers run in parallel, blocking handlers too | SC dispatch, EKB-0204 | the most handlers seen running at once, before and after | todo |
 | C13 | log lines as Java's: a handler's failure, a panic, `DISCARDED n ...` | R2-N3 | twin | todo |
-| C14 | metric names, units and attributes | R2-N3 | twin | todo |
+| C14 | metric names, units and attributes | R2-N3 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `metric.*` | done |
 | C15 | Java's `BaseLocalEventHandlerIntegrationTest` scenarios, ported, on the four databases | port tests | test names | todo |
-| C16 | defaults: batches 200 and 100, poll delays, job names | BP-D | twin | todo |
+| C16 | defaults: batches 200 and 100, poll delays, job names | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `c.default_*`, `j.*` | done |
 
 ## D. Docs
 
