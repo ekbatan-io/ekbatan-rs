@@ -3003,3 +3003,10 @@ raw rows (EVENTS-PARITY-LEDGER.md, section R).
     Protobuf `string` field the same way; Avro's `decimal` gives `12345678.91` back. Java writes
     the same JSON to the same column, so Java's pipeline gets the same numbers. Not taken: writing
     decimals as JSON text on MySQL, which would change the event JSON Java and Rust share.
+13. **serde_json raised from 1.0.154 to 1.0.157** (released 2026-12-07; the two-week rule is
+    suspended). The readers parse JSON that arrives from Kafka, and serde_json before 1.0.157 lets
+    such text overflow the stack when its `raw_value` feature is on, which axum turns on
+    (RUSTSEC-2026-0650). A test feeds the advisory's input to `from_message`: on 1.0.154 the test
+    process dies of a stack overflow; on 1.0.157 the column is refused. The update also clears
+    RUSTSEC-2026-0649 and RUSTSEC-2026-0659. The workspace's floor is 1.0.157, so a consumer that
+    builds the readers gets the fix.

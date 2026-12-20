@@ -235,3 +235,28 @@ fn a_refused_json_column_is_not_repeated_in_the_error() {
     row["id"] = json!("s3cret-value");
     assert!(!refusal(&row, DEBEZIUM).contains("s3cret"));
 }
+
+#[test]
+fn a_json_column_built_to_overflow_the_stack_is_refused() {
+    // RUSTSEC-2026-0650: with serde_json's `raw_value` on (axum turns it on), text nesting
+    // `$serde_json::private::RawValue` objects got past serde_json's limit of 128 levels and
+    // overflowed the stack, before serde_json 1.0.157. A message's JSON column is such a text,
+    // and whoever can put a key into `action_params` can write one.
+    fn nested(layers: usize) -> String {
+        let mut nested = "1".to_owned();
+        for _ in 0..layers {
+            let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120))
+                .replace('\\', "\\u005c")
+                .replace('"', "\\u0022");
+            nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        }
+        nested
+    }
+    let mut row = debezium_row();
+    row["action_params"] = json!(nested(400));
+    let refused = refusal(&row, DEBEZIUM);
+    assert!(
+        refused.starts_with("action_params is not JSON: "),
+        "{refused}"
+    );
+}

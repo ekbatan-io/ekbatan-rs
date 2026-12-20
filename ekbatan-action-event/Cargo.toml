@@ -25,6 +25,9 @@ prost = { workspace = true, optional = true }
 prost = { workspace = true, features = ["derive"] }
 prost-types = "0.14.4"
 serde.workspace = true
+# `raw_value`, as axum turns it on in a web service: the JSON tests check the readers survive
+# RUSTSEC-2026-0650's input in that build too.
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [[test]]
 name = "avro"
