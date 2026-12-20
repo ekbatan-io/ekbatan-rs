@@ -3010,3 +3010,49 @@ raw rows (EVENTS-PARITY-LEDGER.md, section R).
     process dies of a stack overflow; on 1.0.157 the column is refused. The update also clears
     RUSTSEC-2026-0649 and RUSTSEC-2026-0659. The workspace's floor is 1.0.157, so a consumer that
     builds the readers gets the fix.
+
+## Python's other lessons (EKB-0207-)
+
+The Python port's lessons that are not about events, checked in Rust one by one
+(EVENTS-PARITY-LEDGER.md, section P). Three were real failures here too: MySQL's half-second
+waits, nested placeholders, and the largest version.
+
+1. **A fallback is filled, as Compose, the shell and Spring fill it** (reverses the "a fallback
+   is plain text" part of "Placeholders in the shell's form", item 5). `${A:-${B:-x}}` gave `a}` with A
+   set and the text `${B:-x}` with A unset, with no error: a wrong password or URL that loads.
+   The braces are now matched and a fallback is filled when it is used, so `$$` in a fallback is
+   one `$` too (it stayed two). Only then: an unset variable inside an unused fallback stops
+   nothing, as in the shell. A variable's value is still never read again. The old rule came
+   from OpenTelemetry's config spec, whose table gives `${UNDEFINED:-${ENV}}` as the text
+   `${ENV}`; the page says the shell's form as Docker Compose reads it, and Compose nests. Not
+   taken: refusing a `${` inside a fallback, which would keep OpenTelemetry's rule and refuse
+   what Java reads.
+2. **A row at the largest version is refused with `Error::Invalid`, and `next_version()` panics
+   there.** Java's `nextVersion()` refuses it (its long wraps and the builder refuses a version
+   below 1). Here `ActionPlan::update` and the four repository updates check first, before any
+   SQL, so all four databases answer alike and nothing is written; before, one row's update
+   panicked on `current_version + 1` (a release build would write `i64::MIN`), and several
+   rows' failed in each database's words or became a float on SQLite. `next_version()` returns
+   `Self`, so it can only panic, now with a message, in every build. Not taken: changing
+   `next_version()` to return a `Result`, which every caller of a public method would feel for
+   a row no one reaches by saving (2^63 updates). The generated `current_version + 1` stays: no
+   repository call reaches it with `i64::MAX` now.
+3. **A bounded MySQL wait sends the wait as given in its first round**, as Java sends it once;
+   later rounds (a wait over 5 s) send the time left. The time left was a little under the wait
+   by the time it was sent, and MySQL rounds 0.499 s to nothing where it rounds 0.5 s to a
+   second. PostgreSQL and MariaDB keep the fraction and change by under a millisecond.
+4. **A flag written as text takes Jackson's six spellings** (`true`, `True`, `TRUE`, `false`,
+   `False`, `FALSE`), as Java reads text through Jackson. `yes`, `on` and `1` stay refused with
+   the message naming `true or false`: Java takes `yes` only unquoted in YAML, through
+   SnakeYAML's YAML 1.1, and this port's YAML reader is YAML 1.2, where it is text.
+5. **The lock twin compares with Java's recorded probe output** (ekbatan-py's
+   `parity-probes/E-jobs-locks/locks.java.out`, copied into `fixtures/locks-twins`) rather than
+   a fresh Java run: Java's lock code hasn't changed since it was recorded. Cases that can't
+   apply here are listed with why (re-entrance, LK4; a second release doesn't compile; a
+   `Duration` can't be negative; no thread to interrupt).
+6. **The JSON id reader keeps the uuid crate's forms** (no dashes, `{...}`, `urn:uuid:`): Java's
+   `Id` has no JSON reader to match, each form is the same UUID, and the short form Java's
+   `UUID.fromString` takes (`1-1-1-1-1`) is refused, so no text reads as another UUID.
+7. **On SQLite a `begin()` inside a transaction fails after `busy_timeout`**, as every
+   transaction takes the write lock first (`BEGIN IMMEDIATE`, decided with the SQLite port);
+   the no-nesting section now says so. Not changed.
