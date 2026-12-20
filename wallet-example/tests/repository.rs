@@ -100,6 +100,11 @@ async fn run_scenario(cluster: &common::Cluster) {
         matches!(stale, Err(Error::StaleRecord { version: 1, .. })),
         "{stale:?}"
     );
+    // The message names the row, its id and the version it was read at, as Java's does.
+    assert_eq!(
+        stale.unwrap_err().to_string(),
+        format!("wallets {} is no longer at version 1", mexico.id())
+    );
     let after = wallets.get_by_id(mexico.id()).await.unwrap();
     assert_eq!(
         (after.version(), *after.balance()),
@@ -113,6 +118,11 @@ async fn run_scenario(cluster: &common::Cluster) {
     let failed = mexico_tm
         .in_transaction(async |tx| {
             wallets.add(Some(tx), &extra).await?;
+            // A ready-made read doesn't join the open transaction: it can't see the new row.
+            assert!(matches!(
+                wallets.get_by_id(extra.id()).await,
+                Err(Error::NotFound { .. })
+            ));
             wallets.mark_all_settled(Some(tx), &[*mexico.id()]).await?;
             Err::<(), _>(Error::Mapping("changed my mind".to_owned()))
         })
@@ -313,6 +323,27 @@ async fn java_methods(wallets: &WalletRepository, dialect: Dialect) {
         wallets.add_all(None, &mixed).await,
         Err(Error::CrossShard { .. })
     ));
+    // Java's order: the batch's first shard, then the first that differs, not the lower first.
+    let mexico_first = [
+        open(MEXICO, owner, "MXN", Decimal::ONE),
+        open(MEXICO, owner, "MXN", Decimal::TWO),
+        open(GLOBAL, owner, "EUR", Decimal::ONE),
+    ];
+    let refused = wallets.add_all(None, &mexico_first).await.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::CrossShard {
+                first: MEXICO,
+                second: GLOBAL
+            }
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "one call can't write to shard 1/0 and shard 0/0"
+    );
     say("add / add_all: rows given back as written; two shards in one call refused");
 
     // update: version + 1, other columns as the model has them (updated_date included).

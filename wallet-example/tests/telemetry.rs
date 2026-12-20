@@ -309,6 +309,11 @@ async fn run(
         attribute(execute, "ekbatan.action.outcome").map(Value::as_str),
         Some("error".into())
     );
+    // Set on a failure too, as Java sets it on every execute span.
+    assert_eq!(
+        attribute(execute, "ekbatan.action.retry.count"),
+        Some(&Value::I64(0))
+    );
     for span in [execute, perform] {
         assert!(
             matches!(&span.status, Status::Error { description } if description.contains("recipient cannot be blank")),
@@ -318,7 +323,9 @@ async fn run(
         assert!(span.events.iter().any(|e| e.name == "exception"));
     }
     assert!(named(&finished, "ekbatan.action.persist").is_empty());
-    say("a failing action: outcome error, ERROR status and the exception on execute and perform");
+    say(
+        "a failing action: outcome error, retry.count 0, ERROR status and the exception on execute and perform",
+    );
 
     // A retried blocking action: retry.count 1, two performs, both under the one execute span.
     spans.reset();

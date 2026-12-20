@@ -7,8 +7,8 @@ mod common;
 use chrono::{NaiveDateTime, Timelike};
 use common::{GLOBAL, MEXICO, start};
 use diesel::prelude::*;
-use ekbatan::aio::AsyncDbs;
-use ekbatan::{DbDecimal, DbUuid, Dialect, Error};
+use ekbatan::aio::{AsyncDbs, AsyncTransactionManager};
+use ekbatan::{ConnectionProvider, DbDecimal, DbUuid, Dialect, Error};
 use rust_decimal::Decimal;
 use uuid::Uuid;
 
@@ -220,6 +220,85 @@ async fn exercise(dialect: Dialect) {
         tx.commit().await.unwrap();
     }
     say("a transaction dropped unended leaves nothing, and later transactions start clean");
+
+    // No nesting: begin() inside an open transaction opens a second one on a second connection,
+    // which commits on its own; a second manager for the same shard does the same. Neither sees
+    // the first one's uncommitted row, and the inner commit stands when the outer rolls back.
+    let nest_owner = DbUuid(Uuid::new_v4());
+    let (inner_row, outer_row) = (DbUuid(Uuid::new_v4()), DbUuid(Uuid::new_v4()));
+    let by_id = |id: DbUuid| {
+        wallets::table
+            .filter(wallets::id.eq(id))
+            .select(wallets::id)
+    };
+    let mut outer = manager.begin().await.unwrap();
+    if dialect == Dialect::Sqlite {
+        // One writer at a time: every transaction takes the file's write lock first (BEGIN
+        // IMMEDIATE), so the second begin() waits for the first's, then fails.
+        let locked = manager.begin().await.map(drop).unwrap_err();
+        assert!(
+            locked.to_string().contains("database is locked"),
+            "{locked}"
+        );
+        outer.rollback().await.unwrap();
+        say(
+            "no nesting: on SQLite, begin() inside a transaction waits for its write lock, then fails",
+        );
+    } else {
+        let mut inner = manager.begin().await.unwrap();
+        inner
+            .db()
+            .execute(insert(inner_row, nest_owner, Decimal::ONE))
+            .await
+            .unwrap();
+        inner.commit().await.unwrap();
+        outer
+            .db()
+            .execute(insert(outer_row, nest_owner, Decimal::TWO))
+            .await
+            .unwrap();
+        let second_manager = AsyncTransactionManager::new(
+            GLOBAL,
+            ConnectionProvider::from_config(&cluster.config(GLOBAL)).unwrap(),
+            None,
+        );
+        let mut peek = second_manager.begin().await.unwrap();
+        assert_eq!(
+            peek.db()
+                .get_optional::<DbUuid, _>(by_id(outer_row))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            peek.db()
+                .get_optional::<DbUuid, _>(by_id(inner_row))
+                .await
+                .unwrap(),
+            Some(inner_row)
+        );
+        peek.rollback().await.unwrap();
+        outer.rollback().await.unwrap();
+        let mut primary = databases.primary(GLOBAL).unwrap();
+        assert_eq!(
+            primary
+                .get_optional::<DbUuid, _>(by_id(inner_row))
+                .await
+                .unwrap(),
+            Some(inner_row)
+        );
+        assert_eq!(
+            primary
+                .get_optional::<DbUuid, _>(by_id(outer_row))
+                .await
+                .unwrap(),
+            None
+        );
+        say(
+            "no nesting: begin() inside a transaction, and a second manager's, are transactions of \
+         their own: they don't see its rows, and the inner commit outlives its rollback",
+        );
+    }
 
     // Every shard at once.
     let mexican = DbUuid(Uuid::new_v4());
