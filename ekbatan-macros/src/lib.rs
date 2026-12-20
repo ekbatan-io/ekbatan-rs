@@ -378,17 +378,25 @@ pub fn model_event(args: TokenStream, item: TokenStream) -> TokenStream {
     {
         java_shapes(fields);
     }
-    input.attrs.push(syn::parse_quote! {
-        #[derive(
-            ::core::clone::Clone,
-            ::core::fmt::Debug,
-            ::ekbatan::__private::serde::Serialize,
-            ::ekbatan::__private::serde::Deserialize,
-        )]
-    });
-    input.attrs.push(syn::parse_quote! {
-        #[serde(crate = "::ekbatan::__private::serde", rename_all = "camelCase")]
-    });
+    // First, so a `#[serde(..)]` of the app's below the macro comes after the derive that
+    // introduces it.
+    input.attrs.insert(
+        0,
+        syn::parse_quote! {
+            #[derive(
+                ::core::clone::Clone,
+                ::core::fmt::Debug,
+                ::ekbatan::__private::serde::Serialize,
+                ::ekbatan::__private::serde::Deserialize,
+            )]
+        },
+    );
+    input.attrs.insert(
+        1,
+        syn::parse_quote! {
+            #[serde(crate = "::ekbatan::__private::serde", rename_all = "camelCase")]
+        },
+    );
     quote! {
         #input
 
