@@ -24,23 +24,6 @@ w.sentinel.action_params	mariadb	{"kind":"probe","count":5,"amount":1.50,"localA
 w.refused.list_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
 w.refused.scalar_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
 w.refused.rows_written	all	3	BUG (ledger W10): the two params rows above were written
-f.refanout.any	all	missing	BUG (ledger C2): a notification that exists already fails the fan-out
-f.refanout.outcome	pg	refused: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): a notification that exists already fails the fan-out
-f.refanout.outcome	mysql	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
-f.refanout.outcome	mariadb	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
-f.refanout.e1_delivered	all	false	BUG (ledger C2): a notification that exists already fails the fan-out
-f.late.any	pg	error: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-f.late.any	mysql	error: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-f.late.any	mariadb	error: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-f.late.e3_delivered	all	false	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-f.late.e3_row	all	none	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-f.late.audit_received	all	[]	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
-d.existing.any	all	missing	BUG (ledger C2): a notification that exists already fails the fan-out
-d.existing.outcome	pg	refused: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): a notification that exists already fails the fan-out
-d.existing.outcome	mysql	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
-d.existing.outcome	mariadb	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
-d.existing.count	all	1	BUG (ledger C2): a notification that exists already fails the fan-out
-d.existing.undelivered	all	2	BUG (ledger C2): a notification that exists already fails the fan-out
 r.fanout.any	all	true	BUG (ledger C3): the fan-out reads the primary, not the replica
 r.fanout.primary_notifications	all	1	BUG (ledger C3): the fan-out reads the primary, not the replica
 r.fanout_from_replica.result	all	false	BUG (ledger C3): the fan-out reads the primary, not the replica

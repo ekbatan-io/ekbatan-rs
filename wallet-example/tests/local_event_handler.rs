@@ -30,7 +30,7 @@ use wallet_example::model::{
 };
 use wallet_example::repository::WalletRepository;
 
-use common::{MEXICO, start};
+use common::{MEXICO, eventlog_table, start};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_postgres() {
@@ -239,6 +239,25 @@ async fn run(dialect: Dialect) {
             .all(|n| n.state == EventNotificationState::Pending && n.attempts == 0)
     );
     say("fan-out: 3 events -> 4 notifications (two handlers on deposits), events marked delivered");
+
+    // The same events fanned out again, as from a replica that is behind: the notifications
+    // they have are skipped, not an error, and the events are delivered again. Java: the
+    // notifications' INSERT ignores a row that is there already.
+    cluster
+        .run_sql(
+            MEXICO,
+            &format!("UPDATE {} SET delivered = FALSE", eventlog_table(dialect, "events")),
+        )
+        .await;
+    assert!(fanout.drain_one_round().await.unwrap());
+    assert!(!fanout.drain_one_round().await.unwrap());
+    let ids = |rows: &[EventNotification]| {
+        let mut ids: Vec<Uuid> = rows.iter().map(|n| n.id).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&notifications(&registry, MEXICO).await), ids(&rows));
+    say("fanned out again: the 4 notifications are kept as they were, none added, no error");
 
     // Handling: the recorders get the deposit, typed; the flaky one fails once.
     let now = clock.instant();

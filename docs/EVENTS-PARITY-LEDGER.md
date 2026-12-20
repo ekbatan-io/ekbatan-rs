@@ -53,7 +53,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | row | what (Java's behaviour) | Python's lesson | proof | status |
 | --- | --- | --- | --- | --- |
 | C1 | fan-out: a notification is due at `event_date`; types nobody handles stay undelivered; empty-action rows are never picked | BP-D 5/19/20 | twin | todo |
-| C2 | a notification that exists already is skipped (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`), not an error | - | a run shows the failure, then a test with two fan-outs | todo |
+| C2 | a notification that exists already is skipped (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`), not an error | - | the twin showed the failure on all three (`d.existing`, `f.refanout`, `f.late`); `local_event_handler` fans out again: failed on all four before, passes after | done (EKB-0186) |
 | C3 | fan-out reads the replica (falling back to the primary); handling reads the primary | BP-D 25 | twin; decision | todo |
 | C4 | the registry refuses: the same handler twice, an alias equal to a name, two event types with one simple name; Java's messages | bug 4, EKB-0251 | twin; `EventHandlerRegistryBuilderTest` ported | todo |
 | C5 | the registry: handled types in registration order, subscribers, lookup by alias | BP-D 34 | twin | todo |
