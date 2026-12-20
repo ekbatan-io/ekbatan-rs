@@ -3,7 +3,7 @@
 The user's request of 2026-12-20: what state Rust is in for Avro/Protobuf/JSON, for writing events
 and for consuming them, and which problems the Python port had against Java could live on in
 Rust. This ledger covers writing events and consuming them (the plan's steps 1-3) and the streaming
-readers (step 4, section R); Python's other lessons (step 5) are a later row.
+readers (step 4, section R) and Python's other lessons (step 5, section P).
 
 A row is done only when a run shows it. Java is Ekbatan 1.3.2 (af8bc16), run from a throwaway
 clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviour-parity/`,
@@ -103,9 +103,35 @@ readers (EKB-0200-)".
 | R14 | the dependency check's report runs with the new crates and finds no known vulnerability | `.github/dependency-check/report.py` run locally | done (EKB-0204): the report runs (exit 0). The new crates (apache-avro 0.23.0 and the 17 crates it brings; prost 0.14.4 was in the lock already) have no advisory. It found 9 advisories, all in the lock before this work; three were serde_json 1.0.154's, one of them a stack overflow on untrusted JSON that reaches the readers when `raw_value` is on (axum turns it on), shown by a test that crashes on 1.0.154. serde_json is now 1.0.157 (DECISIONS 13): 6 advisories left, none in a crate the readers bring (astral-tokio-tar, chrono, chrono-tz, ctutils, rustix, url) |
 | R15 | full `cargo test --no-fail-fast`, clippy (workspace, and `-p ekbatan --no-default-features`), fmt; commits from EKB-0200, not pushed | the runs | done (EKB-0206), on the tree of EKB-0205: `cargo test --no-fail-fast` ran 80 test binaries, 1286 passed, 0 failed, 9 ignored (the three end-to-end steps `e2e.sh` runs, two twin runs' Rust sides, four documentation examples not meant to run); `cargo clippy --workspace --all-targets -- -D warnings` and `cargo clippy -p ekbatan --no-default-features -- -D warnings` pass; `cargo fmt --all --check` is clean; check-twins 41 pages, the site builds (52 pages), its check finds no broken link. EKB-0200..EKB-0206 on main, not pushed; the Java and Python repos untouched |
 
+## P. Python's other lessons (step 5)
+
+Problems the Python port had against Java that are not about events and not caused by Python
+itself, checked one by one in Rust. Java's values come from runs already recorded in
+`ekbatan-py/parity-probes/` (Java 1.x against real databases); a Java probe runs only where no
+recorded value exists. An item an existing Rust test or ledger already proves is closed by citing
+it. Judgement calls: DECISIONS-TO-REVIEW.md, "Python's other lessons (EKB-0207-)".
+
+| row | what (Python's ref) | proof that settles it | status |
+| --- | --- | --- | --- |
+| P1 | lock keys as Java's: PostgreSQL's number and MySQL/MariaDB's name for `wallet:abc` and `café:1` (BP-E, DR 1) | a run reads the held lock back from `pg_locks` / `performance_schema.metadata_locks` and compares with Java's recorded `locks.java.out` | todo |
+| P2 | Redis: key `ekbatan-lock:wallet:abc`, TTL = `max_hold` (DR 5) | LOCKS-LEDGER R3/R13 and `redis_locks` | todo |
+| P3 | waits as Java's: a held lock tried for 0, 500, 1000 and 1500 ms gives up when Java's does (MySQL 500 ms waits a second, not nothing) (BP-E, DR 41) | the same run, elapsed time in Java's 250 ms buckets | todo |
+| P4 | a lease closed twice, closed from another task, run out (`max_hold`), its session killed; the provider closed while a lease is held (BP-E, DR 37) | the same run against Java's recorded answers | todo |
+| P5 | cron: Quartz day-of-week, and bug 15's cases (`6/1` in day-of-week, `1#0`, `1#7`, `L`, `7`) against cron-utils for each style Rust offers (bug 2, bug 15) | Rust's cron oracle, or a run against Java's recorded cases | todo |
+| P6 | transactions: a nested block, two managers for one shard, built-in reads outside the open transaction (DR 44, BP-C 66, bug 8) | TWO-MANAGERS.md and its tests, or a run | todo |
+| P7 | retries: which errors are retried, matched by exact type along the cause chain as Java's (EKB-0198) | the code and a run | todo |
+| P8 | spans: `ekbatan.action.retry.count` = 0 on every execute span, also when the first attempt fails without a retry (R2-N3 #4) | a run reading the span | todo |
+| P9 | errors: the stale-record message names the row as Java's; the cross-shard error's shard order and its hint (BP-A 15, BP-A 44) | a run against Java's recorded messages | todo |
+| P10 | a version at `i64::MAX`: Java refuses; Rust on PostgreSQL, MySQL, MariaDB and SQLite (SQLite's integer overflow included) (BP-G 7) | a run on the four databases | todo |
+| P11 | config: a nested placeholder never gives a silently wrong value; a quoted number or boolean (`pool_size: "20"`), which Spring accepts (R2-N1 #1, #2) | a run of the config reader | todo |
+| P12 | ids: the UUID text forms Java reads or refuses; anywhere Rust orders UUIDs where Java's signed order would show (BP-G 52, EKB-0293) | a run and the code | todo |
+| P13 | secrets: no password in any Debug, Display, log or error of config, data sources or migration results (EKB-0237) | a run with a real password, or the tests that already prove it | todo |
+| P14 | docs: none of Java's own doc mistakes copied (`next_retry_at` = now; "attempts counts failures"; the retention window "before cleanup"; cross-shard rows sharing event ids) | a search of docs/ and website/ | todo |
+| P15 | full `cargo test --no-fail-fast`, clippy, fmt, the website if docs changed; commits from EKB-0207, not pushed | the runs | todo |
+
 ## Later
 
 | row | what | status |
 | --- | --- | --- |
 | L1 | step 4: the `ekbatan-action-event` crate (JSON, Avro, Protobuf readers) and Java's transforms on Rust-written rows | section R |
-| L2 | step 5: Python's other lessons (locks, cron, transactions, retries, errors, config, Java's own doc mistakes) | later |
+| L2 | step 5: Python's other lessons (locks, cron, transactions, retries, errors, config, Java's own doc mistakes) | section P |
