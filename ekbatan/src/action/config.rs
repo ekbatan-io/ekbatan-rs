@@ -157,3 +157,81 @@ impl ExecutionConfiguration {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Flaky;
+    impl fmt::Display for Flaky {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("flaky")
+        }
+    }
+    impl std::error::Error for Flaky {}
+
+    /// An app error that carries another as its cause.
+    #[derive(Debug)]
+    struct Wrapper(Flaky);
+    impl fmt::Display for Wrapper {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("wrapper")
+        }
+    }
+    impl std::error::Error for Wrapper {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Other;
+    impl fmt::Display for Other {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("other")
+        }
+    }
+    impl std::error::Error for Other {}
+
+    /// Java's rule: the policy keyed by the exact class of the error or of any cause, the
+    /// error itself first. A type is matched only as itself; one not listed isn't retried.
+    #[test]
+    fn a_policy_matches_its_exact_type_anywhere_along_the_cause_chain() {
+        let once = RetryConfig::new(1, Duration::from_millis(5));
+        let twice = RetryConfig::new(2, Duration::from_millis(5));
+        let config = ExecutionConfiguration::default()
+            .with_retry(RetryOn::error::<Flaky>(), once)
+            .with_retry(RetryOn::error::<Wrapper>(), twice);
+        let found = |error: &Error| config.retry_config_for(error).map(|(on, c)| (on.name(), c));
+        let flaky = std::any::type_name::<Flaky>();
+        let wrapper = std::any::type_name::<Wrapper>();
+        assert_eq!(found(&Error::action(Flaky)), Some((flaky, once)));
+        // The error itself before its cause.
+        assert_eq!(
+            found(&Error::action(Wrapper(Flaky))),
+            Some((wrapper, twice))
+        );
+        let deeper = ExecutionConfiguration::default().with_retry(RetryOn::error::<Flaky>(), once);
+        assert_eq!(
+            deeper
+                .retry_config_for(&Error::action(Wrapper(Flaky)))
+                .map(|(on, c)| (on.name(), c)),
+            Some((flaky, once)),
+            "found as the wrapper's cause"
+        );
+        assert_eq!(found(&Error::action(Other)), None);
+        // The default: a stale record, once after 100ms; nothing else.
+        let default = ExecutionConfiguration::default();
+        let stale = Error::StaleRecord {
+            table: "wallets".to_owned(),
+            id: "1".to_owned(),
+            version: 1,
+        };
+        assert_eq!(
+            default.retry_config_for(&stale).map(|(_, c)| c),
+            Some(RetryConfig::new(1, Duration::from_millis(100)))
+        );
+        assert_eq!(default.retry_config_for(&Error::action(Flaky)), None);
+    }
+}
