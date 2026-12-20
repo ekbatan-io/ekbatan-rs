@@ -43,19 +43,16 @@ parallel, wait for all the reads, then stage from `perform()` itself.
 
 ### `add(model)` / `add_all(models)`
 
-Stages an INSERT. Returns the value as given, **without its events**. The plan fills in
-nothing: the id, the version (`with_initial_version()`, which is 1) and the dates come from your
-builder.
-
-The events stay on the staged value, and this call writes them. The one you get back has none,
-so a model one action returns can go into the next action without its old events being written
-again. (Java's plan hands them back, and its next action writes them a second time.)
+Stages an INSERT. Returns the value **as given**, its events included, as Java's plan does. The
+plan fills in nothing: the id, the version (`with_initial_version()`, which is 1) and the dates
+come from your builder.
 
 ### `update(model)` / `update_all(models)`
 
 Stages an UPDATE. Pass the value at the version it was read at. `update` returns it at
 **version + 1**, which is the version the row will have once written, so the action can return
-it or keep using it. Like `add`, it returns it without its events.
+it or keep using it. Its events stay on it, as with `add`: give the next action an id and let it
+read a fresh copy, rather than this value (see [Model](/reference/model/)).
 
 `add_all` and `update_all` stage each value in order and return them in the same order. They
 stop at the first error.

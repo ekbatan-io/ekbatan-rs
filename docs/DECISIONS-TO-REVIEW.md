@@ -2934,14 +2934,14 @@ Java's recorded lines on every run.
    and making only the name unchangeable (a separate trait with a blanket impl): it would still
    let a hand-written event skip the macro's other rules (named fields, no `modelId` key, Java's
    JSON).
-4. **The plan hands models back without their events: a difference from Java, on purpose.**
-   The twin shows Java and Rust (before) alike: a model one action returned, handed to the next
-   action, writes its old events again (`[created, first, second]`), so handlers get them twice
-   under new ids. In Rust, handing a returned model on is the natural thing to do (Python's DR
-   64 hit it). `ActionPlan::add` / `update` now return it without events; the staged one keeps
-   them, so this action still writes each once. Listed in the twin's known differences.
-   Not taken: Java's behaviour; clearing events in `next_version` (a model's own API, which
-   Java's `nextVersion` keeps).
+4. **The plan hands models back with their events, as Java's and Python's do (decided by the
+   user, 2026-12-20, reversing EKB-0194).** The twin shows Java writing a model's old events
+   again when one action's returned model is handed as it is to the next action
+   (`[created, first, second]`); Python's plan does the same (a run: the wallet its plan hands
+   back carries `WalletCreatedEvent`, and the next action stages it with the new event). EKB-0194
+   had Rust hand models back without their events. The user's view: an action is given an id
+   and reads a fresh copy, which carries no events, so this is not a problem; Rust matches Java
+   and Python. The docs say to pass an id rather than the returned value.
 5. **A blocking handler runs with `block_in_place`, or in place on a current-thread runtime;
    not on `spawn_blocking` as the plan said.** Each delivery already runs in a task of its own
    (EKB-0190), so on a multi-thread runtime `block_in_place` lets the others go on while it
