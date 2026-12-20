@@ -13,9 +13,8 @@ w.persister.payload	mariadb	{"modelId":"m-1","modelName":"Widget","text":"café 
 w.sentinel.action_params	pg	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
 w.sentinel.action_params	mysql	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.5, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
 w.sentinel.action_params	mariadb	{"kind":"probe","count":5,"amount":1.50,"localAt":"2025-01-01T10:00:00.600","raw":[1,2,255]}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
-w.refused.list_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
-w.refused.scalar_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
-w.refused.rows_written	all	3	BUG (ledger W10): the two params rows above were written
+w.refused.list_params	all	refused: action params must serialize to a JSON object; use a struct with named fields for them, not a unit, a scalar or a list	Rust's words: a struct with named fields where Java says a record or class; the refusal itself is Java's
+w.refused.scalar_params	all	refused: action params must serialize to a JSON object; use a struct with named fields for them, not a unit, a scalar or a list	Rust's words: a struct with named fields where Java says a record or class; the refusal itself is Java's
 n.e2_handle_round.log.0	all	ERROR Handler 'error-handler' panicked while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): error boom	Rust's words: a panic is Rust's Error (logged at ERROR, as Java logs an Error); Java names the Throwable's class
 n.e2_handle_round.log.1	all	ERROR Handler 'error-handler' panicked while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): error boom	Rust's words: a panic is Rust's Error (logged at ERROR, as Java logs an Error); Java names the Throwable's class
 n.e2_handle_round.log.2	all	WARN Handler 'fail-handler' failed while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): handler boom	Rust's words: a handler returns an Err, it throws nothing, and the error's text says what kind it is where Java names the exception's class

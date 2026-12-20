@@ -44,7 +44,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | W7 | the event type is the simple type name and cannot be changed (final in Java) | DR 70 (fan-out silently missed events) | a run shows the miss, then a compile-fail test | todo |
 | W8 | a model an action handed back, used in the next action: are its events written again? | DR 64 | Java and Rust runs; regression test if Rust does it | todo |
 | W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.refused.simple_name_collision` | done |
-| W10 | params and events must be JSON objects: Java's messages | BP-B | twin | todo |
+| W10 | params and events must be JSON objects: Java's messages | BP-B | the twin showed Rust writing list and scalar params (`w.refused.*`); now refused, in Rust's words (listed); an event that is no object was refused already; `params_must_be_a_json_object` | done (EKB-0191) |
 | W11 | Java's `BaseSingleTableJsonEventPersisterTest` cases, ported, on the four databases | port tests | test names | todo |
 | W12 | left as they are, documented: Decimal's 28 digits, `HashMap` key order, MySQL's JSON type rewriting numbers | DIV JSON limits | docs | todo |
 

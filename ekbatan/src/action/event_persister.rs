@@ -104,6 +104,7 @@ impl EventPersister for SingleTableJsonEventPersister {
         Box::pin(
             async move {
                 let written = async {
+                    params_object(action_params)?;
                     let mut rows = Vec::new();
                     if model_events.is_empty() {
                         rows.push(EventEntity {
@@ -146,6 +147,20 @@ impl EventPersister for SingleTableJsonEventPersister {
             }
             .with_context(cx),
         )
+    }
+}
+
+/// The action's params must be a JSON object, as Java's must: every row of the action carries
+/// them, and a handler reads them back as the action's params.
+fn params_object(action_params: &str) -> Result<(), Error> {
+    if action_params.trim_start().starts_with('{') {
+        Ok(())
+    } else {
+        Err(Error::Invalid(
+            "action params must serialize to a JSON object; use a struct with named fields for \
+             them, not a unit, a scalar or a list"
+                .to_owned(),
+        ))
     }
 }
 
@@ -427,6 +442,26 @@ mod tests {
             model_name: "Wallet",
             event: &Written(json),
         })
+    }
+
+    /// Java's `should_reject_null_action_params`, `..._scalar_...` and `..._list_...`: params
+    /// that are not a JSON object are refused (with no database: the rule comes first).
+    #[test]
+    fn params_must_be_a_json_object() {
+        for refused in [
+            "null",
+            "\"not-an-object\"",
+            "[\"not\",\"an\",\"object\"]",
+            "5",
+        ] {
+            let message = params_object(refused).unwrap_err().to_string();
+            assert!(
+                message.starts_with("action params must serialize to a JSON object"),
+                "{refused}: {message}"
+            );
+        }
+        params_object(r#"{"action":"create","priority":5}"#).unwrap();
+        params_object("{}").unwrap();
     }
 
     #[test]
