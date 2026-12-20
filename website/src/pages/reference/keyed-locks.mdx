@@ -274,9 +274,10 @@ place to a newer one. The connection also sends traffic every five seconds, so n
 not close a long wait as idle.
 
 **On MySQL, give `max_wait` in whole seconds.** `GET_LOCK` takes its wait in seconds, and MySQL
-rounds a fraction to the nearest whole second: a 300 ms wait gives up at once, a 700 ms one after
-a second. The last segment's wait is sent once, as Ekbatan for Java and Python send it, so MySQL's
-rounding happens once. MariaDB keeps the fraction.
+rounds a fraction to the nearest whole second, a half up: a 300 ms wait gives up at once, a 500 or
+700 ms one after a second, a 1500 ms one after two, as in Ekbatan for Java. The wait is sent as
+given, not the little less that is left once a connection is in hand, and the last segment's wait
+is sent once, so MySQL's rounding happens once. MariaDB keeps the fraction.
 
 ### The Redis provider
 
