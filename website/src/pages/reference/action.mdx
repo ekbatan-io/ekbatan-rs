@@ -230,9 +230,9 @@ Refused at compile time, because the event log writes params as a JSON object of
 A struct nested inside the params keeps its own field names, unless you give it
 `#[serde(rename_all = "camelCase")]` too. The same goes for a struct nested in an event.
 
-Values are written as in an event (see [ModelEvent: The payload](/reference/model-event/#the-payload)):
-the macro writes bytes as base64 and `NaiveDateTime`, `NaiveTime` and `DateTime<FixedOffset>`
-as Java does.
+Values are written as in an event (see
+[ModelEvent: The payload](/reference/model-event/#the-payload)): the macro writes bytes as base64
+and `NaiveDateTime`, `NaiveTime` and `DateTime<FixedOffset>` as Java does.
 
 Params that still come out as something other than a JSON object, through an
 `impl ActionParams` written by hand, are refused when the event rows are written:

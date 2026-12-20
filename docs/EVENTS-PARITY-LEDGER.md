@@ -19,7 +19,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | S2 | writing events: rows W1-W12 | done |
 | S3 | consuming events: rows C1-C16 | done |
 | S4 | docs and website: row D1 | done |
-| S5 | full `cargo test --no-fail-fast`, clippy, fmt; commits from EKB-0185, not pushed | todo |
+| S5 | full `cargo test --no-fail-fast`, clippy, fmt; commits from EKB-0185, not pushed | after EKB-0197: 72 test targets, 1240 passed, 6 ignored, 4 failed, all in `local_event_handler`, which still expected the registry's old refusal words (changed in EKB-0189); fixed in EKB-0198, then 4 passed; `cargo clippy --workspace --all-targets -D warnings` and `-p ekbatan --no-default-features` clean; `cargo fmt --check` clean; EKB-0185..0199, not pushed | done |
 
 ## T. The twin check (`scripts/events-twins/`)
 

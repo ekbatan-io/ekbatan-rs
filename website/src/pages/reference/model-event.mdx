@@ -149,9 +149,9 @@ The full list of columns is on [`events`](/reference/tables/events/).
 
 `#[model_event]` writes those date-times and bytes this way itself, on fields of those types and
 on their `Option`s (a missing key reads as `None`). Rows written before read back as well: bytes
-as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event keeps its own serde rules: give its
-fields `#[serde(with = "ekbatan::json::bytes")]`, or `local_date_time`, `local_time`,
-`offset_date_time`.
+as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event keeps its
+own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
+`local_date_time`, `local_time`, `offset_date_time`.
 
 This is the JSON Ekbatan for Java writes for the same event, checked against values Java wrote:
 a Java service reads these rows, and a Rust one reads Java's. Known gaps, both avoidable:
