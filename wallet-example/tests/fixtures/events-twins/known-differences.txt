@@ -1,0 +1,56 @@
+# Where this port prints something other than Java's events twin probe, on purpose or not yet
+# fixed: key, databases (all, or e.g. mysql,mariadb), Rust's value, why; tab-separated. The
+# events_twins test fails on any other difference, and on a line here whose difference is gone.
+# Java's lines are java.<db>.out, from scripts/events-twins/run.sh.
+g.same_handler_twice	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.duplicate_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.alias_equals_other_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'a' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.name_equals_other_alias	all	refused: invalid configuration: AsyncEventHandler name or alias 'a-old' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.alias_equals_own_name	all	refused: invalid configuration: AsyncEventHandler name or alias 'c' is used twice	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.blank_alias	all	refused: invalid configuration: an AsyncEventHandler name or alias is blank	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.blank_name	all	refused: invalid configuration: an AsyncEventHandler name or alias is blank	BUG (ledger C4): the registry's refusals don't say what Java's say
+g.simple_name_collision	all		BUG (ledger C4): the registry takes two event types with one simple name
+g.lookup_alias	all	missing	the registry's lookup by name stays inside the crate; e.alias.* shows an alias reaching its handler
+g.lookup_unknown	all	missing	the registry's lookup by name stays inside the crate; e.alias.* shows an alias reaching its handler
+w.persister.action_params	pg	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.persister.action_params	mysql	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.5, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.persister.action_params	mariadb	{"kind":"probe","count":5,"amount":1.50,"localAt":"2025-01-01T10:00:00.600","raw":[1,2,255]}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.persister.payload	pg	{"at": "2025-01-01T00:00:00.120Z", "day": "2025-01-31", "raw": [1, 2, 255, 62], "flag": true, "tags": ["b", "a"], "text": "café € </tag> \"q\" \\ \n \u0001", "clock": "10:15:30.600", "color": "RED", "count": 1152921504606846976, "ratio": 0.1, "amount": 10.50, "nested": {"amount": 5.00, "currency": "EUR"}, "localAt": "2025-01-01T10:00:00.600", "missing": null, "modelId": "m-1", "atOffset": "2025-01-01T10:00:00.600+02:00", "modelName": "Widget", "reference": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "atUtcOffset": "2025-01-01T10:00:00Z"}	BUG (ledger W4-W6): bytes as a number array, local and offset times with all three fraction digits
+w.persister.payload	mysql	{"at": "2025-01-01T00:00:00.120Z", "day": "2025-01-31", "raw": [1, 2, 255, 62], "flag": true, "tags": ["b", "a"], "text": "café € </tag> \"q\" \\ \n \u0001", "clock": "10:15:30.600", "color": "RED", "count": 1152921504606846976, "ratio": 0.1, "amount": 10.5, "nested": {"amount": 5.0, "currency": "EUR"}, "localAt": "2025-01-01T10:00:00.600", "missing": null, "modelId": "m-1", "atOffset": "2025-01-01T10:00:00.600+02:00", "modelName": "Widget", "reference": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "atUtcOffset": "2025-01-01T10:00:00Z"}	BUG (ledger W4-W6): bytes as a number array, local and offset times with all three fraction digits
+w.persister.payload	mariadb	{"modelId":"m-1","modelName":"Widget","text":"café € </tag> \"q\" \\ \n \u0001","count":1152921504606846976,"ratio":0.1,"amount":10.50,"reference":"f47ac10b-58cc-4372-a567-0e02b2c3d479","at":"2025-01-01T00:00:00.120Z","localAt":"2025-01-01T10:00:00.600","atUtcOffset":"2025-01-01T10:00:00Z","atOffset":"2025-01-01T10:00:00.600+02:00","day":"2025-01-31","clock":"10:15:30.600","color":"RED","missing":null,"tags":["b","a"],"nested":{"amount":5.00,"currency":"EUR"},"flag":true,"raw":[1,2,255,62]}	BUG (ledger W4-W6): bytes as a number array, local and offset times with all three fraction digits
+w.sentinel.action_params	pg	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.sentinel.action_params	mysql	{"raw": [1, 2, 255], "kind": "probe", "count": 5, "amount": 1.5, "localAt": "2025-01-01T10:00:00.600"}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.sentinel.action_params	mariadb	{"kind":"probe","count":5,"amount":1.50,"localAt":"2025-01-01T10:00:00.600","raw":[1,2,255]}	BUG (ledger W4, W5): bytes as a number array, a LocalDateTime with all three fraction digits
+w.refused.list_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
+w.refused.scalar_params	all	ok	BUG (ledger W10): params that are not a JSON object are written
+w.refused.rows_written	all	3	BUG (ledger W10): the two params rows above were written
+f.refanout.any	all	missing	BUG (ledger C2): a notification that exists already fails the fan-out
+f.refanout.outcome	pg	refused: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): a notification that exists already fails the fan-out
+f.refanout.outcome	mysql	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
+f.refanout.outcome	mariadb	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
+f.refanout.e1_delivered	all	false	BUG (ledger C2): a notification that exists already fails the fan-out
+f.late.any	pg	error: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+f.late.any	mysql	error: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+f.late.any	mariadb	error: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+f.late.e3_delivered	all	false	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+f.late.e3_row	all	none	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+f.late.audit_received	all	[]	BUG (ledger C2): the failed fan-out above left e1 undelivered, so this one fails on it again
+d.existing.any	all	missing	BUG (ledger C2): a notification that exists already fails the fan-out
+d.existing.outcome	pg	refused: database error: duplicate key value violates unique constraint "event_notifications_event_id_handler_name_key"	BUG (ledger C2): a notification that exists already fails the fan-out
+d.existing.outcome	mysql	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_notifications.event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
+d.existing.outcome	mariadb	refused: database error: Duplicate entry '00000000-0000-0000-0000-000000000001-email' for key 'event_id'	BUG (ledger C2): a notification that exists already fails the fan-out
+d.existing.count	all	1	BUG (ledger C2): a notification that exists already fails the fan-out
+d.existing.undelivered	all	2	BUG (ledger C2): a notification that exists already fails the fan-out
+r.fanout.any	all	true	BUG (ledger C3): the fan-out reads the primary, not the replica
+r.fanout.primary_notifications	all	1	BUG (ledger C3): the fan-out reads the primary, not the replica
+r.fanout_from_replica.result	all	false	BUG (ledger C3): the fan-out reads the primary, not the replica
+r.fanout_from_replica.primary_notifications	all	[00000000-0000-0000-0000-000000000001]	BUG (ledger C3): the fan-out reads the primary, not the replica
+c.max_concurrent_handlers	all	1	BUG (ledger C12): blocking handlers of one batch run one after another
+n.e2_handle_round.log.0	all	WARN Handler 'error-handler' failed while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): handler 'error-handler' panicked: error boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them
+n.e2_handle_round.log.1	all	WARN Handler 'error-handler' failed while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): handler 'error-handler' panicked: error boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them
+n.e2_handle_round.log.2	all	WARN Handler 'fail-handler' failed while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): handler boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them
+n.e2_handle_round.log.3	all	WARN Handler 'fail-handler' failed while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): handler boom	BUG (ledger C13): a handler's failure and a panic are not logged as Java logs them
+n.e3_expired_preflight.log.0	all	ERROR DISCARDED 2 event notification(s) for handler 'ok-handler' - each was already past the retention window when it was claimed (86400s). These events will never be delivered. Example event: 00000000-0000-0000-0000-000000000001 (attempts=0).	BUG (ledger C13): DISCARDED names the window in Rust's Debug form, not as Java's Duration
+n.e4_expired_postfailure.log.0	all	ERROR DISCARDED 1 event notification(s) for handler 'fail-handler' - each exhausted the retention window after repeated handler failures (86400s). These events will never be delivered. Example event: 00000000-0000-0000-0000-000000000003 (attempts=0).	BUG (ledger C13): DISCARDED names the window in Rust's Debug form, not as Java's Duration
+n.e4_expired_postfailure.log.1	all	WARN Handler 'fail-handler' failed while processing event 00000000-0000-0000-0000-000000000003 (attempts=0): handler boom	BUG (ledger C13): a handler's failure is not logged as Java logs it
+n.e5_missing_handler.log.0	all	WARN No handler registered with name: ghost-handler (event 00000000-0000-0000-0000-000000000004)	BUG (ledger C10, C13): a missing handler is logged on its own line, not as the handler's failure

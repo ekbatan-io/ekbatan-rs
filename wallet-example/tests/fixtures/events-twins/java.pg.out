@@ -1,0 +1,225 @@
+PROBE g.same_handler_twice: refused: Handler name or alias already registered: a (handler names and aliases must be globally unique)
+PROBE g.duplicate_name: refused: Handler name or alias already registered: a (handler names and aliases must be globally unique)
+PROBE g.alias_equals_other_name: refused: Handler name or alias already registered: a (handler names and aliases must be globally unique)
+PROBE g.name_equals_other_alias: refused: Handler name or alias already registered: a-old (handler names and aliases must be globally unique)
+PROBE g.alias_equals_own_name: refused: Handler alias duplicates canonical name: c
+PROBE g.blank_alias: refused: handler.aliases() cannot contain blank values
+PROBE g.blank_name: refused: handler.name() cannot be blank
+PROBE g.simple_name_collision: refused: Event type simple name collision: WidgetCreatedEvent
+PROBE g.handled_event_types: [WidgetCreatedEvent, NoteCreatedEvent]
+PROBE g.subscribers_widget: [a, a2]
+PROBE g.subscribers_unknown: []
+PROBE g.lookup_alias: a
+PROBE g.lookup_unknown: none
+PROBE w.persister.rows: 1
+PROBE w.persister.id_version: 4
+PROBE w.persister.namespace: probe.ns
+PROBE w.persister.action_id: 00000000-0000-0000-0000-000000000900
+PROBE w.persister.action_name: FormatsAction
+PROBE w.persister.started_date: 2025-01-15 10:00:00.123456
+PROBE w.persister.completion_date: 2025-01-15 10:00:01
+PROBE w.persister.model_id: m-1
+PROBE w.persister.model_type: Widget
+PROBE w.persister.event_type: FormatsProbeEvent
+PROBE w.persister.event_date: 2025-01-15 10:00:01
+PROBE w.persister.delivered: false
+PROBE w.persister.action_params: {"raw": "AQL/", "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.6"}
+PROBE w.persister.payload: {"at": "2025-01-01T00:00:00.120Z", "day": "2025-01-31", "raw": "AQL/Pg==", "flag": true, "tags": ["b", "a"], "text": "café € </tag> \"q\" \\ \n \u0001", "clock": "10:15:30.6", "color": "RED", "count": 1152921504606846976, "ratio": 0.1, "amount": 10.50, "nested": {"amount": 5.00, "currency": "EUR"}, "localAt": "2025-01-01T10:00:00.6", "missing": null, "modelId": "m-1", "atOffset": "2025-01-01T10:00:00.6+02:00", "modelName": "Widget", "reference": "f47ac10b-58cc-4372-a567-0e02b2c3d479", "atUtcOffset": "2025-01-01T10:00:00Z"}
+PROBE w.persister.read_back_equal: [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true]
+PROBE w.sentinel.namespace: probe.ns
+PROBE w.sentinel.action_id: 00000000-0000-0000-0000-000000000901
+PROBE w.sentinel.action_name: NoOpAction
+PROBE w.sentinel.started_date: 2025-01-15 10:00:00.123456
+PROBE w.sentinel.completion_date: 2025-01-15 10:00:01
+PROBE w.sentinel.model_id: null
+PROBE w.sentinel.model_type: null
+PROBE w.sentinel.event_type: null
+PROBE w.sentinel.event_date: 2025-01-15 10:00:01
+PROBE w.sentinel.delivered: false
+PROBE w.sentinel.action_params: {"raw": "AQL/", "kind": "probe", "count": 5, "amount": 1.50, "localAt": "2025-01-01T10:00:00.6"}
+PROBE w.sentinel.payload: null
+PROBE w.refused.simple_name_collision: refused: Event type simple name collision: WidgetCreatedEvent
+PROBE w.refused.list_params: refused: actionParams must serialize to a JSON object; use a record/class params object, not null/scalar/list
+PROBE w.refused.scalar_params: refused: actionParams must serialize to a JSON object; use a record/class params object, not null/scalar/list
+PROBE w.refused.rows_written: 1
+PROBE w.executor.rows: 1
+PROBE w.executor.id_version: 4
+PROBE w.executor.namespace: probe.ns
+PROBE w.executor.action_id_version: 4
+PROBE w.executor.action_name_is_the_action_type: true
+PROBE w.executor.started_date: 2026-01-01 10:00:00
+PROBE w.executor.completion_date: 2026-01-01 10:00:00
+PROBE w.executor.model_id_is_the_model_id: true
+PROBE w.executor.model_type_is_the_model_type: true
+PROBE w.executor.event_type_is_the_event_type: true
+PROBE w.executor.event_date: 2026-01-01 10:00:00
+PROBE w.executor.delivered: false
+PROBE w.executor.payload_model_id_is_the_model_id: true
+PROBE w.executor.payload_model_name_is_the_model_type: true
+PROBE w.executor.returned_model_events: 1
+PROBE w.noop.rows: [1 | true | true]
+PROBE w.cross_shard.rows: 1,1
+PROBE w.cross_shard.one_action_id: true
+PROBE w.reuse.first_returned_events: 2
+PROBE w.reuse.second_action_rows: [created, first, second]
+PROBE w.reuse.second_returned_events: 3
+PROBE f.round1.any: true
+PROBE f.delivered.e1: true
+PROBE f.delivered.e2: true
+PROBE f.delivered.e3: false
+PROBE f.delivered.e4: false
+PROBE f.delivered.e6: true
+PROBE f.delivered.e5: true
+PROBE f.s0.count: 6
+PROBE f.s0.e1.email: PENDING | 0 | 2026-01-01 09:55:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s0.e1.indexer: PENDING | 0 | 2026-01-01 09:55:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s0.e2.email: PENDING | 0 | 2026-01-01 09:50:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s0.e2.indexer: PENDING | 0 | 2026-01-01 09:50:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s0.e6.email: PENDING | 0 | 2026-01-01 09:56:40 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s0.e6.indexer: PENDING | 0 | 2026-01-01 09:56:40 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s1.count: 2
+PROBE f.s1.e5.email: PENDING | 0 | 2026-01-01 09:57:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.s1.e5.indexer: PENDING | 0 | 2026-01-01 09:57:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.copied_mismatch: 0
+PROBE f.round2.any: false
+PROBE f.refanout.any: true
+PROBE f.refanout.outcome: ok
+PROBE f.refanout.count: 6
+PROBE f.refanout.e1_delivered: true
+PROBE f.handle1.any: true
+PROBE f.after.s0.count: 6
+PROBE f.after.s0.e1.email: SUCCEEDED | 1 | 2026-01-01 09:55:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s0.e1.indexer: SUCCEEDED | 1 | 2026-01-01 09:55:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s0.e2.email: SUCCEEDED | 1 | 2026-01-01 09:50:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s0.e2.indexer: SUCCEEDED | 1 | 2026-01-01 09:50:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s0.e6.email: SUCCEEDED | 1 | 2026-01-01 09:56:40 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s0.e6.indexer: SUCCEEDED | 1 | 2026-01-01 09:56:40 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s1.count: 2
+PROBE f.after.s1.e5.email: SUCCEEDED | 1 | 2026-01-01 09:57:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.after.s1.e5.indexer: SUCCEEDED | 1 | 2026-01-01 09:57:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE f.received.email: [e1/m-1/Widget/name-1/red/ns/000000001001/SomeAction/{"k":"v"}/2026-01-01 09:55:00/2026-01-01 09:55:00/2026-01-01 09:55:00, e2/m-2/Widget/name-2/red/ns/000000001002/SomeAction/{"k":"v"}/2026-01-01 09:50:00/2026-01-01 09:50:00/2026-01-01 09:50:00, e5/m-5/Widget/name-5/red/ns/000000001005/SomeAction/{"k":"v"}/2026-01-01 09:57:00/2026-01-01 09:57:00/2026-01-01 09:57:00, e6/m-6/Widget/name-6/red/ns/000000001006/SomeAction/{"k":"v"}/2026-01-01 09:56:40/2026-01-01 09:56:40/2026-01-01 09:56:40]
+PROBE f.received.indexer: [e1/m-1/Widget/name-1/red/ns/000000001001/SomeAction/{"k":"v"}/2026-01-01 09:55:00/2026-01-01 09:55:00/2026-01-01 09:55:00, e2/m-2/Widget/name-2/red/ns/000000001002/SomeAction/{"k":"v"}/2026-01-01 09:50:00/2026-01-01 09:50:00/2026-01-01 09:50:00, e5/m-5/Widget/name-5/red/ns/000000001005/SomeAction/{"k":"v"}/2026-01-01 09:57:00/2026-01-01 09:57:00/2026-01-01 09:57:00, e6/m-6/Widget/name-6/red/ns/000000001006/SomeAction/{"k":"v"}/2026-01-01 09:56:40/2026-01-01 09:56:40/2026-01-01 09:56:40]
+PROBE f.handle2.any: false
+PROBE f.late.any: true
+PROBE f.late.e3_delivered: true
+PROBE f.late.e3_row: PENDING | 0 | 2026-01-01 09:53:00 | 2026-01-01 10:00:00
+PROBE f.late.e4_sentinel_delivered: false
+PROBE f.late.audit_received: [w-3/t-3]
+PROBE d.existing.any: true
+PROBE d.existing.outcome: ok
+PROBE d.existing.count: 2
+PROBE d.existing.undelivered: 0
+PROBE d.concurrent.then_one_more_round: ok
+PROBE d.concurrent.count: 50
+PROBE d.concurrent.undelivered: 0
+PROBE java_only.d.insert_sql: insert into "eventlog"."event_notifications" ("id") values (?) on conflict do nothing
+PROBE java_only.d.json_bind_sql: insert into "eventlog"."events" ("payload") values (cast(? as json))
+PROBE b.initial: PENDING | 0 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE b.step1.early_any: false
+PROBE b.step1.any: true
+PROBE b.step1: FAILED attempts=1 delay=30s updated=2026-01-01 10:00:00
+PROBE b.step2.early_any: false
+PROBE b.step2.any: true
+PROBE b.step2: FAILED attempts=2 delay=60s updated=2026-01-01 10:00:30
+PROBE b.step3.early_any: false
+PROBE b.step3.any: true
+PROBE b.step3: FAILED attempts=3 delay=120s updated=2026-01-01 10:01:30
+PROBE b.step4.early_any: false
+PROBE b.step4.any: true
+PROBE b.step4: FAILED attempts=4 delay=240s updated=2026-01-01 10:03:30
+PROBE b.step5.early_any: false
+PROBE b.step5.any: true
+PROBE b.step5: FAILED attempts=5 delay=300s updated=2026-01-01 10:07:30
+PROBE b.step6.early_any: false
+PROBE b.step6.any: true
+PROBE b.step6: FAILED attempts=6 delay=300s updated=2026-01-01 10:12:30
+PROBE b.step7.early_any: false
+PROBE b.step7.any: true
+PROBE b.step7: FAILED attempts=7 delay=300s updated=2026-01-01 10:17:30
+PROBE b.step8.early_any: false
+PROBE b.step8.any: true
+PROBE b.step8: FAILED attempts=8 delay=300s updated=2026-01-01 10:22:30
+PROBE b.calls: 8
+PROBE x.step1: at=+0s FAILED attempts=1 next=+30s calls=1
+PROBE x.step2: at=+30s FAILED attempts=2 next=+90s calls=2
+PROBE x.step3: at=+90s FAILED attempts=3 next=+210s calls=3
+PROBE x.step4: at=+210s FAILED attempts=4 next=+450s calls=4
+PROBE x.step5: at=+450s EXPIRED attempts=5 next=+450s calls=5
+PROBE x.boundary.exact: SUCCEEDED | 1 | 2026-01-01 09:50:00 | 2026-01-01 10:00:00
+PROBE x.boundary.one_second_older: EXPIRED | 0 | 2026-01-01 09:49:59 | 2026-01-01 10:00:00
+PROBE x.boundary.one_second_younger: SUCCEEDED | 1 | 2026-01-01 09:50:01 | 2026-01-01 10:00:00
+PROBE x.boundary.calls: [m-11, m-13]
+PROBE x.near_deadline.first_failure: EXPIRED | 1 | 2026-01-01 09:50:10 | 2026-01-01 10:00:00
+PROBE x.clock_after_handlers.row: EXPIRED | 1 | 2026-01-01 09:51:40 | 2026-01-01 10:01:40
+PROBE e.round1.any: true
+PROBE e.round1.ok: SUCCEEDED | 1 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE e.round1.error: FAILED | 1 | 2026-01-01 10:00:30 | 2026-01-01 10:00:00
+PROBE e.round1.fail: FAILED | 1 | 2026-01-01 10:00:30 | 2026-01-01 10:00:00
+PROBE e.round1.ghost: FAILED | 1 | 2026-01-01 10:00:30 | 2026-01-01 10:00:00
+PROBE e.round2.ok: SUCCEEDED | 1 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE e.round2.error: FAILED | 2 | 2026-01-01 10:01:30 | 2026-01-01 10:00:30
+PROBE e.round2.fail: FAILED | 2 | 2026-01-01 10:01:30 | 2026-01-01 10:00:30
+PROBE e.round2.ghost: FAILED | 2 | 2026-01-01 10:01:30 | 2026-01-01 10:00:30
+PROBE e.round3.ghost: FAILED | 3 | 2026-01-01 10:03:30 | 2026-01-01 10:01:30
+PROBE e.calls: 1/3/3
+PROBE e.alias.old_row: SUCCEEDED | 1 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE e.alias.calls: 1
+PROBE e.alias.new_rows: [new-name]
+PROBE t.outcome_write_failed.threw: true
+PROBE t.outcome_write_failed.ok_row: SUCCEEDED
+PROBE t.outcome_write_failed.fail_row: PENDING
+PROBE t.outcome_write_failed.ok_calls_after_two_rounds: 1
+PROBE r.fanout.any: false
+PROBE r.fanout.primary_notifications: 0
+PROBE r.fanout_from_replica.result: true
+PROBE r.fanout_from_replica.any: ok
+PROBE r.fanout_from_replica.primary_notifications: [00000000-0000-0000-0000-000000000002]
+PROBE r.handling.any: true
+PROBE r.handling.calls: 1
+PROBE c.default_fanout_batch: 200
+PROBE c.fanout_took_oldest: true
+PROBE c.default_handling_batch: 100
+PROBE c.max_concurrent_handlers: 5
+PROBE c.slow_calls: 5
+PROBE c.order.count: 2
+PROBE c.order.e1.rec: PENDING | 0 | 2026-01-01 09:55:00 | 2026-01-01 10:00:00 | 2026-01-01 10:00:00
+PROBE c.order.e2.rec: PENDING | 0 | 2026-01-01 09:50:00 | 2026-01-01 10:01:00 | 2026-01-01 10:01:00
+PROBE c.order.handled: [m-2, m-1]
+PROBE c.future_event.row: PENDING | 0 | 2026-01-01 11:00:00 | 2026-01-01 10:00:00
+PROBE c.future_event.calls: 0
+PROBE j.fanout.name: ekbatan-event-fanout
+PROBE j.handling.name: ekbatan-event-handling
+PROBE j.fanout.schedule: FixedDelay duration=PT1S
+PROBE j.handling.schedule: FixedDelay duration=PT1S
+PROBE j.empty_registry_fanout.any: false
+PROBE n.e1_fanout.outcome: ok
+PROBE n.e2_handle_round.outcome: ok
+PROBE n.e2_handle_round.log.0: ERROR Handler 'error-handler' threw Error AssertionError while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): error boom
+PROBE n.e2_handle_round.log.1: ERROR Handler 'error-handler' threw Error AssertionError while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): error boom
+PROBE n.e2_handle_round.log.2: WARN Handler 'fail-handler' threw RuntimeException while processing event 00000000-0000-0000-0000-000000000001 (attempts=0): handler boom
+PROBE n.e2_handle_round.log.3: WARN Handler 'fail-handler' threw RuntimeException while processing event 00000000-0000-0000-0000-000000000002 (attempts=0): handler boom
+PROBE n.e3_expired_preflight.outcome: ok
+PROBE n.e3_expired_preflight.log.0: ERROR DISCARDED 2 event notification(s) for handler 'ok-handler' - each was already past the retention window when it was claimed (PT24H). These events will never be delivered. Example event: 00000000-0000-0000-0000-000000000001 (attempts=0).
+PROBE n.e4_expired_postfailure.outcome: ok
+PROBE n.e4_expired_postfailure.log.0: ERROR DISCARDED 1 event notification(s) for handler 'fail-handler' - each exhausted the retention window after repeated handler failures (PT24H). These events will never be delivered. Example event: 00000000-0000-0000-0000-000000000003 (attempts=0).
+PROBE n.e4_expired_postfailure.log.1: WARN Handler 'fail-handler' threw RuntimeException while processing event 00000000-0000-0000-0000-000000000003 (attempts=0): handler boom
+PROBE n.e5_missing_handler.outcome: ok
+PROBE n.e5_missing_handler.log.0: WARN Handler 'ghost-handler' threw IllegalStateException while processing event 00000000-0000-0000-0000-000000000004 (attempts=0): No handler registered with name: ghost-handler (event 00000000-0000-0000-0000-000000000004)
+PROBE metric.ekbatan.events.delivery.lag (instrument): scope=io.ekbatan.events.localeventhandler type=HISTOGRAM unit=s desc=Age of the source event when its handler succeeded
+PROBE metric.ekbatan.events.delivery.lag {handler=ok-handler}: count=2 boundaries=15
+PROBE metric.ekbatan.events.fanned_out (instrument): scope=io.ekbatan.events.localeventhandler type=LONG_SUM unit={event} desc=Source events transitioned from undelivered to delivered by the fan-out job monotonic=true
+PROBE metric.ekbatan.events.fanned_out {}: value=2
+PROBE metric.ekbatan.events.handled (instrument): scope=io.ekbatan.events.localeventhandler type=LONG_SUM unit={notification} desc=Notification rows processed by the event-handling job, tagged by outcome monotonic=true
+PROBE metric.ekbatan.events.handled {handler=error-handler, outcome=failed_retry}: value=2
+PROBE metric.ekbatan.events.handled {handler=fail-handler, outcome=expired_postfailure}: value=1
+PROBE metric.ekbatan.events.handled {handler=fail-handler, outcome=failed_retry}: value=2
+PROBE metric.ekbatan.events.handled {handler=ghost-handler, outcome=failed_retry}: value=1
+PROBE metric.ekbatan.events.handled {handler=ok-handler, outcome=expired_preflight}: value=2
+PROBE metric.ekbatan.events.handled {handler=ok-handler, outcome=succeeded}: value=2
+PROBE metric.ekbatan.events.handler.duration (instrument): scope=io.ekbatan.events.localeventhandler type=HISTOGRAM unit=s desc=Wall-clock duration of a single event-handler invocation
+PROBE metric.ekbatan.events.handler.duration {handler=error-handler, outcome=failed}: count=2 boundaries=15
+PROBE metric.ekbatan.events.handler.duration {handler=fail-handler, outcome=failed}: count=3 boundaries=15
+PROBE metric.ekbatan.events.handler.duration {handler=ghost-handler, outcome=failed}: count=1 boundaries=15
+PROBE metric.ekbatan.events.handler.duration {handler=ok-handler, outcome=succeeded}: count=2 boundaries=15
+PROBE metric.ekbatan.events.notifications_created (instrument): scope=io.ekbatan.events.localeventhandler type=LONG_SUM unit={notification} desc=Notification rows materialized by the fan-out job (one per event x subscribed handler) monotonic=true
+PROBE metric.ekbatan.events.notifications_created {}: value=6

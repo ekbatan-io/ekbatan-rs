@@ -1,0 +1,83 @@
+# Events: writing and consuming them as Java does, with Python's lessons
+
+The user's request of 2026-12-20: what state Rust is in for Avro/Protobuf/JSON, for writing events
+and for consuming them, and which problems the Python port had against Java could live on in
+Rust. This ledger covers writing events and consuming them (the plan's steps 1-3); the streaming
+readers (step 4) and Python's other lessons (step 5) are later rows.
+
+A row is done only when a run shows it. Java is Ekbatan 1.3.2 (af8bc16), run from a throwaway
+clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviour-parity/`,
+`docs/parity-round-2/` and `DIVERGENCE.md`. Judgement calls go to DECISIONS-TO-REVIEW.md
+("Events as Java's (EKB-0185-)").
+
+## Steps
+
+| step | what | status |
+| --- | --- | --- |
+| S0 | this ledger | done |
+| S1 | the twin check: rows T1-T5 | T1-T4 done |
+| S2 | writing events: rows W1-W12 | todo |
+| S3 | consuming events: rows C1-C16 | todo |
+| S4 | docs and website: row D1 | todo |
+| S5 | full `cargo test --no-fail-fast`, clippy, fmt; commits from EKB-0185, not pushed | todo |
+
+## T. The twin check (`scripts/events-twins/`)
+
+| row | what | proof that settles it | status |
+| --- | --- | --- | --- |
+| T1 | Java probes, adapted from ekbatan-py's `parity-probes/D-events`, `round2-N3` and `G-domain-model`, run from a throwaway clone on PostgreSQL, MySQL and MariaDB | `java.<db>.out`: 225 lines each, Java 1.3.2 (af8bc16) | done |
+| T2 | the same scenarios in Rust, printing the same `PROBE key: value` lines | `wallet-example/tests/events_twins.rs` (`on_pg`, `on_mysql`, `on_mariadb`) | done |
+| T3 | the comparison: every difference fixed or listed with its reason | in the test itself; `known-differences.txt` started with 52 lines, all but the lookup ones bugs | done |
+| T4 | Java's outputs kept as fixtures; an ordinary `cargo test` compares Rust with them | `wallet-example/tests/fixtures/events-twins/`; `cargo test -p wallet-example --test events_twins`: 3 passed | done |
+| T5 | `run.sh` runs it all again | a second run, same Java output | todo |
+
+## W. Writing events
+
+| row | what (Java's behaviour) | Python's lesson | proof | status |
+| --- | --- | --- | --- | --- |
+| W1 | every column of an outbox row, per database | BP-B (twin) | twin | todo |
+| W2 | an action that changes nothing writes one row: model, event type and payload NULL | BP-B 13 | twin | todo |
+| W3 | a cross-shard action: one `action_id` on every shard | BP-B | twin | todo |
+| W4 | bytes written as base64 (Jackson), and read back | DR 1, EKB-0290 | twin + test | todo |
+| W5 | a `NaiveDateTime` written as Jackson's `ISO_LOCAL_DATE_TIME` (`.6`, not `.600`) | time kinds, EKB-0419- | twin + test | todo |
+| W6 | a `DateTime<FixedOffset>` (Java's `OffsetDateTime`), offset zero included | BP-G | twin + test | todo |
+| W7 | the event type is the simple type name and cannot be changed (final in Java) | DR 70 (fan-out silently missed events) | a run shows the miss, then a compile-fail test | todo |
+| W8 | a model an action handed back, used in the next action: are its events written again? | DR 64 | Java and Rust runs; regression test if Rust does it | todo |
+| W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin | todo |
+| W10 | params and events must be JSON objects: Java's messages | BP-B | twin | todo |
+| W11 | Java's `BaseSingleTableJsonEventPersisterTest` cases, ported, on the four databases | port tests | test names | todo |
+| W12 | left as they are, documented: Decimal's 28 digits, `HashMap` key order, MySQL's JSON type rewriting numbers | DIV JSON limits | docs | todo |
+
+## C. Consuming events
+
+| row | what (Java's behaviour) | Python's lesson | proof | status |
+| --- | --- | --- | --- | --- |
+| C1 | fan-out: a notification is due at `event_date`; types nobody handles stay undelivered; empty-action rows are never picked | BP-D 5/19/20 | twin | todo |
+| C2 | a notification that exists already is skipped (`ON CONFLICT DO NOTHING` / `INSERT IGNORE`), not an error | - | a run shows the failure, then a test with two fan-outs | todo |
+| C3 | fan-out reads the replica (falling back to the primary); handling reads the primary | BP-D 25 | twin; decision | todo |
+| C4 | the registry refuses: the same handler twice, an alias equal to a name, two event types with one simple name; Java's messages | bug 4, EKB-0251 | twin; `EventHandlerRegistryBuilderTest` ported | todo |
+| C5 | the registry: handled types in registration order, subscribers, lookup by alias | BP-D 34 | twin | todo |
+| C6 | backoff 30, 60, 120, 240, then 300 s | BP-D | twin | todo |
+| C7 | expiry before the call: `now > event_date + retention` (strict), attempts kept | BP-D 16 | twin | todo |
+| C8 | expiry after a failure: the next retry would pass the deadline, attempts + 1; one clock reading after the batch | BP-D 18 | twin | todo |
+| C9 | outcomes written one UPDATE per bucket, each on its own, in Java's order | BP-D 21 | twin | todo |
+| C10 | a row whose handler is gone is a failed attempt, with Java's message | DR 73 | twin | todo |
+| C11 | an alias drains rows written under the old name | BP-D | twin | todo |
+| C12 | a batch's handlers run in parallel, blocking handlers too | SC dispatch, EKB-0204 | the most handlers seen running at once, before and after | todo |
+| C13 | log lines as Java's: a handler's failure, a panic, `DISCARDED n ...` | R2-N3 | twin | todo |
+| C14 | metric names, units and attributes | R2-N3 | twin | todo |
+| C15 | Java's `BaseLocalEventHandlerIntegrationTest` scenarios, ported, on the four databases | port tests | test names | todo |
+| C16 | defaults: batches 200 and 100, poll delays, job names | BP-D | twin | todo |
+
+## D. Docs
+
+| row | what | proof | status |
+| --- | --- | --- | --- |
+| D1 | docs and their website twins for every change a user can see | `check-twins.py`, website build and check | todo |
+
+## Later
+
+| row | what | status |
+| --- | --- | --- |
+| L1 | step 4: the `ekbatan-action-event` crate (JSON, Avro, Protobuf readers) and Java's transforms on Rust-written rows | later |
+| L2 | step 5: Python's other lessons (locks, cron, transactions, retries, errors, config, Java's own doc mistakes) | later |

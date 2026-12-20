@@ -91,6 +91,12 @@ pub async fn start_current_mysql() -> Cluster {
     start_tagged(Dialect::MySql, CURRENT_MYSQL_TAG).await
 }
 
+/// One more server of `dialect`, empty: a shard's replica, say. Its first database is
+/// `first_database`.
+pub async fn start_one(dialect: Dialect) -> Server {
+    start_server(dialect, MYSQL_TAG).await
+}
+
 async fn start_tagged(dialect: Dialect, mysql_tag: &str) -> Cluster {
     let shards = match dialect {
         Dialect::Postgres => {
