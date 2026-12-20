@@ -19,10 +19,11 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
+use ekbatan::aio::{AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::migration::{
     MigrationError, MigrationResult, MigrationState, MigrationTarget, Migrator, MigratorBuilder,
 };
-use ekbatan::{Dialect, Error, ShardIdentifier};
+use ekbatan::{ConnectionProvider, Dialect, Error, ShardIdentifier};
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -2360,6 +2361,15 @@ async fn password_never_shown(server: &Server) {
         }
         Migrator::named_target(ShardIdentifier::new(0, 0), &db.name, config)
     };
+    let login = if sqlite { PASSWORD_NOT_GIVEN } else { password };
+    // A run that succeeds first: its result is shown below too.
+    let good = db.folder(&[("V1__first.sql", "CREATE TABLE first_table (x BIGINT);")]);
+    let done = Migrator::builder()
+        .with_target(target(login))
+        .locations([good])
+        .migrate()
+        .await
+        .unwrap();
     let dir = db.folder(&[
         ("V1__first.sql", "CREATE TABLE first_table (x BIGINT);"),
         ("V2__bad.sql", "INSERT INTO nope VALUES (1);"),
@@ -2388,7 +2398,37 @@ async fn password_never_shown(server: &Server) {
         })
     ));
     assert!(refused.is_err());
-    let mut texts = vec![format!("{failed:?}"), format!("{refused:?}")];
+    let mut texts = vec![
+        format!("{failed:?}"),
+        format!("{refused:?}"),
+        format!("{done:?}"),
+    ];
+    // The data source built from the same login, connected: none of its parts shows it.
+    let mut config = server.config(&db.name);
+    if !sqlite {
+        config.username = Some(user.clone());
+        config.password = Some(password.to_owned());
+    }
+    let provider = ConnectionProvider::from_config(&config).unwrap();
+    let manager = AsyncTransactionManager::new(
+        ShardIdentifier::new(0, 0),
+        provider.clone(),
+        Some(provider.clone()),
+    );
+    manager.begin().await.unwrap().rollback().await.unwrap();
+    let registry = AsyncDatabaseRegistry::builder()
+        .with_default_database(manager.clone())
+        .build()
+        .unwrap();
+    texts.extend([
+        format!("{config:?}"),
+        format!("{provider:?}"),
+        format!("{manager:?}"),
+        format!("{:?}", manager.blocking()),
+        format!("{registry:?}"),
+        format!("{:?}", registry.blocking()),
+    ]);
+    registry.close().await;
     for result in [&failed, &refused] {
         if let Err(error) = result {
             texts.push(error.to_string());

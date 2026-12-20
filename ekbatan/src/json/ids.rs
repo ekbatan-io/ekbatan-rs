@@ -95,4 +95,30 @@ mod tests {
             serde_json::from_str(&serde_json::to_string(&plain).unwrap()).unwrap();
         assert_eq!(back, plain);
     }
+
+    /// Java's `Id.of(String)` is `UUID.fromString`: `1-1-1-1-1` yes; no dashes, `{...}` and
+    /// `urn:uuid:` no. This port has no id from text but this reader, which takes the uuid crate's
+    /// forms: each one is the same UUID, and the short form is refused, so no text reads as
+    /// another UUID than the one written.
+    #[test]
+    fn every_text_form_is_the_same_uuid_or_refused() {
+        let canonical = "67e55044-10b1-426f-9247-bb680e5fe0c8";
+        let want = uuid::Uuid::parse_str(canonical).unwrap();
+        for text in [
+            canonical,
+            "67E55044-10B1-426F-9247-BB680E5FE0C8",
+            "67e5504410b1426f9247bb680e5fe0c8",
+            "{67e55044-10b1-426f-9247-bb680e5fe0c8}",
+            "urn:uuid:67e55044-10b1-426f-9247-bb680e5fe0c8",
+        ] {
+            let id: Id<Wallet> = serde_json::from_str(&format!("\"{text}\"")).unwrap();
+            assert_eq!(id.value(), want, "{text}");
+        }
+        for text in ["1-1-1-1-1", "67e55044-10b1-426f-9247-bb680e5fe0c", ""] {
+            assert!(
+                serde_json::from_str::<Id<Wallet>>(&format!("\"{text}\"")).is_err(),
+                "{text}"
+            );
+        }
+    }
 }
