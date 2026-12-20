@@ -76,9 +76,10 @@ a small reader of your own that polls the table.
 eventlog.events → CDC tool or your own reader → broker topic → consumers
 ```
 
-**ekbatan ships no connector, no transform and no reader for this.** It writes the rows; the
-rest is your infrastructure. What it does promise is the row: the same columns, written the
-same way every time, in plain JSON. Path B below says what a reader needs to know.
+ekbatan writes the rows the same way every time, in plain JSON. Debezium can publish them as
+they are, or turn each into one Avro or Protobuf message with Java Ekbatan's Kafka Connect
+transforms, which encode this port's rows as they encode Java's. On the receiving side, the
+`ekbatan-action-event` crate reads all three. Path B below says what the pipeline needs.
 
 ## Path A - the local event handler (start here)
 
@@ -323,9 +324,10 @@ Three things the handling job does that you should know:
 When the consumers are other services, a data lake or a warehouse, let a tool outside your
 service read `eventlog.events` and publish its rows.
 
-**Nothing in this path is ekbatan code.** ekbatan has no Kafka client, no Debezium transform
-and no Avro or Protobuf encoding. What your service owes the pipeline is the row, and ekbatan
-writes it the same way every time.
+**Your service runs none of this.** ekbatan has no Kafka client and encodes no Avro or
+Protobuf. What your service owes the pipeline is the row, and ekbatan writes it the same way
+every time. What turns rows into messages runs in Kafka Connect; what reads them runs in the
+consuming service.
 
 ### B.1 Where the rows are
 
@@ -354,12 +356,45 @@ so the log says the action ran. A reader that only wants events must skip those 
 **Updates.** The local event handler sets `delivered = true` with an `UPDATE`. A CDC tool
 that publishes every change publishes that update too, so the same event would appear twice.
 If both paths run, publish **inserts only**. (In Debezium that is the connector's
-`skipped.operations` setting, set to `u,d,t`.)
+`skipped.operations` setting, set to `u,d,t`.) Java's Avro and Protobuf transforms skip updates
+and rows with no event on their own; with plain JSON, your consumer skips them.
 
 Use `model_id` as the message key when consumers need events for one model in order: every
 event for one wallet then lands on one partition.
 
-### B.3 Fan out or re-key downstream
+### B.3 JSON, Avro or Protobuf
+
+| format | what Kafka carries | written by | read with |
+| --- | --- | --- | --- |
+| JSON | Debezium's change event, the row under `after` | Debezium's own JSON converter | `ActionEvent::from_message` |
+| Avro | one message per event: the row, with the event inside | Java Ekbatan's `OutboxToAvroTransform` | `ActionEvent::from_avro`, then `read_avro_payload` |
+| Protobuf | the same, in Protobuf | Java Ekbatan's `OutboxToProtobufTransform` | `ActionEvent::from_protobuf`, then your prost type |
+
+JSON needs nothing but Debezium. Avro and Protobuf need a schema for each event type, which the
+transform finds by name, from the executor's `namespace` and the event's type:
+
+- **Avro:** a record named `<namespace>.avro.<EventType>`, such as `wallet.avro.WalletCreatedEvent`.
+- **Protobuf:** a message `<EventType>` in the proto package `<namespace>.proto`, such as
+  `wallet.proto.WalletCreatedEvent`.
+
+The transforms are Java code that runs inside Kafka Connect, itself a Java program: put their
+jars in Kafka Connect's plugin folder and name them in the connector's settings. A Rust service
+uses them as they are, with Debezium's PostgreSQL or MySQL connector:
+
+```json
+"value.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
+"transforms": "encode",
+"transforms.encode.type": "io.ekbatan.events.streaming.debeziumsmt.avro.OutboxToAvroTransform",
+"transforms.encode.action.event.schema": "/opt/ekbatan/ActionEvent.avsc",
+"transforms.encode.payload.schemas": "wallet.avro.WalletCreatedEvent:/opt/ekbatan/wallet.avro.WalletCreatedEvent.avsc"
+```
+
+[`scripts/events-twins/streaming/e2e.sh`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/scripts/events-twins/streaming)
+runs the whole pipeline in Docker: this port's app, Debezium, Kafka, all three formats. See
+[Streaming readers](/reference/events/streaming/) for the reader's API, the type each format gives
+an event's field, and what each database does to the numbers in a payload.
+
+### B.4 Fan out or re-key downstream
 
 The reader does not have to publish to every final topic. Publish everything to one raw topic,
 and let a stream processor or a small router service derive the rest: one topic per event
@@ -414,8 +449,9 @@ gets its own transaction and its own events. That is what a saga is built from.
   nothing extra to run.
 - **A publishing handler** lets your code send to one or many destinations, with its own keys
   and formats.
-- **Streaming the table out** turns committed rows into a stream for other services, with a
-  tool you run and ekbatan does not ship.
+- **Streaming the table out** turns committed rows into a stream for other services: Debezium
+  carries them as JSON, or as Avro or Protobuf through Java Ekbatan's transforms, and
+  `ekbatan-action-event` reads all three.
 - All of them read the same rows. The [dual-write trap](/learn/the-dual-write-trap/) cannot
   happen: there is one durable write, inside the action's transaction, and everything else reads
   from it.
@@ -435,6 +471,7 @@ Your actions do not change.
 - [The outbox](/learn/outbox/) - why the event table exists
 - [Sagas](/learn/sagas/) - what listening to yourself becomes when a workflow has steps
 - Reference: [Local event handler](/reference/events/local-event-handler/),
+  [Streaming readers](/reference/events/streaming/),
   [`events`](/reference/tables/events/),
   [`event_notifications`](/reference/tables/event-notifications/),
   [Observability](/reference/runtime/observability/) - the handler's metrics

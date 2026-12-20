@@ -2992,3 +2992,14 @@ raw rows (EVENTS-PARITY-LEDGER.md, section R).
 10. **A Protobuf Timestamp with nanos outside 0..999,999,999 is refused.** Java's generated
     classes read it and leave it unnormalised; chrono cannot hold it, and no transform writes
     one.
+11. **The end-to-end run takes Kafka's messages with Kafka's own console consumer, not a Rust
+    Kafka client.** The readers take bytes, whichever client delivers them, and this repo adds no
+    Kafka client (rdkafka needs the C library librdkafka; rskafka is one more dependency to vet).
+    The console consumer prints each message's bytes escaped (`\xHH`) on one line, which the test
+    turns back into the exact bytes.
+12. **MySQL's decimals in a payload are documented, not changed.** MySQL's `JSON` column keeps a
+    number as a double, and Debezium prints the double in full: the end-to-end run saw the app's
+    `12345678.91` arrive in the raw JSON as `12345678.9100000001490116119384765625`, and in a
+    Protobuf `string` field the same way; Avro's `decimal` gives `12345678.91` back. Java writes
+    the same JSON to the same column, so Java's pipeline gets the same numbers. Not taken: writing
+    decimals as JSON text on MySQL, which would change the event JSON Java and Rust share.

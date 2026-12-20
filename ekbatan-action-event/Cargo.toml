@@ -37,3 +37,7 @@ required-features = ["protobuf"]
 [[test]]
 name = "robustness"
 required-features = ["avro", "protobuf"]
+
+[[test]]
+name = "docs_examples"
+required-features = ["avro", "protobuf"]

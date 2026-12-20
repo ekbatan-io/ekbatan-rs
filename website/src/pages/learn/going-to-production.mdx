@@ -233,9 +233,10 @@ databases run with `TZ: UTC`.
 ## What ekbatan does not do for you yet
 
 - **It is not on crates.io yet.**
-- **No streaming out.** No Kafka client, no Debezium transform, no Avro or Protobuf encoding.
-  Streaming events to other services means reading `eventlog.events` with a tool of your own
-  choosing. See [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out).
+- **No Kafka client, and no Avro or Protobuf encoding in your service.** Streaming events to
+  other services means a tool such as Debezium reading `eventlog.events`; for Avro or Protobuf,
+  Java Ekbatan's Kafka Connect transforms encode the rows. The `ekbatan-action-event` crate reads
+  what arrives. See [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out).
 - **The Redis keyed lock takes one server, or a primary with replicas.** Not Redis Cluster or
   Sentinel, which Java's Redisson takes. See
   [Keyed locks](/reference/keyed-locks/#the-redis-provider).

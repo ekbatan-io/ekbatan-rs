@@ -104,8 +104,9 @@ else to run. See [Consuming events](/learn/consuming-events/) and
 
 **To a broker.** A handler is your code, so it can publish to Kafka or RabbitMQ itself. Or a
 change-data-capture tool such as Debezium can follow the table and publish its rows. ekbatan-rs
-ships nothing for change data capture; the table is an ordinary table, which is what makes it
-possible. If you run both, the tool also sees the local handler's `delivered` updates as changes;
+runs nothing for change data capture; the table is an ordinary table, which is what makes it
+possible. Java Ekbatan's Kafka Connect transforms can turn each row into one Avro or Protobuf
+message, and the `ekbatan-action-event` crate reads those, and Debezium's JSON, on the other side. If you run both, the tool also sees the local handler's `delivered` updates as changes;
 drop them in your pipeline.
 
 Every path delivers **at least once**. A handler can see the same event twice, so handling a

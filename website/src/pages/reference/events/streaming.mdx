@@ -1,0 +1,237 @@
+---
+layout: ../../../layouts/DocLayout.astro
+title: Streaming readers
+activeSection: reference
+lead: "Reading the events a service streamed to Kafka: Debezium's JSON rows, and the Avro and Protobuf messages that Java Ekbatan's Kafka Connect transforms write. The `ekbatan-action-event` crate reads JSON always, and Avro and Protobuf as features."
+---
+
+```
+eventlog.events ──► Debezium, in Kafka Connect ──► Kafka ──► your consumer
+                     │                                        │
+                     ├─ JSON (Debezium's own converter)       ├─ ActionEvent::from_message
+                     ├─ OutboxToAvroTransform     (Java)      ├─ ActionEvent::from_avro
+                     └─ OutboxToProtobufTransform (Java)      └─ ActionEvent::from_protobuf
+```
+
+The transforms are Java Ekbatan's Kafka Connect plugins, `ekbatan-debezium-smt-avro` and
+`ekbatan-debezium-smt-protobuf`. Kafka Connect is a Java program and runs them, not your
+service. They encode the rows this port writes as they encode Java's, on PostgreSQL, MySQL and
+MariaDB.
+
+This crate has no Kafka client. Take a message's value from the client you use (rdkafka,
+rskafka, ...) and give its bytes to a reader.
+
+## Add the crate
+
+It is not on crates.io yet; take it by path or git:
+
+```toml
+[dependencies]
+ekbatan-action-event = { path = "../ekbatan-action-event", features = ["avro", "protobuf"] }
+```
+
+| feature | adds |
+| --- | --- |
+| none | `ActionEvent::from_row` and `ActionEvent::from_message`, for JSON |
+| `avro` | `ActionEvent::from_avro` and the `avro` module, with apache-avro as `avro::apache_avro` |
+| `protobuf` | `ActionEvent::from_protobuf` |
+
+It brings no database driver and no async runtime.
+
+## ActionEvent
+
+Every reader gives an `ActionEvent<P>`: one outbox row, typed.
+
+| field | type | holds |
+| --- | --- | --- |
+| `id` | `Uuid` | the event row's id: a good key for dropping repeats |
+| `namespace` | `String` | the service that wrote it |
+| `action_id`, `action_name` | `Uuid`, `String` | the action that wrote it |
+| `action_params` | `JsonObject` | the action's parameters |
+| `started_date`, `completion_date`, `event_date` | `DateTime<Utc>` | when the action ran, and when the event was made |
+| `model_id`, `model_type`, `event_type` | `Option<String>` | the model and the event's type |
+| `payload` | `Option<P>` | the event: a JSON object from the JSON readers, the event's own message as bytes from Avro and Protobuf |
+| `delivered` | `bool` | `false` when written |
+
+An action that emitted no event still writes one row, with no event type and no payload.
+`is_sentinel()` is true for that row; skip it.
+
+## Raw JSON
+
+With Debezium's JSON converter, each message is a change event, and the row is under `after`:
+
+```rust
+use ekbatan_action_event::{ActionEvent, JsonObject, MessageOptions};
+
+fn read(value: &[u8]) -> Result<Option<ActionEvent<JsonObject>>, Box<dyn std::error::Error>> {
+    let message: serde_json::Value = serde_json::from_slice(value)?;
+    // Inserts and snapshot reads; an update is the local event handler marking a row delivered.
+    if !matches!(message["op"].as_str(), Some("c" | "r")) {
+        return Ok(None);
+    }
+    let options = MessageOptions::new()
+        .json_columns_are_strings() // Debezium sends JSON columns as text
+        .timestamps_are_epoch_micros(); // and TIMESTAMP / DATETIME(6) columns as microseconds
+    let event = ActionEvent::from_message(&message["after"], options)?;
+    if event.is_sentinel() {
+        return Ok(None); // an action that emitted no event
+    }
+    Ok(Some(event))
+}
+```
+
+`from_message` takes the row, not the whole message. When the converter includes schemas, the
+row is under `payload.after`; when the connector unwraps the change event
+(`ExtractNewRecordState`), the row is the whole message. Your pipeline decides which, so taking
+the row out is your code's job.
+
+The two options undo Debezium's conversions: JSON columns (`jsonb` on PostgreSQL, `JSON` on MySQL
+and MariaDB) arrive as text, and time columns as microseconds since 1970. Without them,
+`from_message` reads the row as `from_row` does: JSON columns as objects, and times as ISO-8601
+text with a zone. `delivered` arrives as a boolean from PostgreSQL, and as a number from MySQL
+and MariaDB, whose `BOOLEAN` is `TINYINT(1)`; both read.
+
+## Avro
+
+Java's `OutboxToAvroTransform` writes each event as one Avro message: the envelope, Java's
+`ActionEvent.avsc` (this crate carries the same file), with the event's own message inside as
+bytes. Both use Avro's single-object encoding: the bytes `C3 01`, the schema's 8-byte
+fingerprint, then the record. The reader checks the marker and the fingerprint before it reads
+the record.
+
+The transform picks a payload's schema by the record's full name, `<namespace>.avro.<EventType>`.
+For the event `WalletCreatedEvent` of the service with namespace `wallet`, that is a record
+named `WalletCreatedEvent` in the Avro namespace `wallet.avro`. Read the payload with the same
+schema:
+
+```rust
+use ekbatan_action_event::ActionEvent;
+use ekbatan_action_event::avro::{apache_avro, read_avro_payload};
+
+#[derive(serde::Deserialize)]
+struct WalletCreated {
+    #[serde(rename = "ownerId")]
+    owner_id: String,
+    currency: String,
+}
+
+fn read(
+    value: &[u8],
+    schema: &apache_avro::Schema, // wallet.avro.WalletCreatedEvent
+) -> Result<Option<WalletCreated>, Box<dyn std::error::Error>> {
+    let event = ActionEvent::from_avro(value)?;
+    let Some(payload) = event.payload.as_deref() else {
+        return Ok(None);
+    };
+    let record = read_avro_payload(payload, schema)?;
+    Ok(Some(apache_avro::from_value(&record)?))
+}
+```
+
+A message written with another version of a schema is refused, and the error names its
+fingerprint as Java's logs print it. Give the reader that version to read it:
+`read_avro_payload_with_writer_schemas(payload, &schema, &[older])` reads it with Avro's schema
+resolution, as Java's `addSchema` does. `ActionEvent::from_avro_with_writer_schemas` does the
+same for the envelope.
+
+What the transform makes of the payload's JSON, by the event field's Rust type:
+
+| the event's field | its Avro type |
+| --- | --- |
+| `Decimal` | `bytes` with `decimal`: the number is taken at the schema's scale, and one with more decimal places or more digits than the schema allows fails the record, never rounded |
+| `DateTime<Utc>` | `long` with `timestamp-micros` |
+| `NaiveDateTime` | `string`: the transform fills no local date-time type, so it stays the text the app wrote |
+| `Uuid` | `string` with `uuid` |
+| `Vec<u8>` | `bytes`, from the base64 text the app wrote |
+| `Option<T>` | `["null", T]` with `"default": null` |
+
+A key the schema lacks is dropped, with a warning in Kafka Connect's log.
+
+## Protobuf
+
+Java's `OutboxToProtobufTransform` writes the envelope as the message
+`io.ekbatan.events.streaming.actionevent.protobuf.ActionEvent`, Java's `ActionEvent.proto` (this
+crate carries the same file), with the event's own message inside as bytes. The crate reads the
+envelope without `protoc`; decode the payload with your own prost type.
+
+The transform finds the payload's message type by its full name, so the proto package must be
+`<namespace>.proto` and the message named after the event type: `wallet.proto.WalletCreatedEvent`.
+It fills the message from the payload's JSON with protobuf's own JSON parser, which matches the
+app's camelCase keys to the fields' JSON names (`owner_id` takes `ownerId`) and drops keys the
+message lacks. Give it a descriptor set built with `protoc --include_imports`, so the files your
+`.proto` imports travel with it.
+
+```rust
+use ekbatan_action_event::ActionEvent;
+use prost::Message;
+
+fn read(value: &[u8]) -> Result<Option<WalletCreatedEvent>, Box<dyn std::error::Error>> {
+    let event = ActionEvent::from_protobuf(value)?;
+    let Some(payload) = event.payload.as_deref() else {
+        return Ok(None);
+    };
+    Ok(Some(WalletCreatedEvent::decode(payload)?)) // your prost type
+}
+```
+
+| the event's field | its Protobuf type |
+| --- | --- |
+| `Decimal` | `string`: the number's text is kept, where a `double` would round it |
+| `DateTime<Utc>` | `google.protobuf.Timestamp` |
+| `NaiveDateTime` | `string` |
+| `Uuid` | `string` |
+| `Vec<u8>` | `bytes` |
+| `Option<T>` | `optional T` |
+
+The envelope's times are read to the nanosecond, and years past 9999 are read, as Java reads
+them.
+
+## When a message is refused
+
+Every reader returns `ekbatan_action_event::Error`. Its message names the field and what is wrong
+with it, and never repeats a value: `action_params` holds whatever an action was given, a
+password included.
+
+The readers refuse what Java's readers refuse: bytes cut short, a missing marker, a fingerprint
+they do not know, a schema without a field the envelope needs. They also refuse values the typed
+fields cannot hold, which Java's generated Avro and Protobuf classes read as text: an id that is
+not a UUID, and `action_params` that is not a JSON object. Ekbatan never writes those.
+
+## Per database
+
+- **PostgreSQL:** `jsonb` keeps a number's digits (`10.50`) and reorders an object's keys.
+- **MySQL:** the `JSON` column keeps a number as a double, so `10.50` comes back as `10.5`, and
+  Debezium prints a double in full: a payload's `12345678.91` reaches Kafka's JSON as
+  `12345678.9100000001490116119384765625`. The Avro transform gives `12345678.91` back at the
+  schema's scale; a Protobuf `string` keeps the long text. Read such a number as an `f64`, or round
+  it to the scale you need. Java's services get the same numbers.
+- **MariaDB:** `JSON` is text, kept as the app wrote it.
+
+## serde_json's features
+
+The JSON readers hand back serde_json values, so two of serde_json's features matter:
+
+- **`arbitrary_precision`** keeps a number's text, so `10.50` stays `10.50` and a decimal stays
+  exact. Without it, a number is an `f64`. An app that uses `ekbatan` has it already, through
+  rust_decimal; a consumer with only this crate turns it on itself.
+- **`preserve_order`** keeps an object's keys in their order, as Java does. Without it, they are
+  sorted. It matters only when you print the JSON.
+
+## How it was proven
+
+- **Java's messages.** The readers read whole the Avro and Protobuf messages Java's transforms
+  wrote. On 62 more inputs (cut short, corrupt, foreign, or from other schema versions) they read
+  and refuse what Java's readers do, apart from the seven typed-field refusals above.
+- **This port's rows through Java's transforms.** Rows this port wrote on PostgreSQL, MySQL and
+  MariaDB, encoded by Java's transforms and read back: bytes, a decimal, an instant, a local
+  date-time and an optional field.
+- **End to end.** On PostgreSQL and MySQL: this port's app, Debezium 3.7.0.Final with Java's
+  transforms, Kafka, and all three formats read back.
+
+## See also
+
+- [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out) - choosing a
+  delivery path
+- [`events`](/reference/tables/events/) - the table's columns
+- [Local event handler](/reference/events/local-event-handler/) - handling events inside your
+  own service
