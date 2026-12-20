@@ -362,7 +362,8 @@ Read by `LocalEventHandlerConfig::from_value`.
 | `handling.enabled` | `false` | your wiring's switch: the examples register the two jobs only when it is `true` |
 
 Durations must be positive; batch sizes are whole numbers above 0. A batch size may be written
-as text and `handling.enabled` as `"true"` or `"false"`, so both can come from a variable:
+as text and `handling.enabled` as `"true"` or `"false"` (`"True"` and `"TRUE"` too, as Java
+reads them), so both can come from a variable:
 `"handling": { "enabled": "${HANDLING:-false}" }`. See
 [Local event handler](/reference/events/local-event-handler/#configuration).
 
@@ -414,8 +415,9 @@ value may name environment variables, in the shell's form, as Docker Compose rea
 - **A filled-in value is used as it is** and never read again, so a password holding `$`, `$$`
   or `{` works.
 - **Several in one value** work: `postgres://${HOST}:${PORT:-5432}/wallet`.
-- **A fallback is plain text.** `${A:-${B}}` does not nest as in Compose: with `A` unset it gives
-  the text `${B}`.
+- **A placeholder may sit inside a fallback**, as in Compose, the shell and Spring:
+  `${A:-${B:-x}}` is `A`'s value, else `B`'s, else `x`. The fallback is filled only when it is
+  used, so an unset variable inside an unused one stops nothing; `$$` in it is one `$`.
 - **Only values.** A key cannot come from a variable.
 - **In TOML, and inside `{ }` in YAML, a placeholder is quoted**, as any text is there.
 - To fill variables from somewhere other than the process environment - a test, a secrets
