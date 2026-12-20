@@ -1,0 +1,29 @@
+# Where this port prints something other than Java's keyed-lock probe, on purpose: key, databases
+# (all, or e.g. mysql,mariadb), Rust's value, why; tab-separated. The lock_twins test fails on any
+# other difference, and on a line here whose difference is gone.
+reenter.fast	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+reenter.other_thread_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_x3.outer_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_x3.inner_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_x3.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_x3.after_outer_close.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_once.inner_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_once.outer_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_close_once.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_first.outer_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_first.inner_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_first.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_first.after_inner_close.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+try_reenter_zero_wait.present	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_max_hold_ignored.outer_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_max_hold_ignored.inner_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+inner_max_hold_ignored.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_max_hold_governs.inner_held	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+outer_max_hold_governs.other_can_acquire	all	missing	Rust's locks are not re-entrant (docs/LOCKS-LEDGER.md LK4): a second acquire of a held key waits like any other
+close_twice	all	missing	release() takes the lease, so a second release doesn't compile (the compile_fail doc test on AsyncLease::release); close_twice.other_can_acquire is printed after the one release
+close_from_other_thread.held	all	missing	release() took the lease: there is no lease left to ask; close_from_other_thread.other_can_acquire shows the key is free
+validate.negative_max_hold	all	missing	a Duration can't be negative
+validate.negative_max_wait	all	missing	a Duration can't be negative
+validate.type_blank_key	all	Invalid	Error::Invalid is this port's IllegalArgumentException (src/error.rs)
+interrupt_waiting_acquire	all	missing	a wait is cancelled by dropping its future, which closes its connection (docs/LOCKS-LEDGER.md LK6); there is no thread to interrupt
+backend_down.type	pg	Lock	Error::Lock is this port's LockAcquisitionException (src/error.rs)

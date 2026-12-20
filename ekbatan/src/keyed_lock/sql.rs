@@ -330,16 +330,24 @@ impl SqlKeyedLockProvider {
         let owner = uuid::Uuid::new_v4().as_u64_pair().0 as i64;
         // A wait too long to count (`Duration::MAX`) has no limit, like `acquire`'s.
         let deadline = max_wait.and_then(|wait| Instant::now().checked_add(wait));
+        let mut first = true;
         loop {
             // The round given all the time left is the last: when it times out, the wait is
             // over. Asking again would only repeat MySQL's rounding of it until the clock ran out.
-            let (wait, last) = match deadline {
-                Some(deadline) => {
-                    let left = deadline.saturating_duration_since(Instant::now());
+            // The first round asks for the wait as given, as Java sends it: the time left is a
+            // little less by then, and MySQL rounds 0.499 s to nothing where 0.5 s is a second.
+            let (wait, last) = match (deadline, max_wait) {
+                (Some(deadline), Some(max_wait)) => {
+                    let left = if first {
+                        max_wait
+                    } else {
+                        deadline.saturating_duration_since(Instant::now())
+                    };
                     (left.min(SEGMENT), left <= SEGMENT)
                 }
-                None => (SEGMENT, false),
+                _ => (SEGMENT, false),
             };
+            first = false;
             let unclaimed = UnclaimedRow(
                 (connection.get().dialect() == Dialect::Sqlite)
                     .then(|| (self.provider.clone(), key.to_owned(), hashed, owner)),

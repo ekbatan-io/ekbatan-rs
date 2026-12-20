@@ -86,6 +86,12 @@ mod tests {
         assert_eq!(lock_key_hash("abc") as u64, 0xba7816bf8f01cfea);
         assert_eq!(mysql_name(lock_key_hash("abc")), "ba7816bf8f01cfea");
         assert_eq!(mysql_name(-1), "ffffffffffffffff");
+        // The names Java's lock probe saw held (pg_locks, performance_schema.metadata_locks);
+        // `lock_twins` checks them on the databases.
+        assert_eq!(lock_key_hash("wallet:abc"), -9133792321015084474);
+        assert_eq!(mysql_name(lock_key_hash("wallet:abc")), "813e4046e5b48a46");
+        assert_eq!(lock_key_hash("caf\u{e9}:1"), 8236439431089013590);
+        assert_eq!(mysql_name(lock_key_hash("caf\u{e9}:1")), "724db6062814c356");
     }
 
     /// A pool for a database nobody listens on: anything that reached for a connection fails

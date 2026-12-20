@@ -113,7 +113,22 @@ impl AsyncLease {
         self.state.held.lock().await.is_some()
     }
 
-    /// Releases the lock. Releasing twice is harmless.
+    /// Releases the lock. It takes the lease, so a lease is released once: a second release
+    /// doesn't compile, and can't free a hold taken since. Releasing a lease whose `max_hold`
+    /// passed does nothing.
+    ///
+    /// ```
+    /// async fn done(lease: ekbatan::aio::AsyncLease) {
+    ///     lease.release().await;
+    /// }
+    /// ```
+    ///
+    /// ```compile_fail
+    /// async fn done(lease: ekbatan::aio::AsyncLease) {
+    ///     lease.release().await;
+    ///     lease.release().await; // use of moved value
+    /// }
+    /// ```
     pub async fn release(self) {
         release(&self.state, Why::Released).await;
     }
