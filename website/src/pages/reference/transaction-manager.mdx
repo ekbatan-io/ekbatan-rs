@@ -200,6 +200,9 @@ its own:
 - writing a row the first one has locked waits for a lock its own caller holds - until the
   database's lock timeout.
 
+On SQLite the second `begin()` itself waits: every transaction takes the file's write lock first
+(`BEGIN IMMEDIATE`), so it fails with `database is locked` after `busy_timeout`.
+
 An action run inside your transaction is the same case: the executor opens its own transaction,
 commits it, and that stays committed if yours then rolls back.
 
