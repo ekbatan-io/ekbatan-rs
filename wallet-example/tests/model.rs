@@ -130,3 +130,28 @@ fn events_serialize_with_java_names() {
     assert!(json.get("ownerId").is_some() && json.get("initialBalance").is_some());
     let _: &dyn ModelEvent<Wallet> = &created;
 }
+
+/// At the largest version there is no next one, as in Java: `next_version()` panics with a
+/// message saying so, in every build (plain `+` would wrap negative in a release build), and
+/// the builder's `increase_version()` wraps as Java's `version++` does, so `build()` refuses it
+/// with Java's message. `ActionPlan::update` and the repositories refuse such a row with
+/// `Error::Invalid` first (the `repository` test).
+#[test]
+fn the_largest_version_has_no_next_one() {
+    let last = wallet().copy().version(i64::MAX).build().unwrap();
+    let panicked =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| last.next_version())).unwrap_err();
+    let message = panicked
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        message.contains("version 9223372036854775807 is the largest a version can be"),
+        "{message}"
+    );
+    let wrapped = wallet().copy().version(i64::MAX).increase_version().build();
+    assert!(
+        matches!(&wrapped, Err(Error::Invalid(m)) if m == "version must be greater than or equal to 1"),
+        "{wrapped:?}"
+    );
+}

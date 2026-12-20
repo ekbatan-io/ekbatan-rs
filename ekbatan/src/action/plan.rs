@@ -37,6 +37,7 @@ impl ActionPlan {
     /// Stages one for update. Returns it at `version + 1`, as it will be once written, so the
     /// action can go on from there, and without its events, as `add`.
     pub fn update<E: Persistable>(&mut self, persistable: E) -> Result<E, Error> {
+        crate::domain::check_next_version(&persistable)?;
         let next = persistable.next_version().without_events();
         self.changes_mut::<E>().update(persistable)?;
         Ok(next)

@@ -216,6 +216,76 @@ async fn run_scenario(cluster: &common::Cluster) {
 
     java_methods(&wallets, dialect).await;
     notifications(&NotificationRepository::new(registry.clone()), cluster).await;
+    largest_version(&wallets, cluster).await;
+}
+
+/// A row at the largest version, `i64::MAX`, has no next version: every update is refused with
+/// `Error::Invalid` before any SQL, the same on every database, and the row stays as it was.
+/// Before, one row's update panicked on `current_version + 1` (debug) or wrote `i64::MIN`
+/// (release), and several rows' `version + 1` failed in each database's words, or became a
+/// floating-point number on SQLite. Java refuses it in `nextVersion()`.
+async fn largest_version(wallets: &WalletRepository, cluster: &common::Cluster) {
+    let dialect = cluster.dialect;
+    let owner = Uuid::new_v4();
+    let at_max = |wallet: Wallet| wallet.copy().version(i64::MAX).build().unwrap();
+    let last = at_max(open(GLOBAL, owner, "EUR", Decimal::ONE));
+    let other = at_max(open(GLOBAL, owner, "EUR", Decimal::TWO));
+    wallets.add(None, &last).await.unwrap();
+    wallets.add(None, &other).await.unwrap();
+    let richer = |wallet: &Wallet| {
+        wallet
+            .copy()
+            .balance(*wallet.balance() + Decimal::TEN)
+            .build()
+            .unwrap()
+    };
+    let refused = |result: Result<(), Error>, call: &str| match result {
+        Err(Error::Invalid(message)) => assert!(
+            message.contains("is at version 9223372036854775807, the largest a version can be"),
+            "{call}: {message}"
+        ),
+        other => panic!("{call}: {other:?}"),
+    };
+    refused(
+        wallets.update(None, &richer(&last)).await.map(drop),
+        "update",
+    );
+    refused(
+        wallets.update_no_result(None, &richer(&last)).await,
+        "update_no_result",
+    );
+    let both = [richer(&last), richer(&other)];
+    refused(
+        wallets.update_all(None, &both).await.map(drop),
+        "update_all",
+    );
+    refused(
+        wallets.update_all_no_result(None, &both).await,
+        "update_all_no_result",
+    );
+    let mut plan = ekbatan::action::ActionPlan::new();
+    refused(plan.update(richer(&last)).map(drop), "ActionPlan::update");
+    for wallet in [&last, &other] {
+        assert_eq!(&wallets.get_by_id(wallet.id()).await.unwrap(), wallet);
+    }
+    if dialect == Dialect::Sqlite {
+        let kind = cluster
+            .shard(GLOBAL)
+            .server
+            .texts(
+                &cluster.shard(GLOBAL).database,
+                &format!(
+                    "SELECT typeof(version) FROM wallets WHERE id = '{}'",
+                    last.id().uuid()
+                ),
+            )
+            .await;
+        assert_eq!(kind, ["integer"]);
+    }
+    println!(
+        "[{dialect:?}] version {}: every update refused before any SQL, the row unchanged",
+        i64::MAX
+    );
 }
 
 /// Each of Java's repository methods, on wallets of a fresh owner.

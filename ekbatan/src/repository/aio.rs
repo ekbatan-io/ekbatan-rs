@@ -9,6 +9,7 @@ use opentelemetry::KeyValue;
 use uuid::Uuid;
 
 use crate::aio::{AsyncDb, AsyncDbs, AsyncTransaction};
+use crate::domain::check_next_version;
 use crate::repository::IdOf;
 use crate::repository::{Condition, TableRecord, rows_per_statement};
 use crate::telemetry::Span;
@@ -205,6 +206,7 @@ pub trait AsyncRepository: AbstractRepository {
         model: &Self::Persistable,
     ) -> impl Future<Output = Result<Self::Persistable, Error>> + Send {
         async move {
+            check_next_version(model)?;
             let stale = || Error::StaleRecord {
                 table: Self::Record::TABLE.to_owned(),
                 id: model.id().uuid().to_string(),
@@ -238,6 +240,7 @@ pub trait AsyncRepository: AbstractRepository {
         model: &Self::Persistable,
     ) -> impl Future<Output = Result<(), Error>> + Send {
         async move {
+            check_next_version(model)?;
             let record = Self::to_record(model);
             let mut db = self.tx_db_else_db(tx, model.id())?;
             match Self::Record::update(&mut db, &record, model.id().uuid(), model.version()).await?
@@ -268,6 +271,7 @@ pub trait AsyncRepository: AbstractRepository {
                 [model] => return Ok(vec![self.update(tx, model).await?]),
                 _ => {}
             }
+            models.iter().try_for_each(check_next_version)?;
             let stale = |updated: usize| Error::StaleRecords {
                 table: Self::Record::TABLE.to_owned(),
                 expected: models.len(),
@@ -301,6 +305,7 @@ pub trait AsyncRepository: AbstractRepository {
             if models.is_empty() {
                 return Ok(());
             }
+            models.iter().try_for_each(check_next_version)?;
             let span = batch_span::<Self>("BATCH_UPDATE", models.len());
             let written = async {
                 if let [model] = models {

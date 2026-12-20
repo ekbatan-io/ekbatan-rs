@@ -58,7 +58,7 @@ impl<M: Model> ModelBase<M> {
     /// The next version: same values and events, version + 1. Java's `nextVersion()`.
     pub fn next_version(&self) -> Self {
         ModelBase {
-            version: self.version + 1,
+            version: super::next_version_number(self.version),
             ..self.clone()
         }
     }

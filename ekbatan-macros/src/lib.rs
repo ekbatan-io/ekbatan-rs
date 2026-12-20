@@ -299,7 +299,8 @@ fn expand_persistable(
             }
 
             pub fn increase_version(mut self) -> Self {
-                self.base.version = self.base.version.map(|version| version + 1);
+                // As Java's `version++`: past the largest it wraps, and `build()` refuses it.
+                self.base.version = self.base.version.map(|version| version.wrapping_add(1));
                 self
             }
 

@@ -40,7 +40,7 @@ impl<E: Entity> EntityBase<E> {
     /// The next version. Java's `nextVersion()`.
     pub fn next_version(&self) -> Self {
         EntityBase {
-            version: self.version + 1,
+            version: super::next_version_number(self.version),
             ..self.clone()
         }
     }

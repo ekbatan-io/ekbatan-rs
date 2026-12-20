@@ -52,6 +52,36 @@ pub trait Persistable: Clone + Send + Sync + 'static {
     }
 }
 
+/// Refuses an update of a row at the largest version, `i64::MAX`: it has no next version. Java's
+/// `nextVersion()` refuses it too (its long wraps negative and the builder refuses that). Here it
+/// is refused before any SQL, the same on every database. Without it, one row's next version,
+/// worked out here, would panic in a debug build and be written as `i64::MIN` in a release one;
+/// several rows' `version + 1`, worked out by the database, would fail on PostgreSQL, MySQL and
+/// MariaDB each in its own words and be stored as a floating-point number by SQLite.
+pub(crate) fn check_next_version<P: Persistable>(persistable: &P) -> Result<(), Error> {
+    if persistable.version() == i64::MAX {
+        return Err(Error::Invalid(format!(
+            "{} {} is at version {}, the largest a version can be: it can't be updated again",
+            P::model_name(),
+            persistable.id(),
+            i64::MAX
+        )));
+    }
+    Ok(())
+}
+
+/// `version + 1`, for `next_version()`, which has no way to refuse: at `i64::MAX` it panics, the
+/// same in every build (plain `+` would wrap negative in a release build). `ActionPlan::update`
+/// and the repositories refuse such a row with [`Error::Invalid`] before it gets here.
+pub(crate) fn next_version_number(version: i64) -> i64 {
+    version.checked_add(1).unwrap_or_else(|| {
+        panic!(
+            "version {version} is the largest a version can be: it has no next version \
+             (ActionPlan::update and the repositories refuse it with Error::Invalid)"
+        )
+    })
+}
+
 /// An id: a UUID that may know its shard. Java's `ModelId`.
 pub trait ModelId:
     ShardKey + Clone + Eq + fmt::Debug + fmt::Display + Send + Sync + 'static
