@@ -67,11 +67,12 @@ impl LocalEventHandlerConfig {
                                 "{path}.{key} means nothing here; known keys: enabled"
                             )));
                         }
+                        // Text as Java reads it (Jackson's spellings): a templated file quotes it.
                         config.handling_enabled = value
                             .as_bool()
-                            .or_else(|| match value.as_str() {
-                                Some("true") => Some(true),
-                                Some("false") => Some(false),
+                            .or_else(|| match value.as_str().map(str::trim) {
+                                Some("true" | "True" | "TRUE") => Some(true),
+                                Some("false" | "False" | "FALSE") => Some(false),
                                 _ => None,
                             })
                             .ok_or_else(|| {

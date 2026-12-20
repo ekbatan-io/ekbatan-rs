@@ -313,9 +313,124 @@ fn a_fallback_is_used_when_the_variable_is_unset_or_empty() {
     }
 }
 
+/// A placeholder inside a fallback, as the shell and Docker Compose read it (and Spring its own
+/// form): `${A:-${B:-x}}` is A's value, else B's, else `x`. Never a stray `}` or an unfilled
+/// `${B:-x}` with no error. The fallback is filled only when it is used, so an unset variable in
+/// an unused one stops nothing.
+#[test]
+fn a_placeholder_inside_a_fallback_is_filled_when_the_fallback_is_used() {
+    let namespace = |text: &str, vars: &[(&str, &str)]| {
+        let mut tree = sharded_example();
+        tree["ekbatan"]["namespace"] = json!(text);
+        let mut vars = vars.to_vec();
+        vars.push(("DB_PASSWORD", PASSWORD));
+        EkbatanConfig::from_tree_with_env(&tree, &env(&vars))
+            .map(|config| config.namespace.unwrap())
+            .map_err(|e| e.to_string())
+    };
+    for (vars, filled) in [
+        (vec![("A", "a")], "a"),
+        (vec![("A", "a"), ("B", "b")], "a"),
+        (vec![("B", "b")], "b"),
+        (vec![("A", ""), ("B", "b")], "b"),
+        (vec![], "x"),
+        (vec![("A", ""), ("B", "")], "x"),
+    ] {
+        assert_eq!(
+            namespace("${A:-${B:-x}}", &vars).unwrap(),
+            filled,
+            "{vars:?}"
+        );
+    }
+    assert_eq!(
+        namespace("pre-${A:-${B:-${C:-deep}}}-post", &[]).unwrap(),
+        "pre-deep-post"
+    );
+    assert_eq!(
+        namespace("pre-${A:-${B:-${C:-deep}}}-post", &[("C", "c")]).unwrap(),
+        "pre-c-post"
+    );
+    assert_eq!(
+        namespace("${A:-x}}", &[]).unwrap(),
+        "x}",
+        "a `}}` after one is text"
+    );
+    assert_eq!(
+        namespace("${A:-$${B}}", &[]).unwrap(),
+        "${B}",
+        "`$$` is still one `$`"
+    );
+    assert_eq!(namespace("${A:-${UNSET}}", &[("A", "a")]).unwrap(), "a");
+    let unset = namespace("${A:-${UNSET}}", &[]).unwrap_err();
+    assert!(
+        unset.contains("ekbatan.namespace uses ${UNSET}, which is not set"),
+        "{unset}"
+    );
+    let unclosed = namespace("${A:-${B:-x}", &[]).unwrap_err();
+    assert!(
+        unclosed.contains("has a ${ with no closing }"),
+        "{unclosed}"
+    );
+    let spring = namespace("${A:-${B:secret-fallback}}", &[]).unwrap_err();
+    assert!(spring.contains("Spring's form"), "{spring}");
+    assert!(!spring.contains("secret-fallback"), "{spring}");
+}
+
+/// A number or a flag written as text, as Helm and envsubst templates quote them: read as Java
+/// reads it (Spring hands Ekbatan the text, Jackson reads `"20"` as 20 and `"true"`, `"True"` or
+/// `"TRUE"` as true). Other words stay refused, loudly.
+#[test]
+fn a_quoted_number_or_flag_is_read_as_java_reads_it() {
+    let mut tree = sharded_example();
+    tree["ekbatan"]["sharding"]["groups"][0]["members"][0]["configs"]["primaryConfig"]["maximumPoolSize"] =
+        json!("20");
+    let config = read(&tree).unwrap();
+    let primary = config
+        .sharding
+        .unwrap()
+        .member(ShardIdentifier::DEFAULT)
+        .unwrap()
+        .primary_config()
+        .clone();
+    assert_eq!(primary.maximum_pool_size, 20);
+    let enabled = |value: Value| {
+        ekbatan::local_event_handler::LocalEventHandlerConfig::from_value(
+            &json!({ "handling": { "enabled": value } }),
+        )
+        .map(|config| config.handling_enabled)
+        .map_err(|e| e.to_string())
+    };
+    for (value, flag) in [
+        (json!(true), true),
+        (json!("true"), true),
+        (json!("True"), true),
+        (json!("TRUE"), true),
+        (json!(false), false),
+        (json!("false"), false),
+        (json!("False"), false),
+        (json!("FALSE"), false),
+    ] {
+        assert_eq!(enabled(value.clone()).unwrap(), flag, "{value}");
+    }
+    for value in [
+        json!("yes"),
+        json!("on"),
+        json!("1"),
+        json!(1),
+        json!("tRuE"),
+    ] {
+        let refused = enabled(value.clone()).unwrap_err();
+        assert!(
+            refused.contains("must be true or false"),
+            "{value}: {refused}"
+        );
+    }
+}
+
 /// `$$` is one literal `$`, as Docker Compose and OpenTelemetry's config files read it (the
-/// cases are the OpenTelemetry spec's own); a filled-in value is never read again, so a `$$` in a
-/// variable's value stays as it is.
+/// cases are the OpenTelemetry spec's own, but for a fallback: it is filled as in Compose, not
+/// kept as plain text); a filled-in value is never read again, so a `$$` in a variable's value
+/// stays as it is.
 #[test]
 fn a_double_dollar_is_one_literal_dollar() {
     let filled = |password: &str| {
@@ -347,8 +462,9 @@ fn a_double_dollar_is_one_literal_dollar() {
         ("$$${VALUE}", "$value"),
         ("$$$${VALUE}", "$${VALUE}"),
         ("${ESCAPED}", "value$$"),
-        ("${UNSET:-fall$$back}", "fall$$back"),
-        ("${UNSET:-${VALUE}}", "${VALUE}"),
+        ("${UNSET:-fall$$back}", "fall$back"),
+        ("${UNSET:-${VALUE}}", "value"),
+        ("${UNSET:-$${VALUE}}", "${VALUE}"),
     ] {
         assert_eq!(filled(written), read, "{written}");
     }

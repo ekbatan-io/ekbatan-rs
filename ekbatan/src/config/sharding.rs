@@ -424,8 +424,10 @@ impl Reader<'_> {
     /// is `fallback` when `NAME` is unset or empty. Spring's `${NAME:fallback}`, the shell's other
     /// forms (`${NAME-x}`, `${NAME:?x}`, ...) and a name that is not letters, digits and `_` are
     /// refused, naming the variable but never the fallback, which may be a secret. `$$` is one
-    /// literal `$`, as in Compose and OpenTelemetry's config files. A filled-in value is used as it
-    /// is and never read again.
+    /// literal `$`, as in Compose and OpenTelemetry's config files. A placeholder may sit inside a
+    /// fallback, `${A:-${B:-x}}`, as the shell reads it: the braces are matched, and the fallback
+    /// is filled when it is used (only then, so an unset variable in an unused one stops nothing).
+    /// A variable's value is used as it is and never read again.
     fn fill(&self, text: &str, path: &str) -> Result<String, Error> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -436,7 +438,7 @@ impl Reader<'_> {
                 out.push('$');
                 rest = literal;
             } else if let Some(open) = after.strip_prefix("${") {
-                let Some(close) = open.find('}') else {
+                let Some(close) = closing_brace(open) else {
                     return Err(Error::Config(format!(
                         "{path} has a ${{ with no closing }}"
                     )));
@@ -483,7 +485,7 @@ impl Reader<'_> {
                     (self.env)(name).filter(|value| fallback.is_none() || !value.is_empty());
                 match (value, fallback) {
                     (Some(value), _) => out.push_str(&value),
-                    (None, Some(fallback)) => out.push_str(fallback),
+                    (None, Some(fallback)) => out.push_str(&self.fill(fallback, path)?),
                     (None, None) => {
                         return Err(Error::Config(format!(
                             "{path} uses ${{{name}}}, which is not set and has no fallback \
@@ -755,4 +757,26 @@ pub(super) fn message(error: Error) -> String {
         Error::Config(message) => message,
         other => other.to_string(),
     }
+}
+
+/// Where the `}` closing a placeholder is in `open`, the text after its `${`: a `${` inside opens
+/// one more, which its own `}` closes, and `$$` is a literal `$`, as the shell matches them.
+fn closing_brace(open: &str) -> Option<usize> {
+    let bytes = open.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1)) {
+            (b'$', Some(b'$')) => i += 1,
+            (b'$', Some(b'{')) => {
+                depth += 1;
+                i += 1;
+            }
+            (b'}', _) if depth == 0 => return Some(i),
+            (b'}', _) => depth -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
