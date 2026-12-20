@@ -66,7 +66,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | C12 | a batch's handlers run in parallel, blocking handlers too | SC dispatch, EKB-0204 | the twin's `c.max_concurrent_handlers`: 1 before, Java's 5 after, on all three (each delivery in a task of its own) | done (EKB-0190) |
 | C13 | log lines as Java's: a handler's failure, a panic, `DISCARDED n ...` | R2-N3 | twin `n.*`: DISCARDED now as Java's (`PT24H`); a panic at ERROR and a missing handler as a failed delivery, both in Rust's words (listed: Rust names no exception class) | done (EKB-0190) |
 | C14 | metric names, units and attributes | R2-N3 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `metric.*` | done |
-| C15 | Java's `BaseLocalEventHandlerIntegrationTest` scenarios, ported, on the four databases | port tests | test names | todo |
+| C15 | Java's `BaseLocalEventHandlerIntegrationTest` scenarios, ported, on the four databases | port tests | `wallet-example/tests/local_event_handler_ported.rs`: Java's 10 scenarios by name on PostgreSQL, MySQL, MariaDB and SQLite, two shards each, plus Rust's own: three blocking handlers of one batch run at once, and a blocking handler on a current-thread runtime (fails with the old always-`block_in_place` impl: "can call blocking only when running on the multi-threaded runtime"); 5 passed, three runs in a row; mutation: judging expiry by the time before the handler ran fails the slow-handler scenario | done (EKB-0196) |
 | C16 | defaults: batches 200 and 100, poll delays, job names | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `c.default_*`, `j.*` | done |
 
 ## D. Docs

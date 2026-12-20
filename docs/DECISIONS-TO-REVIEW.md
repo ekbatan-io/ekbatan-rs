@@ -2942,3 +2942,10 @@ Java's recorded lines on every run.
    them, so this action still writes each once. Listed in the twin's known differences.
    Not taken: Java's behaviour; clearing events in `next_version` (a model's own API, which
    Java's `nextVersion` keeps).
+5. **A blocking handler runs with `block_in_place`, or in place on a current-thread runtime;
+   not on `spawn_blocking` as the plan said.** Each delivery already runs in a task of its own
+   (EKB-0190), so on a multi-thread runtime `block_in_place` lets the others go on while it
+   blocks (the port shows three at once). `spawn_blocking` would need the handler and its event
+   to be `'static` and moved to another thread, a bigger change to the handler trait for the
+   same result. On a current-thread runtime `block_in_place` panics; there the handler now runs
+   in place, one at a time (a test shows the old panic).
