@@ -2928,12 +2928,20 @@ Java's recorded lines on every run.
    not with `INSERT OR IGNORE` as the plan said: `OR IGNORE` would also drop a row that breaks a
    `NOT NULL` or `CHECK` rule without a word. MySQL and MariaDB use `INSERT IGNORE`, Java's
    (jOOQ's `onConflictDoNothing` there).
-3. **Only `#[model_event]` implements `AnyModelEvent`** (a hidden supertrait the macro writes).
-   A run showed the problem: an event written by hand that overrode `event_type` was logged
-   under its own name and reached no handler, without a word. Not taken: keeping the trait open
-   and making only the name unchangeable (a separate trait with a blanket impl): it would still
-   let a hand-written event skip the macro's other rules (named fields, no `modelId` key, Java's
-   JSON).
+3. **An event's name always comes from its type; events may be written by hand (decided by the
+   user, 2026-12-20, replacing EKB-0193's seal).** A run showed the problem: an event written by
+   hand that overrode `event_type` was logged under its own name and reached no handler, without
+   a word. EKB-0193 let only `#[model_event]` implement `AnyModelEvent` (a hidden supertrait).
+   The user asked for a check at compile time that would allow both the macro and an impl by
+   hand. Comparing a written name with the type's name can't be done while compiling (stable
+   Rust 1.99.1: "`std::any::type_name` is not yet stable as a const fn"), so the name is not
+   written at all: `event_type`, `type_path` and `as_any` moved to `EventTypeInfo`, which
+   Ekbatan implements for every `AnyModelEvent`, so an impl of an app's own conflicts with it
+   (E0119), and writing `event_type` in `impl AnyModelEvent` is E0407. This is Java's rule (the
+   simple class name, which nothing overrides) and Python's (a class that defines `event_type`
+   is refused when it is defined). A hand-written event writes its own JSON, as a Java event's
+   Jackson annotations can change its JSON; the event log still refuses JSON that isn't an
+   object or has its own `modelId` / `modelName`, at write time.
 4. **The plan hands models back with their events, as Java's and Python's do (decided by the
    user, 2026-12-20, reversing EKB-0194).** The twin shows Java writing a model's old events
    again when one action's returned model is handed as it is to the next action

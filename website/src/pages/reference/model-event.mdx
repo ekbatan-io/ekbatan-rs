@@ -21,8 +21,7 @@ pub struct WalletMoneyDepositedEvent {
 
 - `#[derive(Clone, Debug, Serialize, Deserialize)]`, with serde's
   `#[serde(rename_all = "camelCase")]`. Don't derive these yourself.
-- `impl AnyModelEvent`: what every event can do, whatever its model. Only the macro
-  implements it, so an event is always named by its type, the name its handlers subscribe by.
+- `impl AnyModelEvent`: what every event can do, whatever its model: write its JSON.
 - `impl ModelEvent<Wallet>`: what lets `with_event` on a `Wallet` take it.
 
 The struct can't have generic parameters. Its field types must implement serde's `Serialize`
@@ -50,17 +49,59 @@ its named fields.
 
 ```rust
 // ekbatan::AnyModelEvent
-pub trait AnyModelEvent: fmt::Debug + Send + Sync + 'static {
+pub trait AnyModelEvent: EventTypeInfo + fmt::Debug + Send + Sync + 'static {
+    fn to_json(&self) -> Result<String, Error>;
+}
+
+// ekbatan::EventTypeInfo: Ekbatan implements it for every event
+pub trait EventTypeInfo {
     fn event_type(&self) -> &'static str;   // "WalletMoneyDepositedEvent"
     fn type_path(&self) -> &'static str;    // the full path, module included
-    fn to_json(&self) -> Result<String, Error>;
     fn as_any(&self) -> &dyn std::any::Any;
 }
 ```
 
-`ekbatan::event_type_name::<WalletMoneyDepositedEvent>()` gives the same name as `event_type()`,
-from the type alone. An `impl AnyModelEvent` written by hand doesn't compile: one that named
-itself otherwise than its type would be written under a name no handler subscribes to.
+An event is named by its struct, as a Java event is by its class: `event_type()` is the
+struct's name, and its handlers subscribe by that name.
+`ekbatan::event_type_name::<WalletMoneyDepositedEvent>()` gives the same name from the type
+alone. Ekbatan implements `EventTypeInfo` for every event, and an impl of your own doesn't
+compile, so no event can be written under another name. To change the name, rename the struct.
+
+### Without the macro
+
+An event can also be written by hand, as a Java event class is. Write what the macro would:
+
+```rust
+use ekbatan::{AnyModelEvent, ModelEvent};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WalletNoteAddedEvent {
+    pub note_text: String,
+}
+
+impl AnyModelEvent for WalletNoteAddedEvent {
+    fn to_json(&self) -> Result<String, ekbatan::Error> {
+        ekbatan::json::to_string(self)
+    }
+}
+
+impl ModelEvent<Wallet> for WalletNoteAddedEvent {}
+```
+
+It is named by its type all the same: there is no `event_type` for it to write. What the macro
+checks or adds is then yours to get right:
+
+- **Java's keys**: `rename_all = "camelCase"`, so `note_text` is written `noteText`.
+- **Java's form for some types**: the macro adds `#[serde(with = "ekbatan::json::bytes")]` to a
+  `Vec<u8>` field, and `ekbatan::json::local_date_time`, `local_time` or `offset_date_time` to a
+  `NaiveDateTime`, `NaiveTime` or `DateTime<FixedOffset>` field, in an `Option` too. Without
+  them, bytes are written as a list of numbers and times not as Java writes them.
+- **An object of its fields**, with no key of its own named `modelId` or `modelName`. JSON that
+  isn't an object, or that has one of those keys, fails the write with `Error::Invalid`, and the
+  action's changes on that shard roll back.
+- **`Deserialize`**, so a handler can read the event back.
 
 ## Writing a good event
 
