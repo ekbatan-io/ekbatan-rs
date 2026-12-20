@@ -63,8 +63,8 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | C9 | outcomes written one UPDATE per bucket, each on its own, in Java's order | BP-D 21 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `t.outcome_write_failed.*` | done |
 | C10 | a row whose handler is gone is a failed attempt, with Java's message | DR 73 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `e.round*.ghost`; its log line is C13 | done |
 | C11 | an alias drains rows written under the old name | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `e.alias.*` | done |
-| C12 | a batch's handlers run in parallel, blocking handlers too | SC dispatch, EKB-0204 | the most handlers seen running at once, before and after | todo |
-| C13 | log lines as Java's: a handler's failure, a panic, `DISCARDED n ...` | R2-N3 | twin | todo |
+| C12 | a batch's handlers run in parallel, blocking handlers too | SC dispatch, EKB-0204 | the twin's `c.max_concurrent_handlers`: 1 before, Java's 5 after, on all three (each delivery in a task of its own) | done (EKB-0190) |
+| C13 | log lines as Java's: a handler's failure, a panic, `DISCARDED n ...` | R2-N3 | twin `n.*`: DISCARDED now as Java's (`PT24H`); a panic at ERROR and a missing handler as a failed delivery, both in Rust's words (listed: Rust names no exception class) | done (EKB-0190) |
 | C14 | metric names, units and attributes | R2-N3 | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `metric.*` | done |
 | C15 | Java's `BaseLocalEventHandlerIntegrationTest` scenarios, ported, on the four databases | port tests | test names | todo |
 | C16 | defaults: batches 200 and 100, poll delays, job names | BP-D | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `c.default_*`, `j.*` | done |

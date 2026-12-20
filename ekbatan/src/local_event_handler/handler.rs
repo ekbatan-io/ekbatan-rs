@@ -116,8 +116,8 @@ impl EventHandlerRegistry {
         self.subscribers.is_empty()
     }
 
-    pub(crate) fn handler_for(&self, name: &str) -> Option<&dyn AnyEventHandler> {
-        self.by_name.get(name).map(|h| &**h)
+    pub(crate) fn handler_for(&self, name: &str) -> Option<Arc<dyn AnyEventHandler>> {
+        self.by_name.get(name).cloned()
     }
 }
 
@@ -283,9 +283,9 @@ mod tests {
 
     /// Whether two lookup names lead to one handler.
     fn same(registry: &EventHandlerRegistry, a: &str, b: &str) -> bool {
-        std::ptr::addr_eq(
-            registry.handler_for(a).expect("a handler"),
-            registry.handler_for(b).expect("a handler"),
+        Arc::ptr_eq(
+            &registry.handler_for(a).expect("a handler"),
+            &registry.handler_for(b).expect("a handler"),
         )
     }
 

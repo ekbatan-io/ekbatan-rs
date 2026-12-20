@@ -37,7 +37,16 @@ impl<H: EventHandler> AsyncEventHandler for H {
         EventHandler::aliases(self)
     }
 
+    /// On a multi-thread runtime the handler blocks its worker, which tokio replaces meanwhile
+    /// (`block_in_place`); the event handling job runs each delivery in a task of its own, so the
+    /// handlers of one batch run side by side. A current-thread runtime has no worker to spare:
+    /// there it runs in place, one at a time.
     async fn handle(&self, envelope: EventEnvelope<H::Event>) -> Result<(), Error> {
-        tokio::task::block_in_place(|| EventHandler::handle(self, envelope))
+        match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
+            Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
+                tokio::task::block_in_place(|| EventHandler::handle(self, envelope))
+            }
+            _ => EventHandler::handle(self, envelope),
+        }
     }
 }

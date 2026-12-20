@@ -246,7 +246,10 @@ async fn run(dialect: Dialect) {
     cluster
         .run_sql(
             MEXICO,
-            &format!("UPDATE {} SET delivered = FALSE", eventlog_table(dialect, "events")),
+            &format!(
+                "UPDATE {} SET delivered = FALSE",
+                eventlog_table(dialect, "events")
+            ),
         )
         .await;
     assert!(fanout.drain_one_round().await.unwrap());

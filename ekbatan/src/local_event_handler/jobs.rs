@@ -4,19 +4,20 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::FutureExt;
+use futures_util::FutureExt as _;
 use futures_util::future::join_all;
 use opentelemetry::KeyValue;
-use tracing::{error, warn};
+use tracing::{Instrument as _, error, warn};
 use uuid::Uuid;
 
-use super::handler::EventHandlerRegistry;
+use super::handler::{AnyEventHandler, EventHandlerRegistry};
 use super::notification::{EventNotification, EventNotificationRepository, EventNotificationState};
 use crate::action::EventEntityRepository;
 use crate::aio::AsyncDatabaseRegistry;
 use crate::aio::AsyncDistributedJob;
-use crate::distributed_jobs::{ExecutionContext, FixedDelay, IntoSchedule};
-use crate::telemetry::local_event_handler_meter;
+use crate::distributed_jobs::{ExecutionContext, FixedDelay, IntoSchedule, java_duration};
+use crate::error::panic_message;
+use crate::telemetry::{FutureExt as _, local_event_handler_meter};
 use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
 
 const BASE: Duration = Duration::from_secs(30);
@@ -310,10 +311,33 @@ impl EventHandlingJob {
         let (preflight_expired, to_invoke): (Vec<_>, Vec<_>) = notifications
             .iter()
             .partition(|n| now > plus(n.event_date, self.retention_window));
-        let outcomes = join_all(to_invoke.iter().map(|n| self.invoke(n))).await;
+        // Each delivery runs in a task of its own, as each of Java's runs on a virtual thread of
+        // its own: a blocking handler holds up its own delivery, not its batch.
+        let tasks: Vec<_> = to_invoke
+            .iter()
+            .map(|n| {
+                let handler = self.event_handler_registry.handler_for(&n.handler_name);
+                let n = (*n).clone();
+                tokio::spawn(
+                    async move { invoke(handler, &n).await }
+                        .instrument(tracing::Span::current())
+                        .with_current_context(),
+                )
+            })
+            .collect();
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
-        for (n, ok) in to_invoke.iter().zip(outcomes) {
+        for (n, task) in to_invoke.iter().zip(tasks) {
+            // A task that ended without an answer (its runtime shut down) is a failed delivery,
+            // as Java records a fork that died.
+            let ok = task.await.unwrap_or_else(|died| {
+                error!(
+                    "Handler '{}' died while processing event {} (attempts={}); recording FAILED: \
+                     {died}",
+                    n.handler_name, n.event_id, n.attempts
+                );
+                false
+            });
             if ok {
                 succeeded.push(*n);
             } else {
@@ -410,56 +434,6 @@ impl EventHandlingJob {
         Ok(notifications.len())
     }
 
-    /// Runs one notification's handler, timing it (`ekbatan.events.handler.duration`, by handler
-    /// and `succeeded` / `failed`; wall-clock time, not the injected clock). True on success.
-    async fn invoke(&self, n: &EventNotification) -> bool {
-        let started = std::time::Instant::now();
-        let ok = self.invoke_handler(n).await;
-        local_event_handler_meter()
-            .f64_histogram("ekbatan.events.handler.duration")
-            .with_description("Wall-clock duration of a single event-handler invocation")
-            .with_unit("s")
-            .build()
-            .record(
-                started.elapsed().as_secs_f64(),
-                &[
-                    KeyValue::new("handler", n.handler_name.clone()),
-                    KeyValue::new("outcome", if ok { "succeeded" } else { "failed" }),
-                ],
-            );
-        ok
-    }
-
-    async fn invoke_handler(&self, n: &EventNotification) -> bool {
-        let Some(handler) = self.event_handler_registry.handler_for(&n.handler_name) else {
-            warn!(
-                "No handler registered with name: {} (event {})",
-                n.handler_name, n.event_id
-            );
-            return false;
-        };
-        // A panicking handler is a failed delivery, retried with backoff, as an `Err` is.
-        let handled = std::panic::AssertUnwindSafe(handler.handle(n))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| {
-                Err(Error::from_panic(
-                    &format!("handler '{}'", n.handler_name),
-                    panic,
-                ))
-            });
-        match handled {
-            Ok(()) => true,
-            Err(e) => {
-                warn!(
-                    "Handler '{}' failed while processing event {} (attempts={}): {e}",
-                    n.handler_name, n.event_id, n.attempts
-                );
-                false
-            }
-        }
-    }
-
     fn log_discarded(&self, rows: &[&EventNotification], reason: &str) {
         let mut by_handler: BTreeMap<&str, Vec<&&EventNotification>> = BTreeMap::new();
         for n in rows {
@@ -468,12 +442,68 @@ impl EventHandlingJob {
         for (handler, discarded) in by_handler {
             error!(
                 "DISCARDED {} event notification(s) for handler '{handler}' - each {reason} \
-                 ({:?}). These events will never be delivered. Example event: {} (attempts={}).",
+                 ({}). These events will never be delivered. Example event: {} (attempts={}).",
                 discarded.len(),
-                self.retention_window,
+                java_duration(self.retention_window),
                 discarded[0].event_id,
                 discarded[0].attempts
             );
+        }
+    }
+}
+
+/// Runs one notification's handler, timing it (`ekbatan.events.handler.duration`, by handler
+/// and `succeeded` / `failed`; wall-clock time, not the injected clock). True on success.
+async fn invoke(handler: Option<Arc<dyn AnyEventHandler>>, n: &EventNotification) -> bool {
+    let started = std::time::Instant::now();
+    let ok = invoke_handler(handler, n).await;
+    local_event_handler_meter()
+        .f64_histogram("ekbatan.events.handler.duration")
+        .with_description("Wall-clock duration of a single event-handler invocation")
+        .with_unit("s")
+        .build()
+        .record(
+            started.elapsed().as_secs_f64(),
+            &[
+                KeyValue::new("handler", n.handler_name.clone()),
+                KeyValue::new("outcome", if ok { "succeeded" } else { "failed" }),
+            ],
+        );
+    ok
+}
+
+/// Java's lines: a failure at WARN; a panic, Rust's `Error` (a bug, not a failure the handler
+/// reports), at ERROR; a row whose handler is gone is a failure of that handler.
+async fn invoke_handler(handler: Option<Arc<dyn AnyEventHandler>>, n: &EventNotification) -> bool {
+    let failed = |message: &dyn std::fmt::Display| {
+        warn!(
+            "Handler '{}' failed while processing event {} (attempts={}): {message}",
+            n.handler_name, n.event_id, n.attempts
+        );
+        false
+    };
+    let Some(handler) = handler else {
+        return failed(&format!(
+            "No handler registered with name: {} (event {})",
+            n.handler_name, n.event_id
+        ));
+    };
+    // A panicking handler is a failed delivery, retried with backoff, as an `Err` is.
+    match std::panic::AssertUnwindSafe(handler.handle(n))
+        .catch_unwind()
+        .await
+    {
+        Ok(Ok(())) => true,
+        Ok(Err(e)) => failed(&e),
+        Err(panic) => {
+            error!(
+                "Handler '{}' panicked while processing event {} (attempts={}): {}",
+                n.handler_name,
+                n.event_id,
+                n.attempts,
+                panic_message(&*panic)
+            );
+            false
         }
     }
 }

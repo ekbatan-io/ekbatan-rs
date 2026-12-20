@@ -88,6 +88,33 @@ pub fn parse_iso_duration(text: &str) -> Option<Duration> {
     iso_nanos(text).and_then(non_negative)
 }
 
+/// `duration` as Java's `Duration.toString()` writes it: `PT24H`, `PT1.5S`, `PT0S`. Log lines
+/// name durations this way, as Java's do and as the settings are written.
+pub(crate) fn java_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let nanos = duration.subsec_nanos();
+    if seconds == 0 && nanos == 0 {
+        return "PT0S".to_owned();
+    }
+    let (hours, minutes, secs) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    let mut out = String::from("PT");
+    if hours != 0 {
+        out.push_str(&format!("{hours}H"));
+    }
+    if minutes != 0 {
+        out.push_str(&format!("{minutes}M"));
+    }
+    if secs != 0 || nanos != 0 {
+        out.push_str(&secs.to_string());
+        if nanos != 0 {
+            out.push('.');
+            out.push_str(format!("{nanos:09}").trim_end_matches('0'));
+        }
+        out.push('S');
+    }
+    out
+}
+
 /// An ISO-8601 duration setting in nanoseconds, negative ones too (`PT-1S`, `-PT1S`): Java's
 /// `Duration.parse`, after the space around the text is stripped (a value filled in from an
 /// environment variable can carry some).
@@ -269,6 +296,23 @@ mod tests {
 
     fn read(section: Value) -> Result<JobsConfig, String> {
         JobsConfig::from_value(&section).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn durations_written_as_java_writes_them() {
+        for (duration, written) in [
+            (Duration::ZERO, "PT0S"),
+            (Duration::from_millis(1_500), "PT1.5S"),
+            (Duration::from_secs(30), "PT30S"),
+            (Duration::from_secs(360), "PT6M"),
+            (Duration::from_secs(24 * 3600), "PT24H"),
+            (Duration::from_secs(7 * 24 * 3600), "PT168H"),
+            (Duration::from_secs(3661), "PT1H1M1S"),
+            (Duration::from_nanos(1), "PT0.000000001S"),
+        ] {
+            assert_eq!(java_duration(duration), written);
+            assert_eq!(parse_iso_duration(written), Some(duration), "{written}");
+        }
     }
 
     #[test]
