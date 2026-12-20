@@ -370,8 +370,9 @@ async fn run(dialect: Dialect) {
     assert_eq!(rows.len(), 1);
     say("no changes: one action row on the default shard");
 
-    // A wallet an action returned, handed as it is to the next action: its creation event is
-    // not written again. (Java's would be: its plan hands models back with their events.)
+    // A wallet an action returned, handed as it is to the next action, still carries its
+    // creation event, as Java's plan hands models back with their events: the next action writes
+    // it again. An action given an id reads a fresh copy, which carries none.
     let fresh = app
         .executor
         .execute::<WalletCreateAction>(
@@ -385,14 +386,14 @@ async fn run(dialect: Dialect) {
         )
         .await
         .unwrap();
-    assert!(fresh.events().is_empty());
+    assert_eq!(fresh.events().len(), 1);
     *app.handed.lock().unwrap() = Some(fresh.clone());
     let deposited = app
         .executor
         .execute::<DepositsHanded>(None, OwnerParams { owner_id: owner })
         .await
         .unwrap();
-    assert!(deposited.events().is_empty());
+    assert_eq!(deposited.events().len(), 2);
     let mut written: Vec<String> = events_where(&app.registry, GLOBAL, |e| {
         e.model_id.as_deref() == Some(&*fresh.id().to_string())
     })
@@ -401,8 +402,17 @@ async fn run(dialect: Dialect) {
     .filter_map(|e| e.event_type)
     .collect();
     written.sort();
-    assert_eq!(written, ["WalletCreatedEvent", "WalletMoneyDepositedEvent"]);
-    say("a wallet an action returned, used by the next one: each event written once");
+    assert_eq!(
+        written,
+        [
+            "WalletCreatedEvent",
+            "WalletCreatedEvent",
+            "WalletMoneyDepositedEvent"
+        ]
+    );
+    say(
+        "a wallet an action returned, used as it is by the next one: its events go along, as Java's",
+    );
 
     // A generic action is named without its generic arguments, as Java's `getSimpleName()`.
     app.executor

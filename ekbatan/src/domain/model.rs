@@ -62,14 +62,6 @@ impl<M: Model> ModelBase<M> {
             ..self.clone()
         }
     }
-
-    /// The same values, with no events.
-    pub fn without_events(&self) -> Self {
-        ModelBase {
-            events: Vec::new(),
-            ..self.clone()
-        }
-    }
 }
 
 impl<M: Model> Clone for ModelBase<M> {

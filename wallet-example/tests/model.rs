@@ -33,23 +33,23 @@ fn a_new_wallet_has_version_1_its_event_and_equal_dates() {
     assert!(!Notification::is_model());
 }
 
-/// A model the plan hands back carries no events: they are this action's, and a model returned
-/// from it and handed to the next action must not write them again. Java's are handed back.
+/// A model the plan hands back keeps its events, as Java's plan hands them back. Handed as it is
+/// to the next action, it takes them along, so that action writes them again.
 #[test]
-fn the_plan_hands_back_models_without_their_events() {
+fn the_plan_hands_back_models_with_their_events_as_java() {
     let mut plan = ekbatan::action::ActionPlan::new();
     let added = plan.add(wallet()).unwrap();
-    assert!(added.events().is_empty());
+    assert_eq!(added.events().len(), 1);
     assert_eq!(plan.events().len(), 1);
 
     let mut plan = ekbatan::action::ActionPlan::new();
     let deposited = added.deposit(Decimal::ONE).unwrap();
-    assert_eq!(deposited.events().len(), 1);
+    assert_eq!(deposited.events().len(), 2);
     let next = plan.update(deposited).unwrap();
-    assert!(next.events().is_empty());
+    assert_eq!(next.events().len(), 2);
     assert_eq!(next.version(), 2);
-    assert_eq!(plan.events().len(), 1);
-    assert_eq!(plan.updates::<Wallet>()[0].events().len(), 1);
+    assert_eq!(plan.events().len(), 2);
+    assert_eq!(plan.updates::<Wallet>()[0].events().len(), 2);
 }
 
 #[test]
