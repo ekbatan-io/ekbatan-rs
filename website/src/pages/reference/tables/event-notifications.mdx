@@ -156,8 +156,9 @@ The rest belong to this table: which handler the row is for, and how its deliver
 
 `UNIQUE (event_id, handler_name)` means each handler gets each event once. Fan-out writes the
 rows and marks their events delivered in one transaction per shard. If two fan-outs ever work on
-the same events at once, the second one's insert breaks the unique key, its transaction rolls
-back, and no second delivery row is made.
+the same events at once, the second one's insert skips the rows the unique key already holds
+(`ON CONFLICT DO NOTHING`; `INSERT IGNORE` on MySQL and MariaDB), so no second delivery row is
+made.
 
 The same idea is worth copying into your own handlers: **to make work safe to repeat, put a
 unique key inside the transaction that does the work.** Checking first in code - "is there a

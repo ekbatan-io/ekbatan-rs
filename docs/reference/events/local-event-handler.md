@@ -109,9 +109,16 @@ let handlers = EventHandlerRegistry::builder()
     .build()?;
 ```
 
-`build()` refuses a blank name or alias, and a name or alias used twice - so the same handler
-registered twice is refused too. Several handlers may subscribe to one event type; each gets its
-own notification row and its own retries.
+`build()` refuses, with `Error::Invalid`:
+
+- a blank name or alias;
+- a name or alias used twice, so the same handler registered twice is refused too;
+- an alias that repeats the handler's own name;
+- two event types with one short name, from two modules (`Event type simple name collision:
+  ...`): handlers subscribe by that name, so it would mean two things.
+
+Several handlers may subscribe to one event type; each gets its own notification row and its
+own retries.
 
 Subscriptions are by the event type's **short name**, which is what the outbox stores in
 `events.event_type` (`WalletMoneyDepositedEvent`).
@@ -200,19 +207,21 @@ PostgreSQL and SQLite, composite on MySQL and MariaDB. The examples' migrations 
 
 ## Fan-out
 
-Each round, on **every shard at the same time**, each in one transaction on its primary:
+Each round, on **every shard at the same time**:
 
 1. Read up to `batch_size` undelivered events whose `event_type` **currently has a handler**:
-   `delivered = FALSE AND event_type IN (...)`, oldest `event_date` first.
-2. For each event, insert one notification row per subscribed handler, with the event's columns
-   copied: `PENDING`, `attempts = 0`, `next_retry_at = event_date`. So an older event fanned out
-   late is still handled first.
+   `delivered = FALSE AND event_type IN (...)`, oldest `event_date` first. The read goes to the
+   shard's replica if it has one, else to its primary.
+2. In one transaction on the primary, insert one notification row per event and subscribed
+   handler, with the event's columns copied: `PENDING`, `attempts = 0`,
+   `next_retry_at = event_date`. So an older event fanned out late is still handled first.
 3. Mark those events `delivered = TRUE`, and commit.
 4. Go round again at once if anything was read on any shard; otherwise wait the poll delay.
 
-**Safe to repeat.** If two fan-outs read the same events at once, the second one's insert breaks
-the `(event_id, handler_name)` unique key, its transaction rolls back, and the round fails with
-an error; the job runs again on its next slot and finds those events delivered.
+**Safe to repeat.** A notification that is already there is skipped, not an error: the insert
+ignores a row whose `(event_id, handler_name)` exists. So when two fan-outs read the same events
+at once, or a replica that is behind still shows events fanned out already, nothing new is
+written and no handler gets the event twice.
 
 **Action rows are skipped.** An action that emitted no event still writes one row, with
 `event_type` null. There is no handler to call for it.
@@ -246,14 +255,26 @@ Rows that expire are logged at `ERROR`, grouped by handler - `DISCARDED ... even
 notification(s) for handler '...'` - with an example event id: those events will never be
 delivered to that handler.
 
-**The handlers of one batch run at the same time.** An async handler's calls in one batch all run
-together, up to `batch_size`, so your handler runs alongside other handlers and other calls to
-itself. If it keeps state between calls, that is the thing to look at.
+**The handlers of one batch run at the same time.** Each delivery runs in a task of its own, up
+to `batch_size` at once, so your handler runs alongside other handlers and other calls to
+itself. If it keeps state between calls, that is the thing to look at. A blocking handler runs
+there through `block_in_place`, so it doesn't hold the others up; on a current-thread runtime,
+which has no thread to spare, blocking handlers run one after another.
 
 **A panic is a failed delivery.** A handler that panics is caught and treated as an `Err`: its
 delivery is retried with backoff, then expired after the retention window. The rest of the
 batch is recorded as usual. Still, return an `Err` for anything that can fail and keep panics
 for bugs.
+
+What the job logs (target `ekbatan::local_event_handler`):
+
+| when | level | line |
+| --- | --- | --- |
+| a handler returns `Err` | `WARN` | `Handler 'h' failed while processing event <id> (attempts=n): <error>` |
+| a handler panics | `ERROR` | `Handler 'h' panicked while processing event <id> (attempts=n): <message>` |
+| rows expire | `ERROR` | `DISCARDED n event notification(s) for handler 'h' - each <reason> (P7D). These events will never be delivered. Example event: <id> (attempts=n).` |
+
+The window in the `DISCARDED` line is written as an ISO-8601 duration, as in the config.
 
 The jobs count their work in OpenTelemetry: see
 [Observability](/reference/runtime/observability/).
@@ -325,8 +346,8 @@ writes no event row, so the change has no event to explain it.
 
 A handler's `name()` is written on every notification row. Rename the type freely; rename
 `name()`, and the rows already queued under the old name match no handler. Each try on them fails
-with `No handler registered with name: <old name>`, logged as a warning and retried like any
-failure, until the retention window passes and they expire.
+with `No handler registered with name: <old name> (event <id>)`, logged as a warning and retried
+like any failure, until the retention window passes and they expire.
 
 Keep the old name in `aliases()`:
 
@@ -349,10 +370,14 @@ GROUP BY state;
 ## Tested
 
 On PostgreSQL, MySQL, MariaDB and SQLite (`wallet-example/tests/local_event_handler.rs`): one
-notification per event and handler, typed delivery, a failing handler retried after its backoff,
-a hopeless one expired, an old event expired without calling its handler, unique names, both
-jobs running end to end in a `JobRegistry`, ended by `stop()`, and both jobs waiting on a
-30-second poll delay seeing `stop()` at once.
+notification per event and handler, typed delivery, events fanned out a second time skipped, a
+failing handler retried after its backoff, a hopeless one expired, an old event expired without
+calling its handler, unique names, both jobs running end to end in a `JobRegistry`, ended by
+`stop()`, and both jobs waiting on a 30-second poll delay seeing `stop()` at once.
+
+Ekbatan for Java's own scenarios run here too, by their names, on the same four databases
+(`wallet-example/tests/local_event_handler_ported.rs`), and `events_twins` compares this port's
+outbox, fan-out and handling with Java's, line by line, on PostgreSQL, MySQL and MariaDB.
 
 ## See also
 

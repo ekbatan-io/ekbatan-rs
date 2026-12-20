@@ -242,8 +242,9 @@ event's fields in the order you declared them. Field names are camelCase (`new_b
 On MySQL, the JSON column itself keeps numbers as doubles, so `10.00` is read back as `10.0`
 (for Java's rows too). PostgreSQL, MariaDB and SQLite keep the digits.
 
-A few types do not match Java's JSON, so avoid them in events: `NaiveDateTime` (use `Instant`),
-`HashMap` (its order is random), and raw bytes.
+Bytes, `NaiveDateTime`, `NaiveTime` and `DateTime<FixedOffset>` are written as Java writes them
+too. One type does not match, so avoid it in events: `HashMap`, whose order is random (use
+`BTreeMap`).
 
 The local event handler reads the payload back into the same struct with serde, so nothing extra
 is needed. Consumers that read events from a broker read the JSON directly.

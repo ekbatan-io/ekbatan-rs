@@ -18,19 +18,21 @@ pub struct WalletMoneyDepositedEvent {
 
 - `#[derive(Clone, Debug, Serialize, Deserialize)]`, with serde's
   `#[serde(rename_all = "camelCase")]`. Don't derive these yourself.
-- `impl AnyModelEvent`: what every event can do, whatever its model.
+- `impl AnyModelEvent`: what every event can do, whatever its model. Only the macro
+  implements it, so an event is always named by its type, the name its handlers subscribe by.
 - `impl ModelEvent<Wallet>`: what lets `with_event` on a `Wallet` take it.
 
 The struct can't have generic parameters. Its field types must implement serde's `Serialize`
 and `Deserialize`. Your app needs no serde dependency for the derive itself: the macro uses the
-one inside `ekbatan`.
+one inside `ekbatan`. Your own `#[serde(...)]` lines go below the macro's line, on the struct or
+on its fields.
 
 The event holds only its own fields. It has no model id: the event log takes the id and the type
 name from the model the event is attached to. So no field may be written as `modelId` or
 `modelName`: a field named `model_id` or `model_name`, or renamed to either, doesn't compile
 (rename the field, or give it another key with `#[serde(rename = "...")]`). One that gets into
-the JSON another way, through a `#[serde(flatten)]` field or a hand-written `to_json`, fails the
-write with `Error::Invalid`, and the action's changes on that shard roll back.
+the JSON another way, through a `#[serde(flatten)]` field, fails the write with
+`Error::Invalid`, and the action's changes on that shard roll back.
 
 **An event with no fields needs braces**:
 
@@ -54,7 +56,8 @@ pub trait AnyModelEvent: fmt::Debug + Send + Sync + 'static {
 ```
 
 `ekbatan::event_type_name::<WalletMoneyDepositedEvent>()` gives the same name as `event_type()`,
-from the type alone.
+from the type alone. An `impl AnyModelEvent` written by hand doesn't compile: one that named
+itself otherwise than its type would be written under a name no handler subscribes to.
 
 ## Writing a good event
 
@@ -132,22 +135,31 @@ The full list of columns is on [`events`](/reference/tables/events/).
   exponent is below -6. Never `-0`.
 - **An `f64` or `f32`** is written like `0.1`, `1.0`, `1.0E20`, `1.234E-5`.
 - **An `Instant`** is ISO-8601 text ending in `Z`.
+- **A `NaiveDateTime`** is ISO-8601 text with no zone, and a fraction with no trailing zeros:
+  `2025-01-01T10:00:00.6`. **A `NaiveTime`** the same way: `10:15:30.12`. **A
+  `DateTime<FixedOffset>`** ends in its offset, `Z` for zero: `2025-01-01T12:00:00.5+02:00`.
+- **Bytes** (`Vec<u8>`) are base64 text: `"AQL/"`.
 - **A `Uuid`** is its text. **An `Id` or `ShardedId`** is `{"id":"...","value":"..."}`, both
   the same UUID.
 - **An enum** is written by serde's rules: a unit variant `Opened` is `"Opened"`. To write
   `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum.
 
-This is the JSON Ekbatan for Java writes for the same event, checked against values Java wrote:
-a Java service reads these rows, and a Rust one reads Java's. Known gaps, all avoidable:
+`#[model_event]` writes those date-times and bytes this way itself, on fields of those types and
+on their `Option`s (a missing key reads as `None`). Rows written before read back as well: bytes
+as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event keeps its own serde rules: give its
+fields `#[serde(with = "ekbatan::json::bytes")]`, or `local_date_time`, `local_time`,
+`offset_date_time`.
 
-- **`NaiveDateTime`** is written `.600` where Java writes `.6`. Use `Instant` (UTC).
+This is the JSON Ekbatan for Java writes for the same event, checked against values Java wrote:
+a Java service reads these rows, and a Rust one reads Java's. Known gaps, both avoidable:
+
 - **A `HashMap`** comes out in random order. Use `BTreeMap` (sorted) or an ordered map.
-- **Bytes** come out as an array of numbers, not base64.
 - **A `Decimal`** can't hold more than 28 digits, or a negative scale (`1E+3`).
 
 On MySQL the `payload` and `action_params` columns are of the `JSON` type, which keeps a number
-with a fraction as a double: `10.00` reads back as `10.0`. PostgreSQL's `jsonb`, MariaDB and
-SQLite (whose column is `TEXT`) keep the digits.
+with a fraction as a double: `10.00` reads back as `10.0`, for Java's rows too. PostgreSQL's
+`jsonb`, MariaDB and SQLite (whose column is `TEXT`) keep the digits. On MariaDB, rows Java wrote
+have a space after each `:` and `,`; the JSON is the same.
 
 ## Reading it back
 

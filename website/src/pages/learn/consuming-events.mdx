@@ -308,9 +308,9 @@ retention window ends. Both limits are settings (`handling_max_backoff_cap`,
 
 Three things the handling job does that you should know:
 
-- **the handlers of one batch are started together.** Async handlers overlap while they wait
-  on the database; blocking ones run one after another. Write handlers that are safe beside
-  each other either way;
+- **the handlers of one batch run together.** Each delivery runs in a task of its own, blocking
+  handlers too (on a current-thread runtime, blocking ones run one after another). Write
+  handlers that are safe beside each other;
 - **an `Err` is retried, and so is a panic.** A handler that panics is caught and its delivery
   counts as failed: retried with backoff, then expired, like an `Err`. The rest of the batch is
   recorded as usual. Return an `Err` for anything that can fail; keep panics for bugs;

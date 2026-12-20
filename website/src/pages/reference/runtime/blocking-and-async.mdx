@@ -135,9 +135,10 @@ A blocking `Action`, `DistributedJob` or `EventHandler` runs inside the async en
 runs through tokio's `block_in_place`, which first hands the worker thread's other tasks to
 another thread. So a blocking action, and the blocking calls it makes, don't stall other work.
 
-`block_in_place` needs tokio's **multi-thread** runtime. A blocking action run by the async
-executor on a current-thread runtime panics. In tests, use
-`#[tokio::test(flavor = "multi_thread")]`.
+`block_in_place` needs tokio's **multi-thread** runtime. A blocking action or job run by the
+async engine on a current-thread runtime panics. In tests, use
+`#[tokio::test(flavor = "multi_thread")]`. A blocking `EventHandler` is the exception: on a
+current-thread runtime it runs in place, and the handlers of a batch run one after another.
 
 The blocking `ActionExecutor`, called from a plain thread, has no such limit: it runs everything
 on the blocking API's own multi-thread runtime.

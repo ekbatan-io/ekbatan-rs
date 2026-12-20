@@ -15,10 +15,10 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | step | what | status |
 | --- | --- | --- |
 | S0 | this ledger | done |
-| S1 | the twin check: rows T1-T5 | T1-T4 done |
-| S2 | writing events: rows W1-W12 | todo |
-| S3 | consuming events: rows C1-C16 | todo |
-| S4 | docs and website: row D1 | todo |
+| S1 | the twin check: rows T1-T5 | done |
+| S2 | writing events: rows W1-W12 | done |
+| S3 | consuming events: rows C1-C16 | done |
+| S4 | docs and website: row D1 | done |
 | S5 | full `cargo test --no-fail-fast`, clippy, fmt; commits from EKB-0185, not pushed | todo |
 
 ## T. The twin check (`scripts/events-twins/`)
@@ -29,7 +29,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | T2 | the same scenarios in Rust, printing the same `PROBE key: value` lines | `wallet-example/tests/events_twins.rs` (`on_pg`, `on_mysql`, `on_mariadb`) | done |
 | T3 | the comparison: every difference fixed or listed with its reason | in the test itself; `known-differences.txt` started with 52 lines, all but the lookup ones bugs | done |
 | T4 | Java's outputs kept as fixtures; an ordinary `cargo test` compares Rust with them | `wallet-example/tests/fixtures/events-twins/`; `cargo test -p wallet-example --test events_twins`: 3 passed | done |
-| T5 | `run.sh` runs it all again | a second run, same Java output | todo |
+| T5 | `run.sh` runs it all again | a second run, same Java output | after EKB-0196, from a fresh clone (`WORK=<scratchpad>/events-twins-t5 scripts/events-twins/run.sh pg mysql mariadb`, exit 0): Java's 225 lines per database byte-identical to the fixtures; Rust the same as Java, or a listed difference, on all three | done |
 
 ## W. Writing events
 
@@ -46,7 +46,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 | W9 | two event types with one simple name in one action: refused with Java's message | BP-B | twin after EKB-0187 (`events_twins`: 3 passed, none of these keys listed): `w.refused.simple_name_collision` | done |
 | W10 | params and events must be JSON objects: Java's messages | BP-B | the twin showed Rust writing list and scalar params (`w.refused.*`); now refused, in Rust's words (listed); an event that is no object was refused already; `params_must_be_a_json_object` | done (EKB-0191) |
 | W11 | Java's `BaseSingleTableJsonEventPersisterTest` cases, ported, on the four databases | port tests | `wallet-example/tests/event_persister_ported.rs`: all 11 of Java's cases by name, on PostgreSQL, MySQL, MariaDB and SQLite (4 passed); mutation: without the params rule or the collision rule it fails. Found on the way: `#[model_event]` refused the app's own `#[serde(..)]` below it (Java's `@JsonValue` case needs one); its derive now comes first, as `#[action_params]`'s | done (EKB-0195) |
-| W12 | left as they are, documented: Decimal's 28 digits, `HashMap` key order, MySQL's JSON type rewriting numbers | DIV JSON limits | docs | todo |
+| W12 | left as they are, documented: Decimal's 28 digits, `HashMap` key order, MySQL's JSON type rewriting numbers | DIV JSON limits | `reference/model-event` (the payload: the two gaps left, MySQL's doubles for Java's rows too, MariaDB's spaces in Java's rows), `learn/models-and-entities`; website twins | done (EKB-0197) |
 
 ## C. Consuming events
 
@@ -73,7 +73,7 @@ clone. Python's lessons are from ekbatan-py's `docs/DRACULAS.md`, `docs/behaviou
 
 | row | what | proof | status |
 | --- | --- | --- | --- |
-| D1 | docs and their website twins for every change a user can see | `check-twins.py`, website build and check | todo |
+| D1 | docs and their website twins for every change a user can see | `check-twins.py`, website build and check | model-event (the seal, Java's shapes, own serde lines), action (params' shapes and the object rule), action-plan (models handed back without events), local-event-handler (registry rules, replica read, skipped duplicates, tasks per delivery, the log lines, tests), event-notifications, consuming-events, models-and-entities, blocking-and-async; `check-twins.py` 40 pages in both, `npm run build` 51 pages, `npm run check` 0 broken, `sync-examples.py --check` clean | done (EKB-0197) |
 
 ## Later
 
