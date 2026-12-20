@@ -85,8 +85,10 @@ the row out is your code's job.
 The two options undo Debezium's conversions: JSON columns (`jsonb` on PostgreSQL, `JSON` on MySQL
 and MariaDB) arrive as text, and time columns as microseconds since 1970. Without them,
 `from_message` reads the row as `from_row` does: JSON columns as objects, and times as ISO-8601
-text with a zone. `delivered` arrives as a boolean from PostgreSQL, and as a number from MySQL
-and MariaDB, whose `BOOLEAN` is `TINYINT(1)`; both read.
+text with a zone. Keep Debezium's default `time.precision.mode`: its `connect` mode sends
+milliseconds instead, which a number alone cannot tell apart. `delivered` arrives as a boolean
+from PostgreSQL, and as a number from MySQL and MariaDB, whose `BOOLEAN` is `TINYINT(1)`;
+both read.
 
 ## Avro
 

@@ -53,7 +53,7 @@ pub struct ActionEvent<P> {
     pub started_date: DateTime<Utc>,
     /// When the action run finished, in UTC.
     pub completion_date: DateTime<Utc>,
-    /// The id of the model the event is about; empty when the action changed no single model.
+    /// The id of the model the event is about; empty on a sentinel row.
     pub model_id: Option<String>,
     /// The model's type, such as `Wallet`; empty when `model_id` is.
     pub model_type: Option<String>,
@@ -69,7 +69,7 @@ pub struct ActionEvent<P> {
 
 impl<P> ActionEvent<P> {
     /// Whether this row records an action run that emitted no event: Ekbatan writes one such
-    /// row (a *sentinel*) per run regardless, so every run can be found afterwards. Its
+    /// row (a *sentinel*) for a run with no events, so every run can be found afterwards. Its
     /// `event_type`, `model_id`, `model_type` and `payload` are empty.
     pub fn is_sentinel(&self) -> bool {
         self.event_type.is_none()
@@ -103,7 +103,8 @@ impl std::error::Error for Error {}
 ///
 /// Both are off by default, because which of them applies is a property of the pipeline, not
 /// of the row: Debezium sends a JSON column as text, and a zone-less timestamp column as
-/// microseconds from the epoch, but another converter or transform may not. Saying so is
+/// microseconds from the epoch (with its default `time.precision.mode`; `connect` sends
+/// milliseconds), but another converter or transform may not. Saying so is
 /// louder than a guess: a value in the other form is refused, naming the option.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MessageOptions {

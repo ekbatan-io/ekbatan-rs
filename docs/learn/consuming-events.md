@@ -372,14 +372,17 @@ transform finds by name, from the executor's `namespace` and the event's type:
 
 The transforms are Java code that runs inside Kafka Connect, itself a Java program: put their
 jars in Kafka Connect's plugin folder and name them in the connector's settings. A Rust service
-uses them as they are, with Debezium's PostgreSQL or MySQL connector:
+uses them as they are, with Debezium's PostgreSQL or MySQL connector. For Avro, these settings
+go next to the connector's own:
 
 ```json
-"value.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
-"transforms": "encode",
-"transforms.encode.type": "io.ekbatan.events.streaming.debeziumsmt.avro.OutboxToAvroTransform",
-"transforms.encode.action.event.schema": "/opt/ekbatan/ActionEvent.avsc",
-"transforms.encode.payload.schemas": "wallet.avro.WalletCreatedEvent:/opt/ekbatan/wallet.avro.WalletCreatedEvent.avsc"
+{
+  "value.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
+  "transforms": "encode",
+  "transforms.encode.type": "io.ekbatan.events.streaming.debeziumsmt.avro.OutboxToAvroTransform",
+  "transforms.encode.action.event.schema": "/opt/ekbatan/ActionEvent.avsc",
+  "transforms.encode.payload.schemas": "wallet.avro.WalletCreatedEvent:/opt/ekbatan/wallet.avro.WalletCreatedEvent.avsc"
+}
 ```
 
 [`scripts/events-twins/streaming/e2e.sh`](https://github.com/ekbatan-io/ekbatan-rs/tree/main/scripts/events-twins/streaming)
