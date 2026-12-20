@@ -334,7 +334,7 @@ async fn run(dialect: Dialect) {
     assert_eq!(late.attempts, 0);
     say("already past the retention window: expired without running the handler");
 
-    // Names and aliases are unique.
+    // Names and aliases are unique, refused in Java's words.
     let twice = EventHandlerRegistry::builder()
         .with_handler(AlwaysFails)
         .with_handler(Recorder {
@@ -342,7 +342,12 @@ async fn run(dialect: Dialect) {
             seen: seen.clone(),
         })
         .build();
-    assert!(matches!(twice, Err(Error::Config(m)) if m.contains("used twice")));
+    assert!(
+        matches!(&twice, Err(Error::Invalid(m))
+            if m.starts_with("Handler name or alias already registered: old-always-fails")),
+        "{:?}",
+        twice.err()
+    );
 
     // End to end, as an app runs it: both jobs in a JobRegistry, real time. A deposit reaches
     // the handler, and stop() ends the jobs' loops.
