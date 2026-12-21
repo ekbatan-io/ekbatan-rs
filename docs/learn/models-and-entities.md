@@ -239,8 +239,9 @@ event's fields in the order you declared them. Field names are camelCase (`new_b
 `newBalance`), a `Decimal` is a JSON number with its digits kept (`25.50`), a UUID is text, and an
 `Instant` is ISO-8601 text in UTC. This is the JSON Ekbatan for Java writes, byte for byte.
 
-On MySQL, the JSON column itself keeps numbers as doubles, so `10.00` is read back as `10.0`
-(for Java's rows too). PostgreSQL, MariaDB and SQLite keep the digits.
+Every database keeps the digits. On MySQL the event log's JSON columns are text for that
+reason: MySQL's own `JSON` type keeps numbers as doubles, so `10.00` would be read back as
+`10.0` (see [`events`](/reference/tables/events/#mysql)).
 
 Bytes, `NaiveDateTime`, `NaiveTime` and `DateTime<FixedOffset>` are written as Java writes them
 too. One type does not match, so avoid it in events: `HashMap`, whose order is random (use

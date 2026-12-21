@@ -62,13 +62,13 @@ CREATE TABLE eventlog.events (
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     CHARACTER SET ascii NOT NULL,
     action_name     VARCHAR(255) NOT NULL,
-    action_params   JSON         NOT NULL,
+    action_params   LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
     started_date    DATETIME(6)  NOT NULL,
     completion_date DATETIME(6)  NOT NULL,
     model_id        VARCHAR(255),
     model_type      VARCHAR(255),
     event_type      VARCHAR(255),
-    payload         JSON,
+    payload         LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload)),
     event_date      DATETIME(6)  NOT NULL,
     delivered       BOOLEAN      NOT NULL,
     PRIMARY KEY (id)
@@ -81,6 +81,37 @@ CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, ev
 
 `DATETIME(6)`, not a bare `DATETIME`: the bare form silently cuts times to whole seconds, and
 `event_date` is the table's only ordering key.
+
+`action_params` and `payload` are text that must be valid JSON, not MySQL's `JSON` type. That
+type keeps every number with a fraction as a double: `120.50` comes back as `120.5`, a number
+with more than about 17 digits loses the rest, and the keys come back in MySQL's own order.
+Debezium reads the stored double, and sends a number of 10,000,000 or more, or below 0.001, in
+full: `12345678.91` reaches Kafka as `12345678.9100000001490116119384765625`. The text column
+keeps the JSON exactly as Ekbatan wrote it, and its check still refuses text that is not JSON.
+`utf8mb4` keeps any text, as the `JSON` type did: a plain `LONGTEXT` takes the database's own
+character set, and one made with `latin1` refuses Persian text. The text is also cheaper: on
+MySQL 8.4, 200,000 event rows were written about 20% faster and read about 3 times faster than
+with `JSON`, and took 10% less space.
+
+#### A database made with `JSON` columns
+
+Change the four columns in place, in a migration of your own. Nothing else changes:
+
+```sql
+ALTER TABLE eventlog.events
+    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
+    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload));
+ALTER TABLE eventlog.event_notifications
+    MODIFY action_params LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
+    MODIFY payload       LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload));
+```
+
+- MySQL copies a table to change a column's type, so writes to it wait until its `ALTER` is done.
+- Rows written before keep MySQL's version of their JSON
+  (`{"amount": 19.99, "modelId": "...", "modelName": "Wallet", "newBalance": 120.5}`); rows
+  written after are exact.
+- Debezium carries on through the change. In its messages the two columns go from the type
+  `io.debezium.data.Json` to a plain string, and Ekbatan's Avro and Protobuf transforms take both.
 
 ### MariaDB
 
@@ -96,7 +127,9 @@ CREATE TABLE eventlog.events (
 );
 ```
 
-`CHAR(36) CHARACTER SET ascii`, as on MySQL, works there too.
+`CHAR(36) CHARACTER SET ascii`, as on MySQL, works there too. So does `JSON` for
+`action_params` and `payload`: MariaDB makes it the text column above (`LONGTEXT`, `utf8mb4_bin`,
+a `json_valid` check), which keeps the JSON as written.
 
 ### SQLite
 

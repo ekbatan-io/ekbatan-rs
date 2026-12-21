@@ -60,13 +60,13 @@ CREATE TABLE eventlog.event_notifications (
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     CHARACTER SET ascii NOT NULL,
     action_name     VARCHAR(255) NOT NULL,
-    action_params   JSON         NOT NULL,
+    action_params   LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
     started_date    DATETIME(6)  NOT NULL,
     completion_date DATETIME(6)  NOT NULL,
     model_id        VARCHAR(255),
     model_type      VARCHAR(255),
     event_type      VARCHAR(255) NOT NULL,
-    payload         JSON,
+    payload         LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload)),
     event_date      DATETIME(6)  NOT NULL,
     state           VARCHAR(24)  NOT NULL,
     attempts        INT          NOT NULL DEFAULT 0,
@@ -83,9 +83,14 @@ CREATE INDEX event_notifications_due ON eventlog.event_notifications (next_retry
 `DATETIME(6)` rather than `DATETIME` matters here: `next_retry_at` is compared with times that
 are not whole seconds.
 
+`action_params` and `payload` are text that must be valid JSON, as in
+[`events`](/reference/tables/events/#mysql), whose page says why, and how to change a database
+made with `JSON` columns.
+
 ### MariaDB
 
 As MySQL, with MariaDB's `UUID` type for `id` (`UUID PRIMARY KEY`), `event_id` and `action_id`.
+`JSON` works there for `action_params` and `payload`: MariaDB makes it the same checked text.
 
 ### SQLite
 

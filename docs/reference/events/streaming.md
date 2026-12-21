@@ -199,11 +199,12 @@ not a UUID, and `action_params` that is not a JSON object. Ekbatan never writes 
 ## Per database
 
 - **PostgreSQL:** `jsonb` keeps a number's digits (`10.50`) and reorders an object's keys.
-- **MySQL:** the `JSON` column keeps a number as a double, so `10.50` comes back as `10.5`, and
-  Debezium prints a double in full: a payload's `12345678.91` reaches Kafka's JSON as
-  `12345678.9100000001490116119384765625`. The Avro transform gives `12345678.91` back at the
-  schema's scale; a Protobuf `string` keeps the long text. Read such a number as an `f64`, or round
-  it to the scale you need. Java's services get the same numbers.
+- **MySQL:** the two columns are text with a JSON check, so the JSON reaches Kafka as the app
+  wrote it. A database still made with MySQL's `JSON` type keeps a number as a double: `10.50`
+  comes back as `10.5`, and Debezium sends a number of 10,000,000 or more, or below 0.001, in
+  full (`12345678.91` as `12345678.9100000001490116119384765625`). The Avro transform gives
+  `12345678.91` back at the schema's scale; a Protobuf `string` keeps the long text. The
+  [`events`](/reference/tables/events/#mysql) page says how to change such a database.
 - **MariaDB:** `JSON` is text, kept as the app wrote it.
 
 ## serde_json's features

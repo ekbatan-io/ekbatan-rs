@@ -32,8 +32,9 @@ Judgement calls made while porting, for the user to confirm or overturn. Newest 
    - Bytes: serde writes an array of numbers, Jackson base64.
    - Decimals with more than 28 digits or a negative scale (`1E+3`) can't be held by
      `rust_decimal`.
-   - MySQL's JSON type stores numbers as doubles (`10.00` comes back `10.0`) - for Java's rows
-     too; PostgreSQL's `jsonb` and MariaDB keep the digits.
+   - MySQL's JSON type stores numbers as doubles (`10.00` comes back `10.0`), so since EKB-0225
+     the event log's columns are text there (Streaming readers, item 12); every database now keeps
+     the digits.
 8. **Decimal as a JSON number** needs rust_decimal's `serde-float` + `serde-arbitrary-precision`
    (exact, not a float), which turns on serde_json's `arbitrary_precision` for the whole build.
 9. **Logging uses `tracing`** (already in the build through sqlx), at Java's levels and words.
@@ -3005,12 +3006,22 @@ raw rows (EVENTS-PARITY-LEDGER.md, section R).
     Kafka client (rdkafka needs the C library librdkafka; rskafka is one more dependency to vet).
     The console consumer prints each message's bytes escaped (`\xHH`) on one line, which the test
     turns back into the exact bytes.
-12. **MySQL's decimals in a payload are documented, not changed.** MySQL's `JSON` column keeps a
-    number as a double, and Debezium prints the double in full: the end-to-end run saw the app's
-    `12345678.91` arrive in the raw JSON as `12345678.9100000001490116119384765625`, and in a
-    Protobuf `string` field the same way; Avro's `decimal` gives `12345678.91` back. Java writes
-    the same JSON to the same column, so Java's pipeline gets the same numbers. Not taken: writing
-    decimals as JSON text on MySQL, which would change the event JSON Java and Rust share.
+12. **On MySQL the event log's JSON columns are text with a JSON check** (the user's decision of
+    2026-12-21, for all three ports; first recorded here as "documented, not changed"). MySQL's
+    `JSON` type keeps every number with a fraction as a double: `120.50` came back `120.5`, and
+    Debezium, which prints a double with Java's `Double.toString` and in full when that has an `E`
+    (10,000,000 or more, or below 0.001), sent `12345678.91` as
+    `12345678.9100000001490116119384765625` in the raw JSON and in a Protobuf `string`. The four
+    columns are now `LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` with a
+    `CHECK (JSON_VALID(...))`, the column MariaDB itself makes for `JSON`. The end-to-end run
+    (MySQL 8.4, Debezium 3.7.0.Final, Java's transforms; Rust, Python and a patched Java) got
+    `19.99` and `120.50` exact in the row, the handler's copy, the handler, the raw JSON, Avro and
+    Protobuf. `utf8mb4` is spelled out because a plain `LONGTEXT` in a `latin1` database refused
+    Persian text. Rust already sent plain text, so only the tables changed (EKB-0225); Java 1.3.2
+    sends `CAST(? AS JSON)`, which MySQL rewrites even into text, so Java's fix is in its library.
+    Measured on MySQL 8.4 with 200,000 rows: writes about 20% faster, reads about 3 times faster,
+    10% smaller than `JSON`. Not taken: decimals as JSON strings, which would change the JSON
+    every port shares; leaving it documented, which left Kafka's consumers the long digits.
 13. **serde_json raised from 1.0.154 to 1.0.157** (released 2026-12-07; the two-week rule is
     suspended). The readers parse JSON that arrives from Kafka, and serde_json before 1.0.157 lets
     such text overflow the stack when its `raw_value` feature is on, which axum turns on

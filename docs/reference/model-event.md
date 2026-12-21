@@ -197,9 +197,10 @@ a Java service reads these rows, and a Rust one reads Java's. Known gaps, both a
 - **A `HashMap`** comes out in random order. Use `BTreeMap` (sorted) or an ordered map.
 - **A `Decimal`** can't hold more than 28 digits, or a negative scale (`1E+3`).
 
-On MySQL the `payload` and `action_params` columns are of the `JSON` type, which keeps a number
-with a fraction as a double: `10.00` reads back as `10.0`, for Java's rows too. PostgreSQL's
-`jsonb`, MariaDB and SQLite (whose column is `TEXT`) keep the digits. On MariaDB, rows Java wrote
+Every database keeps the digits: PostgreSQL's `jsonb`, MySQL's and MariaDB's text with a JSON
+check, and SQLite's `TEXT`. On MySQL that takes the text columns the
+[`events`](/reference/tables/events/#mysql) page shows: MySQL's own `JSON` type keeps a number
+with a fraction as a double, so `10.00` would read back as `10.0`. On MariaDB, rows Java wrote
 have a space after each `:` and `,`; the JSON is the same.
 
 ## Reading it back
