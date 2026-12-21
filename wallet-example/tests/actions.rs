@@ -167,16 +167,11 @@ async fn run(dialect: Dialect) {
     assert_eq!(read_back.country_code.as_deref(), Some("MX"));
     assert_eq!(read_back.initial_balance, Decimal::new(1000, 2));
     say("params: written with Java's camelCase keys (ownerId), and read back into the struct");
-    // MySQL's JSON type keeps numbers as doubles, so 10.00 comes back 10.0 there (Java's rows
-    // too); PostgreSQL's jsonb and MariaDB keep the digits.
-    let stored_number = if dialect == Dialect::MySql {
-        "10.0"
-    } else {
-        "10.00"
-    };
-    assert_eq!(params["initialBalance"].to_string(), stored_number);
-    if dialect == Dialect::MariaDb {
-        // MariaDB keeps JSON as the text it was given: Java's bytes.
+    // Every database keeps the digits: PostgreSQL's jsonb, SQLite's text, and MySQL's and
+    // MariaDB's text with a JSON check (MySQL's own JSON type would give back 10.0).
+    assert_eq!(params["initialBalance"].to_string(), "10.00");
+    if matches!(dialect, Dialect::MySql | Dialect::MariaDb) {
+        // MySQL's and MariaDB's columns keep the JSON as the text it was given: Java's bytes.
         let expected = format!(
             r#"{{"modelId":"{id}","modelName":"Wallet","ownerId":"{owner}","currency":"MXN","initialBalance":10.00}}"#,
             id = wallet.id()
@@ -209,12 +204,7 @@ async fn run(dialect: Dialect) {
     assert_eq!(deposited.len(), 1);
     let payload: serde_json::Value =
         serde_json::from_str(deposited[0].payload.as_deref().unwrap()).unwrap();
-    let stored_number = if dialect == Dialect::MySql {
-        "5.5"
-    } else {
-        "5.50"
-    };
-    assert_eq!(payload["amount"].to_string(), stored_number);
+    assert_eq!(payload["amount"].to_string(), "5.50");
     assert!(payload["newBalance"].is_number());
     let params: serde_json::Value = serde_json::from_str(&deposited[0].action_params).unwrap();
     let id = wallet.id().to_string();

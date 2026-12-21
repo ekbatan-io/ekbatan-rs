@@ -1,15 +1,19 @@
+-- action_params and payload are text that must be valid JSON, not MySQL's JSON type, which keeps
+-- every number with a fraction as a double: 120.50 would come back as 120.5, and Debezium would
+-- send 12345678.91 as 12345678.9100000001490116119384765625. Text keeps the JSON as Ekbatan
+-- wrote it; utf8mb4 keeps any text, as the JSON type did. MariaDB's own JSON is this same column.
 CREATE TABLE eventlog.events (
     id              CHAR(36)     CHARACTER SET ascii NOT NULL,
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     CHARACTER SET ascii NOT NULL,
     action_name     VARCHAR(255) NOT NULL,
-    action_params   JSON         NOT NULL,
+    action_params   LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
     started_date    DATETIME(6)  NOT NULL,
     completion_date DATETIME(6)  NOT NULL,
     model_id        VARCHAR(255),
     model_type      VARCHAR(255),
     event_type      VARCHAR(255),
-    payload         JSON,
+    payload         LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload)),
     event_date      DATETIME(6)  NOT NULL,
     delivered       BOOLEAN      NOT NULL,
     PRIMARY KEY (id)
@@ -29,13 +33,13 @@ CREATE TABLE eventlog.event_notifications (
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     CHARACTER SET ascii NOT NULL,
     action_name     VARCHAR(255) NOT NULL,
-    action_params   JSON         NOT NULL,
+    action_params   LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(action_params)),
     started_date    DATETIME(6)  NOT NULL,
     completion_date DATETIME(6)  NOT NULL,
     model_id        VARCHAR(255),
     model_type      VARCHAR(255),
     event_type      VARCHAR(255) NOT NULL,
-    payload         JSON,
+    payload         LONGTEXT     CHARACTER SET utf8mb4 COLLATE utf8mb4_bin CHECK (JSON_VALID(payload)),
     event_date      DATETIME(6)  NOT NULL,
     state           VARCHAR(24)  NOT NULL,
     attempts        INT          NOT NULL DEFAULT 0,

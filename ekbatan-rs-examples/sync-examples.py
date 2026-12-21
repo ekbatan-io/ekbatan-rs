@@ -4,8 +4,8 @@
 The `-pg` project is the source. Its `src/` is copied byte for byte (with the crate name
 changed); its `Cargo.toml`, `build.rs`, `ekbatan.toml`, `README.md` and `tests/` are copied with
 the few database-specific lines changed. A copy's `migrations/` is its own and is never
-touched: the DDL differs per database (native UUID and JSONB against CHAR(36) and JSON; on
-SQLite, money as text and the keyed locks' table).
+touched: the DDL differs per database (native UUID and JSONB against CHAR(36), MariaDB's JSON
+and MySQL's checked text; on SQLite, money as text and the keyed locks' table).
 
 SQLite is a file, not a server: its copies have no `compose.yaml` and no container in the test,
 and no login in `ekbatan.toml`.

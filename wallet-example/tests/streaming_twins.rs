@@ -592,10 +592,10 @@ fn check_protobuf_payload(event_type: &str, payload: &[u8], written: &JsonObject
 }
 
 /// What Java's Avro transform makes of a JSON number for a `decimal` field: Jackson reads it as
-/// a double, whose shortest form the transform then scales; text is taken exactly. It matters on
-/// MySQL, whose JSON column keeps a number as a double, and Debezium prints that double in full:
-/// the app's 12345678.91 reaches Kafka's raw JSON as 12345678.9100000001490116119384765625, and the
-/// Avro decimal is 12345678.91 again.
+/// a double, whose shortest form the transform then scales; text is taken exactly. So a number a
+/// double can't hold comes back rounded, and the long digits of a database still on MySQL's `JSON`
+/// type (where Debezium sends the app's 12345678.91 as 12345678.9100000001490116119384765625)
+/// come back as 12345678.91.
 fn as_java_scales_it(value: &Value) -> Decimal {
     match value {
         Value::Number(number) => {
