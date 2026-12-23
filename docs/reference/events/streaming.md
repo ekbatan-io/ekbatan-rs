@@ -196,6 +196,24 @@ they do not know, a schema without a field the envelope needs. They also refuse 
 fields cannot hold, which Java's generated Avro and Protobuf classes read as text: an id that is
 not a UUID, and `action_params` that is not a JSON object. Ekbatan never writes those.
 
+## Numbers arrive exactly
+
+Every number in `payload` and `action_params` reaches you as the app wrote it, from all three
+formats. That was checked with messages Java's transforms wrote for an event holding a trailing
+zero (`120.50`), 18 and 50 decimals, 60 digits, an exponent (`1E-7`), a negative, a whole number
+past 64 bits, the largest 64-bit one, a double, and text with Persian, an emoji, quotes, a
+backslash, a newline and a control character. What each format does with them:
+
+- **JSON:** each number keeps its text, in the reader's objects and in your own serde_json
+  (see [below](#serde_jsons-features)). serde_json writes an exponent with a small `e`: `1E-7`
+  reads back as `1e-7`, the same number.
+- **Avro:** each decimal at its schema's scale, which must fit it: `1E-7` in a field of scale 7
+  is `0.0000001`. Ekbatan for Java 1.3.2's Avro transform reads a payload's numbers as doubles,
+  so past about 17 digits its message already holds them rounded.
+- **Protobuf:** a `string` field keeps the number's text; a `double` field keeps about 17 digits.
+- **Your own types:** a `Decimal` keeps at most 28 digits, and rounds the decimals past them; an
+  `f64` about 17. serde_json's `Number` keeps any number whole.
+
 ## Per database
 
 - **PostgreSQL:** `jsonb` keeps a number's digits (`10.50`) and reorders an object's keys.
@@ -211,9 +229,11 @@ not a UUID, and `action_params` that is not a JSON object. Ekbatan never writes 
 
 The JSON readers hand back serde_json values, so two of serde_json's features matter:
 
-- **`arbitrary_precision`** keeps a number's text, so `10.50` stays `10.50` and a decimal stays
-  exact. Without it, a number is an `f64`. An app that uses `ekbatan` has it already, through
-  rust_decimal; a consumer with only this crate turns it on itself.
+- **`arbitrary_precision`** keeps a number's text, so `10.50` stays `10.50` and no digit is lost.
+  This crate turns it on, and so does `ekbatan`; it is on in your own serde_json too, because
+  Cargo turns a feature on for the whole build. Without it a number is an `f64`. To read a number
+  into rust_decimal's `Decimal`, turn on rust_decimal's `serde-with-arbitrary-precision`: without
+  it, reading a `Decimal` fails with `invalid type: map` rather than losing digits.
 - **`preserve_order`** keeps an object's keys in their order, as Java does. Without it, they are
   sorted. It matters only when you print the JSON.
 
@@ -225,6 +245,9 @@ The JSON readers hand back serde_json values, so two of serde_json's features ma
 - **This port's rows through Java's transforms.** Rows this port wrote on PostgreSQL, MySQL and
   MariaDB, encoded by Java's transforms and read back: bytes, a decimal, an instant, a local
   date-time and an optional field.
+- **The awkward event.** The Avro and Protobuf messages Java's transforms wrote for it, and its
+  JSON row both ways Debezium sends one, read back with every digit
+  (`ekbatan-action-event/tests/exact_numbers.rs`).
 - **End to end.** On PostgreSQL and MySQL: this port's app, Debezium 3.7.0.Final with Java's
   transforms, Kafka, and all three formats read back.
 

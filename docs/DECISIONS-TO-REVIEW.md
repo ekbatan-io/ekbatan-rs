@@ -3029,6 +3029,19 @@ raw rows (EVENTS-PARITY-LEDGER.md, section R).
     process dies of a stack overflow; on 1.0.157 the column is refused. The update also clears
     RUSTSEC-2026-0649 and RUSTSEC-2026-0659. The workspace's floor is 1.0.157, so a consumer that
     builds the readers gets the fix.
+14. **The readers turn on serde_json's `arbitrary_precision` themselves** (EKB-0228; reverses
+    "a consumer with only this crate turns it on itself"). Without it, a consumer that built only
+    this crate read `120.50` as `120.5`, 2^70 as `1.1805916207174113e+21` and 50 decimals as
+    `3.141592653589793`, with no error: the awkward event's test shows it, and passes with the
+    feature. Java and Python made their own readers exact the same week (EXACT-NUMBERS-LEDGER.md).
+    The feature is on for the consumer's whole build, so one more thing changes for them: reading
+    a rust_decimal `Decimal` then needs rust_decimal's `serde-with-arbitrary-precision`, and
+    without it fails with `invalid type: map` - an error rather than a lost digit. The crate isn't
+    published yet, so nobody upgrades into it. `ekbatan` says the feature explicitly too, where it
+    used to come only through rust_decimal's `serde-arbitrary-precision`.
+    A `Decimal` field still rounds past its 28 digits without an error: that is rust_decimal's,
+    the app's choice of type, written down as a limit (model-event and streaming pages), not
+    changed.
 
 ## Python's other lessons (EKB-0207-)
 

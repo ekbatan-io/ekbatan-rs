@@ -192,6 +192,22 @@ the framework adds - `modelId` and `modelName`:
 These are the same columns, with the same JSON, as Ekbatan for Java's `events` table, so the same
 change-data-capture setup can read either.
 
+## What each database keeps
+
+`payload` and `action_params` keep every number the app wrote, on all four databases. That was
+checked with an event holding a trailing zero (`120.50`), 18 and 50 decimals, 60 digits, an
+exponent (`1E-7`), a negative, a whole number past 64 bits, the largest 64-bit one and a double,
+and text with Persian, an emoji, quotes, a backslash, a newline and a control character:
+
+| database | what the row holds |
+| --- | --- |
+| MySQL, MariaDB, SQLite | the text, byte for byte |
+| PostgreSQL | every digit, in `jsonb`'s own layout: keys sorted, a space after each `:` and `,`, and `1E-7` written out as `0.0000001` |
+
+Each handler's copy in [`event_notifications`](/reference/tables/event-notifications/) is the row
+byte for byte, and a handler is given every value as written. PostgreSQL's `jsonb` refuses text
+holding the character `\u0000`: an event with one fails its action. The other databases keep it.
+
 ## Action rows
 
 An action that emits no events still writes **one row**, with `model_id`, `model_type`,

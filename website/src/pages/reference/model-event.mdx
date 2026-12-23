@@ -198,13 +198,16 @@ This is the JSON Ekbatan for Java writes for the same event, checked against val
 a Java service reads these rows, and a Rust one reads Java's. Known gaps, both avoidable:
 
 - **A `HashMap`** comes out in random order. Use `BTreeMap` (sorted) or an ordered map.
-- **A `Decimal`** can't hold more than 28 digits, or a negative scale (`1E+3`).
+- **A `Decimal`** keeps at most 28 digits, and no negative scale (`1E+3`). Reading more, it
+  rounds the decimals past the 28th and refuses a number whose whole part alone is longer. For
+  more, use serde_json's `Number`, which keeps a number's text whole.
 
 Every database keeps the digits: PostgreSQL's `jsonb`, MySQL's and MariaDB's text with a JSON
 check, and SQLite's `TEXT`. On MySQL that takes the text columns the
 [`events`](/reference/tables/events/#mysql) page shows: MySQL's own `JSON` type keeps a number
 with a fraction as a double, so `10.00` would read back as `10.0`. On MariaDB, rows Java wrote
-have a space after each `:` and `,`; the JSON is the same.
+have a space after each `:` and `,`; the JSON is the same. A handler is given every number as
+written: see [what each database keeps](/reference/tables/events/#what-each-database-keeps).
 
 ## Reading it back
 
