@@ -23,7 +23,10 @@ futures-util = { workspace = true, features = ["std", "sink"] }
 opentelemetry.workspace = true
 rust_decimal = { workspace = true, features = ["db-diesel-postgres", "db-diesel-mysql"] }
 serde.workspace = true
-serde_json.workspace = true
+# `arbitrary_precision`: a number keeps its text, so an event's `120.50` stays `120.50` from the
+# writer to the handler and in an app's own JSON columns. rust_decimal's `serde-arbitrary-precision`
+# turns it on too; said here so it never hangs on that.
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
 sha2 = "0.10.9"
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true

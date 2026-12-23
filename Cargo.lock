@@ -1293,6 +1293,7 @@ version = "0.0.0"
 dependencies = [
  "apache-avro",
  "chrono",
+ "num-bigint",
  "prost",
  "prost-types",
  "serde",
