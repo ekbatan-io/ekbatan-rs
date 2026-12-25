@@ -134,8 +134,14 @@ with a `stop()` that gave up (2 s wait, applied twice), left the handling row pi
 registry found it dead about 3 s later and ran the whole batch again, so `quick` ran twice for the
 same event. That `stop()` did not interrupt the stuck handler itself.
 
-Still to choose: a time limit per handler, or docs saying every external call in a handler needs its
-own timeout.
+Java only, small: after a `stop()` that gives up, the job puts its interrupt flag back on its thread
+(`EventHandlingJob.java:172`), and db-scheduler then failed to record the end of that run ("Closed by
+interrupt"). It shows only if the process keeps running after such a stop.
+
+Still to choose (options in the order discussed on 2026-12-25): a time limit per handler (suggested
+default `PT1M`, with an optional per-handler override), a "still running" warning plus a stall
+metric (with the limit, or first on its own), not waiting for the whole batch, or docs only. The
+user isn't sure yet which default to pick.
 
 ## 6. Pulsar is mentioned but never tested (found 2026-12-25)
 
