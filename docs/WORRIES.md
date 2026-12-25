@@ -106,14 +106,36 @@ delivered rows you no longer need is up to you"); Java's docs don't mention it. 
 worse on MySQL and MariaDB. To decide: document safe cleanup SQL per database (and what it means for
 Debezium: deletes are skipped by the transforms), or offer a cleanup job.
 
-## 5. A handler that never returns stops all local handling (found by reading 2026-12-25, not run)
+## 5. A handler that never returns stops all local handling (found by reading, proven by a run in all three ports, 2026-12-25)
 
-Java's handling job waits for each handler of a batch with no time limit
-(`EventHandlingJob.java:228-237`, `futures.get(i).get()`), and the job's next run starts only after
-this one ends. So one handler stuck on, say, an HTTP call without a timeout stops every other
-handler's events too. No time limit was found in Rust's or Python's handling either. To do: prove it
-by a run in each port, then choose: a time limit per handler, or docs saying every external call in a
-handler needs its own timeout.
+Each port's handling job runs a batch's handlers side by side, waits for every one of them with no
+time limit, and saves the batch's results only after the last one returns. The job takes its next
+batch only after that. So one handler stuck on, say, an HTTP call without a timeout stops every other
+handler's events too.
+
+The run (scratch tests, removed afterwards; PostgreSQL in all three, MySQL once in Rust): handler
+`stuck` waits until the test lets it go; handler `quick` takes another event type and only records
+its calls. `stuck` was held 15 s each time.
+
+| Port | Same batch as `stuck` | A later event, in the real job loop | After `stuck` is let go | `stop()` while stuck |
+|---|---|---|---|---|
+| Java | the round never returned; `quick` ran, but its row stayed PENDING (not saved); nothing logged | never handled in the 15 s; nothing logged; the job's heartbeat kept moving | all done within 55 ms; nothing ran twice | did not return in 5 s; ended at once after release. Default wait 30 min, applied twice ("Will wait up to 2xPT30M") |
+| Python (async and blocking `stuck`) | same as Java | same as Java | all done within 60 ms; nothing ran twice | same; default wait 30 min, once |
+| Rust (async and blocking `stuck`; also MySQL) | same as Java | same as Java | all done within 60 ms; nothing ran twice | same; default wait 30 min, applied twice |
+
+Where it waits: Java `EventHandlingJob.java:237` (`futures.get(i).get()`), results saved from `:288`;
+Python `_across.py:56` (`future.result()`), for an async handler also `loop.py:91`
+(`done.result()`), results saved from `dispatch.py:226`; Rust `jobs.rs:333` (`task.await`), results
+saved from `jobs.rs:370`.
+
+No other node takes over while the handler is stuck: the job's heartbeat keeps moving (seen in all
+three), so db-scheduler counts the run as alive. A takeover comes only when heartbeats stop. Java,
+with a `stop()` that gave up (2 s wait, applied twice), left the handling row picked; a second
+registry found it dead about 3 s later and ran the whole batch again, so `quick` ran twice for the
+same event. That `stop()` did not interrupt the stuck handler itself.
+
+Still to choose: a time limit per handler, or docs saying every external call in a handler needs its
+own timeout.
 
 ## 6. Pulsar is mentioned but never tested (found 2026-12-25)
 
@@ -135,7 +157,7 @@ Sonatype, waiting for the user's Publish) goes out as it is.
 | serde 1.0.229 in the workspace is yanked on crates.io | - | - | not started |
 | MySQL/MariaDB handling index `(state, next_retry_at)` (worry 3) | working tree, uncommitted | already so | EKB-0233 |
 | Cleanup of old event rows: docs or a job (worry 4) | not started | not started | not started |
-| A stuck handler stops all handling (worry 5): prove, then fix or document | not started | not started | not started |
+| A stuck handler stops all handling (worry 5): proven 2026-12-25, fix or document still to choose | not started | not started | not started |
 
 Proposed version numbers, not decided: **Java 1.4.0** and **Python 0.4.0**. The middle number,
 because Java's JSON converters now give exact decimals for the app's own JSON columns too, and `-0.0`
