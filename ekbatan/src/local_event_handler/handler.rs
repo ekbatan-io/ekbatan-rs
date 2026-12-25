@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use tokio::runtime::{Handle, RuntimeFlavor};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::notification::EventNotification;
@@ -40,8 +42,10 @@ pub(crate) trait AnyEventHandler: Send + Sync {
     fn event_type_path(&self) -> &'static str;
     /// The handler's own time limit, as its `timeout()` gave it at registration.
     fn timeout(&self) -> Option<Duration>;
+    /// One delivery. The handler comes by `Arc`, so a blocking one can be moved to a thread of
+    /// its own.
     fn handle<'a>(
-        &'a self,
+        self: Arc<Self>,
         notification: &'a EventNotification,
     ) -> BoxFuture<'a, Result<(), Error>>;
 }
@@ -69,29 +73,64 @@ impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
         self.timeout
     }
 
-    fn handle<'a>(&'a self, n: &'a EventNotification) -> BoxFuture<'a, Result<(), Error>> {
+    fn handle<'a>(self: Arc<Self>, n: &'a EventNotification) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             let payload = n
                 .payload
                 .as_deref()
                 .ok_or_else(|| Error::Unexpected(format!("event {} has no payload", n.event_id)))?;
             let event: H::Event = serde_json::from_str(payload)?;
-            self.handler
-                .handle(EventEnvelope {
-                    event,
-                    event_id: n.event_id,
-                    namespace: n.namespace.clone(),
-                    action_id: n.action_id,
-                    action_name: n.action_name.clone(),
-                    action_params: n.action_params.clone(),
-                    started_date: n.started_date,
-                    completion_date: n.completion_date,
-                    model_id: n.model_id.clone(),
-                    model_type: n.model_type.clone(),
-                    event_date: n.event_date,
-                })
-                .await
+            let envelope = EventEnvelope {
+                event,
+                event_id: n.event_id,
+                namespace: n.namespace.clone(),
+                action_id: n.action_id,
+                action_name: n.action_name.clone(),
+                action_params: n.action_params.clone(),
+                started_date: n.started_date,
+                completion_date: n.completion_date,
+                model_id: n.model_id.clone(),
+                model_type: n.model_type.clone(),
+                event_date: n.event_date,
+            };
+            // A blocking handler on a runtime with no worker to spare for `block_in_place` (a
+            // current-thread one) gets a thread of its own, so the runtime's one thread stays
+            // free: to keep its time limit, and to run the batch's other handlers beside it.
+            match (H::blocking_handle(), Handle::try_current()) {
+                (Some(call), Ok(runtime))
+                    if runtime.runtime_flavor() != RuntimeFlavor::MultiThread =>
+                {
+                    on_a_thread_of_its_own(&runtime, move || call(&self.handler, envelope)).await
+                }
+                _ => self.handler.handle(envelope).await,
+            }
         })
+    }
+}
+
+/// Runs a blocking handler call on one of the runtime's blocking threads and waits for it. If the
+/// wait is dropped (the job gave up on the call) before the call has started, it never starts;
+/// once started, it runs to its end, and what it returns goes nowhere. A panic in it goes on to
+/// the job, which records the delivery as failed, as it does a panic anywhere else.
+fn on_a_thread_of_its_own(
+    runtime: &Handle,
+    call: impl FnOnce() -> Result<(), Error> + Send + 'static,
+) -> impl Future<Output = Result<(), Error>> + Send + 'static {
+    struct AbortOnDrop(JoinHandle<Result<(), Error>>);
+
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    let mut task = AbortOnDrop(runtime.spawn_blocking(call));
+    async move {
+        match (&mut task.0).await {
+            Ok(result) => result,
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            Err(e) => Err(Error::Unexpected(format!("the handler never ran: {e}"))),
+        }
     }
 }
 

@@ -9,6 +9,10 @@ use serde::de::DeserializeOwned;
 use crate::local_event_handler::EventEnvelope;
 use crate::{AnyModelEvent, Error};
 
+/// A blocking handler's plain `handle`, as `AsyncEventHandler::blocking_handle` gives it.
+pub(crate) type BlockingHandle<H> =
+    fn(&H, EventEnvelope<<H as AsyncEventHandler>::Event>) -> Result<(), Error>;
+
 /// Reacts to one event type, with an awaited `handle`: the async twin of `EventHandler` (Java's
 /// `EventHandler<E>`).
 pub trait AsyncEventHandler: Send + Sync + 'static {
@@ -36,4 +40,12 @@ pub trait AsyncEventHandler: Send + Sync + 'static {
         &self,
         envelope: EventEnvelope<Self::Event>,
     ) -> impl Future<Output = Result<(), Error>> + Send;
+
+    /// Not for you to write: a blocking `EventHandler` gives its plain `handle` here, so the
+    /// event handling job can run it on a thread of its own where the runtime has no worker to
+    /// spare for `block_in_place` (a current-thread runtime).
+    #[doc(hidden)]
+    fn blocking_handle() -> Option<BlockingHandle<Self>> {
+        None
+    }
 }

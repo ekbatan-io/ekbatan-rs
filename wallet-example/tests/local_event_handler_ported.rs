@@ -889,7 +889,7 @@ async fn blocking_handlers_of_one_batch_run_side_by_side(f: &Fixture) {
 }
 
 /// Rust's own: a blocking handler on a current-thread runtime, which has no worker to spare for
-/// `block_in_place`, runs in place.
+/// `block_in_place`, runs on a thread of its own (`spawn_blocking`).
 #[tokio::test(flavor = "current_thread")]
 async fn a_blocking_handler_works_on_a_current_thread_runtime() {
     let f = Fixture::start(Dialect::Sqlite).await;

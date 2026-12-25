@@ -133,7 +133,9 @@ another thread. So a blocking action, and the blocking calls it makes, don't sta
 `block_in_place` needs tokio's **multi-thread** runtime. A blocking action or job run by the
 async engine on a current-thread runtime panics. In tests, use
 `#[tokio::test(flavor = "multi_thread")]`. A blocking `EventHandler` is the exception: on a
-current-thread runtime it runs in place, and the handlers of a batch run one after another.
+current-thread runtime the event handling job runs it on a thread of its own (`spawn_blocking`).
+So it works there too, ekbatan's blocking API inside it included, its time limit holds, and the
+handlers of a batch still run side by side.
 
 The blocking `ActionExecutor`, called from a plain thread, has no such limit: it runs everything
 on the blocking API's own multi-thread runtime.

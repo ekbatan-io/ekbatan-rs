@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 
 use crate::aio::AsyncEventHandler;
 use crate::local_event_handler::EventEnvelope;
+use crate::local_event_handler::aio::BlockingHandle;
 use crate::{AnyModelEvent, Error};
 
 /// Reacts to one event type: Java's `EventHandler<E>`. It is also an `AsyncEventHandler` (its
@@ -54,7 +55,8 @@ impl<H: EventHandler> AsyncEventHandler for H {
     /// On a multi-thread runtime the handler blocks its worker, which tokio replaces meanwhile
     /// (`block_in_place`); the event handling job runs each delivery in a task of its own, so the
     /// handlers of one batch run side by side. A current-thread runtime has no worker to spare:
-    /// there it runs in place, one at a time.
+    /// the job runs the handler on a thread of its own there (`spawn_blocking`, through
+    /// `blocking_handle`); called directly, it runs in place.
     async fn handle(&self, envelope: EventEnvelope<H::Event>) -> Result<(), Error> {
         match tokio::runtime::Handle::try_current().map(|h| h.runtime_flavor()) {
             Ok(tokio::runtime::RuntimeFlavor::MultiThread) => {
@@ -62,5 +64,9 @@ impl<H: EventHandler> AsyncEventHandler for H {
             }
             _ => EventHandler::handle(self, envelope),
         }
+    }
+
+    fn blocking_handle() -> Option<BlockingHandle<Self>> {
+        Some(<H as EventHandler>::handle)
     }
 }

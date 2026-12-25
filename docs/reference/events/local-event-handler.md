@@ -268,7 +268,8 @@ delivered to that handler.
 to `batch_size` at once, so your handler runs alongside other handlers and other calls to
 itself. If it keeps state between calls, that is the thing to look at. A blocking handler runs
 there through `block_in_place`, so it doesn't hold the others up; on a current-thread runtime,
-which has no thread to spare, blocking handlers run one after another.
+which has no worker to spare, it runs on a thread of its own (`spawn_blocking`), side by side
+all the same.
 
 **A panic is a failed delivery.** A handler that panics is caught and treated as an `Err`: its
 delivery is retried with backoff, then expired after the retention window. The rest of the
@@ -323,15 +324,11 @@ The job logs one line at `WARN`,
 
 **An async handler is stopped**: it is dropped at the `.await` it is waiting on and never runs
 again. **A blocking handler can't be stopped.** It keeps its thread and runs until it returns.
-Whatever it does after the limit is ignored: no log line, no metric, no write to its row. Tokio
-starts another thread to carry on meanwhile, so later handlers still run, but each stuck call
-keeps one thread. Two more things follow:
-
-- when your program ends, the runtime waits for those threads, so a blocking handler that never
-  returns keeps the process from exiting. A runtime you build yourself can end with
-  `Runtime::shutdown_timeout`, which waits only as long as you say;
-- on a current-thread runtime a blocking handler runs on the runtime's only thread, so nothing
-  watches the clock while it runs: the limit does not apply to it there.
+Whatever it does after the limit is ignored: no log line, no metric, no write to its row. The
+runtime carries on without that thread, so later handlers still run, but each stuck call keeps
+one. When your program ends, the runtime waits for those threads, so a blocking handler that
+never returns keeps the process from exiting. A runtime you build yourself can end with
+`Runtime::shutdown_timeout`, which waits only as long as you say.
 
 **A call that timed out may still have done its work**, or be about to: a blocking one runs on,
 and an async one may be dropped just after its outside call went through. Its retry does the
@@ -450,9 +447,9 @@ outbox, fan-out and handling with Java's, line by line, on PostgreSQL, MySQL and
 The time limit has tests of its own on the same four databases
 (`wallet-example/tests/handler_timeout.rs`): a stuck call given up on while the rest of its
 batch is saved, async and blocking; a handler's own limit, longer and shorter; the limit off; a
-later event handled and `stop()` quick while a handler is stuck; a timed-out row expiring; a
-blocking handler on a current-thread runtime; zero refused; the settings read from YAML and
-TOML files.
+later event handled and `stop()` quick while a handler is stuck; a timed-out row expiring; the
+same limit on a current-thread runtime; zero refused; the settings read from YAML and TOML
+files.
 
 ## See also
 

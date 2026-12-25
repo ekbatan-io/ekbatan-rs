@@ -73,39 +73,88 @@ async fn on_sqlite() {
     run(Dialect::Sqlite).await;
 }
 
-/// On a current-thread runtime a blocking handler runs on the runtime's only thread, so nothing
-/// can watch the clock while it runs: past its limit it still ends as it ends, here succeeding.
-/// An async handler there is given up on as anywhere.
+/// On a current-thread runtime a blocking handler runs on a thread of its own, so the runtime's
+/// one thread stays free: the limit holds there too, a batch's blocking handlers run side by
+/// side, ekbatan's blocking API works inside them, and a later event is handled while one of
+/// them is stuck. Let through, the stuck call ends, and says and writes nothing.
 #[tokio::test(flavor = "current_thread")]
-async fn on_a_current_thread_runtime_a_blocking_handler_has_no_limit() {
+async fn on_a_current_thread_runtime_the_limit_holds_too() {
     observe();
     let f = Fixture::start(Dialect::Sqlite).await;
-    let (slow, stuck) = ("slow-blocking-current", "stuck-async-current");
+    let (stuck, slow, slower, later) = (
+        "stuck-blocking-current",
+        "slow-blocking-current",
+        "slower-blocking-current",
+        "later-current",
+    );
     let gate = Gate::default();
     let _open = gate.opens_when_dropped();
+    let stuck_handler = StuckBlocking::new(stuck, &gate, false);
+    let ended = stuck_handler.ended.clone();
+    let at_once = Arc::new(AtOnce::default());
+    let later_handler = Quick::<WalletMoneyDepositedEvent>::new(later);
+    let later_calls = later_handler.calls.clone();
     let handlers = EventHandlerRegistry::builder()
+        .with_handler(stuck_handler)
         .with_handler(SlowBlocking {
             name: slow.to_owned(),
-            takes: Duration::from_millis(1500),
+            takes: Duration::from_millis(700),
+            through_the_blocking_api: false,
+            at_once: at_once.clone(),
         })
-        .with_handler(StuckAsync::new(stuck, None, &gate))
+        .with_handler(SlowBlocking {
+            name: slower.to_owned(),
+            takes: Duration::from_millis(700),
+            through_the_blocking_api: true,
+            at_once: at_once.clone(),
+        })
+        .with_handler(later_handler)
         .build()
         .unwrap();
     let handling = f
         .handling(&handlers)
         .handler_timeout(Duration::from_secs(1))
         .unwrap();
-    f.create().await;
+    let wallet = f.create().await;
     f.fanout(&handlers).drain_one_round().await.unwrap();
+    let began = std::time::Instant::now();
     bounded(handling.drain_one_round()).await.unwrap();
-
-    let (slow_row, stuck_row) = (f.row(slow).await, f.row(stuck).await);
-    assert_eq!(slow_row.state, Succeeded);
+    let took = began.elapsed();
+    assert!(
+        took >= Duration::from_secs(1) && took < Duration::from_secs(3),
+        "{took:?}"
+    );
+    let stuck_row = f.row(stuck).await;
     assert_eq!((stuck_row.state, stuck_row.attempts), (Failed, 1));
     assert_eq!(
         lines_about(stuck_row.event_id),
-        [timeout_line(stuck, "PT1S", stuck_row.event_id)],
-        "one line, for the async handler only"
+        [timeout_line(stuck, "PT1S", stuck_row.event_id)]
+    );
+    assert_eq!(f.row(slow).await.state, Succeeded);
+    assert_eq!(f.row(slower).await.state, Succeeded);
+    assert_eq!(
+        at_once.most.load(Ordering::SeqCst),
+        2,
+        "the batch's blocking handlers ran side by side"
+    );
+    assert!(!ended.load(Ordering::SeqCst), "a blocking call runs on");
+
+    // A later event, while the stuck call still holds its thread.
+    f.deposit(&wallet).await;
+    f.fanout(&handlers).drain_one_round().await.unwrap();
+    bounded(handling.drain_one_round()).await.unwrap();
+    assert_eq!(f.row(later).await.state, Succeeded);
+    assert_eq!(later_calls.load(Ordering::SeqCst), 1);
+    assert!(!ended.load(Ordering::SeqCst), "still stuck");
+
+    gate.open();
+    eventually("the stuck call ends", || ended.load(Ordering::SeqCst)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(lines_about(stuck_row.event_id).len(), 1);
+    let after = f.row(stuck).await;
+    assert_eq!(
+        (after.state, after.attempts, after.updated_date),
+        (stuck_row.state, stuck_row.attempts, stuck_row.updated_date)
     );
 }
 
@@ -378,10 +427,20 @@ impl EventHandler for StuckBlocking {
     }
 }
 
-/// Blocks its thread for `takes`, then succeeds.
+/// How many calls run at once, and the most there were.
+#[derive(Default)]
+struct AtOnce {
+    now: AtomicU32,
+    most: AtomicU32,
+}
+
+/// Blocks its thread for `takes`, then succeeds: with a plain sleep, or waiting through
+/// ekbatan's blocking API.
 struct SlowBlocking {
     name: String,
     takes: Duration,
+    through_the_blocking_api: bool,
+    at_once: Arc<AtOnce>,
 }
 
 impl EventHandler for SlowBlocking {
@@ -392,7 +451,14 @@ impl EventHandler for SlowBlocking {
     }
 
     fn handle(&self, _: EventEnvelope<WalletCreatedEvent>) -> Result<(), Error> {
-        std::thread::sleep(self.takes);
+        let now = self.at_once.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.at_once.most.fetch_max(now, Ordering::SeqCst);
+        if self.through_the_blocking_api {
+            ekbatan::blocking::block_on(tokio::time::sleep(self.takes));
+        } else {
+            std::thread::sleep(self.takes);
+        }
+        self.at_once.now.fetch_sub(1, Ordering::SeqCst);
         Ok(())
     }
 }
