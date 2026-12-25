@@ -2,6 +2,7 @@
 //! blocking twin; every `EventHandler` is also an `AsyncEventHandler`.
 
 use std::future::Future;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
@@ -20,6 +21,14 @@ pub trait AsyncEventHandler: Send + Sync + 'static {
     /// Former names whose queued rows still route here (lookup only): for renaming a handler.
     fn aliases(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The longest one call to `handle` may run before the event handling job stops waiting for
+    /// it and records a failure. `None` (the default) takes the job's `handler_timeout`, 1 minute
+    /// unless set. Asked once, when the handler is registered; zero is refused there. Turned off
+    /// with every other limit by the job's `handler_timeout_enabled(false)`.
+    fn timeout(&self) -> Option<Duration> {
+        None
     }
 
     /// One delivery. An `Err` is a failure: retried later, until the retention window ends.

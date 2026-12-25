@@ -1,6 +1,8 @@
 //! `EventHandler`: an event handler whose `handle` is a plain `fn`. `aio::AsyncEventHandler` is
 //! the async twin; every `EventHandler` is also an `AsyncEventHandler`.
 
+use std::time::Duration;
+
 use serde::de::DeserializeOwned;
 
 use crate::aio::AsyncEventHandler;
@@ -22,6 +24,14 @@ pub trait EventHandler: Send + Sync + 'static {
         Vec::new()
     }
 
+    /// The longest one call to `handle` may run before the event handling job stops waiting for
+    /// it and records a failure. `None` (the default) takes the job's `handler_timeout`, 1 minute
+    /// unless set. Asked once, when the handler is registered; zero is refused there. A blocking
+    /// call can't be stopped: past its limit it runs on, and whatever it does then is ignored.
+    fn timeout(&self) -> Option<Duration> {
+        None
+    }
+
     /// One delivery. An `Err` is a failure: retried later, until the retention window ends.
     fn handle(&self, envelope: EventEnvelope<Self::Event>) -> Result<(), Error>;
 }
@@ -35,6 +45,10 @@ impl<H: EventHandler> AsyncEventHandler for H {
 
     fn aliases(&self) -> Vec<String> {
         EventHandler::aliases(self)
+    }
+
+    fn timeout(&self) -> Option<Duration> {
+        EventHandler::timeout(self)
     }
 
     /// On a multi-thread runtime the handler blocks its worker, which tokio replaces meanwhile

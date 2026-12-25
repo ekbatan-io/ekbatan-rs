@@ -3,12 +3,14 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 use super::notification::EventNotification;
 use crate::aio::AsyncEventHandler;
+use crate::distributed_jobs::java_duration;
 use crate::{Error, Instant, event_type_name};
 
 /// One delivery: the event, and the action it came from. Java's `EventEnvelope`.
@@ -36,13 +38,19 @@ pub(crate) trait AnyEventHandler: Send + Sync {
     /// The event type itself, and its full path, to tell two types with one simple name apart.
     fn event_type_id(&self) -> TypeId;
     fn event_type_path(&self) -> &'static str;
+    /// The handler's own time limit, as its `timeout()` gave it at registration.
+    fn timeout(&self) -> Option<Duration>;
     fn handle<'a>(
         &'a self,
         notification: &'a EventNotification,
     ) -> BoxFuture<'a, Result<(), Error>>;
 }
 
-struct Erased<H>(H);
+/// A handler, with its `timeout()` as it was asked once, at registration.
+struct Erased<H> {
+    handler: H,
+    timeout: Option<Duration>,
+}
 
 impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
     fn event_type(&self) -> &'static str {
@@ -57,6 +65,10 @@ impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
         std::any::type_name::<H::Event>()
     }
 
+    fn timeout(&self) -> Option<Duration> {
+        self.timeout
+    }
+
     fn handle<'a>(&'a self, n: &'a EventNotification) -> BoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
             let payload = n
@@ -64,7 +76,7 @@ impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
                 .as_deref()
                 .ok_or_else(|| Error::Unexpected(format!("event {} has no payload", n.event_id)))?;
             let event: H::Event = serde_json::from_str(payload)?;
-            self.0
+            self.handler
                 .handle(EventEnvelope {
                     event,
                     event_id: n.event_id,
@@ -127,19 +139,21 @@ pub struct EventHandlerRegistryBuilder {
 }
 
 impl EventHandlerRegistryBuilder {
-    /// Adds a handler. Its `name()` and `aliases()` are asked once, here.
+    /// Adds a handler. Its `name()`, `aliases()` and `timeout()` are asked once, here.
     pub fn with_handler<H: AsyncEventHandler>(mut self, handler: H) -> Self {
         let name = handler.name();
         let aliases = handler.aliases();
+        let timeout = handler.timeout();
         self.handlers
-            .push((name, aliases, Arc::new(Erased(handler))));
+            .push((name, aliases, Arc::new(Erased { handler, timeout })));
         self
     }
 
     /// Java's rules, checked in Java's order with Java's words, each handler in turn: its name
     /// is not blank and not taken (by a name or an alias); its event type's simple name is not
     /// another type's (the event log knows an event by that name alone); each alias is not
-    /// blank, not its own name, and not taken.
+    /// blank, not its own name, and not taken; its own time limit, if it has one, is more than
+    /// zero.
     pub fn build(self) -> Result<EventHandlerRegistry, Error> {
         let mut registry = EventHandlerRegistry::default();
         let mut types_by_simple_name: HashMap<&'static str, (TypeId, &'static str)> =
@@ -190,6 +204,13 @@ impl EventHandlerRegistryBuilder {
                 }
                 taken(&registry, alias)?;
                 registry.by_name.insert(alias.clone(), handler.clone());
+            }
+            if let Some(limit) = handler.timeout().filter(Duration::is_zero) {
+                return Err(Error::Invalid(format!(
+                    "Handler '{name}' returned a timeout() of {}; it must be more than zero, or \
+                     None to use the job's handler_timeout",
+                    java_duration(limit)
+                )));
             }
             match registry
                 .subscribers
@@ -393,6 +414,50 @@ mod tests {
                 EventHandlerRegistry::builder().with_handler(handler::<FooEvent>("alpha", &[""]))
             ),
             "handler.aliases() cannot contain blank values"
+        );
+    }
+
+    /// A handler with a time limit of its own.
+    struct Limited(Option<Duration>);
+
+    impl AsyncEventHandler for Limited {
+        type Event = FooEvent;
+
+        fn name(&self) -> String {
+            "limited".to_owned()
+        }
+
+        fn timeout(&self) -> Option<Duration> {
+            self.0
+        }
+
+        async fn handle(&self, _: EventEnvelope<FooEvent>) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    /// The handler's own limit is kept, under its name and its aliases' alike; none by default.
+    #[test]
+    fn a_handlers_own_time_limit_is_kept() {
+        let registry = EventHandlerRegistry::builder()
+            .with_handler(Limited(Some(Duration::from_millis(1500))))
+            .with_handler(handler::<BarEvent>("plain", &[]))
+            .build()
+            .unwrap();
+        assert_eq!(
+            registry.handler_for("limited").unwrap().timeout(),
+            Some(Duration::from_millis(1500))
+        );
+        assert_eq!(registry.handler_for("plain").unwrap().timeout(), None);
+    }
+
+    /// A zero limit is refused when the registry is built, naming the handler.
+    #[test]
+    fn a_zero_time_limit_is_refused() {
+        assert_eq!(
+            refusal(EventHandlerRegistry::builder().with_handler(Limited(Some(Duration::ZERO)))),
+            "Handler 'limited' returned a timeout() of PT0S; it must be more than zero, or None \
+             to use the job's handler_timeout"
         );
     }
 

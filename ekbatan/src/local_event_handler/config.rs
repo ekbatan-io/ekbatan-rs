@@ -18,6 +18,10 @@ pub struct LocalEventHandlerConfig {
     pub handling_batch_size: Option<u64>,
     pub handling_max_backoff_cap: Option<Duration>,
     pub handling_retention_window: Option<Duration>,
+    /// The longest one handler call may run: the handling job's `handler_timeout`.
+    pub handling_handler_timeout: Option<Duration>,
+    /// Whether handler calls have a time limit: the handling job's `handler_timeout_enabled`.
+    pub handling_handler_timeout_enabled: Option<bool>,
     pub handling_enabled: bool,
 }
 
@@ -50,6 +54,17 @@ impl LocalEventHandlerConfig {
                     .filter(|n| *n > 0)
                     .ok_or_else(|| Error::Config(format!("{path} must be a positive number")))
             };
+            // Text as Java reads it (Jackson's spellings): a templated file quotes it.
+            let flag = |value: &Value, path: &str| -> Result<bool, Error> {
+                value
+                    .as_bool()
+                    .or_else(|| match value.as_str().map(str::trim) {
+                        Some("true" | "True" | "TRUE") => Some(true),
+                        Some("false" | "False" | "FALSE") => Some(false),
+                        _ => None,
+                    })
+                    .ok_or_else(|| Error::Config(format!("{path} must be true or false")))
+            };
             match canonical_key(key).as_str() {
                 "fanoutPollDelay" => config.fanout_poll_delay = Some(duration()?),
                 "fanoutBatchSize" => config.fanout_batch_size = Some(count()?),
@@ -57,6 +72,25 @@ impl LocalEventHandlerConfig {
                 "handlingBatchSize" => config.handling_batch_size = Some(count()?),
                 "handlingMaxBackoffCap" => config.handling_max_backoff_cap = Some(duration()?),
                 "handlingRetentionWindow" => config.handling_retention_window = Some(duration()?),
+                "handlingHandlerTimeout" => {
+                    // Zero is refused here as everywhere; the message says how to turn it off.
+                    config.handling_handler_timeout = Some(
+                        value
+                            .as_str()
+                            .and_then(parse_iso_duration)
+                            .filter(|d| !d.is_zero())
+                            .ok_or_else(|| {
+                                Error::Config(format!(
+                                    "{path} must be a positive ISO-8601 duration such as PT1M; \
+                                     to turn the limit off, set \
+                                     handling_handler_timeout_enabled to false"
+                                ))
+                            })?,
+                    );
+                }
+                "handlingHandlerTimeoutEnabled" => {
+                    config.handling_handler_timeout_enabled = Some(flag(value, &path)?);
+                }
                 "handling" => {
                     let handling = value
                         .as_object()
@@ -67,24 +101,15 @@ impl LocalEventHandlerConfig {
                                 "{path}.{key} means nothing here; known keys: enabled"
                             )));
                         }
-                        // Text as Java reads it (Jackson's spellings): a templated file quotes it.
-                        config.handling_enabled = value
-                            .as_bool()
-                            .or_else(|| match value.as_str().map(str::trim) {
-                                Some("true" | "True" | "TRUE") => Some(true),
-                                Some("false" | "False" | "FALSE") => Some(false),
-                                _ => None,
-                            })
-                            .ok_or_else(|| {
-                                Error::Config(format!("{path}.{key} must be true or false"))
-                            })?;
+                        config.handling_enabled = flag(value, &format!("{path}.{key}"))?;
                     }
                 }
                 _ => {
                     return Err(Error::Config(format!(
                         "{path} means nothing here; known keys: fanout_poll_delay, \
                          fanout_batch_size, handling_poll_delay, handling_batch_size, \
-                         handling_max_backoff_cap, handling_retention_window, handling"
+                         handling_max_backoff_cap, handling_retention_window, \
+                         handling_handler_timeout, handling_handler_timeout_enabled, handling"
                     )));
                 }
             }
@@ -119,6 +144,14 @@ impl LocalEventHandlerConfig {
         if let Some(window) = self.handling_retention_window {
             job = job.retention_window(window);
         }
+        if let Some(limit) = self.handling_handler_timeout {
+            // Read from the file, it is never zero; one written here by hand is refused when the
+            // job is scheduled or run.
+            job.handler_timeout = limit;
+        }
+        if let Some(enabled) = self.handling_handler_timeout_enabled {
+            job = job.handler_timeout_enabled(enabled);
+        }
         job
     }
 }
@@ -142,5 +175,74 @@ mod tests {
         assert!(LocalEventHandlerConfig::from_value(&json!({"handlingBatchSize": 0})).is_err());
         assert!(LocalEventHandlerConfig::from_value(&json!({"fanoutPollDelay": 5})).is_err());
         assert!(LocalEventHandlerConfig::from_value(&json!({"handling": {"on": true}})).is_err());
+    }
+
+    /// The handler time limit and its switch, in each spelling; unset, both stay `None`.
+    #[test]
+    fn the_handler_time_limit_reads() {
+        for (limit, switch) in [
+            (
+                "handling_handler_timeout",
+                "handling_handler_timeout_enabled",
+            ),
+            ("handlingHandlerTimeout", "handlingHandlerTimeoutEnabled"),
+            (
+                "handling-handler-timeout",
+                "handling-handler-timeout-enabled",
+            ),
+        ] {
+            let config =
+                LocalEventHandlerConfig::from_value(&json!({ limit: "PT2S", switch: false }))
+                    .unwrap();
+            assert_eq!(
+                config.handling_handler_timeout,
+                Some(Duration::from_secs(2)),
+                "{limit}"
+            );
+            assert_eq!(
+                config.handling_handler_timeout_enabled,
+                Some(false),
+                "{switch}"
+            );
+        }
+        let unset = LocalEventHandlerConfig::from_value(&json!({})).unwrap();
+        assert_eq!(unset.handling_handler_timeout, None);
+        assert_eq!(unset.handling_handler_timeout_enabled, None);
+        // As text, as a templated file has it.
+        let text = LocalEventHandlerConfig::from_value(
+            &json!({ "handling_handler_timeout_enabled": "TRUE" }),
+        )
+        .unwrap();
+        assert_eq!(text.handling_handler_timeout_enabled, Some(true));
+    }
+
+    /// Zero says how to turn the limit off; a bare number and a switch that isn't true or false
+    /// are refused, naming the setting.
+    #[test]
+    fn the_handler_time_limit_refuses() {
+        let message = |value: serde_json::Value| {
+            LocalEventHandlerConfig::from_value(&value)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            message(json!({ "handling_handler_timeout": "PT0S" })),
+            "invalid configuration: ekbatan.local_event_handler.handling_handler_timeout must be \
+             a positive ISO-8601 duration such as PT1M; to turn the limit off, set \
+             handling_handler_timeout_enabled to false"
+        );
+        assert!(
+            message(json!({ "handlingHandlerTimeout": 30 }))
+                .contains("ekbatan.local_event_handler.handling_handler_timeout must be"),
+        );
+        assert!(
+            message(json!({ "handling-handler-timeout": "30" }))
+                .contains("ekbatan.local_event_handler.handling_handler_timeout must be"),
+        );
+        assert_eq!(
+            message(json!({ "handling_handler_timeout_enabled": "yes" })),
+            "invalid configuration: \
+             ekbatan.local_event_handler.handling_handler_timeout_enabled must be true or false"
+        );
     }
 }

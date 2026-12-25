@@ -2,11 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use futures_util::FutureExt as _;
 use futures_util::future::join_all;
 use opentelemetry::KeyValue;
+use tokio::sync::oneshot;
+use tokio::task::{JoinError, JoinHandle};
 use tracing::{Instrument as _, error, warn};
 use uuid::Uuid;
 
@@ -21,6 +24,14 @@ use crate::telemetry::{FutureExt as _, local_event_handler_meter};
 use crate::{Clock, Error, Instant, ShardIdentifier, SystemClock};
 
 const BASE: Duration = Duration::from_secs(30);
+
+/// How long one handler call may run, unless set: Java's and Python's minute.
+const DEFAULT_HANDLER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Java's words for a zero limit, with Rust's names.
+const ZERO_HANDLER_TIMEOUT: &str = "handler_timeout must be more than zero (left out, it is 1 \
+                                    minute); to turn the limit off, set handler_timeout_enabled \
+                                    to false";
 
 /// How finely an idle wait is cut, so a stopping scheduler is noticed within this long. Java's
 /// wait ends when the scheduler interrupts the thread; ekbatan-py cuts its wait the same way.
@@ -233,6 +244,8 @@ pub struct EventHandlingJob {
     batch_size: u64,
     max_backoff_cap: Duration,
     retention_window: Duration,
+    pub(super) handler_timeout: Duration,
+    handler_timeout_enabled: bool,
     database_registry: AsyncDatabaseRegistry,
     event_handler_registry: EventHandlerRegistry,
     clock: Arc<dyn Clock>,
@@ -252,6 +265,8 @@ impl EventHandlingJob {
             batch_size: 100,
             max_backoff_cap: Duration::from_secs(5 * 60),
             retention_window: Duration::from_secs(7 * 24 * 3600),
+            handler_timeout: DEFAULT_HANDLER_TIMEOUT,
+            handler_timeout_enabled: true,
             database_registry: database_registry.into(),
             event_handler_registry,
             clock: Arc::new(SystemClock),
@@ -283,6 +298,33 @@ impl EventHandlingJob {
         self
     }
 
+    /// The longest one handler call may run, unless the handler's own `timeout()` says otherwise:
+    /// 1 minute if not set. Past it the job stops waiting, records the call as failed (retried
+    /// with backoff, as an `Err` is), and moves on. Zero is refused, as Java refuses it.
+    pub fn handler_timeout(mut self, limit: Duration) -> Result<Self, Error> {
+        if limit.is_zero() {
+            return Err(Error::Invalid(ZERO_HANDLER_TIMEOUT.to_owned()));
+        }
+        self.handler_timeout = limit;
+        Ok(self)
+    }
+
+    /// Whether handler calls have a time limit at all: on unless set. Off, the job waits for
+    /// every call however long it takes, the handlers' own `timeout()` included.
+    pub fn handler_timeout_enabled(mut self, enabled: bool) -> Self {
+        self.handler_timeout_enabled = enabled;
+        self
+    }
+
+    /// The limit is set through the config too, which reads no zero; this catches one written
+    /// into a `LocalEventHandlerConfig` by hand.
+    fn check(&self) -> Result<(), Error> {
+        if self.handler_timeout.is_zero() {
+            return Err(Error::Invalid(ZERO_HANDLER_TIMEOUT.to_owned()));
+        }
+        Ok(())
+    }
+
     pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
@@ -290,6 +332,7 @@ impl EventHandlingJob {
 
     /// One pass over every shard. True if any notification was taken.
     pub async fn drain_one_round(&self) -> Result<bool, Error> {
+        self.check()?;
         let shards: Vec<ShardIdentifier> = self.database_registry.shards();
         let counts = join_all(shards.into_iter().map(|s| self.drain_batch(s))).await;
         let mut any = false;
@@ -313,32 +356,11 @@ impl EventHandlingJob {
             .partition(|n| now > plus(n.event_date, self.retention_window));
         // Each delivery runs in a task of its own, as each of Java's runs on a virtual thread of
         // its own: a blocking handler holds up its own delivery, not its batch.
-        let tasks: Vec<_> = to_invoke
-            .iter()
-            .map(|n| {
-                let handler = self.event_handler_registry.handler_for(&n.handler_name);
-                let n = (*n).clone();
-                tokio::spawn(
-                    async move { invoke(handler, &n).await }
-                        .instrument(tracing::Span::current())
-                        .with_current_context(),
-                )
-            })
-            .collect();
+        let calls: Vec<Call> = to_invoke.iter().map(|n| self.start(n)).collect();
         let mut succeeded = Vec::new();
         let mut failed = Vec::new();
-        for (n, task) in to_invoke.iter().zip(tasks) {
-            // A task that ended without an answer (its runtime shut down) is a failed delivery,
-            // as Java records a fork that died.
-            let ok = task.await.unwrap_or_else(|died| {
-                error!(
-                    "Handler '{}' died while processing event {} (attempts={}); recording FAILED: \
-                     {died}",
-                    n.handler_name, n.event_id, n.attempts
-                );
-                false
-            });
-            if ok {
+        for (n, call) in to_invoke.iter().zip(calls) {
+            if call.outcome(n).await {
                 succeeded.push(*n);
             } else {
                 failed.push(*n);
@@ -434,6 +456,35 @@ impl EventHandlingJob {
         Ok(notifications.len())
     }
 
+    /// Starts one delivery in a task of its own, with the limit it runs under: none when limits
+    /// are off, else the handler's own `timeout()`, else the job's `handler_timeout`.
+    fn start(&self, n: &EventNotification) -> Call {
+        let handler = self.event_handler_registry.handler_for(&n.handler_name);
+        let limit = self.handler_timeout_enabled.then(|| {
+            handler
+                .as_ref()
+                .and_then(|h| h.timeout())
+                .unwrap_or(self.handler_timeout)
+        });
+        let claim = Arc::new(AtomicU8::new(RUNNING));
+        let (started_tx, started) = oneshot::channel();
+        let (n, task_claim) = (n.clone(), claim.clone());
+        let task = tokio::spawn(
+            async move {
+                let _ = started_tx.send(tokio::time::Instant::now());
+                invoke(handler, &n, &task_claim).await
+            }
+            .instrument(tracing::Span::current())
+            .with_current_context(),
+        );
+        Call {
+            task,
+            started,
+            claim,
+            limit,
+        }
+    }
+
     fn log_discarded(&self, rows: &[&EventNotification], reason: &str) {
         let mut by_handler: BTreeMap<&str, Vec<&&EventNotification>> = BTreeMap::new();
         for n in rows {
@@ -452,59 +503,156 @@ impl EventHandlingJob {
     }
 }
 
-/// Runs one notification's handler, timing it (`ekbatan.events.handler.duration`, by handler
-/// and `succeeded` / `failed`; wall-clock time, not the injected clock). True on success.
-async fn invoke(handler: Option<Arc<dyn AnyEventHandler>>, n: &EventNotification) -> bool {
-    let started = std::time::Instant::now();
-    let ok = invoke_handler(handler, n).await;
+/// A delivery's claim: still running; ended, its task reporting how; or given up on by the job,
+/// which then reports it, and the task says nothing more when it ends.
+const RUNNING: u8 = 0;
+const ENDED: u8 = 1;
+const GIVEN_UP: u8 = 2;
+
+/// One delivery under way.
+struct Call {
+    task: JoinHandle<bool>,
+    /// When the handler started: a limit counts from there, not from when the task was queued.
+    started: oneshot::Receiver<tokio::time::Instant>,
+    claim: Arc<AtomicU8>,
+    limit: Option<Duration>,
+}
+
+impl Call {
+    /// Waits for the delivery, as long as its limit allows. True on success.
+    async fn outcome(mut self, n: &EventNotification) -> bool {
+        let Some(limit) = self.limit else {
+            return joined(self.task.await, n);
+        };
+        let Ok(started) = self.started.await else {
+            // The task ended before it started: its runtime is shutting down.
+            return joined(self.task.await, n);
+        };
+        match tokio::time::timeout_at(started + limit, &mut self.task).await {
+            Ok(result) => joined(result, n),
+            Err(_) => {
+                if self
+                    .claim
+                    .compare_exchange(RUNNING, GIVEN_UP, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
+                    // It ended just as the limit ran out: its own outcome stands.
+                    return joined(self.task.await, n);
+                }
+                // An async handler stops at its next `.await`. A blocking one can't be stopped:
+                // it runs on, holding its thread, and whatever it does after this is ignored.
+                // Nothing waits for it, this batch's writes included.
+                self.task.abort();
+                warn!(
+                    "Handler '{}' timed out after {} while processing event {} (attempts={})",
+                    n.handler_name,
+                    java_duration(limit),
+                    n.event_id,
+                    n.attempts
+                );
+                record_duration(n, started.elapsed(), "timed_out");
+                false
+            }
+        }
+    }
+}
+
+/// A task that ended without an answer (its runtime shut down) is a failed delivery, as Java
+/// records a fork that died.
+fn joined(result: Result<bool, JoinError>, n: &EventNotification) -> bool {
+    result.unwrap_or_else(|died| {
+        error!(
+            "Handler '{}' died while processing event {} (attempts={}); recording FAILED: \
+             {died}",
+            n.handler_name, n.event_id, n.attempts
+        );
+        false
+    })
+}
+
+/// `ekbatan.events.handler.duration`: one handler call, by handler and `succeeded` / `failed` /
+/// `timed_out`; wall-clock time, not the injected clock.
+fn record_duration(n: &EventNotification, took: Duration, outcome: &'static str) {
     local_event_handler_meter()
         .f64_histogram("ekbatan.events.handler.duration")
         .with_description("Wall-clock duration of a single event-handler invocation")
         .with_unit("s")
         .build()
         .record(
-            started.elapsed().as_secs_f64(),
+            took.as_secs_f64(),
             &[
                 KeyValue::new("handler", n.handler_name.clone()),
-                KeyValue::new("outcome", if ok { "succeeded" } else { "failed" }),
+                KeyValue::new("outcome", outcome),
             ],
         );
+}
+
+/// How a handler call ended.
+enum Ended {
+    Ok,
+    Failed(String),
+    Panicked(String),
+}
+
+/// Runs one notification's handler and reports how it went, unless the job gave up on it
+/// first. True on success.
+async fn invoke(
+    handler: Option<Arc<dyn AnyEventHandler>>,
+    n: &EventNotification,
+    claim: &AtomicU8,
+) -> bool {
+    let started = std::time::Instant::now();
+    let ended = invoke_handler(handler, n).await;
+    if claim
+        .compare_exchange(RUNNING, ENDED, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        // Past its limit: the job has logged and recorded it already.
+        return false;
+    }
+    // Java's lines: a failure at WARN; a panic, Rust's `Error` (a bug, not a failure the handler
+    // reports), at ERROR.
+    let ok = match ended {
+        Ended::Ok => true,
+        Ended::Failed(message) => {
+            warn!(
+                "Handler '{}' failed while processing event {} (attempts={}): {message}",
+                n.handler_name, n.event_id, n.attempts
+            );
+            false
+        }
+        Ended::Panicked(message) => {
+            error!(
+                "Handler '{}' panicked while processing event {} (attempts={}): {message}",
+                n.handler_name, n.event_id, n.attempts
+            );
+            false
+        }
+    };
+    record_duration(
+        n,
+        started.elapsed(),
+        if ok { "succeeded" } else { "failed" },
+    );
     ok
 }
 
-/// Java's lines: a failure at WARN; a panic, Rust's `Error` (a bug, not a failure the handler
-/// reports), at ERROR; a row whose handler is gone is a failure of that handler.
-async fn invoke_handler(handler: Option<Arc<dyn AnyEventHandler>>, n: &EventNotification) -> bool {
-    let failed = |message: &dyn std::fmt::Display| {
-        warn!(
-            "Handler '{}' failed while processing event {} (attempts={}): {message}",
-            n.handler_name, n.event_id, n.attempts
-        );
-        false
-    };
+/// Calls the handler. A row whose handler is gone is a failure of that handler; a panicking
+/// handler is a failed delivery, retried with backoff, as an `Err` is.
+async fn invoke_handler(handler: Option<Arc<dyn AnyEventHandler>>, n: &EventNotification) -> Ended {
     let Some(handler) = handler else {
-        return failed(&format!(
+        return Ended::Failed(format!(
             "No handler registered with name: {} (event {})",
             n.handler_name, n.event_id
         ));
     };
-    // A panicking handler is a failed delivery, retried with backoff, as an `Err` is.
     match std::panic::AssertUnwindSafe(handler.handle(n))
         .catch_unwind()
         .await
     {
-        Ok(Ok(())) => true,
-        Ok(Err(e)) => failed(&e),
-        Err(panic) => {
-            error!(
-                "Handler '{}' panicked while processing event {} (attempts={}): {}",
-                n.handler_name,
-                n.event_id,
-                n.attempts,
-                panic_message(&*panic)
-            );
-            false
-        }
+        Ok(Ok(())) => Ended::Ok,
+        Ok(Err(e)) => Ended::Failed(e.to_string()),
+        Err(panic) => Ended::Panicked(panic_message(&*panic)),
     }
 }
 
@@ -514,6 +662,7 @@ impl AsyncDistributedJob for EventHandlingJob {
     }
 
     fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        self.check()?;
         Ok(FixedDelay::of(self.poll_delay)?)
     }
 

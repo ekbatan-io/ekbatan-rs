@@ -1925,3 +1925,61 @@ fn a_datasource_without_a_url_is_refused_naming_url() {
         );
     }
 }
+
+/// The handler time limit and its switch from real files, YAML with Java's kebab-case keys and
+/// TOML with Rust's snake_case ones, a placeholder filling each; zero and a bare number refused,
+/// zero saying how to turn the limit off. The handling job reads them through `handling_job`
+/// (wallet-example's `handler_timeout` test runs jobs built that way).
+#[test]
+fn the_handler_time_limit_and_its_switch_read_from_files() {
+    let yaml = TempFile::new(
+        "limit.yaml",
+        "ekbatan:\n  local-event-handler:\n    handling-handler-timeout: \"${LIMIT:-PT1M}\"\n    \
+         handling-handler-timeout-enabled: \"${LIMITED:-true}\"\n",
+    );
+    let toml = TempFile::new(
+        "limit.toml",
+        "[ekbatan.local_event_handler]\nhandling_handler_timeout = \"${LIMIT:-PT1M}\"\n\
+         handling_handler_timeout_enabled = \"${LIMITED:-true}\"\n",
+    );
+    for file in [&yaml, &toml] {
+        let read = |vars: &[(&str, &str)]| {
+            let config = EkbatanConfig::load_with_env(&file.0, &env(vars)).unwrap();
+            ekbatan::local_event_handler::LocalEventHandlerConfig::from_value(
+                config.local_event_handler.as_ref().unwrap(),
+            )
+        };
+        let shown = file.0.display();
+        let defaults = read(&[]).unwrap();
+        assert_eq!(
+            defaults.handling_handler_timeout,
+            Some(Duration::from_secs(60)),
+            "{shown}"
+        );
+        assert_eq!(
+            defaults.handling_handler_timeout_enabled,
+            Some(true),
+            "{shown}"
+        );
+        let set = read(&[("LIMIT", "PT2.5S"), ("LIMITED", "false")]).unwrap();
+        assert_eq!(
+            set.handling_handler_timeout,
+            Some(Duration::from_millis(2500)),
+            "{shown}"
+        );
+        assert_eq!(set.handling_handler_timeout_enabled, Some(false), "{shown}");
+        let zero = read(&[("LIMIT", "PT0S")]).unwrap_err().to_string();
+        assert_eq!(
+            zero,
+            "invalid configuration: ekbatan.local_event_handler.handling_handler_timeout must \
+             be a positive ISO-8601 duration such as PT1M; to turn the limit off, set \
+             handling_handler_timeout_enabled to false",
+            "{shown}"
+        );
+        let bare = read(&[("LIMIT", "60")]).unwrap_err().to_string();
+        assert!(
+            bare.contains("handling_handler_timeout must be a positive ISO-8601 duration"),
+            "{shown}: {bare}"
+        );
+    }
+}
