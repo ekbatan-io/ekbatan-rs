@@ -86,8 +86,8 @@ Each port writes the same probe lines (PostgreSQL) to
 ```
 PROBE twin.round_seconds: 2
 PROBE twin.stuck: FAILED attempts=1 retry_in=PT30S
-PROBE twin.quick: SUCCEEDED attempts=0
-PROBE twin.patient: SUCCEEDED attempts=0
+PROBE twin.quick: SUCCEEDED attempts=1
+PROBE twin.patient: SUCCEEDED attempts=1
 PROBE twin.log: Handler 'stuck' timed out after PT1S while processing event <id> (attempts=0)
 PROBE twin.stuck_stopped(blocking): yes|no
 PROBE twin.stuck_stopped(async): yes|no        (Python and Rust only)
@@ -106,10 +106,44 @@ A, B and C; fan-out once; one round on one shard. `round_seconds` is whole secon
 Expected differences: setting names in messages (camelCase vs snake_case), and a blocking handler
 in Python and Rust can't be stopped.
 
-## Progress
+A success counts as an attempt in all three ports (Java's `markSucceededAll` adds 1), so `quick`
+and `patient` show `attempts=1`. The first version of this ledger said 0; that was wrong. All three
+ports used one event type with three handlers instead of A, B and C: still three rows in one batch.
 
-| Port | Code | Tests | Docs and website | Twin lines | Commits |
+## Progress (all done 2026-12-26)
+
+| Port | Code | Tests (all pass) | Docs and website | Twin lines | Commits |
 |---|---|---|---|---|---|
-| Java | | | | | uncommitted (the user commits Java) |
-| Python | | | | | |
-| Rust | | | | | |
+| Java | `EventHandler.timeout()`, job limit and switch, registry check, config holder and the three starters; retention-window description corrected | module 31; integration PostgreSQL 17, MySQL 19, MariaDB 17 (6 new each); starters Spring 46, Micronaut 53, Quarkus 65; DI apps with real config files 5, 28, 5; old code put back: 3 of 3 stuck tests fail; default limit run: cut off at 60.0 s | local event handler, Spring settings, observability, two learn pages; website twins | match | uncommitted (the user commits Java) |
+| Python | both handler kinds, job limit and switch, config holder and config file; daemon-thread pool that replaces a stuck worker, so stuck threads never fill it and never hold `close()` or exit | unit 2370; event and handler integration on SQLite, PostgreSQL, MySQL, MariaDB 567; new 93; with the OpenTelemetry SDK 3583; gevent 22; old path forced back: the round takes 30 s | local event handler, config file, observability; website twins | identical to Rust | EKB-0637, EKB-0638 |
+| Rust | both traits, job limit and switch, config holder and config file; a blocking handler runs with `block_in_place` on a multi-thread runtime and `spawn_blocking` on a current-thread one, so the limit holds on both | `handler_timeout` 6; `local_event_handler` on 4 databases; `_ported` 5; unit 14; config 34; two code breaks both caught; current-thread break caught | six pages with their website twins | identical to Python | EKB-0237, EKB-0238, EKB-0239 |
+
+## Twin result
+
+Python and Rust print identical lines. Java differs only where expected:
+- Java stops a blocking handler (the interrupt ends its wait); Python and Rust can't stop one, only an
+  async handler, which they cancel.
+- Setting names in the two messages: `handlerTimeout` and `Optional.empty()` in Java,
+  `handler_timeout` and `None` in Python and Rust.
+
+The metric probes (Java, Python) agree: one `timed_out` call of about 1 s, one `failed_retry` row.
+
+## Left as they are (reported to the user)
+
+- **Rust only:** a blocking handler that never returns keeps the process from exiting, because
+  tokio's runtime waits for it at the end of `main`; documented, with `Runtime::shutdown_timeout` as
+  the way out. Java's virtual threads and Python's daemon threads don't hold the exit.
+- **Rust, current-thread runtime:** stuck blocking calls take threads from tokio's blocking pool (512
+  unless `max_blocking_threads` is set); once it is full, new blocking calls wait, time out without
+  running and are retried. Not in the docs.
+- **Code and config both set the limit** (each port follows its existing pattern for every handling
+  setting, so this predates the change): Python's job builder wins over the config file; in Rust the
+  app applies the file with `LocalEventHandlerConfig::handling_job(job)`, so whatever the app does
+  last wins; Java's starters build the job from the config, and an app's own job bean replaces it.
+  Worth settling for all settings with worry 1's "code, then config, then default".
+- **Where zero is refused:** Python's and Rust's config readers refuse it naming the config key; Java's
+  config passes it on and the job refuses it naming `handlerTimeout`. All three job builders refuse
+  it.
+- **Python:** `HandlerLoop.run` gained a `timeout=` argument (raises `TimeLimitReached`, a
+  `TimeoutError`).
+- **Java's "please stop" mark** (worry 5): separate, not part of this work; offered to the user.
