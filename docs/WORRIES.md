@@ -78,6 +78,49 @@ a level to every key, doc and example, only for a setup we don't want.
   database or their own namespace are really two services: two processes.
 - Documented, not policed: no check that refuses a second Ekbatan in one process.
 
+## 3. On MySQL and MariaDB the handling job slows down as history grows (Java, Rust; found 2026-12-25)
+
+**Measured** (1,000,000 finished notifications plus 100 due ones; the handling job's own query,
+`state IN ('PENDING','FAILED') AND next_retry_at <= now ORDER BY next_retry_at LIMIT 100`):
+
+| Index on `event_notifications` | MySQL 8.4 | MariaDB 11.8 |
+|---|---|---|
+| `(next_retry_at)`: Java and Rust | about 1.9 s per poll (482,258 rows examined, estimate) | about 1.85 s per poll (964,516 rows, estimate) |
+| `(state, next_retry_at)`: Python | 0.3-0.4 ms (101 rows) | 0.6-0.8 ms (101 rows) |
+
+Finished rows keep a `next_retry_at` in the past, so with Java's and Rust's index each poll walks
+past every finished row before it finds a due one. The job polls every second by default
+(`EventHandlingJob.DEFAULT_POLL_DELAY`), so the cost grows with history and never stops.
+PostgreSQL is not affected: its index is partial (`WHERE state IN ('PENDING','FAILED')`). The fan-out
+job's index is fine on every database.
+
+**Fix:** Python's index, `(state, next_retry_at)`, in Java's and Rust's MySQL and MariaDB DDL
+(examples, test migrations, docs), plus the statement that changes an existing database:
+`DROP INDEX event_notifications_due ON eventlog.event_notifications;`
+`CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);`
+
+## 4. Nothing deletes old event rows, in any port (found 2026-12-25)
+
+`events` and `event_notifications` grow with every action forever. Rust's docs say so ("Removing
+delivered rows you no longer need is up to you"); Java's docs don't mention it. Worry 3 makes it
+worse on MySQL and MariaDB. To decide: document safe cleanup SQL per database (and what it means for
+Debezium: deletes are skipped by the transforms), or offer a cleanup job.
+
+## 5. A handler that never returns stops all local handling (found by reading 2026-12-25, not run)
+
+Java's handling job waits for each handler of a batch with no time limit
+(`EventHandlingJob.java:228-237`, `futures.get(i).get()`), and the job's next run starts only after
+this one ends. So one handler stuck on, say, an HTTP call without a timeout stops every other
+handler's events too. No time limit was found in Rust's or Python's handling either. To do: prove it
+by a run in each port, then choose: a time limit per handler, or docs saying every external call in a
+handler needs its own timeout.
+
+## 6. Pulsar is mentioned but never tested (found 2026-12-25)
+
+The streaming docs name Debezium Server with a Pulsar sink, and Pulsar IO, as options ("the SMTs and
+the `ActionEvent` schemas are broker-agnostic"). Nothing runs it. Either test it once or word it as
+untested.
+
 ## Next release: one release that collects the fixes
 
 The user's plan (2026-12-25): fix the open issues first, then publish them together. Java 1.3.2 (on
@@ -90,6 +133,9 @@ Sonatype, waiting for the user's Publish) goes out as it is.
 | The `eventlog` schema setting (worry 1) | not started | not started | not started |
 | Fan-out ignoring `namespace` when services share tables (worry 1, optional) | not started | not started | not started |
 | serde 1.0.229 in the workspace is yanked on crates.io | - | - | not started |
+| MySQL/MariaDB handling index `(state, next_retry_at)` (worry 3) | not started | already so | not started |
+| Cleanup of old event rows: docs or a job (worry 4) | not started | not started | not started |
+| A stuck handler stops all handling (worry 5): prove, then fix or document | not started | not started | not started |
 
 Proposed version numbers, not decided: **Java 1.4.0** and **Python 0.4.0**. The middle number,
 because Java's JSON converters now give exact decimals for the app's own JSON columns too, and `-0.0`
