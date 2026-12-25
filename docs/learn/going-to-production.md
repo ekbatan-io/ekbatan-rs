@@ -183,6 +183,12 @@ The local event handler's jobs end on their own when the registry stops: they ch
 rounds, and while they wait for work. A handler in the middle of a delivery finishes it, or is
 cut off and delivered again later. Handlers are at least once anyway.
 
+A blocking handler stuck past its
+[time limit](/reference/events/local-event-handler/#handler-time-limit) is the exception:
+nothing can stop it, and when `main` returns the runtime waits for its thread, so the process
+does not exit until the call returns. A runtime you build yourself can end with
+`Runtime::shutdown_timeout`, which waits only as long as you say.
+
 ## What to watch
 
 ekbatan reports through OpenTelemetry. It depends only on OpenTelemetry's API, which does

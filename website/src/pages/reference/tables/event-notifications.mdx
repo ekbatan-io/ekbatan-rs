@@ -202,7 +202,7 @@ PostgreSQL and SQLite need no change: their partial index never holds finished r
 | state | meaning |
 | --- | --- |
 | `PENDING` | written by fan-out; not tried yet |
-| `FAILED` | the handler failed, and another try is still inside the retention window |
+| `FAILED` | the handler failed (returned `Err`, panicked or ran past its time limit), and another try is still inside the retention window |
 | `SUCCEEDED` | final. The handler returned `Ok` |
 | `EXPIRED` | final. The retention window passed without success - or the row was already past it when it was first read, and the handler was never called |
 

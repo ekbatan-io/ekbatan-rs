@@ -359,11 +359,13 @@ Read by `LocalEventHandlerConfig::from_value`.
 | `handling_batch_size` | 100 | notifications read per shard per round |
 | `handling_max_backoff_cap` | `PT5M` | the longest wait between two tries |
 | `handling_retention_window` | `P7D` | how long after its event a notification is still tried |
+| `handling_handler_timeout` | `PT1M` | how long one handler call may run; a handler's own `timeout()` wins. Not zero |
+| `handling_handler_timeout_enabled` | `true` | `false` switches every limit off, the handlers' own included |
 | `handling.enabled` | `false` | your wiring's switch: the examples register the two jobs only when it is `true` |
 
 Durations must be positive; batch sizes are whole numbers above 0. A batch size may be written
-as text and `handling.enabled` as `"true"` or `"false"` (`"True"` and `"TRUE"` too, as Java
-reads them), so both can come from a variable:
+as text, and `handling.enabled` and `handling_handler_timeout_enabled` as `"true"` or `"false"`
+(`"True"` and `"TRUE"` too, as Java reads them), so they can come from a variable:
 `"handling": { "enabled": "${HANDLING:-false}" }`. See
 [Local event handler](/reference/events/local-event-handler/#configuration).
 
@@ -372,7 +374,8 @@ reads them), so both can come from a variable:
 Every duration Ekbatan reads from a file is **ISO-8601 text**: `PT30S` (30 seconds), `PT10M`
 (10 minutes), `P7D` (7 days), `PT0.5S`, `PT1M30S`, `P1DT2H` (1 day and 2 hours). That is the
 datasource's `idle_timeout`, `pool_timeout`, `max_lifetime` and `leak_detection_threshold`,
-the `jobs` intervals and the `local_event_handler` delays: the same rule in every Ekbatan port.
+the `jobs` intervals and the `local_event_handler` delays, window and handler time limit: the
+same rule in every Ekbatan port.
 
 - It is read exactly as Java's `Duration.parse` reads it: letters in either case, a sign
   allowed, only the seconds taking a fraction (up to nine digits, after `.` or `,`), and no

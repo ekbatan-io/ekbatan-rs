@@ -298,7 +298,7 @@ ORDER BY created_date DESC;
 | --- | --- |
 | `PENDING` | not run yet |
 | `SUCCEEDED` | the handler returned `Ok` |
-| `FAILED` | the handler returned `Err`; it runs again at `next_retry_at` |
+| `FAILED` | the handler returned `Err` or ran past its time limit; it runs again at `next_retry_at` |
 | `EXPIRED` | it ran out of time: older than the retention window, 7 days by default |
 
 Retries wait 30 seconds, then double each time, up to 5 minutes between attempts, until the
@@ -307,7 +307,7 @@ retention window ends. Both limits are settings (`handling_max_backoff_cap`,
 [Local event handler](/reference/events/local-event-handler/) and
 [`event_notifications`](/reference/tables/event-notifications/).
 
-Three things the handling job does that you should know:
+Four things the handling job does that you should know:
 
 - **the handlers of one batch run together.** Each delivery runs in a task of its own, blocking
   handlers too (on a current-thread runtime, blocking ones run one after another). Write
@@ -315,6 +315,10 @@ Three things the handling job does that you should know:
 - **an `Err` is retried, and so is a panic.** A handler that panics is caught and its delivery
   counts as failed: retried with backoff, then expired, like an `Err`. The rest of the batch is
   recorded as usual. Return an `Err` for anything that can fail; keep panics for bugs;
+- **each call has a time limit, 1 minute unless set.** Past it the delivery counts as failed
+  and is retried; an async handler is stopped, a blocking one runs on, ignored. A handler that
+  needs longer says so in its own `timeout()`. See
+  [Handler time limit](/reference/events/local-event-handler/#handler-time-limit);
 - **an event type nobody handles is never fanned out.** Its rows stay `delivered = false`. Add a
   handler later and the fan-out job picks up the old events too; those already older than the
   retention window are expired instead of run.

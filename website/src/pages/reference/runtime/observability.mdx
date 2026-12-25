@@ -152,12 +152,15 @@ the [distributed jobs](#distributed-jobs). Actions are traced, not counted.
 | value | meaning |
 | --- | --- |
 | `succeeded` | the handler returned `Ok` |
-| `failed_retry` | it returned `Err`, or no handler has that name; a retry is scheduled, with backoff |
+| `failed_retry` | it returned `Err`, ran past its time limit, or no handler has that name; a retry is scheduled, with backoff |
 | `expired_preflight` | the row was already past the retention window when claimed; the handler never ran |
 | `expired_postfailure` | it failed, and the next retry would land past the retention window |
 
-`handler.duration` has a narrower `outcome`: `succeeded` or `failed`. When a handler returns, the
-only thing known is whether it failed. Whether that becomes a retry or an expiry is decided after.
+`handler.duration` has a narrower `outcome`: `succeeded`, `failed`, or `timed_out` when the job
+gave up on a call past its
+[time limit](/reference/events/local-event-handler/#handler-time-limit), recorded with the time
+it waited. When a call ends, the only thing known is whether it failed. Whether that becomes a
+retry or an expiry is decided after. In `handled`, a timed-out call is a failure like any other.
 
 ### What to alert on
 
@@ -168,6 +171,8 @@ only thing known is whether it failed. Whether that becomes a retry or an expiry
 - **A steady stream of `failed_retry` on one `handler`** usually means that handler can't succeed
   at all. An alert on it fires in minutes; the discard alert fires only once the retention window
   has passed.
+- **`handler.duration` with `outcome="timed_out"`** means a call hit its time limit: stuck on
+  something outside, or given a limit too short for its work.
 
 ### Distributed jobs
 
