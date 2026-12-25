@@ -50,4 +50,6 @@ CREATE TABLE eventlog.event_notifications (
     UNIQUE (event_id, handler_name)
 );
 
-CREATE INDEX event_notifications_due ON eventlog.event_notifications (next_retry_at);
+-- `state` first: MySQL and MariaDB have no partial index, so this keeps the handling job's search
+-- to the PENDING and FAILED rows instead of walking past every finished one.
+CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);

@@ -180,6 +180,7 @@ index instead:
 
 ```sql
 CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, event_date);
+CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);
 ```
 
 The partial one holds only the rows still waiting, so it stays small however large the table

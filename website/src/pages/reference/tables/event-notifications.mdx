@@ -77,7 +77,7 @@ CREATE TABLE eventlog.event_notifications (
     UNIQUE (event_id, handler_name)
 );
 
-CREATE INDEX event_notifications_due ON eventlog.event_notifications (next_retry_at);
+CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);
 ```
 
 `DATETIME(6)` rather than `DATETIME` matters here: `next_retry_at` is compared with times that
@@ -175,7 +175,27 @@ none.
 The handling job reads due rows - `state IN ('PENDING', 'FAILED') AND next_retry_at <= now`,
 oldest `next_retry_at` first - on each shard's primary. On PostgreSQL and SQLite the index is
 partial, so `SUCCEEDED` and `EXPIRED` rows stay out of it. MySQL and MariaDB have no partial
-indexes; the examples index `next_retry_at` alone there.
+indexes, so there the examples index `(state, next_retry_at)`: with `state` first the due rows
+sit together, and the search never walks past finished ones.
+
+## Upgrading the due index on MySQL and MariaDB
+
+Before EKB-0233 the MySQL and MariaDB examples indexed `next_retry_at` alone. Finished rows
+(`SUCCEEDED`, `EXPIRED`) stay in the table with an old `next_retry_at`, so each search for due
+rows walked past all of them first, and the handling job searches every second by default. With
+1,000,000 finished rows a search took about 1.9 seconds on MySQL 8.4 and 1.85 seconds on MariaDB
+11.8, growing with every finished row; with `(state, next_retry_at)` it took under 1 ms on both.
+
+A database made from those migrations changes with one migration of its own, one statement, so
+nothing is left half done if it fails:
+
+```sql
+ALTER TABLE eventlog.event_notifications
+    DROP INDEX event_notifications_due,
+    ADD INDEX event_notifications_due (state, next_retry_at);
+```
+
+PostgreSQL and SQLite need no change: their partial index never holds finished rows.
 
 ## States
 

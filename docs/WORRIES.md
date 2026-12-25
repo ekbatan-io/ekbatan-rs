@@ -78,7 +78,7 @@ a level to every key, doc and example, only for a setup we don't want.
   database or their own namespace are really two services: two processes.
 - Documented, not policed: no check that refuses a second Ekbatan in one process.
 
-## 3. On MySQL and MariaDB the handling job slows down as history grows (Java, Rust; found 2026-12-25)
+## 3. On MySQL and MariaDB the handling job slows down as history grows (Java, Rust; found and fixed 2026-12-25)
 
 **Measured** (1,000,000 finished notifications plus 100 due ones; the handling job's own query,
 `state IN ('PENDING','FAILED') AND next_retry_at <= now ORDER BY next_retry_at LIMIT 100`):
@@ -94,10 +94,10 @@ past every finished row before it finds a due one. The job polls every second by
 PostgreSQL is not affected: its index is partial (`WHERE state IN ('PENDING','FAILED')`). The fan-out
 job's index is fine on every database.
 
-**Fix:** Python's index, `(state, next_retry_at)`, in Java's and Rust's MySQL and MariaDB DDL
-(examples, test migrations, docs), plus the statement that changes an existing database:
-`DROP INDEX event_notifications_due ON eventlog.event_notifications;`
-`CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);`
+**Fixed (2026-12-25):** Python's index, `(state, next_retry_at)`, is now in Java's and Rust's MySQL
+and MariaDB DDL (examples, test migrations, docs): Java in the working tree, uncommitted; Rust in
+EKB-0233. An existing database changes with one statement (the docs' upgrade section):
+`ALTER TABLE eventlog.event_notifications DROP INDEX event_notifications_due, ADD INDEX event_notifications_due (state, next_retry_at);`
 
 ## 4. Nothing deletes old event rows, in any port (found 2026-12-25)
 
@@ -133,7 +133,7 @@ Sonatype, waiting for the user's Publish) goes out as it is.
 | The `eventlog` schema setting (worry 1) | not started | not started | not started |
 | Fan-out ignoring `namespace` when services share tables (worry 1, optional) | not started | not started | not started |
 | serde 1.0.229 in the workspace is yanked on crates.io | - | - | not started |
-| MySQL/MariaDB handling index `(state, next_retry_at)` (worry 3) | not started | already so | not started |
+| MySQL/MariaDB handling index `(state, next_retry_at)` (worry 3) | working tree, uncommitted | already so | EKB-0233 |
 | Cleanup of old event rows: docs or a job (worry 4) | not started | not started | not started |
 | A stuck handler stops all handling (worry 5): prove, then fix or document | not started | not started | not started |
 
