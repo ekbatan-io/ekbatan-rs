@@ -9,8 +9,8 @@ use diesel_async::RunQueryDsl;
 use diesel_async::methods::{ExecuteDsl, LoadQuery};
 use futures_util::future::try_join_all;
 
-use crate::persistence::DieselPool;
 use crate::persistence::connection::mark_broken;
+use crate::persistence::{DEFAULT_EVENTLOG_SCHEMA, DieselPool};
 use crate::{AnyConnection, Dialect, Error};
 
 /// Where Diesel queries run: jOOQ's `DSLContext`. On a pool, each query borrows a connection
@@ -18,6 +18,7 @@ use crate::{AnyConnection, Dialect, Error};
 pub struct AsyncDb<'a> {
     target: Target<'a>,
     dialect: Dialect,
+    eventlog_schema: &'a str,
 }
 
 enum Target<'a> {
@@ -30,6 +31,7 @@ impl<'a> AsyncDb<'a> {
         AsyncDb {
             target: Target::Pool(pool),
             dialect,
+            eventlog_schema: DEFAULT_EVENTLOG_SCHEMA,
         }
     }
 
@@ -37,11 +39,26 @@ impl<'a> AsyncDb<'a> {
         AsyncDb {
             target: Target::Connection(connection),
             dialect,
+            eventlog_schema: DEFAULT_EVENTLOG_SCHEMA,
         }
+    }
+
+    /// The same, with the event tables in `schema`: what a registry's dbs and transactions
+    /// carry.
+    pub(crate) fn in_eventlog_schema(mut self, schema: &'a str) -> Self {
+        self.eventlog_schema = schema;
+        self
     }
 
     pub fn dialect(&self) -> Dialect {
         self.dialect
+    }
+
+    /// The schema Ekbatan's event queries on this db name the event tables in: the registry's
+    /// `eventlog_schema` when the db came from a registry or from one of its transactions,
+    /// `eventlog` otherwise. The app's own queries are never changed by it.
+    pub fn eventlog_schema(&self) -> &str {
+        self.eventlog_schema
     }
 
     /// Runs `work` on a connection: the held one, or one borrowed from the pool just for it. For

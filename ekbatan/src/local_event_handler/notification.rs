@@ -2,10 +2,10 @@
 //! row per (event, handler) in `eventlog.event_notifications`.
 
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
 use crate::AsyncDb;
+use crate::persistence::eventlog::execute_eventlog_on;
 use crate::persistence::tables::event_notifications;
 use crate::repository::rows_per_statement;
 use crate::{AnyConnection, DbJson, DbUuid, Error, Instant, truncate_to_micros};
@@ -80,26 +80,25 @@ async fn insert_notifications(
         return Ok(());
     }
     let values: Vec<Row> = notifications.iter().map(Row::from).collect();
+    let schema = db.renamed_eventlog();
+    let schema = schema.as_deref();
     db.with_connection(async move |connection| {
         match connection {
             AnyConnection::Postgresql(connection) => {
-                diesel::insert_into(event_notifications::table)
+                let insert = diesel::insert_into(event_notifications::table)
                     .values(values)
-                    .on_conflict_do_nothing()
-                    .execute(connection)
-                    .await?
+                    .on_conflict_do_nothing();
+                execute_eventlog_on(connection, insert, schema).await?
             }
             AnyConnection::Mysql(connection) => {
-                diesel::insert_or_ignore_into(event_notifications::table)
-                    .values(values)
-                    .execute(connection)
-                    .await?
+                let insert =
+                    diesel::insert_or_ignore_into(event_notifications::table).values(values);
+                execute_eventlog_on(connection, insert, schema).await?
             }
             AnyConnection::Mariadb(connection) => {
-                diesel::insert_or_ignore_into(event_notifications::table)
-                    .values(values)
-                    .execute(connection)
-                    .await?
+                let insert =
+                    diesel::insert_or_ignore_into(event_notifications::table).values(values);
+                execute_eventlog_on(connection, insert, schema).await?
             }
             // Diesel writes SQLite's multi-row INSERT on its blocking connection only.
             AnyConnection::Sqlite(connection) => {
@@ -241,7 +240,7 @@ impl EventNotificationRepository {
         now: Instant,
     ) -> Result<Vec<EventNotification>, Error> {
         rows(
-            db.load(
+            db.load_eventlog(
                 event_notifications::table
                     .filter(event_notifications::state.eq_any(vec![
                         EventNotificationState::Pending.as_str().to_owned(),
@@ -262,7 +261,7 @@ impl EventNotificationRepository {
         event_id: Uuid,
     ) -> Result<Vec<EventNotification>, Error> {
         rows(
-            db.load(
+            db.load_eventlog(
                 event_notifications::table
                     .filter(event_notifications::event_id.eq(DbUuid(event_id)))
                     .select(Row::as_select()),
@@ -274,7 +273,7 @@ impl EventNotificationRepository {
     /// Every notification.
     pub async fn find_all(db: &mut AsyncDb<'_>) -> Result<Vec<EventNotification>, Error> {
         rows(
-            db.load(event_notifications::table.select(Row::as_select()))
+            db.load_eventlog(event_notifications::table.select(Row::as_select()))
                 .await?,
         )
     }
@@ -297,7 +296,7 @@ impl EventNotificationRepository {
         let now = updated_date.eq(naive(now));
         let changed = match (count_attempt, next_retry_at) {
             (true, Some(next)) => {
-                db.execute(diesel::update(target).set((
+                db.execute_eventlog(diesel::update(target).set((
                     state,
                     now,
                     attempts.eq(attempts + 1),
@@ -306,18 +305,25 @@ impl EventNotificationRepository {
                 .await?
             }
             (true, None) => {
-                db.execute(diesel::update(target).set((state, now, attempts.eq(attempts + 1))))
-                    .await?
+                db.execute_eventlog(diesel::update(target).set((
+                    state,
+                    now,
+                    attempts.eq(attempts + 1),
+                )))
+                .await?
             }
             (false, Some(next)) => {
-                db.execute(diesel::update(target).set((
+                db.execute_eventlog(diesel::update(target).set((
                     state,
                     now,
                     event_notifications::next_retry_at.eq(naive(next)),
                 )))
                 .await?
             }
-            (false, None) => db.execute(diesel::update(target).set((state, now))).await?,
+            (false, None) => {
+                db.execute_eventlog(diesel::update(target).set((state, now)))
+                    .await?
+            }
         };
         Ok(changed as u64)
     }

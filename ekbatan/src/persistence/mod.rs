@@ -13,6 +13,7 @@ mod connect;
 mod connection;
 mod db;
 mod decimal;
+pub(crate) mod eventlog;
 mod instant;
 mod json;
 mod registry;
@@ -30,6 +31,7 @@ pub(crate) use connect::{DieselPool, DriverConnection, Role, diesel_pool, driver
 pub use connection::{Connection, ConnectionProvider};
 pub use db::Dialect;
 pub use decimal::{DbDecimal, DbDecimalSql};
+pub(crate) use eventlog::DEFAULT_EVENTLOG_SCHEMA;
 pub use instant::{DbInstant, DbInstantSql};
 pub use json::{DbJson, DbJsonSql};
 pub use registry::{DatabaseRegistry, DatabaseRegistryBuilder, UnknownShardPolicy};

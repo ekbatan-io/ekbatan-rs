@@ -18,6 +18,7 @@ use serde_json::{Map, Value};
 
 use super::files::{self, Format};
 use crate::distributed_jobs::{iso_nanos, non_negative};
+use crate::persistence::eventlog::check_eventlog_schema;
 use crate::{DataSourceConfig, Error, ShardIdentifier, UnknownShardPolicy};
 
 /// One shard's databases, by name: `primary_config` (required), `secondary_config` (a replica),
@@ -118,6 +119,11 @@ pub struct ShardingConfig {
     pub default_shard: ShardIdentifier,
     pub groups: Vec<ShardGroupConfig>,
     pub unknown_shard_policy: UnknownShardPolicy,
+    /// The schema the event tables live in (`sharding.eventlog_schema` in a config file):
+    /// `eventlog` unless named ([`ShardingConfig::DEFAULT_EVENTLOG_SCHEMA`]). On MySQL and
+    /// MariaDB it is a database of its own beside the app's, so apps on one server each need
+    /// their own. No effect on SQLite.
+    pub eventlog_schema: String,
 }
 
 impl ShardingConfig {
@@ -135,12 +141,18 @@ impl ShardingConfig {
                 }],
             }],
             unknown_shard_policy: UnknownShardPolicy::UseDefaultShard,
+            eventlog_schema: Self::DEFAULT_EVENTLOG_SCHEMA.to_owned(),
         }
     }
 
-    /// Java's checks, plus: the default shard must be one of the configured ones, and no group
-    /// or member twice.
+    /// The event tables' schema when none is named: `eventlog`.
+    pub const DEFAULT_EVENTLOG_SCHEMA: &'static str = crate::persistence::DEFAULT_EVENTLOG_SCHEMA;
+
+    /// Java's checks, plus: the default shard must be one of the configured ones, no group or
+    /// member twice, and `eventlog_schema` 1 to 63 lowercase letters, digits or underscores, not
+    /// starting with a digit (as in Java and Python).
     pub fn validate(&self) -> Result<(), Error> {
+        check_eventlog_schema(&self.eventlog_schema)?;
         if self.groups.is_empty() {
             return Err(Error::Config("at least one group is required".to_owned()));
         }
@@ -505,7 +517,16 @@ impl Reader<'_> {
 
     fn sharding(&self, value: &Value, path: &str) -> Result<ShardingConfig, Error> {
         let map = object(value, path)?;
-        self.refuse_unknown(map, path, &["defaultShard", "groups", "unknownShardPolicy"])?;
+        self.refuse_unknown(
+            map,
+            path,
+            &[
+                "defaultShard",
+                "groups",
+                "unknownShardPolicy",
+                "eventlogSchema",
+            ],
+        )?;
         let default_shard = match get(map, "defaultShard") {
             Some(shard) => self.shard(shard, &format!("{path}.default_shard"))?,
             None => return Err(Error::Config(format!("{path}.default_shard is required"))),
@@ -531,10 +552,15 @@ impl Reader<'_> {
             Some(_) => return Err(Error::Config(format!("{groups_path} must be a list"))),
             None => Vec::new(),
         };
+        let eventlog_schema = match get(map, "eventlogSchema") {
+            None => ShardingConfig::DEFAULT_EVENTLOG_SCHEMA.to_owned(),
+            Some(schema) => self.text(schema, &format!("{path}.eventlog_schema"))?,
+        };
         let config = ShardingConfig {
             default_shard,
             groups,
             unknown_shard_policy,
+            eventlog_schema,
         };
         config
             .validate()

@@ -58,6 +58,23 @@ impl AsyncDatabaseRegistry {
         self
     }
 
+    /// The schema the event tables (`events`, `event_notifications`) live in: Java's
+    /// `withEventlogSchema(name)`. `eventlog` unless set here or by the config's
+    /// `sharding.eventlog_schema`; set after loading, this one wins. Refused unless 1 to 63
+    /// lowercase letters, digits or underscores, not starting with a digit. The transaction
+    /// managers, transactions and dbs this registry hands out carry it to Ekbatan's event
+    /// queries (the executor's, the outbox's, the local event handler's jobs'); one taken before
+    /// keeps the name it had. No effect on SQLite.
+    pub fn with_eventlog_schema(mut self, schema: &str) -> Result<Self, Error> {
+        Arc::make_mut(&mut self.0).set_eventlog_schema(schema)?;
+        Ok(self)
+    }
+
+    /// The event tables' schema: Java's `eventlogSchema`.
+    pub fn eventlog_schema(&self) -> &str {
+        &self.0.eventlog_schema
+    }
+
     pub fn default_shard(&self) -> ShardIdentifier {
         self.0.default_shard
     }
@@ -93,12 +110,12 @@ impl AsyncDatabaseRegistry {
 
     /// Queries on the shard's primary pool: Java's `primary.get(shard)`.
     pub fn primary(&self, shard: ShardIdentifier) -> Result<AsyncDb<'_>, Error> {
-        Ok(self.0.pools(shard)?.primary.db())
+        Ok(self.0.pools(shard)?.primary_db())
     }
 
     /// Queries on the shard's replica pool (the primary's when it has none).
     pub fn secondary(&self, shard: ShardIdentifier) -> Result<AsyncDb<'_>, Error> {
-        Ok(self.0.pools(shard)?.secondary.db())
+        Ok(self.0.pools(shard)?.secondary_db())
     }
 
     /// Every shard's primary pool.
@@ -107,7 +124,7 @@ impl AsyncDatabaseRegistry {
             self.0
                 .pools
                 .values()
-                .map(|pools| pools.primary.db())
+                .map(|pools| pools.primary_db())
                 .collect(),
         )
     }
@@ -118,7 +135,7 @@ impl AsyncDatabaseRegistry {
             self.0
                 .pools
                 .values()
-                .map(|pools| pools.secondary.db())
+                .map(|pools| pools.secondary_db())
                 .collect(),
         )
     }
@@ -171,6 +188,12 @@ impl AsyncDatabaseRegistryBuilder {
     /// Optional; `UseDefaultShard` unless set.
     pub fn with_unknown_shard_policy(self, policy: UnknownShardPolicy) -> Self {
         AsyncDatabaseRegistryBuilder(self.0.with_unknown_shard_policy(policy))
+    }
+
+    /// Optional; `eventlog` unless set. Checked by `build`, as `AsyncDatabaseRegistry`'s
+    /// `with_eventlog_schema` checks it.
+    pub fn with_eventlog_schema(self, schema: impl Into<String>) -> Self {
+        AsyncDatabaseRegistryBuilder(self.0.with_eventlog_schema(schema))
     }
 
     pub fn build(self) -> Result<AsyncDatabaseRegistry, Error> {

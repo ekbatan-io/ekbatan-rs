@@ -10,7 +10,7 @@ use std::time::Duration;
 use ekbatan::migration::Migrator;
 use ekbatan::{
     DataSourceConfig, DatabaseRegistry, Dialect, EkbatanConfig, ShardIdentifier, ShardMemberConfig,
-    UnknownShardPolicy,
+    ShardingConfig, UnknownShardPolicy,
 };
 use serde_json::{Value, json};
 
@@ -1982,4 +1982,175 @@ fn the_handler_time_limit_and_its_switch_read_from_files() {
             "{shown}: {bare}"
         );
     }
+}
+
+/// `sharding.eventlog_schema`, the event tables' schema (docs/EVENTLOG-SCHEMA-LEDGER.md): every
+/// spelling reads, in every format; a placeholder fills it; left out, it is `eventlog`; and code
+/// that changes it after loading wins over the file, on the layout or on the registry.
+#[test]
+fn the_event_tables_schema_reads_in_every_spelling_format_and_placeholder() {
+    let tree = |key: &str, value: &str| {
+        let mut tree = json!({ "ekbatan": { "sharding": {
+            "default_shard": { "group": 0, "member": 0 },
+            "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
+                "primary_config": { "url": "postgres://db:5432/app" }
+            }}]}]
+        }}});
+        tree["ekbatan"]["sharding"][key] = json!(value);
+        tree
+    };
+    let schema = |tree: &Value, vars: &[(&str, &str)]| {
+        EkbatanConfig::from_tree_with_env(tree, &env(vars))
+            .map(|c| c.sharding.unwrap().eventlog_schema)
+    };
+    for key in ["eventlog_schema", "eventlog-schema", "eventlogSchema"] {
+        assert_eq!(
+            schema(&tree(key, "orders_eventlog"), &[]).unwrap(),
+            "orders_eventlog",
+            "{key}"
+        );
+    }
+    let mut left_out = tree("eventlog_schema", "x");
+    left_out["ekbatan"]["sharding"]
+        .as_object_mut()
+        .unwrap()
+        .remove("eventlog_schema");
+    assert_eq!(schema(&left_out, &[]).unwrap(), "eventlog");
+    assert_eq!(ShardingConfig::DEFAULT_EVENTLOG_SCHEMA, "eventlog");
+
+    // Placeholders, as in every value.
+    let placeholder = tree("eventlog_schema", "${EVENTLOG_SCHEMA}");
+    assert_eq!(
+        schema(&placeholder, &[("EVENTLOG_SCHEMA", "billing_eventlog")]).unwrap(),
+        "billing_eventlog"
+    );
+    let unset = schema(&placeholder, &[]).unwrap_err().to_string();
+    assert!(
+        unset
+            .contains("ekbatan.sharding.eventlog_schema uses ${EVENTLOG_SCHEMA}, which is not set"),
+        "{unset}"
+    );
+    let fallback = tree("eventlog_schema", "${EVENTLOG_SCHEMA:-orders_eventlog}");
+    assert_eq!(schema(&fallback, &[]).unwrap(), "orders_eventlog");
+    let prefixed = tree("eventlog_schema", "${SERVICE:-wallet}_eventlog");
+    assert_eq!(
+        schema(&prefixed, &[("SERVICE", "orders")]).unwrap(),
+        "orders_eventlog"
+    );
+
+    // The files: YAML in kebab-case, TOML in snake_case, JSON in camelCase.
+    let yaml = TempFile::new(
+        "eventlog-schema.yaml",
+        "ekbatan:\n  sharding:\n    eventlog-schema: orders_eventlog\n    default-shard: {group: 0, \
+         member: 0}\n    groups:\n      - group: 0\n        name: g\n        members:\n          \
+         - configs:\n              primary-config:\n                url: \"postgres://db:5432/app\"\n",
+    );
+    let toml = TempFile::new(
+        "eventlog-schema.toml",
+        "[ekbatan.sharding]\neventlog_schema = \"orders_eventlog\"\n\n\
+         [ekbatan.sharding.default_shard]\ngroup = 0\nmember = 0\n\n[[ekbatan.sharding.groups]]\n\
+         group = 0\nname = \"g\"\n\n[[ekbatan.sharding.groups.members]]\n\n\
+         [ekbatan.sharding.groups.members.configs.primary_config]\nurl = \"postgres://db:5432/app\"\n",
+    );
+    let json = TempFile::new(
+        "eventlog-schema.json",
+        &json!({ "ekbatan": { "sharding": {
+            "eventlogSchema": "orders_eventlog",
+            "defaultShard": { "group": 0, "member": 0 },
+            "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
+                "primaryConfig": { "url": "postgres://db:5432/app" }
+            }}]}]
+        }}})
+        .to_string(),
+    );
+    for file in [&yaml, &toml, &json] {
+        let layout = EkbatanConfig::load(&file.0).unwrap().sharding.unwrap();
+        assert_eq!(layout.eventlog_schema, "orders_eventlog", "{:?}", file.0);
+        // What the registry built from it carries.
+        let registry = DatabaseRegistry::from_sharding_config(&layout).unwrap();
+        assert_eq!(registry.eventlog_schema(), "orders_eventlog");
+        // Code set after loading wins: on the layout, or on the registry.
+        let mut changed = layout.clone();
+        changed.eventlog_schema = "billing_eventlog".to_owned();
+        assert_eq!(
+            DatabaseRegistry::from_sharding_config(&changed)
+                .unwrap()
+                .eventlog_schema(),
+            "billing_eventlog"
+        );
+        assert_eq!(
+            registry
+                .with_eventlog_schema("payments_eventlog")
+                .unwrap()
+                .eventlog_schema(),
+            "payments_eventlog"
+        );
+    }
+}
+
+/// The name rule (1 to 63 lowercase letters, digits or underscores, not starting with a digit),
+/// with the same message as Java's and Python's, after the key's path; a name written twice, and
+/// a key that means nothing, are refused as for every key.
+#[test]
+fn the_event_tables_schema_is_refused_outside_the_name_rule() {
+    let tree = |value: Value| {
+        let mut tree = json!({ "ekbatan": { "sharding": {
+            "default_shard": { "group": 0, "member": 0 },
+            "groups": [{ "group": 0, "name": "g", "members": [{ "configs": {
+                "primary_config": { "url": "postgres://db:5432/app" }
+            }}]}]
+        }}});
+        tree["ekbatan"]["sharding"]["eventlog_schema"] = value;
+        tree
+    };
+    let refused = |value: Value, vars: &[(&str, &str)]| {
+        EkbatanConfig::from_tree_with_env(&tree(value), &env(vars))
+            .unwrap_err()
+            .to_string()
+    };
+    assert_eq!(
+        refused(json!("Orders"), &[]),
+        "invalid configuration: ekbatan.sharding: eventlog_schema must be 1 to 63 lowercase \
+         letters, digits or underscores, not starting with a digit; got 'Orders'"
+    );
+    for name in [
+        "orders-log",
+        "1x",
+        "",
+        &"a".repeat(64),
+        "orders eventlog",
+        "eventlog;drop",
+    ] {
+        let message = refused(json!(name), &[]);
+        assert!(message.ends_with(&format!("got '{name}'")), "{message}");
+    }
+    // A number reads as its text, as every text value, and starts with a digit.
+    assert!(refused(json!(7), &[]).ends_with("got '7'"));
+    assert!(refused(json!(["x"]), &[]).ends_with("eventlog_schema must be a text value"));
+    // A placeholder's value is held to the rule too.
+    let message = refused(
+        json!("${EVENTLOG_SCHEMA}"),
+        &[("EVENTLOG_SCHEMA", "Billing")],
+    );
+    assert!(message.ends_with("got 'Billing'"), "{message}");
+
+    let mut twice = tree(json!("orders_eventlog"));
+    twice["ekbatan"]["sharding"]["eventlog-schema"] = json!("billing_eventlog");
+    let message = EkbatanConfig::from_tree_with_env(&twice, &env(&[]))
+        .unwrap_err()
+        .to_string();
+    assert!(message.contains("are one key, written twice"), "{message}");
+
+    let mut unknown = tree(json!("orders_eventlog"));
+    unknown["ekbatan"]["sharding"]["eventlog_schemas"] = json!("x");
+    let message = EkbatanConfig::from_tree_with_env(&unknown, &env(&[]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.ends_with(
+            "ekbatan.sharding.eventlog_schemas means nothing here; known keys: default_shard, \
+             groups, unknown_shard_policy, eventlog_schema"
+        ),
+        "{message}"
+    );
 }

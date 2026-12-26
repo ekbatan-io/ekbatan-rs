@@ -3,6 +3,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::aio::AsyncDatabaseRegistry;
+use crate::persistence::DEFAULT_EVENTLOG_SCHEMA;
+use crate::persistence::eventlog::check_eventlog_schema;
 use crate::persistence::transaction::ShardPools;
 use crate::{ConnectionProvider, Error, ShardIdentifier, ShardingConfig, TransactionManager};
 
@@ -37,12 +39,15 @@ impl std::str::FromStr for UnknownShardPolicy {
     }
 }
 
-/// Every shard's pools, the default shard and the policy: what both registries are made of.
+/// Every shard's pools, the default shard, the policy and the event tables' schema: what both
+/// registries are made of.
 #[derive(Clone)]
 pub(crate) struct Shards {
     pub(crate) pools: BTreeMap<ShardIdentifier, ShardPools>,
     pub(crate) default_shard: ShardIdentifier,
     pub(crate) unknown_shard_policy: UnknownShardPolicy,
+    /// Also on each of `pools`, so the transaction managers handed out carry it.
+    pub(crate) eventlog_schema: Arc<str>,
 }
 
 impl Shards {
@@ -50,9 +55,15 @@ impl Shards {
         default_shard: ShardIdentifier,
         pools: impl IntoIterator<Item = ShardPools>,
     ) -> Result<Self, Error> {
+        let eventlog_schema: Arc<str> = Arc::from(DEFAULT_EVENTLOG_SCHEMA);
         let pools: BTreeMap<_, _> = pools
             .into_iter()
-            .map(|shard| (shard.shard_identifier, shard))
+            .map(|mut shard| {
+                // A manager taken from another registry brings that one's name; this registry's
+                // is its own.
+                shard.eventlog_schema = eventlog_schema.clone();
+                (shard.shard_identifier, shard)
+            })
             .collect();
         if !pools.contains_key(&default_shard) {
             return Err(Error::UnknownShard(default_shard));
@@ -61,7 +72,19 @@ impl Shards {
             pools,
             default_shard,
             unknown_shard_policy: UnknownShardPolicy::default(),
+            eventlog_schema,
         })
+    }
+
+    /// The event tables' schema, checked by the name rule, here and on every shard's pools.
+    pub(crate) fn set_eventlog_schema(&mut self, schema: &str) -> Result<(), Error> {
+        check_eventlog_schema(schema)?;
+        let schema: Arc<str> = Arc::from(schema);
+        for pools in self.pools.values_mut() {
+            pools.eventlog_schema = schema.clone();
+        }
+        self.eventlog_schema = schema;
+        Ok(())
     }
 
     /// Every shard of the config: a pool for its `primary_config`, and one for its
@@ -81,6 +104,7 @@ impl Shards {
         }
         let mut shards = Shards::new(config.default_shard, pools)?;
         shards.unknown_shard_policy = config.unknown_shard_policy;
+        shards.set_eventlog_schema(&config.eventlog_schema)?;
         Ok(shards)
     }
 
@@ -138,6 +162,7 @@ impl Shards {
             .field("transaction_managers", &Pools(&self.pools, manager))
             .field("default_shard", &self.default_shard)
             .field("unknown_shard_policy", &self.unknown_shard_policy)
+            .field("eventlog_schema", &self.eventlog_schema)
             .finish()
     }
 }
@@ -186,6 +211,23 @@ impl DatabaseRegistry {
     pub fn with_unknown_shard_policy(mut self, policy: UnknownShardPolicy) -> Self {
         Arc::make_mut(&mut self.0).unknown_shard_policy = policy;
         self
+    }
+
+    /// The schema the event tables (`events`, `event_notifications`) live in: Java's
+    /// `withEventlogSchema(name)`. `eventlog` unless set here or by the config's
+    /// `sharding.eventlog_schema`; set after loading, this one wins. Refused unless 1 to 63
+    /// lowercase letters, digits or underscores, not starting with a digit. The transaction
+    /// managers, transactions and dbs this registry hands out carry it to Ekbatan's event
+    /// queries (the executor's, the outbox's, the local event handler's jobs'); one taken before
+    /// keeps the name it had. No effect on SQLite.
+    pub fn with_eventlog_schema(mut self, schema: &str) -> Result<Self, Error> {
+        Arc::make_mut(&mut self.0).set_eventlog_schema(schema)?;
+        Ok(self)
+    }
+
+    /// The event tables' schema: Java's `eventlogSchema`.
+    pub fn eventlog_schema(&self) -> &str {
+        &self.0.eventlog_schema
     }
 
     /// The default shard's `TransactionManager`: Java's `defaultTransactionManager()`.
@@ -243,6 +285,7 @@ pub struct DatabaseRegistryBuilder {
     transaction_managers: Vec<TransactionManager>,
     default_shard: Option<ShardIdentifier>,
     unknown_shard_policy: UnknownShardPolicy,
+    eventlog_schema: Option<String>,
 }
 
 impl DatabaseRegistryBuilder {
@@ -262,6 +305,13 @@ impl DatabaseRegistryBuilder {
     /// Optional; `UseDefaultShard` unless set.
     pub fn with_unknown_shard_policy(mut self, policy: UnknownShardPolicy) -> Self {
         self.unknown_shard_policy = policy;
+        self
+    }
+
+    /// Optional; `eventlog` unless set. Checked by `build`, as `DatabaseRegistry`'s
+    /// `with_eventlog_schema` checks it.
+    pub fn with_eventlog_schema(mut self, schema: impl Into<String>) -> Self {
+        self.eventlog_schema = Some(schema.into());
         self
     }
 
@@ -290,10 +340,12 @@ impl DatabaseRegistryBuilder {
                 )));
             }
         }
-        Ok(
-            DatabaseRegistry::new(default_shard, self.transaction_managers)?
-                .with_unknown_shard_policy(self.unknown_shard_policy),
-        )
+        let registry = DatabaseRegistry::new(default_shard, self.transaction_managers)?
+            .with_unknown_shard_policy(self.unknown_shard_policy);
+        match self.eventlog_schema {
+            Some(schema) => registry.with_eventlog_schema(&schema),
+            None => Ok(registry),
+        }
     }
 }
 
@@ -446,5 +498,188 @@ mod tests {
             );
         }
         assert!("panic".parse::<UnknownShardPolicy>().is_err());
+    }
+
+    const ORDERS: &str = "orders_eventlog";
+
+    /// The name each manager, transaction-to-be and db the registry hands out carries.
+    fn names_handed_out(registry: &crate::aio::AsyncDatabaseRegistry) -> Vec<String> {
+        let mut names = vec![registry.eventlog_schema().to_owned()];
+        names.push(
+            registry
+                .primary(MEXICO)
+                .unwrap()
+                .eventlog_schema()
+                .to_owned(),
+        );
+        names.push(
+            registry
+                .secondary(GLOBAL)
+                .unwrap()
+                .eventlog_schema()
+                .to_owned(),
+        );
+        names.extend(
+            registry
+                .primaries()
+                .into_vec()
+                .iter()
+                .map(|db| db.eventlog_schema().to_owned()),
+        );
+        names.push(
+            registry
+                .transaction_manager(MEXICO)
+                .unwrap()
+                .0
+                .eventlog_schema
+                .to_string(),
+        );
+        names.push(
+            registry
+                .default_transaction_manager()
+                .0
+                .eventlog_schema
+                .to_string(),
+        );
+        names.extend(
+            registry
+                .all_transaction_managers()
+                .map(|manager| manager.0.eventlog_schema.to_string()),
+        );
+        names
+    }
+
+    #[tokio::test]
+    async fn the_event_tables_schema_is_eventlog_unless_named() {
+        let registry = registry().as_async();
+        assert!(
+            names_handed_out(&registry)
+                .iter()
+                .all(|name| name == "eventlog")
+        );
+        let named = registry.clone().with_eventlog_schema(ORDERS).unwrap();
+        assert!(names_handed_out(&named).iter().all(|name| name == ORDERS));
+        // The registry it was made from keeps its own; the blocking twin shares the name.
+        assert_eq!(registry.eventlog_schema(), "eventlog");
+        assert_eq!(named.blocking().eventlog_schema(), ORDERS);
+        assert_eq!(
+            named.blocking().primary(GLOBAL).unwrap().eventlog_schema(),
+            ORDERS
+        );
+        // A manager taken from a named registry brings no name into another registry.
+        let other = crate::aio::AsyncDatabaseRegistry::new(
+            MEXICO,
+            [named.transaction_manager(MEXICO).unwrap()],
+        )
+        .unwrap();
+        assert_eq!(other.eventlog_schema(), "eventlog");
+        assert_eq!(
+            other
+                .transaction_manager(MEXICO)
+                .unwrap()
+                .0
+                .eventlog_schema
+                .as_ref(),
+            "eventlog"
+        );
+        // The last name set wins.
+        let renamed = named.with_eventlog_schema("billing_eventlog").unwrap();
+        assert!(
+            names_handed_out(&renamed)
+                .iter()
+                .all(|name| name == "billing_eventlog")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_event_tables_schema_follows_the_name_rule_everywhere() {
+        let message = "invalid configuration: eventlog_schema must be 1 to 63 lowercase letters, \
+                       digits or underscores, not starting with a digit; got 'Orders'";
+        let refused = registry().with_eventlog_schema("Orders").unwrap_err();
+        assert_eq!(refused.to_string(), message);
+        let refused = registry()
+            .as_async()
+            .with_eventlog_schema("Orders")
+            .unwrap_err();
+        assert_eq!(refused.to_string(), message);
+        let refused = DatabaseRegistry::builder()
+            .with_database(manager(GLOBAL))
+            .with_eventlog_schema("Orders")
+            .build()
+            .unwrap_err();
+        assert_eq!(refused.to_string(), message);
+        let refused = crate::aio::AsyncDatabaseRegistry::builder()
+            .with_database(manager(GLOBAL).as_async())
+            .with_eventlog_schema("Orders")
+            .build()
+            .unwrap_err();
+        assert_eq!(refused.to_string(), message);
+        for name in ["orders-log", "1x", "", &"a".repeat(64), "orders eventlog"] {
+            assert!(registry().with_eventlog_schema(name).is_err(), "{name:?}");
+        }
+        let built = crate::aio::AsyncDatabaseRegistry::builder()
+            .with_database(manager(GLOBAL).as_async())
+            .with_eventlog_schema(ORDERS)
+            .build()
+            .unwrap();
+        assert_eq!(built.eventlog_schema(), ORDERS);
+        assert_eq!(built.primary(GLOBAL).unwrap().eventlog_schema(), ORDERS);
+    }
+
+    #[tokio::test]
+    async fn the_event_tables_schema_comes_from_the_layout_and_code_set_after_wins() {
+        let config = DataSourceConfig::new(Dialect::Postgres, "postgres://localhost:1/none", 1);
+        let layout = crate::ShardingConfig {
+            eventlog_schema: ORDERS.to_owned(),
+            ..crate::ShardingConfig::single(config.clone())
+        };
+        let registry = crate::aio::AsyncDatabaseRegistry::from_sharding_config(&layout).unwrap();
+        assert!(
+            names_handed_out_one(&registry)
+                .iter()
+                .all(|name| name == ORDERS)
+        );
+        assert_eq!(
+            DatabaseRegistry::from_sharding_config(&layout)
+                .unwrap()
+                .eventlog_schema(),
+            ORDERS
+        );
+        let wins = registry.with_eventlog_schema("billing_eventlog").unwrap();
+        assert_eq!(wins.eventlog_schema(), "billing_eventlog");
+        let wrong = crate::ShardingConfig {
+            eventlog_schema: "Orders".to_owned(),
+            ..crate::ShardingConfig::single(config)
+        };
+        assert!(
+            crate::aio::AsyncDatabaseRegistry::from_sharding_config(&wrong)
+                .unwrap_err()
+                .to_string()
+                .ends_with("got 'Orders'")
+        );
+    }
+
+    /// `names_handed_out` for a registry of one shard, the default.
+    fn names_handed_out_one(registry: &crate::aio::AsyncDatabaseRegistry) -> Vec<String> {
+        let shard = registry.default_shard();
+        vec![
+            registry.eventlog_schema().to_owned(),
+            registry
+                .primary(shard)
+                .unwrap()
+                .eventlog_schema()
+                .to_owned(),
+            registry
+                .secondary(shard)
+                .unwrap()
+                .eventlog_schema()
+                .to_owned(),
+            registry
+                .transaction_manager(shard)
+                .unwrap()
+                .0
+                .eventlog_schema
+                .to_string(),
+        ]
     }
 }

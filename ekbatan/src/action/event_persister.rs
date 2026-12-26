@@ -6,13 +6,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
 use crate::AsyncDb;
 use opentelemetry::KeyValue;
 
+use crate::persistence::eventlog::execute_eventlog_on;
 use crate::persistence::tables::events;
 use crate::repository::rows_per_statement;
 use crate::telemetry::{FutureExt, Span};
@@ -251,11 +251,19 @@ async fn insert_events(db: &mut AsyncDb<'_>, entities: &[EventEntity]) -> Result
     }
     let rows: Vec<EventRow> = entities.iter().map(EventRow::from).collect();
     let insert = diesel::insert_into(events::table).values(rows);
+    let schema = db.renamed_eventlog();
+    let schema = schema.as_deref();
     db.with_connection(async move |connection| {
         match connection {
-            AnyConnection::Postgresql(connection) => insert.execute(connection).await?,
-            AnyConnection::Mysql(connection) => insert.execute(connection).await?,
-            AnyConnection::Mariadb(connection) => insert.execute(connection).await?,
+            AnyConnection::Postgresql(connection) => {
+                execute_eventlog_on(connection, insert, schema).await?
+            }
+            AnyConnection::Mysql(connection) => {
+                execute_eventlog_on(connection, insert, schema).await?
+            }
+            AnyConnection::Mariadb(connection) => {
+                execute_eventlog_on(connection, insert, schema).await?
+            }
             // Diesel writes SQLite's multi-row INSERT on its blocking connection only.
             AnyConnection::Sqlite(connection) => {
                 connection
@@ -354,7 +362,9 @@ impl EventEntityRepository {
 
     /// Every row, in no particular order.
     pub async fn find_all(db: &mut AsyncDb<'_>) -> Result<Vec<EventEntity>, Error> {
-        let rows: Vec<EventRow> = db.load(events::table.select(EventRow::as_select())).await?;
+        let rows: Vec<EventRow> = db
+            .load_eventlog(events::table.select(EventRow::as_select()))
+            .await?;
         Ok(rows.into_iter().map(EventEntity::from).collect())
     }
 
@@ -364,7 +374,7 @@ impl EventEntityRepository {
         action_id: Uuid,
     ) -> Result<Vec<EventEntity>, Error> {
         let rows: Vec<EventRow> = db
-            .load(
+            .load_eventlog(
                 events::table
                     .filter(events::action_id.eq(DbUuid(action_id)))
                     .select(EventRow::as_select()),
@@ -374,7 +384,7 @@ impl EventEntityRepository {
     }
 
     pub async fn count(db: &mut AsyncDb<'_>) -> Result<i64, Error> {
-        db.get_result(events::table.count()).await
+        db.get_result_eventlog(events::table.count()).await
     }
 
     /// Up to `limit` undelivered events of the given types, oldest first: Java's
@@ -388,7 +398,7 @@ impl EventEntityRepository {
             return Ok(Vec::new());
         }
         let rows: Vec<EventRow> = db
-            .load(
+            .load_eventlog(
                 events::table
                     .filter(events::delivered.eq(false))
                     .filter(events::event_type.eq_any(event_types.to_vec()))
@@ -407,7 +417,7 @@ impl EventEntityRepository {
         }
         let ids: Vec<DbUuid> = ids.iter().copied().map(DbUuid).collect();
         let changed = db
-            .execute(
+            .execute_eventlog(
                 diesel::update(events::table.filter(events::id.eq_any(ids)))
                     .set(events::delivered.eq(true)),
             )

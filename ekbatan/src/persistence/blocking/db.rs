@@ -23,6 +23,13 @@ impl<'a> Db<'a> {
         self.0.dialect()
     }
 
+    /// The schema Ekbatan's event queries on this db name the event tables in: the registry's
+    /// `eventlog_schema` when the db came from a registry or from one of its transactions,
+    /// `eventlog` otherwise. The app's own queries are never changed by it.
+    pub fn eventlog_schema(&self) -> &str {
+        self.0.eventlog_schema()
+    }
+
     /// Runs `work` on a connection and waits for it: the held one, or one borrowed from the pool
     /// just for it. For statements that differ by database (`RETURNING`, an INSERT that skips
     /// duplicates, ...): `work` matches on the variant. `work` is async, as Diesel's connections

@@ -8,12 +8,12 @@ use crate::{DatabaseRegistry, Error, ShardIdentifier};
 impl DatabaseRegistry {
     /// Statements on the shard's primary pool: Java's `primary.get(shard)`.
     pub fn primary(&self, shard: ShardIdentifier) -> Result<Db<'_>, Error> {
-        Ok(Db::new(self.0.pools(shard)?.primary.db()))
+        Ok(Db::new(self.0.pools(shard)?.primary_db()))
     }
 
     /// Statements on the shard's replica pool (the primary's when it has none).
     pub fn secondary(&self, shard: ShardIdentifier) -> Result<Db<'_>, Error> {
-        Ok(Db::new(self.0.pools(shard)?.secondary.db()))
+        Ok(Db::new(self.0.pools(shard)?.secondary_db()))
     }
 
     /// Every shard's primary pool.
@@ -22,7 +22,7 @@ impl DatabaseRegistry {
             self.0
                 .pools
                 .values()
-                .map(|pools| pools.primary.db())
+                .map(|pools| pools.primary_db())
                 .collect(),
         ))
     }
@@ -33,7 +33,7 @@ impl DatabaseRegistry {
             self.0
                 .pools
                 .values()
-                .map(|pools| pools.secondary.db())
+                .map(|pools| pools.secondary_db())
                 .collect(),
         ))
     }

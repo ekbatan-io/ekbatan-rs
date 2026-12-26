@@ -1,6 +1,8 @@
 //! `AsyncTransaction` and `AsyncTransactionManager`: transactions waited on with `.await`.
 //! `blocking::Transaction` and `TransactionManager::begin` / `in_transaction` are the blocking twins.
 
+use std::sync::Arc;
+
 use diesel_async::{AsyncConnection, TransactionManager as _};
 use tracing::{debug, warn};
 
@@ -83,7 +85,12 @@ impl AsyncTransactionManager {
     /// lend a connection left in a transaction), and the database rolls it back.
     pub async fn begin(&self) -> Result<AsyncTransaction, Error> {
         let connection = self.0.primary.acquire().await?;
-        AsyncTransaction::begin(connection, self.0.shard_identifier).await
+        AsyncTransaction::begin(
+            connection,
+            self.0.shard_identifier,
+            self.0.eventlog_schema.clone(),
+        )
+        .await
     }
 
     /// Java's `inTransaction(block)`: commits if the block returns `Ok`, rolls back if it
@@ -129,12 +136,14 @@ impl std::fmt::Debug for AsyncTransactionManager {
 pub struct AsyncTransaction {
     connection: Connection,
     shard_identifier: ShardIdentifier,
+    eventlog_schema: Arc<str>,
 }
 
 impl AsyncTransaction {
     async fn begin(
         mut connection: Connection,
         shard_identifier: ShardIdentifier,
+        eventlog_schema: Arc<str>,
     ) -> Result<Self, Error> {
         Manager::begin_transaction(connection.connection()).await?;
         debug!(
@@ -144,6 +153,7 @@ impl AsyncTransaction {
         Ok(AsyncTransaction {
             connection,
             shard_identifier,
+            eventlog_schema,
         })
     }
 
@@ -151,9 +161,12 @@ impl AsyncTransaction {
         self.shard_identifier
     }
 
-    /// Queries inside the transaction.
+    /// Queries inside the transaction; Ekbatan's event queries on it name the event tables in
+    /// the registry's `eventlog_schema`.
     pub fn db(&mut self) -> AsyncDb<'_> {
-        self.connection.db()
+        self.connection
+            .db()
+            .in_eventlog_schema(&self.eventlog_schema)
     }
 
     /// The connection itself, for a Diesel query run directly on it.
