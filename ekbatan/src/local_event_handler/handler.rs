@@ -79,7 +79,7 @@ impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
                 .payload
                 .as_deref()
                 .ok_or_else(|| Error::Unexpected(format!("event {} has no payload", n.event_id)))?;
-            let event: H::Event = serde_json::from_str(payload)?;
+            let event: H::Event = read_event(payload)?;
             let envelope = EventEnvelope {
                 event,
                 event_id: n.event_id,
@@ -106,6 +106,23 @@ impl<H: AsyncEventHandler> AnyEventHandler for Erased<H> {
             }
         })
     }
+}
+
+/// The event a handler takes, from the row's JSON. A value its type can't hold is refused, the
+/// error naming the field: `lapse: a negative duration, which std::time::Duration can't hold ...`.
+fn read_event<E: serde::de::DeserializeOwned>(payload: &str) -> Result<E, serde_json::Error> {
+    let mut deserializer = serde_json::Deserializer::from_str(payload);
+    let event = serde_path_to_error::deserialize(&mut deserializer).map_err(|e| {
+        let path = e.path().to_string();
+        let error = e.into_inner();
+        if path == "." {
+            error
+        } else {
+            serde::de::Error::custom(format!("{path}: {error}"))
+        }
+    })?;
+    deserializer.end()?;
+    Ok(event)
 }
 
 /// Runs a blocking handler call on one of the runtime's blocking threads and waits for it. If the

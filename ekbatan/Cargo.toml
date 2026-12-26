@@ -27,6 +27,8 @@ serde.workspace = true
 # writer to the handler and in an app's own JSON columns. rust_decimal's `serde-arbitrary-precision`
 # turns it on too; said here so it never hangs on that.
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
+# A handler's event that can't be read: the error names the field (`lapse: a negative duration ...`).
+serde_path_to_error.workspace = true
 sha2 = "0.10.9"
 tokio = { workspace = true, features = ["time", "sync"] }
 tracing.workspace = true
