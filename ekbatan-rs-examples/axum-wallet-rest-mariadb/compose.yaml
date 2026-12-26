@@ -1,6 +1,6 @@
 # The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
-# create the `eventlog` database the first migration makes.
+# create the `wallet_eventlog` database the first migration makes.
 services:
   mariadb:
     image: mariadb:11.8

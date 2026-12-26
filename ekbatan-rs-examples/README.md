@@ -53,17 +53,22 @@ Each also shows a forced type with a converter (schemagen makes every `CHAR(3)` 
 app's `Currency`) and a driver setting from `ekbatan.toml` that its test reads back from a live
 connection.
 
-The domain is byte-identical across the databases. Four things differ, each a real difference
-rather than a setting:
+The domain is byte-identical across the databases. Five things differ, each because the
+databases do:
 
 - the **URL** scheme (`postgres://`, `mysql://`, `mariadb://`, `sqlite://wallet.db`);
 - the **migrations**: native `UUID` and `JSONB` against `CHAR(36)` and `JSON`; on SQLite,
   `CHAR(36)`, `TEXT`, money as `DECIMAL_TEXT(19, 4) COLLATE decimal` (exact text), and one more
   file, `V0005__keyed_locks.sql`, the table SQLite's keyed locks are rows of;
+- the **event tables' schema**. On MySQL and MariaDB a schema is a database of the server, shared
+  by every service on it, so those copies name it after the service: `wallet_eventlog`, in
+  `ekbatan.toml` (`eventlog_schema` under `[ekbatan.sharding]`) and in their migrations. On
+  PostgreSQL `eventlog` is a schema inside the app's own database, so it keeps that name; SQLite
+  has no schemas;
 - the **database the schema is generated from**;
 - the **test database**. The MySQL and MariaDB ones log in with a password over TLS, and their
-  `init.sql` lets the app's user create the `eventlog` database the first migration makes. The
-  SQLite one is a file in a temporary folder, with no login and no container.
+  `init.sql` lets the app's user create the `wallet_eventlog` database the first migration makes.
+  The SQLite one is a file in a temporary folder, with no login and no container.
 
 **Each PostgreSQL project is the source of its copies.** Change `axum-wallet-rest-pg` or
 `axum-wallet-rest-async-pg`, then run `python3 ekbatan-rs-examples/sync-examples.py`: it writes

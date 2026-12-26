@@ -32,7 +32,7 @@ DATABASES = {
         "env": ("MYSQL_USER", "MYSQL_PASSWORD"),
         "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
-# create the `eventlog` database the first migration makes.
+# create the `wallet_eventlog` database the first migration makes.
 services:
   mysql:
     image: mysql:8.4
@@ -57,7 +57,7 @@ services:
         "env": ("MARIADB_USER", "MARIADB_PASSWORD"),
         "compose": """# The database `cargo run` talks to, with the login and database `ekbatan.toml` defaults to.
 # `docker compose up -d` starts it; `docker compose down` removes it. init.sql lets `wallet`
-# create the `eventlog` database the first migration makes.
+# create the `wallet_eventlog` database the first migration makes.
 services:
   mariadb:
     image: mariadb:11.8
@@ -329,6 +329,28 @@ data_source_properties = { init_command = "SET SESSION innodb_lock_wait_timeout 
         """("CAST(@@session.innodb_lock_wait_timeout AS CHAR)", "10")""",
     )
     text = text.replace("`ekbatan.toml` (`application_name`)", "`ekbatan.toml` (`init_command`)")
+    # The event tables' database. On MySQL and MariaDB a schema is a database of the server, so
+    # the copy names it after the service, in ekbatan.toml as in its migrations (V0000, V0001).
+    if path.name == "ekbatan.toml":
+        text = replace(
+            text,
+            '[ekbatan]\nnamespace = "example.wallet"\n',
+            '[ekbatan]\nnamespace = "example.wallet"\n\n'
+            f"# The event tables' database. On {d['name']} a schema is a database of the server, shared by\n"
+            "# every service on it, so the event tables get one named after this service:\n"
+            "# migrations/V0000 creates it and V0001 puts the tables in it, under the same name.\n"
+            "[ekbatan.sharding]\n"
+            'eventlog_schema = "wallet_eventlog"\n',
+        )
+    elif path.name == "README.md":
+        text = replace(
+            text,
+            "| Migrations | `migrations/`, run by the app at startup |\n",
+            "| Migrations | `migrations/`, run by the app at startup |\n"
+            "| The event tables' database | `wallet_eventlog`, named after the service in `ekbatan.toml` "
+            f"(`eventlog_schema` under `[ekbatan.sharding]`) and in `migrations/V0000` and `V0001`: on {d['name']} a "
+            "schema is a database of the server, shared by every service on it |\n",
+        )
     # The test's container.
     module, image, tag, port = d["container"]
     text = text.replace("testcontainers_modules::postgres::Postgres", f"testcontainers_modules::{module}")
@@ -358,7 +380,7 @@ data_source_properties = { init_command = "SET SESSION innodb_lock_wait_timeout 
 
 
 INIT_SQL = """-- Runs as root when the container is first created. The named user (`wallet`) only has rights
--- on its own database, and the first migration creates the `eventlog` database and writes
+-- on its own database, and the first migration creates the `wallet_eventlog` database and writes
 -- tables into it, so it gets rights on every database. Java's examples grant the same.
 GRANT ALL PRIVILEGES ON *.* TO 'wallet'@'%';
 FLUSH PRIVILEGES;

@@ -2,7 +2,7 @@
 -- every number with a fraction as a double: 120.50 would come back as 120.5, and Debezium would
 -- send 12345678.91 as 12345678.9100000001490116119384765625. Text keeps the JSON as Ekbatan
 -- wrote it; utf8mb4 keeps any text, as the JSON type did. MariaDB's own JSON is this same column.
-CREATE TABLE eventlog.events (
+CREATE TABLE wallet_eventlog.events (
     id              CHAR(36)     CHARACTER SET ascii NOT NULL,
     namespace       VARCHAR(255) NOT NULL,
     action_id       CHAR(36)     CHARACTER SET ascii NOT NULL,
@@ -19,14 +19,14 @@ CREATE TABLE eventlog.events (
     PRIMARY KEY (id)
 );
 
-CREATE INDEX idx_events_action_id ON eventlog.events(action_id);
+CREATE INDEX idx_events_action_id ON wallet_eventlog.events(action_id);
 
 -- No `WHERE delivered = FALSE` partial index — MySQL doesn't support partial indexes.
 -- The polling query filters on `delivered = FALSE` at the predicate level; the small
 -- selectivity loss on the index is acceptable in practice.
-CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, event_date);
+CREATE INDEX events_pending_fanout ON wallet_eventlog.events (delivered, event_type, event_date);
 
-CREATE TABLE eventlog.event_notifications (
+CREATE TABLE wallet_eventlog.event_notifications (
     id              CHAR(36)     CHARACTER SET ascii NOT NULL,
     event_id        CHAR(36)     CHARACTER SET ascii NOT NULL,
     handler_name    VARCHAR(255) NOT NULL,
@@ -52,4 +52,4 @@ CREATE TABLE eventlog.event_notifications (
 
 -- `state` first: MySQL and MariaDB have no partial index, so this keeps the handling job's search
 -- to the PENDING and FAILED rows instead of walking past every finished one.
-CREATE INDEX event_notifications_due ON eventlog.event_notifications (state, next_retry_at);
+CREATE INDEX event_notifications_due ON wallet_eventlog.event_notifications (state, next_retry_at);

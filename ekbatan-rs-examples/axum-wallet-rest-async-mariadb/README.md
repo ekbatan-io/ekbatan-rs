@@ -23,6 +23,7 @@ the app's own tokio runtime (`#[tokio::main]`). The blocking twin uses `ekbatan:
 | HTTP endpoints | `src/web.rs` |
 | Wiring from config | `src/app.rs`, reading `ekbatan.toml` |
 | Migrations | `migrations/`, run by the app at startup |
+| The event tables' database | `wallet_eventlog`, named after the service in `ekbatan.toml` (`eventlog_schema` under `[ekbatan.sharding]`) and in `migrations/V0000` and `V0001`: on MariaDB a schema is a database of the server, shared by every service on it |
 | Local database | `compose.yaml` |
 | Generated schema | `build.rs` (needs Docker) |
 | A forced type with a converter | `build.rs` makes every `CHAR(3)` column the app's `Currency` (`src/currency.rs`: two `From` impls, no Diesel code) instead of plain text |

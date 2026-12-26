@@ -1,6 +1,7 @@
--- In MySQL, "schema" and "database" are synonyms, so what Postgres calls a schema becomes a
--- separate database here. The framework writes its outbox rows into eventlog.*, which must
--- therefore be its own database. Created from the main DB connection — only works because the
--- connecting user has cross-database GRANTs (set up via mysql_init.sql in the compose /
--- Testcontainers setup).
-CREATE DATABASE IF NOT EXISTS eventlog;
+-- In MySQL, "schema" and "database" are synonyms, so what Postgres calls a schema is a database
+-- here, and it belongs to the server, not to the app: every service on the server would share one
+-- called eventlog. So the framework's event tables go in a database named after this service,
+-- wallet_eventlog: the name ekbatan.toml gives ([ekbatan.sharding] eventlog_schema), written the
+-- same here and in V0001. Created from the main DB connection - only works because the connecting
+-- user has cross-database GRANTs (set up via init.sql in the compose / Testcontainers setup).
+CREATE DATABASE IF NOT EXISTS wallet_eventlog;

@@ -8,6 +8,12 @@
 [ekbatan]
 namespace = "example.wallet"
 
+# The event tables' database. On MySQL a schema is a database of the server, shared by
+# every service on it, so the event tables get one named after this service:
+# migrations/V0000 creates it and V0001 puts the tables in it, under the same name.
+[ekbatan.sharding]
+eventlog_schema = "wallet_eventlog"
+
 [ekbatan.sharding.default_shard]
 group = 0
 member = 0
