@@ -11,6 +11,8 @@
 #    throwaway clone of the Java repo (JAVA_REPO, default ../ekbatan, cloned into WORK, default
 #    $TMPDIR/ekbatan-streaming-twins): the probes in java/ are copied into the clone's transform
 #    test modules and run there. Nothing is published, and the Java repo itself is not touched.
+#    They also read back what they wrote, as a Java consumer would: each duration through
+#    Duration.parse.
 # 3. The same test reads Java's messages with the Rust readers: the envelope must be the row, and
 #    the payload the event the app wrote.
 #

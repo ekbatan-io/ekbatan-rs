@@ -2,11 +2,16 @@ package io.ekbatan.events.streaming.debeziumsmt.avro;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.apache.avro.generic.GenericData;
+import org.apache.avro.generic.GenericRecord;
+import org.apache.avro.message.BinaryMessageDecoder;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
@@ -17,7 +22,9 @@ import org.junit.jupiter.api.Test;
  * A twin probe for ekbatan-rs, not a test of this repository: Java's OutboxToAvroTransform encodes
  * the outbox rows the Rust port wrote (rows.<db>.jsonl in $STREAMING_TWINS_DIR, as Debezium's
  * JSON converter carries them), and keeps what it wrote: avro.<db>.<n>.bin, and one line per row
- * in java.avro.<db>.out. Copied into this module by ekbatan-rs's
+ * in java.avro.<db>.out. For a StreamingProbeEvent the line adds what a Java consumer reads back
+ * from the message: each duration's text through Duration.parse, as seconds,nanos. Copied into
+ * this module by ekbatan-rs's
  * scripts/events-twins/streaming/run.sh, in a throwaway clone.
  */
 class StreamingTwinAvroProbeTest {
@@ -28,6 +35,10 @@ class StreamingTwinAvroProbeTest {
     void encode_the_rows_rust_wrote() throws Exception {
         var dir = Path.of(System.getenv("STREAMING_TWINS_DIR"));
         var schemas = Path.of(System.getenv("STREAMING_TWINS_SCHEMAS"));
+        var envelope = new org.apache.avro.Schema.Parser()
+                .parse(Files.readString(Path.of(System.getProperty("ekbatan.actionEventSchema"))));
+        var probe = new org.apache.avro.Schema.Parser()
+                .parse(Files.readString(schemas.resolve("wallet.streaming.avro.StreamingProbeEvent.avsc")));
         var transform = new OutboxToAvroTransform<SourceRecord>();
         transform.configure(Map.of(
                 OutboxToAvroTransform.ACTION_EVENT_SCHEMA_CONFIG, System.getProperty("ekbatan.actionEventSchema"),
@@ -47,8 +58,9 @@ class StreamingTwinAvroProbeTest {
                     if (encoded == null) {
                         answer = "SKIPPED";
                     } else {
-                        Files.write(dir.resolve("avro." + db + "." + n + ".bin"), (byte[]) encoded.value());
-                        answer = "WRITTEN";
+                        var bytes = (byte[]) encoded.value();
+                        Files.write(dir.resolve("avro." + db + "." + n + ".bin"), bytes);
+                        answer = "WRITTEN" + readBack(bytes, envelope, probe);
                     }
                 } catch (RuntimeException e) {
                     answer = "ERR " + e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -58,6 +70,26 @@ class StreamingTwinAvroProbeTest {
             }
             Files.write(dir.resolve("java.avro." + db + ".out"), answers);
         }
+    }
+
+    /** A Java consumer's read of the message: the durations of a StreamingProbeEvent. */
+    static String readBack(byte[] bytes, org.apache.avro.Schema envelope, org.apache.avro.Schema probe)
+            throws Exception {
+        var event = new BinaryMessageDecoder<GenericRecord>(GenericData.get(), envelope).decode(bytes);
+        if (!"StreamingProbeEvent".equals(String.valueOf(event.get("event_type")))) {
+            return "";
+        }
+        var payload = new BinaryMessageDecoder<GenericRecord>(GenericData.get(), probe)
+                .decode((ByteBuffer) event.get("payload"));
+        return "\tread wait=" + duration(payload.get("wait")) + " pause=" + duration(payload.get("pause"));
+    }
+
+    static String duration(Object text) {
+        if (text == null) {
+            return "null";
+        }
+        var d = Duration.parse(text.toString());
+        return d.getSeconds() + "," + d.getNano();
     }
 
     static String binding(Path schemas, String eventType) {

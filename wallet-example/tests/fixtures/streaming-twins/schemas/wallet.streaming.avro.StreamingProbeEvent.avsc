@@ -9,6 +9,8 @@
     {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 12, "scale": 2}},
     {"name": "at", "type": {"type": "long", "logicalType": "timestamp-micros"}},
     {"name": "localAt", "type": "string"},
-    {"name": "note", "type": ["null", "string"], "default": null}
+    {"name": "note", "type": ["null", "string"], "default": null},
+    {"name": "wait", "type": "string"},
+    {"name": "pause", "type": ["null", "string"], "default": null}
   ]
 }

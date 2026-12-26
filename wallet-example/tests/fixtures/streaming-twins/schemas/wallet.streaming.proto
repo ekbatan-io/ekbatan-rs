@@ -18,6 +18,9 @@ message StreamingProbeEvent {
   // A local date-time has no Protobuf type of its own; it stays the text the app wrote.
   string local_at = 6;
   optional string note = 7;
+  // A duration has no Protobuf type Java's transform fills; it stays Java's text: PT-1H-0.5S.
+  string wait = 8;
+  optional string pause = 9;
 }
 
 message WalletCreatedEvent {

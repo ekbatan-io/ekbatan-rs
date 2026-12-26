@@ -5,11 +5,15 @@ import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.DescriptorProtos.FileDescriptorSet;
 import com.google.protobuf.DescriptorProtos.OneofDescriptorProto;
+import com.google.protobuf.Descriptors.FileDescriptor;
+import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.TimestampProto;
+import com.google.protobuf.UnknownFieldSet;
 import com.google.protobuf.Value;
 import com.google.protobuf.util.JsonFormat;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +27,9 @@ import org.junit.jupiter.api.Test;
  * A twin probe for ekbatan-rs, not a test of this repository: Java's OutboxToProtobufTransform
  * encodes the outbox rows the Rust port wrote (rows.<db>.jsonl in $STREAMING_TWINS_DIR, as
  * Debezium's JSON converter carries them), and keeps what it wrote: protobuf.<db>.<n>.bin, and one
- * line per row in java.protobuf.<db>.out. The payload descriptors are wallet.streaming.proto of
+ * line per row in java.protobuf.<db>.out; for a StreamingProbeEvent the line adds what a Java
+ * consumer reads back from the message: each duration's text through Duration.parse, as
+ * seconds,nanos. The payload descriptors are wallet.streaming.proto of
  * ekbatan-rs's wallet-example/tests/fixtures/streaming-twins/schemas, built here as protoc would
  * with --include_imports. Copied into this module by ekbatan-rs's
  * scripts/events-twins/streaming/run.sh, in a throwaway clone.
@@ -62,8 +68,9 @@ class StreamingTwinProtobufProbeTest {
                     if (encoded == null) {
                         answer = "SKIPPED";
                     } else {
-                        Files.write(dir.resolve("protobuf." + db + "." + n + ".bin"), (byte[]) encoded.value());
-                        answer = "WRITTEN";
+                        var bytes = (byte[]) encoded.value();
+                        Files.write(dir.resolve("protobuf." + db + "." + n + ".bin"), bytes);
+                        answer = "WRITTEN" + readBack(bytes);
                     }
                 } catch (RuntimeException e) {
                     answer = "ERR " + e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -73,6 +80,33 @@ class StreamingTwinProtobufProbeTest {
             }
             Files.write(dir.resolve("java.protobuf." + db + ".out"), answers);
         }
+    }
+
+    /**
+     * A Java consumer's read of the message: the durations of a StreamingProbeEvent. The envelope's
+     * event_type is its field 10 and payload its field 11 (ActionEvent.proto).
+     */
+    static String readBack(byte[] bytes) throws Exception {
+        var envelope = UnknownFieldSet.parseFrom(bytes);
+        var type = envelope.getField(10).getLengthDelimitedList();
+        if (type.isEmpty() || !type.get(0).toStringUtf8().equals("StreamingProbeEvent")) {
+            return "";
+        }
+        var descriptor = FileDescriptor.buildFrom(payloadFile(), new FileDescriptor[] {TimestampProto.getDescriptor()})
+                .findMessageTypeByName("StreamingProbeEvent");
+        var payload = DynamicMessage.parseFrom(descriptor, envelope.getField(11).getLengthDelimitedList().get(0));
+        var wait = descriptor.findFieldByName("wait");
+        var pause = descriptor.findFieldByName("pause");
+        return "\tread wait=" + duration(payload.getField(wait))
+                + " pause=" + duration(payload.hasField(pause) ? payload.getField(pause) : null);
+    }
+
+    static String duration(Object text) {
+        if (text == null) {
+            return "null";
+        }
+        var d = Duration.parse(text.toString());
+        return d.getSeconds() + "," + d.getNano();
     }
 
     /** wallet.streaming.proto, as protoc compiles it. */
@@ -89,7 +123,12 @@ class StreamingTwinProtobufProbeTest {
                 .addField(field("note", 7, FieldDescriptorProto.Type.TYPE_STRING).toBuilder()
                         .setProto3Optional(true)
                         .setOneofIndex(0))
-                .addOneofDecl(OneofDescriptorProto.newBuilder().setName("_note"));
+                .addField(field("wait", 8, FieldDescriptorProto.Type.TYPE_STRING))
+                .addField(field("pause", 9, FieldDescriptorProto.Type.TYPE_STRING).toBuilder()
+                        .setProto3Optional(true)
+                        .setOneofIndex(1))
+                .addOneofDecl(OneofDescriptorProto.newBuilder().setName("_note"))
+                .addOneofDecl(OneofDescriptorProto.newBuilder().setName("_pause"));
         var created = DescriptorProto.newBuilder()
                 .setName("WalletCreatedEvent")
                 .addField(field("model_id", 1, FieldDescriptorProto.Type.TYPE_STRING))

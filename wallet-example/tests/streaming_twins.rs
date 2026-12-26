@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, TimeDelta, Utc};
 use ekbatan::action::{ActionPlan, ActionRegistry};
 use ekbatan::aio::{AsyncActionExecutor, AsyncDatabaseRegistry, AsyncTransactionManager};
 use ekbatan::migration::Migrator;
@@ -52,7 +52,7 @@ use common::{GLOBAL, start};
 const NAMESPACE: &str = "wallet.streaming";
 
 /// Every kind of value worth a transform's conversion: bytes, a decimal, an instant, a local
-/// date-time, and an optional field.
+/// date-time, an optional field, and durations (Java's `PT1.5S` text, a string in both schemas).
 #[model_event(Wallet)]
 pub struct StreamingProbeEvent {
     pub raw: Vec<u8>,
@@ -60,6 +60,8 @@ pub struct StreamingProbeEvent {
     pub at: DateTime<Utc>,
     pub local_at: NaiveDateTime,
     pub note: Option<String>,
+    pub wait: TimeDelta,
+    pub pause: Option<std::time::Duration>,
 }
 
 #[action_params]
@@ -91,6 +93,8 @@ impl StreamingProbeAction {
             at: "2025-01-01T00:00:00.123456Z".parse().unwrap(),
             local_at: "2025-01-01T10:00:00.600".parse().unwrap(),
             note: Some("first deposit".to_owned()),
+            wait: first_wait(),
+            pause: Some(first_pause()),
         })
         .with_event(StreamingProbeEvent {
             raw: Vec::new(),
@@ -98,6 +102,8 @@ impl StreamingProbeAction {
             at: "1969-12-31T23:59:59.999999Z".parse().unwrap(),
             local_at: "1999-12-31T23:59:59.999999".parse().unwrap(),
             note: None,
+            wait: second_wait(),
+            pause: None,
         })
         .build()?;
         plan.add(wallet)?;
@@ -118,6 +124,21 @@ impl NoOpAction {
     async fn perform(&self, _plan: &mut ActionPlan, _params: &WhyParams) -> Result<String, Error> {
         Ok("ok".to_owned())
     }
+}
+
+/// -1 h -0.5 s: Java's `PT-1H-0.5S`.
+fn first_wait() -> TimeDelta {
+    TimeDelta::new(-3601, 500_000_000).unwrap()
+}
+
+/// 26 h 3 min 4.000005 s: Java's `PT26H3M4.000005S`.
+fn first_pause() -> std::time::Duration {
+    std::time::Duration::new(93_784, 5_000)
+}
+
+/// 1 ns: Java's `PT0.000000001S`.
+fn second_wait() -> TimeDelta {
+    TimeDelta::nanoseconds(1)
 }
 
 fn t0() -> Instant {
@@ -157,9 +178,7 @@ async fn rows(dialect: Dialect, db: &str) {
     write_events(cluster.registry().await).await;
 
     let rows = debezium_rows(&cluster, dialect).await;
-    assert_eq!(rows.len(), 4, "three events and a sentinel");
-    check_the_json_reader(&rows);
-
+    // Written before any check, so Java's probes can be given rows that fail one.
     let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
     if let Ok(dir) = std::env::var("STREAMING_TWINS_OUT")
         && !dir.is_empty()
@@ -167,6 +186,8 @@ async fn rows(dialect: Dialect, db: &str) {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(format!("{dir}/rows.{db}.jsonl"), lines.join("\n") + "\n").unwrap();
     }
+    assert_eq!(rows.len(), 4, "three events and a sentinel");
+    check_the_json_reader(&rows);
     // The recorded rows are this test's, with other ids: what Java's recorded messages hold.
     let recorded = std::fs::read_to_string(format!("{}/rows.{db}.jsonl", fixtures()))
         .unwrap_or_else(|e| panic!("the recorded rows for {db}: {e}"));
@@ -352,6 +373,15 @@ fn check_the_json_reader(rows: &[Value]) {
     assert_eq!(payload["at"], "2025-01-01T00:00:00.123456Z");
     assert_eq!(payload["note"], "first deposit");
     assert_eq!(decimal(&payload["amount"]), Decimal::new(1050, 2));
+    assert_eq!(payload["wait"], "PT-1H-0.5S");
+    assert_eq!(payload["pause"], "PT26H3M4.000005S");
+    // The typed event reads them back.
+    let typed: StreamingProbeEvent =
+        serde_json::from_value(Value::Object(payload.clone())).unwrap();
+    assert_eq!(
+        (typed.wait, typed.pause),
+        (first_wait(), Some(first_pause()))
+    );
 }
 
 // ---------------------------------------------------------------------- what Java made of them
@@ -388,6 +418,10 @@ struct StreamingProbeEventProto {
     local_at: String,
     #[prost(string, optional, tag = "7")]
     note: Option<String>,
+    #[prost(string, tag = "8")]
+    wait: String,
+    #[prost(string, optional, tag = "9")]
+    pause: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -431,7 +465,9 @@ fn java_s_messages(db: &str) {
                 );
                 continue;
             }
+            let (answer, java_read) = answer.split_once("\tread ").unwrap_or((answer, ""));
             assert_eq!(answer, format!("{n}\tWRITTEN"), "{format} row {n}");
+            check_java_s_read(&format!("{format} row {n}"), java_read, &expected);
             let bytes = std::fs::read(format!("{dir}/{format}.{db}.{n}.bin")).unwrap();
             check_message(
                 &format!("{format} row {n}"),
@@ -444,6 +480,40 @@ fn java_s_messages(db: &str) {
         }
     }
     assert_eq!(checked, 6, "three events, in two formats");
+}
+
+/// What Java read back from its own message (`Duration.parse` of each duration's text, as a Java
+/// consumer of the topic would): the durations the app wrote. `wait=s,n pause=s,n|null`, Java's
+/// seconds and nanoseconds, for a `StreamingProbeEvent`; nothing for another event.
+fn check_java_s_read(what: &str, java_read: &str, expected: &ActionEvent<JsonObject>) {
+    if expected.event_type.as_deref() != Some("StreamingProbeEvent") {
+        assert_eq!(java_read, "", "{what}");
+        return;
+    }
+    let typed: StreamingProbeEvent =
+        serde_json::from_value(Value::Object(expected.payload.clone().unwrap())).unwrap();
+    let parts = |nanos: i128| {
+        format!(
+            "{},{}",
+            nanos.div_euclid(1_000_000_000),
+            nanos.rem_euclid(1_000_000_000)
+        )
+    };
+    let wait = i128::from(typed.wait.num_seconds()) * 1_000_000_000
+        + i128::from(typed.wait.subsec_nanos());
+    let pause = typed
+        .pause
+        .map_or("null".to_owned(), |p| parts(p.as_nanos() as i128));
+    assert_eq!(
+        java_read,
+        format!("wait={} pause={pause}", parts(wait)),
+        "{what}"
+    );
+}
+
+/// The event the app wrote, read back from its JSON.
+fn typed_probe(written: &JsonObject) -> StreamingProbeEvent {
+    serde_json::from_value(Value::Object(written.clone())).unwrap()
 }
 
 /// The payload schemas of the event types, by event type.
@@ -548,6 +618,27 @@ fn check_avro_payload(event_type: &str, payload: &[u8], schema: &Schema, written
                 }
                 other => panic!("note: {other:?}"),
             }
+            assert_eq!(text("wait"), written["wait"].as_str().unwrap());
+            match (field("pause"), &written["pause"]) {
+                (Avro::Union(_, pause), Value::Null) => assert_eq!(*pause, Avro::Null),
+                (Avro::Union(_, pause), Value::String(written)) => {
+                    assert_eq!(*pause, Avro::String(written.clone()));
+                }
+                other => panic!("pause: {other:?}"),
+            }
+            // A type of the app's own reads the durations, through apache_avro's serde.
+            #[derive(serde::Deserialize)]
+            struct Waits {
+                #[serde(with = "ekbatan::json::duration")]
+                wait: TimeDelta,
+                #[serde(with = "ekbatan::json::duration", default)]
+                pause: Option<std::time::Duration>,
+            }
+            let waits: Waits =
+                ekbatan_action_event::avro::apache_avro::from_value(&Avro::Record(fields.clone()))
+                    .unwrap();
+            let typed = typed_probe(written);
+            assert_eq!((waits.wait, waits.pause), (typed.wait, typed.pause));
         }
         "WalletCreatedEvent" => {
             assert_eq!(text("ownerId"), written["ownerId"].as_str().unwrap());
@@ -576,6 +667,14 @@ fn check_protobuf_payload(event_type: &str, payload: &[u8], written: &JsonObject
             );
             assert_eq!(event.local_at, written["localAt"].as_str().unwrap());
             assert_eq!(event.note.as_deref(), written["note"].as_str());
+            assert_eq!(event.wait, written["wait"].as_str().unwrap());
+            assert_eq!(event.pause.as_deref(), written["pause"].as_str());
+            // The text read as a duration, as an app reads a string field.
+            use serde::de::IntoDeserializer;
+            let text: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+                event.wait.as_str().into_deserializer();
+            let wait: TimeDelta = ekbatan::json::duration::deserialize(text).unwrap();
+            assert_eq!(wait, typed_probe(written).wait);
         }
         "WalletCreatedEvent" => {
             let event = WalletCreatedEventProto::decode(payload).unwrap();
