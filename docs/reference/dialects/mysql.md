@@ -96,7 +96,7 @@ The `_no_result` forms skip even that.
 **No partial indexes.** Put the column you would filter on first in a composite index instead:
 `(delivered, event_type, event_date)` on `events` and `(state, next_retry_at)` on
 `event_notifications`, as the examples do. Leaving that column out is not a small loss:
-see [the due index](/reference/tables/event-notifications/#upgrading-the-due-index-on-mysql-and-mariadb).
+see [the due index](/reference/tables/event-notifications/#the-due-index).
 
 **Every schema change commits on its own**, the moment it runs, transaction or not. A migration
 that fails after one leaves it behind and is recorded as failed; the next run refuses to go on

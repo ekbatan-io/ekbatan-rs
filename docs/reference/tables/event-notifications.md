@@ -174,29 +174,22 @@ none.
 ## The due index
 
 The handling job reads due rows - `state IN ('PENDING', 'FAILED') AND next_retry_at <= now`,
-oldest `next_retry_at` first - on each shard's primary. On PostgreSQL and SQLite the index is
-partial, so `SUCCEEDED` and `EXPIRED` rows stay out of it. MySQL and MariaDB have no partial
-indexes, so there the examples index `(state, next_retry_at)`: with `state` first the due rows
-sit together, and the search never walks past finished ones.
+oldest `next_retry_at` first - on each shard's primary, every second by default. Finished rows
+(`SUCCEEDED`, `EXPIRED`) stay in the table, so the index must let that search skip them. On
+PostgreSQL and SQLite the index is partial: finished rows stay out of it. MySQL and MariaDB have no
+partial indexes, so there the index is `(state, next_retry_at)`: with `state` first the due rows
+sit together, and the search never walks past finished ones. Measured with 1,000,000 finished
+rows, a search takes under 1 ms on both; with `next_retry_at` alone it took about 1.9 seconds on
+MySQL 8.4 and 1.85 seconds on MariaDB 11.8, and grows with every finished row.
 
-## Upgrading the due index on MySQL and MariaDB
-
-Before EKB-0233 the MySQL and MariaDB examples indexed `next_retry_at` alone. Finished rows
-(`SUCCEEDED`, `EXPIRED`) stay in the table with an old `next_retry_at`, so each search for due
-rows walked past all of them first, and the handling job searches every second by default. With
-1,000,000 finished rows a search took about 1.9 seconds on MySQL 8.4 and 1.85 seconds on MariaDB
-11.8, growing with every finished row; with `(state, next_retry_at)` it took under 1 ms on both.
-
-A database made from those migrations changes with one migration of its own, one statement, so
-nothing is left half done if it fails:
+If your MySQL or MariaDB tables have the index on `next_retry_at` alone, replace it in one
+migration of your own:
 
 ```sql
 ALTER TABLE eventlog.event_notifications
     DROP INDEX event_notifications_due,
     ADD INDEX event_notifications_due (state, next_retry_at);
 ```
-
-PostgreSQL and SQLite need no change: their partial index never holds finished rows.
 
 ## States
 
