@@ -57,6 +57,33 @@ block.
    version 2" until `repair`; after `repair` the `IF NOT EXISTS` version moves the tables, the version without it
    stops at "database exists". Python's migrator likewise needs `repair()` first; the docs say so per port.
 
+10. **New users first** (the user, 2026-12-26: "this move we did should be transparent for new users ...
+    first we want to focus on them .. we dont have any existing users that much"; then "yes. do it in
+    background"):
+    - **Setup guides** (the pages a new user follows first, in all three ports: getting started, Java's
+      complete project setup, Rust's wiring-a-service / going-to-production, Python's equivalents): at
+      the step that creates the event tables, one short paragraph: the two tables go in `eventlog`
+      unless you choose another name; on MySQL and MariaDB name it after your service
+      (`wallet_eventlog`), set `ekbatan.sharding.eventlog-schema` (Rust `sharding.eventlog_schema`), and
+      write the same name in those migration files; on PostgreSQL the default is fine (each database
+      has its own schema). Where the guide shows the MySQL/MariaDB files, they show the service name.
+    - **The MySQL and MariaDB pages** show the service-named setup as the normal way (database, grant,
+      config key), not as an option on the side.
+    - **MySQL and MariaDB examples** use a service-named schema from the start: `wallet_eventlog` for
+      the wallet examples; any other MySQL/MariaDB example `<its service>_eventlog`. Set in the
+      example's config file, its migrations, its database init/grant scripts, its build files (jOOQ
+      codegen, schemagen config), its tests, and any Debezium config. PostgreSQL and SQLite examples
+      keep `eventlog`. Each changed example family is run once end to end on its database, and the
+      events are checked to land in `wallet_eventlog`.
+    - **The long "Moving an existing log to a new name" part shrinks** to a short "Renaming it later"
+      note at the end of the schema's-name section: choose the name before your first migration; to
+      rename later, move the two tables in a new migration of your own, shipped together with the new
+      name in the config, every running copy of the app stopped first; on MySQL/MariaDB grant the new
+      database first, and a failed rename needs the migrator's repair before it runs again; Debezium's
+      include lists and topic names follow. The SQL blocks stay exactly as they are (decision 9, run
+      and guarded by Rust's test).
+    - Nowhere any "new in", "before this release" or upgrade wording.
+
 ## Exact message (same rule in all three ports)
 
 Name rule: 1 to 63 characters, lowercase letters, digits and `_`, not starting with a digit.
