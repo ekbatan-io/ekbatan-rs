@@ -92,9 +92,10 @@ checks or adds is then yours to get right:
 
 - **Java's keys**: `rename_all = "camelCase"`, so `note_text` is written `noteText`.
 - **Java's form for some types**: the macro adds `#[serde(with = "ekbatan::json::bytes")]` to a
-  `Vec<u8>` field, and `ekbatan::json::local_date_time`, `local_time` or `offset_date_time` to a
-  `NaiveDateTime`, `NaiveTime` or `DateTime<FixedOffset>` field, in an `Option` too. Without
-  them, bytes are written as a list of numbers and times not as Java writes them.
+  `Vec<u8>` field, `ekbatan::json::local_date_time`, `local_time` or `offset_date_time` to a
+  `NaiveDateTime`, `NaiveTime` or `DateTime<FixedOffset>` field, and `ekbatan::json::duration`
+  to a `TimeDelta` or `Duration` field, in an `Option` too. Without them, bytes are written as a
+  list of numbers, durations as serde's own pairs of numbers, and times not as Java writes them.
 - **An object of its fields**, with no key of its own named `modelId` or `modelName`. JSON that
   isn't an object, or that has one of those keys, fails the write with `Error::Invalid`, and the
   action's changes on that shard roll back.
@@ -180,16 +181,33 @@ The full list of columns is on [`events`](/reference/tables/events/).
   `2025-01-01T10:00:00.6`. **A `NaiveTime`** the same way: `10:15:30.12`. **A
   `DateTime<FixedOffset>`** ends in its offset, `Z` for zero: `2025-01-01T12:00:00.5+02:00`.
 - **Bytes** (`Vec<u8>`) are base64 text: `"AQL/"`.
+- **A duration**, chrono's `TimeDelta` (also named `chrono::Duration`) or `std::time::Duration`,
+  is Java's `Duration` text: `"PT1.5S"`, `"PT-0.5S"`, `"PT26H3M4.000005S"`, `"PT0S"`. It has
+  hours, minutes and seconds, never days, and each part carries the sign: -1 h -0.5 s is
+  `"PT-1H-0.5S"`.
 - **A `Uuid`** is its text. **An `Id` or `ShardedId`** is `{"id":"...","value":"..."}`, both
   the same UUID.
 - **An enum** is written by serde's rules: a unit variant `Opened` is `"Opened"`. To write
   `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum.
 
-`#[model_event]` writes those date-times and bytes this way itself, on fields of those types and
-on their `Option`s (a missing key reads as `None`). Rows written before read back as well: bytes
-as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event keeps its
-own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
-`local_date_time`, `local_time`, `offset_date_time`.
+`#[model_event]` writes those date-times, bytes and durations this way itself, on fields of those
+types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
+well: bytes as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event
+keeps its own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
+`local_date_time`, `local_time`, `offset_date_time`, `duration`.
+
+A duration reads what Java reads, and nothing else: the text in every form Java takes (`P1DT2H`
+with days, `-PT1S`, `PT1H-30M`, lowercase `pt1.5s`), a JSON number of seconds (`1.5`), and empty
+text as no value. A value the field can't hold is refused too:
+
+- **`std::time::Duration` can't be negative.** Use `TimeDelta` for a field that can be: a Java
+  app may well write `PT-1.5S`. A handler given one fails, and its log names the field:
+  `lapse: a negative duration, which std::time::Duration can't hold ...`.
+- **`TimeDelta` holds about 292 million years** either way. Java's `Duration` holds more, so a
+  longer one Java wrote is refused.
+- **`std::time::Duration` holds up to 2^64 seconds**, twice Java's limit. One past Java's can't
+  be written: the action fails, as Java could not read it.
+- **Python keeps microseconds**: there, `PT0.000000001S` reads as zero.
 
 This is the JSON Ekbatan for Java writes for the same event, checked against values Java wrote:
 a Java service reads these rows, and a Rust one reads Java's. Known gaps, both avoidable:

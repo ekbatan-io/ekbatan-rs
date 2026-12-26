@@ -247,8 +247,8 @@ Every database keeps the digits. On MySQL the event log's JSON columns are text 
 reason: MySQL's own `JSON` type keeps numbers as doubles, so `10.00` would be read back as
 `10.0` (see [`events`](/reference/tables/events/#mysql)).
 
-Bytes, `NaiveDateTime`, `NaiveTime` and `DateTime<FixedOffset>` are written as Java writes them
-too. One type does not match, so avoid it in events: `HashMap`, whose order is random (use
+Bytes, `NaiveDateTime`, `NaiveTime`, `DateTime<FixedOffset>` and durations (`TimeDelta` and
+`std::time::Duration`, as `PT1.5S`) are written as Java writes them too. One type does not match, so avoid it in events: `HashMap`, whose order is random (use
 `BTreeMap`).
 
 The local event handler reads the payload back into the same struct with serde, so nothing extra

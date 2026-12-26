@@ -151,9 +151,21 @@ What the transform makes of the payload's JSON, by the event field's Rust type:
 | `NaiveDateTime` | `string`: the transform fills no local date-time type, so it stays the text the app wrote |
 | `Uuid` | `string` with `uuid` |
 | `Vec<u8>` | `bytes`, from the base64 text the app wrote |
+| `TimeDelta`, `std::time::Duration` | `string`: Java's text the app wrote, `PT1.5S` |
 | `Option<T>` | `["null", T]` with `"default": null` |
 
 A key the schema lacks is dropped, with a warning in Kafka Connect's log.
+
+A type of your own reads a duration from the record with `apache_avro::from_value`, its field
+marked as the macro marks an event's:
+
+```rust
+#[derive(serde::Deserialize)]
+struct Waited {
+    #[serde(with = "ekbatan::json::duration")]
+    wait: chrono::TimeDelta,
+}
+```
 
 ## Protobuf
 
@@ -189,7 +201,18 @@ fn read(value: &[u8]) -> Result<Option<WalletCreatedEvent>, Box<dyn std::error::
 | `NaiveDateTime` | `string` |
 | `Uuid` | `string` |
 | `Vec<u8>` | `bytes` |
+| `TimeDelta`, `std::time::Duration` | `string`: Java's text the app wrote, `PT1.5S` |
 | `Option<T>` | `optional T` |
+
+prost gives a duration's field as its text. Read it as a duration with `ekbatan::json::duration`:
+
+```rust
+use serde::de::IntoDeserializer;
+use serde::de::value::{Error, StrDeserializer};
+
+let text: StrDeserializer<'_, Error> = event.wait.as_str().into_deserializer();
+let wait: chrono::TimeDelta = ekbatan::json::duration::deserialize(text)?;
+```
 
 The envelope's times are read to the nanosecond, and years past 9999 are read, as Java reads
 them.
