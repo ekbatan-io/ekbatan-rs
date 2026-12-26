@@ -1,5 +1,6 @@
--- Runs as root when the container is first created. The named user (`wallet`) only has rights
--- on its own database, and the first migration creates the `wallet_eventlog` database and writes
--- tables into it, so it gets rights on every database. Java's examples grant the same.
-GRANT ALL PRIVILEGES ON *.* TO 'wallet'@'%';
+-- Runs as root when the container is first created, after the image has made the named user
+-- (`wallet`) and given it its own database. The first migration creates the event tables' own
+-- database, wallet_eventlog, and writes tables into it, so the user gets that database too, and
+-- nothing more. Java's examples grant the same.
+GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';
 FLUSH PRIVILEGES;

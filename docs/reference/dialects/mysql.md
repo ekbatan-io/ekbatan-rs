@@ -48,16 +48,16 @@ tables: the fan-out job picks events by type alone, so each would get the other'
 [Another schema name](/reference/tables/#another-schema-name).
 
 The migrations run on your database's connection, so the login needs the right to create
-`wallet_eventlog` and to use it. The examples grant it from an `init.sql` that the container runs
-as root when it is first created:
+`wallet_eventlog` and to use it. The examples grant it, and only it, from an `init.sql` that the
+container runs as root when it is first created; the image has already given the login its own
+database:
 
 ```sql
-GRANT ALL PRIVILEGES ON *.* TO 'wallet'@'%';
+GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';
 FLUSH PRIVILEGES;
 ```
 
-`GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';` is the narrower grant, for that
-database alone; it works before the database exists.
+A grant on a database works before the database exists.
 
 Copy the framework's files (V0000 to V0002) from an example's `migrations/`, such as
 `ekbatan-rs-examples/axum-wallet-rest-mysql/migrations/`, with your service's name in place of
