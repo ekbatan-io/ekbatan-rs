@@ -84,6 +84,24 @@ block.
       and guarded by Rust's test).
     - Nowhere any "new in", "before this release" or upgrade wording.
 
+    **Done 2026-12-26** in all three ports:
+    - Java (uncommitted): 24 MySQL/MariaDB examples on `wallet_eventlog` (config key spelled
+      `eventlogSchema` like their files), grants narrowed to `wallet_eventlog.*`; complete project
+      setup, getting started, MySQL/MariaDB/multi-database/codegen pages; "Renaming it later"; the
+      due-index upgrade section folded into "Indexes". Runs: spring-boot gradle mysql 5/5, quarkus maven
+      mariadb 5/5, events + handled notification in `wallet_eventlog`, no `eventlog` database.
+    - Python EKB-0641..0644: 12 MySQL/MariaDB examples on `wallet_eventlog` (+ schemagen setting, +
+      a test per example); setup guide followed end to end on 3 databases; FIXED a guide bug (two
+      hand-built registries without the name: the handler never saw the events) and a wrong claim
+      that `namespace` keeps apps sharing a database apart. Examples log in as root (left as is).
+    - Rust EKB-0248..0251: 4 MySQL/MariaDB examples on `wallet_eventlog`, grants narrowed (EKB-0251);
+      wiring-a-service, going-to-production, MySQL/MariaDB/multi-database pages; "Renaming it later";
+      due-index section reworded (EKB-0250). Runs: mysql + async mariadb examples, events + SUCCEEDED
+      notification in `wallet_eventlog`, no `eventlog` database, no "denied" with the narrow grant.
+    - Java and Rust guides don't have Python's bug: their jobs use the one registry built from the
+      config (confirmed by the handled notification in `wallet_eventlog`).
+    - Still open (asked the user): other "upgrading" notes in the main pages (Java 6, Python 3, Rust 1).
+
 ## Exact message (same rule in all three ports)
 
 Name rule: 1 to 63 characters, lowercase letters, digits and `_`, not starting with a digit.
