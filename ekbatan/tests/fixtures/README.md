@@ -17,6 +17,16 @@ Recorded from Java Ekbatan's default Jackson 3 mapper, by the ekbatan-py parity 
   - `lt`: a LocalTime as nanos of the day;
   - `bytes`: a `byte[]` as hex (empty included).
 - `java_event.json`: one event, every kind of field, as Jackson wrote it.
+- `java.durations.txt`: from `scripts/durations-twins/run.sh --record` (Java Ekbatan af8bc16,
+  1.3.2, its default Jackson 3 mapper), read by `tests/java_durations.rs`:
+  - `write`: a `Duration` as `seconds,nanos`, and the JSON Jackson wrote for it (2,029 values);
+  - `read`: an input of `scripts/durations-twins/inputs.txt`, and what Jackson read from it into a
+    `Duration` field, by `readValue` and by the event handler's way (`treeToValue` on a tree read
+    with `USE_BIG_DECIMAL_FOR_FLOATS`): `seconds,nanos`, `NULL`, or `REFUSED`;
+  - `rust`: a duration as `seconds,nanos`, the text this port wrote for it, and what Java read
+    from that text.
+- `python.durations.txt`: the same run: what ekbatan-py read from this port's text, as its
+  handler reads an event, in microseconds.
 
 Config files (`tests/config.rs`):
 
