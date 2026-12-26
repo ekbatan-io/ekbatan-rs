@@ -65,7 +65,7 @@ Name the schema under `sharding` in the [config file](/reference/config-files/#s
 
 ```toml
 [ekbatan.sharding]
-eventlog_schema = "wallet_eventlog"
+eventlog_schema = "orders_eventlog"
 ```
 
 In code it is the `eventlog_schema` field of `ShardingConfig`, or `with_eventlog_schema(...)` on
@@ -99,9 +99,9 @@ is not refused there, so one config file can serve PostgreSQL in production and 
 where the examples' files write `eventlog`. On PostgreSQL:
 
 ```sql
-CREATE SCHEMA IF NOT EXISTS wallet_eventlog;
+CREATE SCHEMA IF NOT EXISTS orders_eventlog;
 
-CREATE TABLE wallet_eventlog.events (
+CREATE TABLE orders_eventlog.events (
     ...
 );
 ```
@@ -109,42 +109,49 @@ CREATE TABLE wallet_eventlog.events (
 On MySQL and MariaDB, in `V0000__create_eventlog_database.sql` and then `V0001__eventlog.sql`:
 
 ```sql
-CREATE DATABASE IF NOT EXISTS wallet_eventlog;
+CREATE DATABASE IF NOT EXISTS orders_eventlog;
 ```
 
 ```sql
-CREATE TABLE wallet_eventlog.events (
+CREATE TABLE orders_eventlog.events (
     ...
 );
 ```
 
-and the login needs that database: `GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';`.
+and the login needs that database: `GRANT ALL PRIVILEGES ON orders_eventlog.* TO 'orders'@'%';`.
 
 **Choose the name before the first migration.** Changing the setting doesn't move tables that
 already exist: a migration that has run is not run again. To move an event log that has rows:
 
 1. Let the local event handler and Debezium finish what is waiting. Debezium's topic names follow
-   the schema: `<prefix>.eventlog.events` becomes `<prefix>.wallet_eventlog.events`.
-2. Stop the app.
-3. Move the two tables - not the whole `eventlog`, so tables of your own in it stay where they
-   are. On PostgreSQL:
+   the schema: `<prefix>.eventlog.events` becomes `<prefix>.orders_eventlog.events`.
+2. Stop every running copy of the app: a copy left running would go on using `eventlog` after the
+   move.
+3. Move the two tables in a new migration of your own, not by hand, so a database your migrations
+   build later - a new environment, CI, tests - ends up the same. Move only the two tables, not
+   the whole `eventlog`, so tables of your own in it stay where they are. On PostgreSQL:
 
    ```sql
-   CREATE SCHEMA wallet_eventlog;
-   ALTER TABLE eventlog.events SET SCHEMA wallet_eventlog;
-   ALTER TABLE eventlog.event_notifications SET SCHEMA wallet_eventlog;
+   CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+   ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
+   ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
    ```
 
    On MySQL and MariaDB:
 
    ```sql
-   CREATE DATABASE wallet_eventlog;
-   RENAME TABLE eventlog.events TO wallet_eventlog.events,
-                eventlog.event_notifications TO wallet_eventlog.event_notifications;
+   CREATE DATABASE IF NOT EXISTS orders_eventlog;
+   RENAME TABLE eventlog.events TO orders_eventlog.events,
+                eventlog.event_notifications TO orders_eventlog.event_notifications;
    ```
 
-   Their rows and indexes move with them.
-4. Update the grants, the config and the Debezium include lists, then start the app.
+   Their rows and indexes move with them. `IF NOT EXISTS` is there because MySQL and MariaDB
+   can't roll back DDL: when the rename fails, the new database has already been created, and
+   the run is recorded as failed, so migrating again is refused. Fix the cause, run the
+   migrator's [`repair()`](/reference/migrations/#when-a-migration-fails), and migrate again.
+4. In the same release, set the new name in the config and update the Debezium include lists. On
+   MySQL and MariaDB, grant the app's login the new database before the migration runs. Then
+   start the app.
 
 Ekbatan has no tool for this. On SQLite there is nothing to move.
 

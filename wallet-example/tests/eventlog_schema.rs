@@ -523,92 +523,177 @@ async fn event_table_indexes(server: &Server, database: &str, schema: &str) -> i
     server.numbers(database, &sql).await[0]
 }
 
-/// The docs' steps for moving an event log that has rows to a new name
-/// (docs/reference/tables.md, "Another schema name"), run by hand as written: the two tables move
-/// with their rows and indexes, the app's own table in `eventlog` stays where it is, and the app
-/// runs on under the new name.
-async fn move_an_existing_log(dialect: Dialect) {
-    let server = start_one(dialect).await;
-    let database = app_database(&server);
-    let say = |what: &str| println!("[{dialect:?}] {what}");
+/// Moving an event log that has rows to a new name, in the docs' words
+/// (docs/reference/tables.md, "Another schema name"): the SQL of the app's new migration.
+const MOVE_ON_POSTGRES: &str = "CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
+ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
+";
 
-    // An app on the default name, with a table of its own in `eventlog`.
-    let folder = migrations(dialect, "eventlog", false);
-    std::fs::write(
-        folder.join("V0005__the_apps_own_table_in_eventlog.sql"),
-        "CREATE TABLE eventlog.app_notes (app_id INT PRIMARY KEY, note VARCHAR(64) NOT NULL);\n\
-         INSERT INTO eventlog.app_notes (app_id, note) VALUES (1, 'stays');\n",
-    )
-    .unwrap();
-    migrate(&server, database, &folder).await;
-    let before = AsyncDatabaseRegistry::from_sharding_config(&ShardingConfig::single(
-        server.config(database),
-    ))
-    .unwrap();
-    assert_eq!(before.eventlog_schema(), "eventlog");
-    let first = create_wallet(&executor(&before, None))
+/// The same on MySQL and MariaDB.
+const MOVE_ON_MYSQL: &str = "CREATE DATABASE IF NOT EXISTS orders_eventlog;
+RENAME TABLE eventlog.events TO orders_eventlog.events,
+             eventlog.event_notifications TO orders_eventlog.event_notifications;
+";
+
+/// A table of the app's own in `eventlog`, which the move leaves where it is.
+const APP_TABLE: &str = "CREATE TABLE eventlog.app_notes (app_id INT PRIMARY KEY, note \
+                         VARCHAR(64) NOT NULL);\nINSERT INTO eventlog.app_notes (app_id, note) \
+                         VALUES (1, 'stays');\n";
+
+#[test]
+fn the_move_runs_the_docs_sql_word_for_word() {
+    let docs = include_str!("../../docs/reference/tables.md");
+    for sql in [MOVE_ON_POSTGRES, MOVE_ON_MYSQL] {
+        // A code block in the steps' list, so indented by three.
+        let block: String = sql.lines().map(|line| format!("   {line}\n")).collect();
+        assert!(
+            docs.contains(&format!("   ```sql\n{block}   ```\n")),
+            "docs/reference/tables.md has no block:\n{block}"
+        );
+    }
+}
+
+fn migrator(server: &Server, database: &str, folder: &Path) -> ekbatan::migration::MigratorBuilder {
+    Migrator::builder()
+        .with_targets([Migrator::target(GLOBAL, server.config(database))])
+        .locations([folder.to_str().unwrap().to_owned()])
+}
+
+/// A registry on `database` with the event tables in `schema`, set in code.
+fn registry_named(server: &Server, database: &str, schema: &str) -> AsyncDatabaseRegistry {
+    AsyncDatabaseRegistry::from_sharding_config(&ShardingConfig::single(server.config(database)))
+        .unwrap()
+        .with_eventlog_schema(schema)
+        .unwrap()
+}
+
+/// One action, fanned out and handled under `registry`'s name: its wallet's id.
+async fn one_handled_action(registry: &AsyncDatabaseRegistry) -> String {
+    let wallet = create_wallet(&executor(registry, None))
         .await
         .unwrap()
         .id()
         .to_string();
     let seen = Arc::new(Mutex::new(Vec::new()));
-    EventFanoutJob::new(before.clone(), handlers(&seen))
-        .drain_one_round()
-        .await
-        .unwrap();
-    EventHandlingJob::new(before.clone(), handlers(&seen))
-        .drain_one_round()
-        .await
-        .unwrap();
-    assert_eq!(*seen.lock().unwrap(), std::slice::from_ref(&first));
-    let indexes = event_table_indexes(&server, database, "eventlog").await;
-    assert!(indexes >= 4, "{indexes} indexes");
-    drop(before);
-
-    // The move, as the docs write it.
-    let steps: &[String] = &match dialect {
-        Dialect::Postgres => vec![
-            format!("CREATE SCHEMA {SCHEMA}"),
-            format!("ALTER TABLE eventlog.events SET SCHEMA {SCHEMA}"),
-            format!("ALTER TABLE eventlog.event_notifications SET SCHEMA {SCHEMA}"),
-        ],
-        _ => vec![
-            format!("CREATE DATABASE {SCHEMA}"),
-            format!(
-                "RENAME TABLE eventlog.events TO {SCHEMA}.events, \
-                 eventlog.event_notifications TO {SCHEMA}.event_notifications"
-            ),
-        ],
-    };
-    for step in steps {
-        server.run_sql(database, step).await;
-    }
-
-    // Rows and indexes moved; the app's own table stayed.
-    assert_eq!(
-        event_table_indexes(&server, database, SCHEMA).await,
-        indexes
+    assert!(
+        EventFanoutJob::new(registry.clone(), handlers(&seen))
+            .drain_one_round()
+            .await
+            .unwrap()
     );
-    assert_eq!(event_table_indexes(&server, database, "eventlog").await, 0);
-    let left = server
-        .numbers(
-            database,
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'eventlog' \
-             AND table_name IN ('events', 'event_notifications')",
+    assert!(
+        EventHandlingJob::new(registry.clone(), handlers(&seen))
+            .drain_one_round()
+            .await
+            .unwrap()
+    );
+    assert_eq!(*seen.lock().unwrap(), std::slice::from_ref(&wallet));
+    wallet
+}
+
+/// The two event tables, with `indexes` indexes, are in `orders_eventlog` and not in `eventlog`,
+/// where the app's own table still is.
+async fn moved(server: &Server, database: &str, indexes: i64) {
+    assert_eq!(event_table_indexes(server, database, SCHEMA).await, indexes);
+    assert_eq!(event_table_indexes(server, database, "eventlog").await, 0);
+    let tables = |schema: &str| {
+        format!(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '{schema}' \
+             AND table_name IN ('events', 'event_notifications')"
         )
-        .await;
-    assert_eq!(left, [0]);
+    };
+    assert_eq!(server.numbers(database, &tables(SCHEMA)).await, [2]);
+    assert_eq!(server.numbers(database, &tables("eventlog")).await, [0]);
     let own = server
         .rows(database, "SELECT app_id, note FROM eventlog.app_notes")
         .await;
     assert_eq!(own, [vec![Some("1".to_owned()), Some("stays".to_owned())]]);
-    let moved = server
+}
+
+/// Moving an event log that has rows to a new name as the docs say: a new migration of the
+/// app's own with the docs' SQL, run by the migrator. On the database that has the log, the two
+/// tables move with their rows and indexes, the app's own table in `eventlog` stays, and the app
+/// runs on under the new name. On MySQL and MariaDB a failed rename is recorded as failed and,
+/// after `repair()`, runs again without stopping on the database the first try made. A new
+/// database, migrated from the first file through the move, ends the same.
+async fn move_an_existing_log(dialect: Dialect) {
+    let say = |what: &str| println!("[{dialect:?}] {what}");
+    let server = start_one(dialect).await;
+    let database = app_database(&server);
+
+    // An app on the default name, with a table of its own in `eventlog`, and a handled event.
+    let folder = migrations(dialect, "eventlog", false);
+    std::fs::write(
+        folder.join("V0005__the_apps_own_table_in_eventlog.sql"),
+        APP_TABLE,
+    )
+    .unwrap();
+    migrate(&server, database, &folder).await;
+    let first = one_handled_action(&registry_named(&server, database, "eventlog")).await;
+    let indexes = event_table_indexes(&server, database, "eventlog").await;
+    assert!(indexes >= 4, "{indexes} indexes");
+
+    // The next release: the move, in a new migration.
+    let move_sql = match dialect {
+        Dialect::Postgres => MOVE_ON_POSTGRES,
+        _ => MOVE_ON_MYSQL,
+    };
+    let move_file = folder.join("V0006__move_the_event_log.sql");
+    if dialect == Dialect::Postgres {
+        std::fs::write(&move_file, move_sql).unwrap();
+    } else {
+        // A rename that fails: a typo in the second table's name. RENAME TABLE moves nothing,
+        // but the database the statement before it made stays: MySQL and MariaDB can't roll
+        // back DDL.
+        let typo = move_sql.replace(
+            "eventlog.event_notifications TO",
+            "eventlog.event_notificatons TO",
+        );
+        assert_ne!(typo, move_sql);
+        std::fs::write(&move_file, typo).unwrap();
+        let failed = migrator(&server, database, &folder)
+            .migrate()
+            .await
+            .unwrap_err()
+            .to_string();
+        say(&format!("the rename with a typo fails: {failed}"));
+        let made = server
+            .numbers(
+                database,
+                &format!(
+                    "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = \
+                     '{SCHEMA}'"
+                ),
+            )
+            .await;
+        assert_eq!(made, [1], "the new database has already been created");
+        assert_eq!(
+            event_table_indexes(&server, database, "eventlog").await,
+            indexes,
+            "nothing moved"
+        );
+        // The cause fixed, migrating again is refused: the run is recorded as failed.
+        std::fs::write(&move_file, move_sql).unwrap();
+        let refused = migrator(&server, database, &folder)
+            .migrate()
+            .await
+            .unwrap_err()
+            .to_string();
+        say(&format!("migrating again, before repair(): {refused}"));
+        assert!(refused.contains("failed migration"), "{refused}");
+        let repaired = migrator(&server, database, &folder).repair().await.unwrap();
+        say(&format!("repair(): {:?}", repaired[0].repair_actions));
+    }
+    migrate(&server, database, &folder).await;
+    moved(&server, database, indexes).await;
+    let rows = server
         .texts(
             database,
             &format!("SELECT model_id FROM {SCHEMA}.events WHERE delivered = TRUE"),
         )
         .await;
-    assert_eq!(moved, std::slice::from_ref(&first));
+    assert_eq!(rows, std::slice::from_ref(&first));
     let handled = server
         .texts(
             database,
@@ -616,38 +701,17 @@ async fn move_an_existing_log(dialect: Dialect) {
         )
         .await;
     assert_eq!(handled, ["SUCCEEDED"]);
-    say("the two tables moved with their rows and indexes; the app's own table stayed");
+    say(
+        "the move's migration: the two tables moved with their rows and indexes; the app's own table stayed",
+    );
 
-    // The app, now on the new name (set on the registry in code), runs on.
-    let after = AsyncDatabaseRegistry::from_sharding_config(&ShardingConfig::single(
-        server.config(database),
-    ))
-    .unwrap()
-    .with_eventlog_schema(SCHEMA)
-    .unwrap();
+    // The app, now on the new name, finds the old rows and runs on.
+    let after = registry_named(&server, database, SCHEMA);
     let old_rows = EventEntityRepository::find_all(&mut after.primary(GLOBAL).unwrap())
         .await
         .unwrap();
     assert_eq!(old_rows.len(), 1);
-    let second = create_wallet(&executor(&after, None))
-        .await
-        .unwrap()
-        .id()
-        .to_string();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    assert!(
-        EventFanoutJob::new(after.clone(), handlers(&seen))
-            .drain_one_round()
-            .await
-            .unwrap()
-    );
-    assert!(
-        EventHandlingJob::new(after.clone(), handlers(&seen))
-            .drain_one_round()
-            .await
-            .unwrap()
-    );
-    assert_eq!(*seen.lock().unwrap(), std::slice::from_ref(&second));
+    one_handled_action(&after).await;
     let states = server
         .texts(
             database,
@@ -656,6 +720,16 @@ async fn move_an_existing_log(dialect: Dialect) {
         .await;
     assert_eq!(states, ["SUCCEEDED", "SUCCEEDED"]);
     say("the app runs on under the new name");
+    drop(after);
+    drop(server);
+
+    // A database the migrations build later (a new environment, CI, tests) ends the same.
+    let server = start_one(dialect).await;
+    let database = app_database(&server);
+    migrate(&server, database, &folder).await;
+    moved(&server, database, indexes).await;
+    one_handled_action(&registry_named(&server, database, SCHEMA)).await;
+    say("a new database migrated through the move ends the same");
 }
 
 /// Writes `lines` to `$EVENTLOG_SCHEMA_TWINS_OUT/rust.<db>.txt` when the folder is named.
