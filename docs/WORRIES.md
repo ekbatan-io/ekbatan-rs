@@ -3,7 +3,16 @@
 Things the user wants kept in mind for Java, Python and Rust. Not decided, not scheduled: each entry
 says what is true today (checked in the code) and what to look at when it is picked up.
 
-## 1. The event tables' schema can't be renamed (raised 2026-12-25)
+## 1. The event tables' schema can't be renamed (raised 2026-12-25; fixed 2026-12-26)
+
+**Fixed 2026-12-26** in all three ports, built from `docs/EVENTLOG-SCHEMA-LEDGER.md`: the setting
+`ekbatan.sharding.eventlog-schema` (Rust's spelling `sharding.eventlog_schema`), `eventlog` when left
+out, set in code or in the config file. The user's choices: each app gets a schema of its own, and the
+docs say so (loudly on MySQL and MariaDB, where a separate app database is not enough); the jobs don't
+filter by `namespace`; the example migrations keep `eventlog`, and the docs show how to write another
+name and how to move an existing log in a new migration of the app's own. Java: working tree,
+uncommitted; Python EKB-0639, EKB-0640; Rust EKB-0242 to EKB-0245. The text below is the worry as
+raised.
 
 **The worry.** Someone may need another name than `eventlog`: to avoid a clash with a schema or
 database of that name, or because several services (several Ekbatan apps) share one database. The
@@ -58,7 +67,11 @@ events in one table.
   and the app's Debezium config (docs). Otherwise events are written to one schema and read from
   another.
 
-## 2. One Ekbatan app per process, one `ekbatan` section per config file (raised 2026-12-25)
+## 2. One Ekbatan app per process, one `ekbatan` section per config file (raised 2026-12-25; documented 2026-12-26)
+
+**Documented 2026-12-26** in all three ports' docs and websites, with worry 1's commits: Java's wiring
+pages (Spring, Quarkus, Micronaut, without DI), Python's and Rust's config-file pages, and Rust's
+wiring page. Nothing checks it, as decided.
 
 **Today, in all three ports**, a config has one `ekbatan` section, and it holds `ekbatan.namespace`,
 the app's name:
@@ -158,8 +171,10 @@ Sonatype, waiting for the user's Publish) goes out as it is.
 |---|---|---|---|
 | MySQL event columns as checked text | working tree, uncommitted | EKB-0633, EKB-0634 | EKB-0225 to EKB-0227 |
 | Every number exact on every step | working tree, uncommitted | EKB-0635, EKB-0636 (docs only) | EKB-0228, EKB-0229 |
-| The `eventlog` schema setting (worry 1) | not started | not started | not started |
-| Fan-out ignoring `namespace` when services share tables (worry 1, optional) | not started | not started | not started |
+| The `eventlog` schema setting (worry 1) | working tree, uncommitted | EKB-0639, EKB-0640 | EKB-0242 to EKB-0245 |
+| One app per process, in the docs (worry 2) | working tree, uncommitted | EKB-0640 | EKB-0244 |
+| "Nothing deletes old rows" in the events and notifications pages (worry 4's docs gap) | working tree, uncommitted | EKB-0640 | already so |
+| Fan-out ignoring `namespace` when services share tables (worry 1, optional) | not done: the user chose docs only (2026-12-26) | same | same |
 | serde 1.0.229 in the workspace is yanked on crates.io | - | - | not started |
 | MySQL/MariaDB handling index `(state, next_retry_at)` (worry 3) | working tree, uncommitted | already so | EKB-0233 |
 | Cleanup of old event rows: docs or a job (worry 4) | not started | not started | not started |

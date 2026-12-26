@@ -3,6 +3,10 @@
 Asked by the user: worries 1 and 2 "need to be addressed" (2026-12-25), then "do the option 1"
 (2026-12-26). Built from the research below. Every row is settled only by a run.
 
+**Status 2026-12-26: DONE in all three ports** (progress table below). The twin lines agree: Python's
+and Rust's are identical; Java's differ only in the key's spelling in the message and have no SQLite
+block.
+
 ## Decisions (2026-12-26) - these override anything below that disagrees
 
 1. **Sharing: option 1 only.** The setting plus docs: each app (module) and its jobs get a schema of
@@ -38,6 +42,21 @@ Asked by the user: worries 1 and 2 "need to be addressed" (2026-12-25), then "do
    - **"Nothing deletes old rows"** in Java's and Python's events and event-notifications pages (Rust's
      pages already say it: `docs/reference/tables/events.md:256`, `event-notifications.md:213`).
 
+9. **Moving an existing log** (settled 2026-12-26 after the Java and Rust helpers' runs): move only the
+   two tables, never the whole `eventlog` (an app's own tables there stay), and do it in a new
+   migration of the app's own, not by hand - by hand, a database the migrations build later (new
+   environment, CI, tests) still gets `eventlog` while the config names the new schema. Steps: let
+   Debezium and the handler finish; stop every running copy; the migration (PostgreSQL
+   `CREATE SCHEMA IF NOT EXISTS` + `ALTER TABLE ... SET SCHEMA` for each table; MySQL/MariaDB
+   `CREATE DATABASE IF NOT EXISTS` + one `RENAME TABLE` of both); in the same release the config and
+   the Debezium include lists, and on MySQL/MariaDB the grant on the new database first. `IF NOT
+   EXISTS` because MySQL DDL can't be rolled back: checked on MySQL 8.4 - after a failed rename the
+   database exists, the tables stay put (the rename is all-or-nothing), and the fixed migration runs
+   again cleanly; without `IF NOT EXISTS` the re-run fails "Can't create database ...; database exists".
+   Re-checked 2026-12-26 with Flyway 13.10.3 on MySQL 8.4: the failed move is recorded, "Detected failed migration to
+   version 2" until `repair`; after `repair` the `IF NOT EXISTS` version moves the tables, the version without it
+   stops at "database exists". Python's migrator likewise needs `repair()` first; the docs say so per port.
+
 ## Exact message (same rule in all three ports)
 
 Name rule: 1 to 63 characters, lowercase letters, digits and `_`, not starting with a digit.
@@ -72,9 +91,9 @@ in the app's file).
 
 | Port | Code | Tests | Docs and website | Twin lines | Commits |
 |---|---|---|---|---|---|
-| Java | | | | | uncommitted (the user commits Java) |
-| Python | | | | | |
-| Rust | | | | | |
+| Java | done: `EventlogSchema` (jOOQ RenderMapping on a derived context, only in the 3 event-table repositories), `ShardingConfig.eventlogSchema`, `DatabaseRegistry.withEventlogSchema` | 1,867 run, 0 failed (core 1,408; local handler PG/MySQL/MariaDB 23/25/23; core-repo 13/15/13; starters 53/69/59; DI apps 5/5/31; SMT 62); renaming off -> all 12 new DB tests fail; the move-by-hand steps run on all 3 | 12 pages + 12 website twins + AGENTS.md; website 50 pages | `java.txt`, 19 lines | uncommitted (the user commits Java) |
+| Python | done: registry `eventlog_schema` + `with_eventlog_schema`, `schema.py` tables per name, the four sites read the registry's tables; schemagen `eventlog-schema` / `--eventlog-schema`; the 21 hand-built example registries carry the name | lint (mypy 226 files) clean; unit 2408; integration 5063 on SQLite/PG/MySQL/MariaDB, 0 failed; renaming off -> event lands in the app's `eventlog.events`; example `fastapi-wallet-rest-uv-async-mariadb` run renamed; the move run as a migration twice on 3 DBs | docs + website twins, AGENTS.md, DECISIONS-TO-REVIEW; website 59 pages, 0 broken | `python.txt`, 24 lines, == rust.txt | EKB-0639, EKB-0640 |
+| Rust | done: renames the two tables' names in Ekbatan's own SQL (no fallback needed); `ShardingConfig.eventlog_schema`, `with_eventlog_schema` on both registries, db handles and transactions carry the name | library 414; wallet-example events on PG/MySQL/MariaDB/SQLite 74, 0 failed (one PG container reset, rerun 2/2); renaming off -> 8 DB tests fail; the move as migration V0006 through the migrator on 3 DBs, incl. failed rename -> refused -> `repair()` -> moved; docs SQL == test SQL guarded by a test | 15 pages + twins, AGENTS.md; website 52 pages, 0 broken; twins 41 | `rust.txt`, 24 lines, == python.txt | EKB-0242..0245 |
 
 ---
 
