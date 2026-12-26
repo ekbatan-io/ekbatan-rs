@@ -211,6 +211,22 @@ install.
   needs no `migrations` folder beside it. A `build.rs` line,
   `println!("cargo:rerun-if-changed=migrations");`, makes a build pick up a file added later.
 
+**The event tables' schema.** `V0001__eventlog.sql` creates the framework's event tables, `events`
+and `event_notifications`, in a schema called `eventlog` unless you name another. On PostgreSQL
+that is fine as it is: each database has its own `eventlog` schema. On MySQL and MariaDB a schema
+is a database of the server, shared by every service on it, so name it after your service from
+the start, as the MySQL and MariaDB examples do:
+
+```toml
+[ekbatan.sharding]
+eventlog_schema = "wallet_eventlog"
+```
+
+and write the same name in the migrations: `V0000__create_eventlog_database.sql` creates it
+(`CREATE DATABASE IF NOT EXISTS wallet_eventlog;`) and `V0001__eventlog.sql` puts the tables in
+it (`CREATE TABLE wallet_eventlog.events (...)`). See
+[Another schema name](/reference/tables/#another-schema-name).
+
 `from_sharding_config` opens no connection yet: each pool connects on first use. So the order is
 a rule you keep, not one ekbatan checks: migrate first, then serve. See
 [Migrations](/reference/migrations/).

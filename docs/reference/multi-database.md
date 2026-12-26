@@ -138,12 +138,15 @@ database.
 `CREATE SCHEMA IF NOT EXISTS eventlog;`, which the connecting user can normally do. Every database -
 so every shard - has its own.
 
-**On MySQL and MariaDB** a schema and a database are the same thing. So `eventlog` is a
-**separate database** beside yours. Two things follow:
+**On MySQL and MariaDB** a schema and a database are the same thing. So the event tables' schema
+is a **separate database** beside yours, and it belongs to the **server**: every application on
+it that kept the name `eventlog` would write into the same two tables, and the fan-out job picks
+events by type alone. So **name it after the application** (`wallet_eventlog`,
+`orders_eventlog`), as the MySQL and MariaDB examples do. Two things follow:
 
 1. Your first migration creates it, in a file of its own before the tables:
-   `CREATE DATABASE IF NOT EXISTS eventlog;` (`V0000__create_eventlog_database.sql`). It runs on
-   your database's connection, so the login needs the right to create `eventlog` and use it. The
+   `CREATE DATABASE IF NOT EXISTS wallet_eventlog;` (`V0000__create_eventlog_database.sql`). It
+   runs on your database's connection, so the login needs the right to create it and use it. The
    examples' MySQL and MariaDB containers grant it in an `init.sql`, run as root when the
    container is first created:
 
@@ -152,14 +155,10 @@ so every shard - has its own.
    FLUSH PRIVILEGES;
    ```
 
-   A narrower grant, `GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';`, is enough for
-   `eventlog` itself.
-2. `eventlog` belongs to the **server**, shared by every database on it that keeps that name.
-   Two applications on one server would write into the same two tables, and the fan-out job picks
-   events by type alone. So **give each application its own name** (`wallet_eventlog`,
-   `orders_eventlog`). One name serves every shard of an application, so give each shard a server
-   of its own. The framework's own tests run one server per shard on MySQL and MariaDB for this
-   reason.
+   A narrower grant, `GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';`, is enough for
+   that database itself.
+2. One name serves every shard of an application, so give each shard a server of its own. The
+   framework's own tests run one server per shard on MySQL and MariaDB for this reason.
 
 **On SQLite** there are no schemas: a file is the whole database. So the two tables are plain
 `events` and `event_notifications`, in your own file, beside your tables; Ekbatan's SQLite

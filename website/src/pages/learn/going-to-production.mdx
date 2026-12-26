@@ -82,6 +82,11 @@ ready.
 
 Either way:
 
+- on MySQL and MariaDB, give each service on a server its own event tables' schema before its
+  first migration (`eventlog_schema = "wallet_eventlog"` under `[ekbatan.sharding]`, and the same
+  name in the migrations): there a schema is a database of the whole server, and two services
+  that both keep `eventlog` would take each other's events. Renaming later means moving the two
+  tables: see [Renaming it later](/reference/tables/#renaming-it-later);
 - `migrate` visits shards in config order, **stops at the first failure, and logs the shards it
   had already migrated**. Half-migrated shards are a state an operator has to reason about, so
   the log says which half;

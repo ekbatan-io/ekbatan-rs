@@ -49,15 +49,18 @@ the executor, the fan-out job and the handling job name them themselves.
 | database | the two event tables |
 | --- | --- |
 | PostgreSQL | `eventlog.events`, `eventlog.event_notifications` - a schema of their own, in each database |
-| MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, **beside yours, on the same server** |
+| MySQL, MariaDB | `wallet_eventlog.events`, `wallet_eventlog.event_notifications` - a database of their own, **beside yours, on the same server**, so named after your service (here `wallet`) |
 | SQLite | `events`, `event_notifications` - plain tables in your own file, beside yours: SQLite has no schemas |
 
 `scheduled_tasks` sits in your own schema or database, beside your tables, under that name.
 
-On MySQL and MariaDB a schema *is* a database, so `eventlog` is a database of its own, beside
-yours. Your first migration creates it, and the login needs the right to create it and to use
-it. It belongs to the server, not to your database: every database on the server that keeps the
-name `eventlog` shares it. See [Multi-database](/reference/multi-database/#schema-and-database).
+On MySQL and MariaDB a schema *is* a database, so the event tables' schema is a database of its
+own, beside yours, and it belongs to the server, not to your database: every service on the
+server that kept the name `eventlog` would share it. So name it after your service from the first
+migration, as the MySQL and MariaDB examples do (`wallet_eventlog`, see
+[Another schema name](#another-schema-name)). Your first migration creates it, and the login
+needs the right to create it and to use it. See
+[Multi-database](/reference/multi-database/#schema-and-database).
 
 On SQLite, Ekbatan's connection sends the framework's `eventlog.events` as `events`, in your
 file, so the event rows commit with your rows. Each file - each shard - has its own.
@@ -123,43 +126,35 @@ CREATE TABLE orders_eventlog.events (
 
 and the login needs that database: `GRANT ALL PRIVILEGES ON orders_eventlog.* TO 'orders'@'%';`.
 
-**Choose the name before the first migration.** Changing the setting doesn't move tables that
-already exist: a migration that has run is not run again. To move an event log that has rows:
-
-1. Let the local event handler and Debezium finish what is waiting. Debezium's topic names follow
-   the schema: `<prefix>.eventlog.events` becomes `<prefix>.orders_eventlog.events`.
-2. Stop every running copy of the app: a copy left running would go on using `eventlog` after the
-   move.
-3. Move the two tables in a new migration of your own, not by hand, so a database your migrations
-   build later - a new environment, CI, tests - ends up the same. Move only the two tables, not
-   the whole `eventlog`, so tables of your own in it stay where they are. On PostgreSQL:
-
-   ```sql
-   CREATE SCHEMA IF NOT EXISTS orders_eventlog;
-   ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
-   ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
-   ```
-
-   On MySQL and MariaDB:
-
-   ```sql
-   CREATE DATABASE IF NOT EXISTS orders_eventlog;
-   RENAME TABLE eventlog.events TO orders_eventlog.events,
-                eventlog.event_notifications TO orders_eventlog.event_notifications;
-   ```
-
-   Their rows and indexes move with them. `IF NOT EXISTS` is there because MySQL and MariaDB
-   can't roll back DDL: when the rename fails, the new database has already been created, and
-   the run is recorded as failed, so migrating again is refused. Fix the cause, run the
-   migrator's [`repair()`](/reference/migrations/#when-a-migration-fails), and migrate again.
-4. In the same release, set the new name in the config and update the Debezium include lists. On
-   MySQL and MariaDB, grant the app's login the new database before the migration runs. Then
-   start the app.
-
-Ekbatan has no tool for this. On SQLite there is nothing to move.
-
 The name is one per registry, the same on every shard. `scheduled_tasks` and the migrator's
 `flyway_schema_history` keep their names.
+
+#### Renaming it later
+
+Choose the name before your first migration: a migration that has run is not run again, so
+changing the setting later doesn't move the tables. To rename later, move the two tables in a new
+migration of your own, released together with the new name in the config, with every running
+copy of the app stopped first. On PostgreSQL:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_eventlog;
+ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
+ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
+```
+
+On MySQL and MariaDB, once the app's login has the new database:
+
+```sql
+CREATE DATABASE IF NOT EXISTS orders_eventlog;
+RENAME TABLE eventlog.events TO orders_eventlog.events,
+             eventlog.event_notifications TO orders_eventlog.event_notifications;
+```
+
+Rows and indexes move with the tables, and tables of your own in `eventlog` stay where they are.
+A rename that fails on MySQL or MariaDB is recorded as failed: fix the cause, run the migrator's
+[`repair()`](/reference/migrations/#when-a-migration-fails), and migrate again (`IF NOT EXISTS`
+gets past the database the first try made). Let Debezium catch up first: its include lists and
+topic names follow the schema. On SQLite there is nothing to move.
 
 ## Getting them into your database
 
@@ -177,7 +172,8 @@ migrations/
 
 Three files rather than one, because they change for different reasons: the framework's when you
 upgrade it, yours whenever your domain changes. The table pages have each file's DDL. With
-[another schema name](#another-schema-name), write it where the files write `eventlog`.
+[another schema name](#another-schema-name) - on MySQL and MariaDB, your service's, as in their
+examples - write it where the files write `eventlog`.
 
 These are the same table layouts as Ekbatan for Java's, so its migration files for these tables
 copy over too.

@@ -524,7 +524,7 @@ async fn event_table_indexes(server: &Server, database: &str, schema: &str) -> i
 }
 
 /// Moving an event log that has rows to a new name, in the docs' words
-/// (docs/reference/tables.md, "Another schema name"): the SQL of the app's new migration.
+/// (docs/reference/tables.md, "Renaming it later"): the SQL of the app's new migration.
 const MOVE_ON_POSTGRES: &str = "CREATE SCHEMA IF NOT EXISTS orders_eventlog;
 ALTER TABLE eventlog.events SET SCHEMA orders_eventlog;
 ALTER TABLE eventlog.event_notifications SET SCHEMA orders_eventlog;
@@ -545,10 +545,9 @@ const APP_TABLE: &str = "CREATE TABLE eventlog.app_notes (app_id INT PRIMARY KEY
 fn the_move_runs_the_docs_sql_word_for_word() {
     let docs = include_str!("../../docs/reference/tables.md");
     for sql in [MOVE_ON_POSTGRES, MOVE_ON_MYSQL] {
-        // A code block in the steps' list, so indented by three.
-        let block: String = sql.lines().map(|line| format!("   {line}\n")).collect();
+        let block = format!("```sql\n{sql}```\n");
         assert!(
-            docs.contains(&format!("   ```sql\n{block}   ```\n")),
+            docs.contains(&block),
             "docs/reference/tables.md has no block:\n{block}"
         );
     }
