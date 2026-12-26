@@ -91,12 +91,26 @@ pub fn parse_iso_duration(text: &str) -> Option<Duration> {
 /// `duration` as Java's `Duration.toString()` writes it: `PT24H`, `PT1.5S`, `PT0S`. Log lines
 /// name durations this way, as Java's do and as the settings are written.
 pub(crate) fn java_duration(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    let nanos = duration.subsec_nanos();
+    java_duration_text(i128::from(duration.as_secs()), duration.subsec_nanos())
+}
+
+/// Java's `Duration.toString()`, ported to the letter, for `seconds` rounded down and `nanos`
+/// `0..1_000_000_000`, as a `Duration` holds them: `PT0S`, `PT1.5S`, `PT26H3M4.000005S`, and for a
+/// negative one each part with the sign, `PT-0.5S`, `PT-1H-0.5S`. No days: hours, minutes and
+/// seconds, the fraction with no trailing zeros.
+pub(crate) fn java_duration_text(seconds: i128, nanos: u32) -> String {
     if seconds == 0 && nanos == 0 {
         return "PT0S".to_owned();
     }
-    let (hours, minutes, secs) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
+    // A negative value with a fraction counts its whole seconds toward zero, and writes the
+    // fraction that is left: -0.5 s is seconds -1 and 500,000,000 ns, `PT-0.5S`.
+    let negative_fraction = seconds < 0 && nanos > 0;
+    let whole = if negative_fraction {
+        seconds + 1
+    } else {
+        seconds
+    };
+    let (hours, minutes, secs) = (whole / 3600, whole % 3600 / 60, whole % 60);
     let mut out = String::from("PT");
     if hours != 0 {
         out.push_str(&format!("{hours}H"));
@@ -104,14 +118,24 @@ pub(crate) fn java_duration(duration: Duration) -> String {
     if minutes != 0 {
         out.push_str(&format!("{minutes}M"));
     }
-    if secs != 0 || nanos != 0 {
-        out.push_str(&secs.to_string());
-        if nanos != 0 {
-            out.push('.');
-            out.push_str(format!("{nanos:09}").trim_end_matches('0'));
-        }
-        out.push('S');
+    if secs == 0 && nanos == 0 && out.len() > 2 {
+        return out;
     }
+    if negative_fraction && secs == 0 {
+        out.push_str("-0");
+    } else {
+        out.push_str(&secs.to_string());
+    }
+    if nanos > 0 {
+        let fraction = if seconds < 0 {
+            2_000_000_000 - nanos
+        } else {
+            1_000_000_000 + nanos
+        };
+        out.push('.');
+        out.push_str(fraction.to_string()[1..].trim_end_matches('0'));
+    }
+    out.push('S');
     out
 }
 
@@ -137,7 +161,8 @@ const NANOS_PER_SECOND: i128 = 1_000_000_000;
 
 /// What a Java `Duration` holds, in nanoseconds: `Long.MIN_VALUE` seconds to `Long.MAX_VALUE`
 /// seconds and 999,999,999 nanoseconds.
-const JAVA_DURATION_NANOS: std::ops::RangeInclusive<i128> = (i64::MIN as i128 * NANOS_PER_SECOND)
+pub(crate) const JAVA_DURATION_NANOS: std::ops::RangeInclusive<i128> = (i64::MIN as i128
+    * NANOS_PER_SECOND)
     ..=(i64::MAX as i128 * NANOS_PER_SECOND + NANOS_PER_SECOND - 1);
 
 /// Java's `Duration.parse`, ported to the letter: `[-+]P[nD][T[nH][nM][n[.f]S]]` in any letter
@@ -146,7 +171,7 @@ const JAVA_DURATION_NANOS: std::ops::RangeInclusive<i128> = (i64::MIN as i128 * 
 /// weeks, months or years. Each number, each product and each sum must fit Java's `long`, and the
 /// total a Java `Duration`, as Java checks them. The result is in nanoseconds; `None` for anything
 /// Java refuses. Whole numbers only, never floating point: `PT0.1S` is 100,000,000 ns exactly.
-fn java_duration_parse(text: &str) -> Option<i128> {
+pub(crate) fn java_duration_parse(text: &str) -> Option<i128> {
     let mut text = Cursor { text, at: 0 };
     let negate = text.sign() == Some('-');
     if !text.letter('P') {

@@ -118,3 +118,106 @@ fn params_write_bytes_and_times_as_jackson() {
     let none: ShapesParams = serde_json::from_str(r#"{"signature":""}"#).unwrap();
     assert_eq!((none.signature, none.due_at), (vec![], None));
 }
+
+/// Durations: chrono's `TimeDelta`, by either name, and `std::time::Duration`, plain or optional.
+#[ekbatan::model_event(Wallet)]
+pub struct WaitedEvent {
+    pub wait: chrono::TimeDelta,
+    pub also_wait: chrono::Duration,
+    pub pause: std::time::Duration,
+    pub maybe_wait: Option<chrono::TimeDelta>,
+    pub maybe_pause: Option<core::time::Duration>,
+    #[serde(with = "as_millis")]
+    pub own_way: std::time::Duration,
+}
+
+/// Milliseconds as a number, a way of the app's own.
+mod as_millis {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        value: &std::time::Duration,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(value.as_millis() as u64)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<std::time::Duration, D::Error> {
+        Ok(std::time::Duration::from_millis(u64::deserialize(
+            deserializer,
+        )?))
+    }
+}
+
+#[ekbatan::action_params]
+pub struct WaitParams {
+    pub timeout: std::time::Duration,
+    pub grace: Option<chrono::Duration>,
+}
+
+fn waited() -> WaitedEvent {
+    WaitedEvent {
+        wait: chrono::TimeDelta::new(-3601, 500_000_000).unwrap(),
+        also_wait: chrono::Duration::nanoseconds(1),
+        pause: std::time::Duration::new(93_784, 5_000),
+        maybe_wait: None,
+        maybe_pause: Some(std::time::Duration::from_secs(31_536_000)),
+        own_way: std::time::Duration::from_millis(1500),
+    }
+}
+
+#[test]
+fn an_event_writes_durations_as_jackson() {
+    assert_eq!(
+        waited().to_json().unwrap(),
+        r#"{"wait":"PT-1H-0.5S","alsoWait":"PT0.000000001S","pause":"PT26H3M4.000005S","maybeWait":null,"maybePause":"PT8760H","ownWay":1500}"#
+    );
+    let back: WaitedEvent = serde_json::from_str(&waited().to_json().unwrap()).unwrap();
+    assert_eq!(back.to_json().unwrap(), waited().to_json().unwrap());
+    // An `Option` left out reads as `None`; Java's other forms read too.
+    let java: WaitedEvent = serde_json::from_str(
+        r#"{"wait":"-PT1H0.5S","alsoWait":"pt0.000000001s","pause":"P1DT2H3M4,000005S","ownWay":1500}"#,
+    )
+    .unwrap();
+    assert_eq!(java.wait, waited().wait);
+    assert_eq!(java.also_wait, waited().also_wait);
+    assert_eq!(java.pause, waited().pause);
+    assert_eq!((java.maybe_wait, java.maybe_pause), (None, None));
+}
+
+#[test]
+fn params_write_durations_as_jackson() {
+    let params = WaitParams {
+        timeout: std::time::Duration::from_millis(1500),
+        grace: Some(chrono::Duration::minutes(-90)),
+    };
+    let text = to_string(&params).unwrap();
+    assert_eq!(text, r#"{"timeout":"PT1.5S","grace":"PT-1H-30M"}"#);
+    let read: WaitParams = serde_json::from_str(&text).unwrap();
+    assert_eq!((read.timeout, read.grace), (params.timeout, params.grace));
+}
+
+/// Without the module serde writes its own shapes, which Java refuses: what `#[model_event]` puts
+/// right.
+#[test]
+fn serde_s_own_shapes_are_not_java_s() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Plain {
+        wait: chrono::TimeDelta,
+        pause: std::time::Duration,
+    }
+    let plain = Plain {
+        wait: waited().wait,
+        pause: waited().pause,
+    };
+    assert_eq!(
+        to_string(&plain).unwrap(),
+        r#"{"wait":[-3601,500000000],"pause":{"secs":93784,"nanos":5000}}"#
+    );
+    assert!(
+        serde_json::from_str::<Plain>(r#"{"wait":"PT-1H-0.5S","pause":"PT26H3M4.000005S"}"#)
+            .is_err()
+    );
+}

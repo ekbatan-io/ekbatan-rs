@@ -818,7 +818,8 @@ fn names_self(ty: &syn::Type) -> bool {
 /// one, else its name in camelCase. `None` if serde skips writing it.
 /// Puts Ekbatan's serde `with` module on each field whose type serde writes otherwise than Java's
 /// Jackson (`ekbatan::json`): `Vec<u8>` (base64), `NaiveDateTime`, `NaiveTime` and
-/// `DateTime<FixedOffset>` (fractions with no trailing zeros), and their `Option`s, which also get
+/// `DateTime<FixedOffset>` (fractions with no trailing zeros), `TimeDelta` and `Duration` (Java's
+/// `PT1.5S`), and their `Option`s, which also get
 /// `default` so a missing key reads as `None`, as serde's own `Option` does. A field with a
 /// `with`, `serialize_with` or `deserialize_with` of its own, or skipped, is left alone. Seen by
 /// the type's written name: an alias of one of these types is not.
@@ -896,6 +897,10 @@ fn java_module(ty: &Type) -> Option<&'static str> {
         "NaiveDateTime" => Some("local_date_time"),
         "NaiveTime" => Some("local_time"),
         "DateTime" if argument_is("FixedOffset") => Some("offset_date_time"),
+        // chrono's `TimeDelta` (and its alias `chrono::Duration`) and `std::time::Duration`; any
+        // other type named `Duration` fails to compile, saying so, rather than being written in
+        // serde's shape.
+        "TimeDelta" | "Duration" => Some("duration"),
         _ => None,
     }
 }

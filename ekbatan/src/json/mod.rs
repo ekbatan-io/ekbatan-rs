@@ -3,9 +3,9 @@
 //!
 //! serde already writes fields in declaration order, strings with Jackson's escaping, and
 //! `Instant` (`DateTime<Utc>`) as Java's `Instant.toString()`. Bytes, local date-times, local
-//! times and date-times with an offset take the `with` modules here ([`bytes`],
-//! [`local_date_time`], [`local_time`], [`offset_date_time`]), which `#[model_event]` and
-//! `#[action_params]` put on such fields themselves. Numbers differ too, so this writer changes
+//! times, date-times with an offset and durations take the `with` modules here ([`bytes`],
+//! [`local_date_time`], [`local_time`], [`offset_date_time`], [`duration`]), which
+//! `#[model_event]` and `#[action_params]` put on such fields themselves. Numbers differ too, so this writer changes
 //! those:
 //!
 //! - a `Decimal` is a JSON number in Java's `BigDecimal.toString()` form: `10.50`, `0.00`, and
@@ -19,8 +19,8 @@ mod ids;
 mod with;
 
 #[doc(hidden)]
-pub use with::JavaField;
-pub use with::{bytes, local_date_time, local_time, offset_date_time};
+pub use with::{DurationField, JavaField};
+pub use with::{bytes, duration, local_date_time, local_time, offset_date_time};
 
 use std::io;
 

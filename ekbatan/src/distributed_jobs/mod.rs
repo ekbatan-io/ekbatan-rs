@@ -25,8 +25,11 @@ mod registry;
 
 use std::time::Duration;
 
+pub(crate) use config::{
+    JAVA_DURATION_NANOS, iso_nanos, java_duration, java_duration_parse, java_duration_text,
+    non_negative,
+};
 pub use config::{JobsConfig, parse_iso_duration};
-pub(crate) use config::{iso_nanos, java_duration, non_negative};
 pub use db_scheduler::heartbeat::HeartbeatState;
 pub use db_scheduler::scheduler::{Scheduler, SchedulerBuilder};
 pub use db_scheduler::task::ExecutionContext;
