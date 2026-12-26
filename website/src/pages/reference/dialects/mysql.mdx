@@ -47,9 +47,14 @@ FLUSH PRIVILEGES;
 `GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';` is the narrower grant, for `eventlog`
 alone; it works before the database exists.
 
-**There is one `eventlog` per server**, shared by every database on it. Two shards, or two
-services, on one server write into the same two tables, and the fan-out job picks events by type
-alone, so each would get the other's events. Give each shard a server of its own.
+**`eventlog` belongs to the server, not to your database.** Every database on the server that
+keeps the name `eventlog` shares it, so a database of your own is not enough: two services on one
+server write into the same two tables, and the fan-out job picks events by type alone, so each
+would get the other's events. **Give each service its own name** with `sharding.eventlog_schema`
+(`wallet_eventlog`, `orders_eventlog`), and write that name in its migrations and its grant
+(`GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';`). One name serves every shard of
+an app, so give each shard a server of its own. See
+[Another schema name](/reference/tables/#another-schema-name).
 
 Copy the framework's files from `wallet-example/migrations/mysql`; each table's DDL is on its page
 under [Framework tables](/reference/tables/).

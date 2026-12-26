@@ -61,6 +61,7 @@ let db = |url: &str, pool: u32| DataSourceConfig {
 let layout = ShardingConfig {
     default_shard: GLOBAL,
     unknown_shard_policy: UnknownShardPolicy::UseDefaultShard,
+    eventlog_schema: ShardingConfig::DEFAULT_EVENTLOG_SCHEMA.to_owned(), // "eventlog"
     groups: vec![
         ShardGroupConfig {
             group: 0,
@@ -92,6 +93,9 @@ let registry = DatabaseRegistry::from_sharding_config(&layout)?;
 One database is `ShardingConfig::single(config)`: the shard `0/0` in a group named `default`, as
 the default shard.
 
+`eventlog_schema` is where the framework's event tables live, `eventlog` unless you name another:
+one name for every shard. See [Another schema name](/reference/tables/#another-schema-name).
+
 The same layout can be read from a YAML, TOML or JSON file: see
 [Config files](/reference/config-files/).
 
@@ -117,6 +121,8 @@ layout with `Error::Config` when:
 - the same group number appears twice, or the same member number twice in one group;
 - a member has no `primary_config`;
 - the default shard is not one of the configured shards;
+- `eventlog_schema` is not 1 to 63 lowercase letters, digits or underscores, not starting with a
+  digit;
 - any of the member's `DataSourceConfig`s fails its own checks.
 
 **No connection is opened** when the registry is built. Each pool opens its first connection when
@@ -204,8 +210,9 @@ says, free to disagree with it. Reading the shard out of the id cannot drift.
 
 The framework's own tables need no change. Each shard has its own `eventlog.events`, and an
 action's event rows are written to the same database as the rows they describe. So the outbox is
-sharded with no setting. (On MySQL and MariaDB, `eventlog` is one per server: give each shard a
-server of its own. On SQLite each shard is a file, with its event tables in it. See
+sharded with no setting. (On MySQL and MariaDB, `eventlog` is a database on the server, and the
+app's one name serves every shard: give each shard a server of its own. On SQLite each shard is a
+file, with its event tables in it. See
 [Multi-database](/reference/multi-database/#schema-and-database).)
 
 ## Ids that carry their shard: `ShardedId`

@@ -14,7 +14,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   - `persistence/` `ConnectionProvider` (a bb8 pool of Diesel connections; `connect.rs` opens
     them, with TLS), `TransactionManager` and `DatabaseRegistry` (the blocking ones), `Dialect`,
     `AnyConnection` (Diesel's connection for all four databases), the column types `DbUuid` /
-    `DbDecimal` / `DbJson` / `DbInstant`, the framework's own tables (`tables.rs`); `blocking/`
+    `DbDecimal` / `DbJson` / `DbInstant`, the framework's own tables (`tables.rs`) and the event
+    tables' schema name (`eventlog.rs`: `sharding.eventlog_schema`; the event queries are written
+    as Diesel writes them, then their `eventlog.` is renamed; the registry's dbs and transactions
+    carry the name); `blocking/`
     (`Db`, `Transaction`, the blocking methods) and `aio/` (`AsyncDb`, `AsyncTransaction`,
     `AsyncTransactionManager`, `AsyncDatabaseRegistry`). The blocking and async registries and
     managers are separate types over one set of pools (`ShardPools`, `Shards`), each with only

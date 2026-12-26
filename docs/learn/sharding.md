@@ -235,8 +235,9 @@ already done. Every shard gets the same schema, the event tables included: **eac
 keeps its own event log**, and an event is written to the database of the row it is about.
 
 On MySQL and MariaDB, give each shard a **server** of its own. The event tables live in a
-database called `eventlog`, and there is one per server, so two shards on one server would both
-try to own it. On SQLite each shard is a file, with its own event tables.
+database called `eventlog` (or the name `sharding.eventlog_schema` gives), which belongs to the
+server, and one name serves every shard of the app, so two shards on one server would both try
+to own it. On SQLite each shard is a file, with its own event tables.
 
 ## 6. Run it
 

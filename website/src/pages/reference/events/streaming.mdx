@@ -21,6 +21,12 @@ MariaDB.
 This crate has no Kafka client. Take a message's value from the client you use (rdkafka,
 rskafka, ...) and give its bytes to a reader.
 
+The connector reads the service's `events` table: `eventlog.events`, or `<name>.events` when the
+service names another schema with `sharding.eventlog_schema` (see
+[Another schema name](/reference/tables/#another-schema-name)). List that name in the
+connector's `schema.include.list` (PostgreSQL) or `database.include.list` (MySQL, MariaDB); the
+topic is named after it too.
+
 ## Add the crate
 
 It is not on crates.io yet; take it by path or git:

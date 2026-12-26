@@ -327,11 +327,15 @@ consuming service.
 
 ### B.1 Where the rows are
 
-The event tables live in `eventlog`: a schema of its own on PostgreSQL, and a database of its
-own on MySQL and MariaDB. On MySQL and MariaDB that one database serves the whole server, which
-is also why each shard needs a server of its own there. SQLite has no schemas: there the tables
-are plain `events` and `event_notifications`, in the app's own file, so a reader of SQLite's
-rows reads `events`.
+The event tables live in `eventlog`, or in the schema the app names with
+`sharding.eventlog_schema` ([Another schema name](/reference/tables/#another-schema-name)): a
+schema of its own on PostgreSQL, and a database of its own on MySQL and MariaDB. On MySQL and
+MariaDB that database belongs to the whole server, which is why each service there needs a name
+of its own, and each shard a server of its own. Point the reader at that name: a Debezium
+connector lists it in `schema.include.list` (PostgreSQL) or `database.include.list` (MySQL,
+MariaDB), and its topic is named after it, such as `<prefix>.wallet_eventlog.events`. SQLite
+has no schemas: there the tables are plain `events` and `event_notifications`, in the app's own
+file, so a reader of SQLite's rows reads `events`.
 
 | column | holds |
 | --- | --- |

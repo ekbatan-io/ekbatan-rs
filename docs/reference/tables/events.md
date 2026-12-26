@@ -7,9 +7,11 @@ The outbox: event rows written in the same transaction as each action. Domain ro
 action's transaction.
 **Created by:** your migration (`V0001__eventlog.sql` in the examples).
 **Where:** `eventlog.events`. On PostgreSQL `eventlog` is a schema in each database; on MySQL and
-MariaDB it is a database of its own, one per server. On SQLite, which has no schemas, it is
-`events`, in your own file. The place is fixed: the framework names the table itself - see
-[Framework tables](/reference/tables/).
+MariaDB it is a database of its own, beside yours on the same server. On SQLite, which has no
+schemas, it is `events`, in your own file. The framework names the table itself, in the schema
+`sharding.eventlog_schema` names: `eventlog` unless you name another - see
+[Another schema name](/reference/tables/#another-schema-name). On MySQL and MariaDB each service
+on one server needs a name of its own.
 
 It is not a model or an entity: it has no version and no `state`. Nothing changes a committed
 row except its `delivered` flag.
@@ -17,7 +19,8 @@ row except its `delivered` flag.
 ## DDL
 
 As in the examples' migrations, with their two indexes. The indexes are yours to choose - see
-[Indexes](#indexes).
+[Indexes](#indexes). With [another schema name](/reference/tables/#another-schema-name), write it
+where these write `eventlog`.
 
 ### PostgreSQL
 

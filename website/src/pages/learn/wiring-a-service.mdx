@@ -158,7 +158,9 @@ let config = EkbatanConfig::load(&path)?;
 ```
 
 The full list of keys is in [Config files](/reference/config-files/), and the connection
-settings in [Connecting](/reference/connecting/).
+settings in [Connecting](/reference/connecting/). One file is one app: a second Ekbatan app reads
+a file of its own, in a process of its own (see
+[One `ekbatan` section is one app](/reference/config-files/#the-whole-section)).
 
 ## Migrate before anything opens a pool
 

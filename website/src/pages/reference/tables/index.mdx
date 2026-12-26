@@ -42,24 +42,117 @@ transaction, which is what makes the rows and their events commit together.
 
 ## Where they live
 
-**The two event tables have fixed names, in a fixed place.** You never pass them to the
-framework: the executor, the fan-out job and the handling job name them themselves.
+**The two event tables have fixed names, in a schema called `eventlog` unless you name another**
+(see [Another schema name](#another-schema-name)). You never pass the tables to the framework:
+the executor, the fan-out job and the handling job name them themselves.
 
 | database | the two event tables |
 | --- | --- |
 | PostgreSQL | `eventlog.events`, `eventlog.event_notifications` - a schema of their own, in each database |
-| MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, **one per server** |
+| MySQL, MariaDB | `eventlog.events`, `eventlog.event_notifications` - a database of their own, **beside yours, on the same server** |
 | SQLite | `events`, `event_notifications` - plain tables in your own file, beside yours: SQLite has no schemas |
 
 `scheduled_tasks` sits in your own schema or database, beside your tables, under that name.
 
 On MySQL and MariaDB a schema *is* a database, so `eventlog` is a database of its own, beside
 yours. Your first migration creates it, and the login needs the right to create it and to use
-it. Every database on one server shares that `eventlog`, so give each shard a server of its own.
-See [Multi-database](/reference/multi-database/#schema-and-database).
+it. It belongs to the server, not to your database: every database on the server that keeps the
+name `eventlog` shares it. See [Multi-database](/reference/multi-database/#schema-and-database).
 
 On SQLite, Ekbatan's connection sends the framework's `eventlog.events` as `events`, in your
 file, so the event rows commit with your rows. Each file - each shard - has its own.
+
+### Another schema name
+
+Name the schema under `sharding` in the [config file](/reference/config-files/#sharding):
+
+```toml
+[ekbatan.sharding]
+eventlog_schema = "wallet_eventlog"
+```
+
+In code it is the `eventlog_schema` field of `ShardingConfig`, or `with_eventlog_schema(...)` on
+the registry or on its builder. Set in code after the file is loaded, it replaces the file's.
+Left out, it is `eventlog`. The registry hands the name to everything that reads or writes the
+event tables: the executor, the fan-out and handling jobs, and `EventEntityRepository` and
+`EventNotificationRepository` on a db or a transaction taken from it. Your own queries are never
+changed.
+
+The name is 1 to 63 lowercase letters, digits or underscores, and does not start with a digit.
+Anything else is refused when the config is read or the registry is built:
+
+```
+eventlog_schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'
+```
+
+Your migrations write the name without quotes and the framework's queries with them, so
+`Orders` would be created as `orders` on PostgreSQL and then not found. The rule rules that out.
+
+**On MySQL and MariaDB, give each service its own name.** There `eventlog` is a database beside
+yours, on the server, so a database of your own is not enough. Two services on one server that
+both keep `eventlog` write into the same two tables, and each one's fan-out job takes the other's
+events. Name it after the service: `wallet_eventlog`, `orders_eventlog`. One name serves every
+shard of an app, so two shards of one app still need a server each.
+
+On PostgreSQL the default is safe: each database has its own `eventlog` schema. On SQLite the
+setting has no effect: the tables stay plain `events` and `event_notifications` in your file. It
+is not refused there, so one config file can serve PostgreSQL in production and SQLite in tests.
+
+**Write the name in your migrations yourself.** The framework fills nothing in: write your name
+where the examples' files write `eventlog`. On PostgreSQL:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS wallet_eventlog;
+
+CREATE TABLE wallet_eventlog.events (
+    ...
+);
+```
+
+On MySQL and MariaDB, in `V0000__create_eventlog_database.sql` and then `V0001__eventlog.sql`:
+
+```sql
+CREATE DATABASE IF NOT EXISTS wallet_eventlog;
+```
+
+```sql
+CREATE TABLE wallet_eventlog.events (
+    ...
+);
+```
+
+and the login needs that database: `GRANT ALL PRIVILEGES ON wallet_eventlog.* TO 'wallet'@'%';`.
+
+**Choose the name before the first migration.** Changing the setting doesn't move tables that
+already exist: a migration that has run is not run again. To move an event log that has rows:
+
+1. Let the local event handler and Debezium finish what is waiting. Debezium's topic names follow
+   the schema: `<prefix>.eventlog.events` becomes `<prefix>.wallet_eventlog.events`.
+2. Stop the app.
+3. Move the two tables - not the whole `eventlog`, so tables of your own in it stay where they
+   are. On PostgreSQL:
+
+   ```sql
+   CREATE SCHEMA wallet_eventlog;
+   ALTER TABLE eventlog.events SET SCHEMA wallet_eventlog;
+   ALTER TABLE eventlog.event_notifications SET SCHEMA wallet_eventlog;
+   ```
+
+   On MySQL and MariaDB:
+
+   ```sql
+   CREATE DATABASE wallet_eventlog;
+   RENAME TABLE eventlog.events TO wallet_eventlog.events,
+                eventlog.event_notifications TO wallet_eventlog.event_notifications;
+   ```
+
+   Their rows and indexes move with them.
+4. Update the grants, the config and the Debezium include lists, then start the app.
+
+Ekbatan has no tool for this. On SQLite there is nothing to move.
+
+The name is one per registry, the same on every shard. `scheduled_tasks` and the migrator's
+`flyway_schema_history` keep their names.
 
 ## Getting them into your database
 
@@ -76,7 +169,8 @@ migrations/
 ```
 
 Three files rather than one, because they change for different reasons: the framework's when you
-upgrade it, yours whenever your domain changes. The table pages have each file's DDL.
+upgrade it, yours whenever your domain changes. The table pages have each file's DDL. With
+[another schema name](#another-schema-name), write it where the files write `eventlog`.
 
 These are the same table layouts as Ekbatan for Java's, so its migration files for these tables
 copy over too.

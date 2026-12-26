@@ -60,7 +60,9 @@ can be indexed; `JSON` is stored text.
 
 **A schema, not a database.** `eventlog` is a schema inside the connected database, so every
 database - every shard - has its own event tables, even when several shards share a server.
-Hand-written SQL names them `eventlog.events` and `eventlog.event_notifications`.
+Hand-written SQL names them `eventlog.events` and `eventlog.event_notifications`. Another name
+is one setting, `sharding.eventlog_schema`, written in your migrations too - see
+[Another schema name](/reference/tables/#another-schema-name).
 
 **Plain `TIMESTAMP` for your columns, never `TIMESTAMPTZ`.** The framework writes UTC digits into
 zone-less columns and reads them back as UTC. Run the server in UTC (`TZ=UTC`, or

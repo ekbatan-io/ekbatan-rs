@@ -29,8 +29,8 @@ framework writes some statements differently for it.
 
 ## Migration order
 
-As on MySQL: `eventlog` is a database of its own, one per server, created by the first migration
-on your login's connection.
+As on MySQL: `eventlog` is a database of its own, beside yours on the same server, created by the
+first migration on your login's connection.
 
 ```
 migrations/
@@ -41,8 +41,14 @@ migrations/
 ```
 
 The login needs the right to create `eventlog` and use it; the examples grant it in an
-`init.sql`, as on [MySQL](/reference/dialects/mysql/#migration-order). Two shards on one server
-would share `eventlog`: give each its own server.
+`init.sql`, as on [MySQL](/reference/dialects/mysql/#migration-order).
+
+**`eventlog` belongs to the server, not to your database.** Two services on one server that both
+keep the name share it, and each one's fan-out job takes the other's events. **Give each service
+its own name** with `sharding.eventlog_schema` (`wallet_eventlog`, `orders_eventlog`), written in
+its migrations and its grant too. One name serves every shard of an app, so two shards on one
+server would share it: give each shard its own server. See
+[Another schema name](/reference/tables/#another-schema-name).
 
 Copy the framework's files from `wallet-example/migrations/mariadb`.
 

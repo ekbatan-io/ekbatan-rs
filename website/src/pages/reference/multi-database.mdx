@@ -131,8 +131,10 @@ db-scheduler's: its PostgreSQL times are `timestamp with time zone`. See
 
 ## Schema and database
 
-The framework's two event tables, `events` and `event_notifications`, always live in a place
-called `eventlog`. What that is depends on the database.
+The framework's two event tables, `events` and `event_notifications`, live in a place called
+`eventlog`, unless the app names another with `sharding.eventlog_schema` (see
+[Another schema name](/reference/tables/#another-schema-name)). What that place is depends on the
+database.
 
 **On PostgreSQL** `eventlog` is a schema **inside** the database you connect to, so the tables are
 `eventlog.events` and `eventlog.event_notifications`. Your first migration creates it with
@@ -155,10 +157,12 @@ so every shard - has its own.
 
    A narrower grant, `GRANT ALL PRIVILEGES ON eventlog.* TO 'wallet'@'%';`, is enough for
    `eventlog` itself.
-2. There is **one `eventlog` per server**, shared by every database on it. Two shards, or two
-   applications, on one server would write into the same two tables, and the fan-out job picks
-   events by type alone. So give each shard a server of its own. The framework's own tests run one
-   server per shard on MySQL and MariaDB for this reason.
+2. `eventlog` belongs to the **server**, shared by every database on it that keeps that name.
+   Two applications on one server would write into the same two tables, and the fan-out job picks
+   events by type alone. So **give each application its own name** (`wallet_eventlog`,
+   `orders_eventlog`). One name serves every shard of an application, so give each shard a server
+   of its own. The framework's own tests run one server per shard on MySQL and MariaDB for this
+   reason.
 
 **On SQLite** there are no schemas: a file is the whole database. So the two tables are plain
 `events` and `event_notifications`, in your own file, beside your tables; Ekbatan's SQLite
@@ -166,8 +170,9 @@ connection sends the framework's `eventlog.events` as `events`. Nothing has to b
 and they commit with your rows, as elsewhere. Each file - each shard - has its own. (A second
 file attached to the connection would commit on its own; that is why they are not in one.)
 
-You never tell the framework where these tables are: the executor, the fan-out job and the
-handling job name them themselves. See [Framework tables](/reference/tables/).
+You never pass these tables to the framework: the executor, the fan-out job and the handling job
+name them themselves, in the schema the registry was given. See
+[Framework tables](/reference/tables/).
 
 ## Partial indexes (PostgreSQL and SQLite)
 

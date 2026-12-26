@@ -235,6 +235,14 @@ And in JSON:
 | `jobs` | `config.jobs: Option<serde_json::Value>`, read with `JobsConfig::from_value` | `None`: the job registry's defaults |
 | `local_event_handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |
 
+**One `ekbatan` section is one app.** A file holds one section, for one app: one namespace, one
+layout, one set of jobs. There is no list of apps and no nesting (`orders:` and `inventory:`
+keys, each with its own section). A second app reads a file of its own, in a process of its own,
+so the two configs can't get mixed. Modules that share one database are one app: one executor
+runs all their actions, under one namespace. Modules that need a database or a namespace of their
+own are two services, so two processes. Nothing checks this: it is how Ekbatan is meant to be
+used, not a rule it enforces.
+
 `jobs` and `local_event_handler` are kept as a `serde_json::Value`, whatever the file's format,
 with their environment variables filled in.
 The app turns them into settings when it builds the jobs:
@@ -287,6 +295,7 @@ A blank config name is refused too.
 | --- | --- | --- |
 | `default_shard` | yes | `{ "group": 0, "member": 0 }` |
 | `unknown_shard_policy` | no | `USE_DEFAULT_SHARD` (the default) or `FAIL`. Case, `_` and `-` do not matter; blank is the default. See [Sharding](/reference/sharding/#shards-this-deployment-does-not-have) |
+| `eventlog_schema` | no | the schema of the framework's event tables; `eventlog` when left out. 1 to 63 lowercase letters, digits or underscores, not starting with a digit. On MySQL and MariaDB give each service on a server its own; no effect on SQLite. See [Another schema name](/reference/tables/#another-schema-name) |
 | `groups` | yes | a list. At least one |
 | `groups[].group` | no | 0 to 255; 0 when left out |
 | `groups[].name` | yes | |
