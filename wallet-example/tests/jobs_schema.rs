@@ -534,6 +534,8 @@ async fn run(dialect: Dialect) -> Vec<String> {
     with_the_setting_no_service_deletes_the_other_services_job(&fx, &mut probes).await;
     a_table_only_under_a_named_schema_needs_the_setting(&fx, &mut probes).await;
     a_name_that_breaks_the_rule_is_refused(&fx, &mut probes).await;
+    // last: it moves the shared database's own table away
+    moving_an_existing_table_keeps_its_rows(&fx, dialect).await;
     probes.lines
 }
 
@@ -783,6 +785,56 @@ async fn a_name_that_breaks_the_rule_is_refused(fx: &Fixture, probes: &mut Probe
     };
     assert_eq!(message, format!("schema must be {RULE}; got 'Orders'"));
     probes.probe("rule.message", &message);
+}
+
+/// The docs' "Moving an existing table": a service that used the plain table moves it into a
+/// schema with the docs' SQL, starts with the setting, and its job's row is the same row (its
+/// version goes on from where it was), and the job runs on.
+async fn moving_an_existing_table_keeps_its_rows(fx: &Fixture, dialect: Dialect) {
+    fx.empty_the_tables().await;
+    let runs = Arc::new(AtomicUsize::new(0));
+    let before = started(report_job(fx.pool(), ORDERS_REPORT, &runs, false)).await;
+    assert!(
+        wait_until(Duration::from_secs(10), async || {
+            runs.load(Ordering::SeqCst) > 2
+        })
+        .await
+    );
+    before.stop().await;
+    let version = |table: String| async move {
+        fx.count(&format!(
+            "SELECT version FROM {table} WHERE task_name = '{ORDERS_REPORT}'"
+        ))
+        .await
+    };
+    let version_before = version(fx.default_jobs_table.clone()).await;
+    let moved = "moved_jobs";
+    let statements = match dialect {
+        Dialect::Postgres => [
+            format!("CREATE SCHEMA IF NOT EXISTS {moved}"),
+            format!("ALTER TABLE scheduled_tasks SET SCHEMA {moved}"),
+        ],
+        _ => [
+            format!("CREATE DATABASE IF NOT EXISTS {moved}"),
+            format!("RENAME TABLE scheduled_tasks TO {moved}.scheduled_tasks"),
+        ],
+    };
+    run_all(&fx.server, fx.database, &statements).await;
+    let runs_at_move = runs.load(Ordering::SeqCst);
+    let after = started(report_job(fx.pool(), ORDERS_REPORT, &runs, false).schema(moved)).await;
+    let ran_on = wait_until(Duration::from_secs(10), async || {
+        runs.load(Ordering::SeqCst) > runs_at_move + 1
+    })
+    .await;
+    after.stop().await;
+    let version_after = version(jobs_table(moved)).await;
+    println!("[{dialect:?}] moved: version {version_before} -> {version_after}, ran on: {ran_on}");
+    assert!(ran_on);
+    assert!(
+        version_after > version_before,
+        "{version_before} -> {version_after}"
+    );
+    assert_eq!(fx.task_names(&jobs_table(moved)).await, ORDERS_REPORT);
 }
 
 /// SQLite: the setting has no effect. Orders runs its event jobs with `orders_jobs` read from its
