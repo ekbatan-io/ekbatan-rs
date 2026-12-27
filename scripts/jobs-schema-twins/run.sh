@@ -7,8 +7,8 @@
 #   scripts/jobs-schema-twins/run.sh [--with-java] [--rust-only]
 #
 # Rust: the cargo test `jobs_schema` in wallet-example, which writes rust.<db>.txt into
-# JOBS_SCHEMA_TWINS_OUT. Python: tests/integration/test_jobs_schema.py of PY_REPO (default
-# ../ekbatan-py), its PROBE lines read from pytest's output. Java: scripts/java-checks/jobs-schema/
+# JOBS_SCHEMA_TWINS_OUT. Python: parity-probes/jobs-schema/probe_jobs_schema.py of PY_REPO
+# (default ../ekbatan-py), which prints its PROBE lines. Java: scripts/java-checks/jobs-schema/
 # run.sh on the Java working tree. Needs Docker; every side removes its containers when its tests
 # end. OUT (default $TMPDIR/ekbatan-jobs-schema-twins) keeps each side's lines.
 set -euo pipefail
@@ -47,7 +47,7 @@ echo "Rust..."
 
 if [ "$python" = yes ]; then
   echo "Python ($PY_REPO)..."
-  (cd "$PY_REPO" && uv run pytest -q -s -p no:cacheprovider tests/integration/test_jobs_schema.py \
+  (cd "$PY_REPO" && uv run --no-sync python parity-probes/jobs-schema/probe_jobs_schema.py \
       > "$OUT/python.log" 2>&1) || { echo "Python failed: see $OUT/python.log" >&2; exit 1; }
   split_by_db python < "$OUT/python.log"
 fi
