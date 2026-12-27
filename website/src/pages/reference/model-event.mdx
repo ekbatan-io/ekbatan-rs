@@ -178,7 +178,8 @@ The full list of columns is on [`events`](/reference/tables/events/).
   keeps its own field names, unless you give it `#[serde(rename_all = "camelCase")]` too.
 - **A `Decimal` is a JSON number**, with its digits kept: `10.50`, `0.00`, and `1E-7` once the
   exponent is below -6. Never `-0`.
-- **An `f64` or `f32`** is written like `0.1`, `1.0`, `1.0E20`, `1.234E-5`.
+- **An `f64` or `f32`** is written like `0.1`, `1.0`, `1.0E20`, `1.234E-5`. NaN and the
+  infinities are the text `"NaN"`, `"Infinity"` and `"-Infinity"`.
 - **An `Instant`** is ISO-8601 text ending in `Z`.
 - **A `NaiveDateTime`** is ISO-8601 text with no zone, and a fraction with no trailing zeros:
   `2025-01-01T10:00:00.6`. **A `NaiveTime`** the same way: `10:15:30.12`. **A
@@ -193,11 +194,14 @@ The full list of columns is on [`events`](/reference/tables/events/).
 - **An enum** is written by serde's rules: a unit variant `Opened` is `"Opened"`. To write
   `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum.
 
-`#[model_event]` writes those date-times, bytes and durations this way itself, on fields of those
-types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
+`#[model_event]` writes those date-times, bytes, durations and floats this way itself, on fields
+of those types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
 well: bytes as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event
 keeps its own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
-`local_date_time`, `local_time`, `offset_date_time`, `duration`.
+`local_date_time`, `local_time`, `offset_date_time`, `duration`, `float`.
+
+A float reads a number, and the texts Java reads as NaN and the infinities: `"NaN"`,
+`"Infinity"`, `"-Infinity"`, `"+Infinity"`, `"INF"`, `"-INF"` and `"+INF"`. Other text is refused.
 
 A duration reads what Java reads, and nothing else: the text in every form Java takes (`P1DT2H`
 with days, `-PT1S`, `PT1H-30M`, lowercase `pt1.5s`), a JSON number of seconds (`1.5`), and empty
@@ -242,4 +246,6 @@ such as `modelId`, are ignored. A missing key is an error, unless the field is a
 
 - [Model](/reference/model/) - what carries events
 - [`events`](/reference/tables/events/) - the table, column by column
+- [Types across ports](/reference/events/types-across-ports/) - what changes when Java, Python
+  and Rust read each other's events
 - [Learn: The outbox](/learn/outbox/)

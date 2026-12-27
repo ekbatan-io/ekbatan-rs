@@ -10,7 +10,7 @@ today. Each row is settled by a run.
 | 11 | serde off the withdrawn 1.0.229 | done | see below | EKB-0260 |
 | 2 | NaN and Infinity as Java writes them | done | see below | EKB-0261..0263 |
 | 4 | a payload read into the app's own type, exactly | done | see below | EKB-0264 |
-| 8 | "Types across ports" page | | | |
+| 8 | "Types across ports" page | done | see below | EKB-0265 |
 | 9 | delete the one upgrading note | | | |
 | 14 | Pulsar: expected to work, not tested | | | |
 | 21 | worry 5 marked fixed | | | |
@@ -85,3 +85,21 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
 - **Docs:** the streaming page and its website twin have a "Your own type" section, its code run
   by `docs_examples.rs` on Debezium's PostgreSQL and MySQL messages; the consuming-events guide
   names it.
+
+## 8. Types across ports
+
+- **Built:** `docs/reference/events/types-across-ports.md` and its website twin
+  (`website/src/pages/reference/events/types-across-ports.mdx`), for new users: a short list (what
+  changes, what to do), then numbers, times, durations, text and lists. It states what happens
+  today for long decimals in Rust and very long numbers in Java (items 3 and 7), the offset in Java
+  (item 5, one line: the Jackson setting), zone names (item 26: store the name in a text field), NaN
+  and the infinities as text (refused by the Avro transform), durations as `PT...` text, and "carry
+  the number as text" for every digit.
+- Linked from the reference index, the streaming page (numbers section and see also), the local
+  event handler page, the model events page and the consuming-events guide, each with its twin.
+  The model events page also gained the float facts of item 2 (`"NaN"` text, the `float` module,
+  what a float reads).
+- **Checked:** `check-twins.py` 42 pages in both; the website builds (53 pages); `npm run check`:
+  every class resolves, 46 internal targets, 0 broken. Each fact on the page comes from a recorded
+  run: the types check and long-decimal run (`docs/OPEN-ITEMS.md`), the floats and streaming twins
+  (item 2), `tree_to_value`'s tests (item 4), the durations twin (EKB-0253..0258).

@@ -473,6 +473,7 @@ Your actions do not change.
 - [Sagas](/learn/sagas/) - what listening to yourself becomes when a workflow has steps
 - Reference: [Local event handler](/reference/events/local-event-handler/),
   [Streaming readers](/reference/events/streaming/),
+  [Types across ports](/reference/events/types-across-ports/),
   [`events`](/reference/tables/events/),
   [`event_notifications`](/reference/tables/event-notifications/),
   [Observability](/reference/runtime/observability/) - the handler's metrics

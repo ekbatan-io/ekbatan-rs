@@ -455,5 +455,7 @@ files.
 
 - [The outbox](/learn/outbox/) - where these events come from
 - [Consuming events](/learn/consuming-events/) - the ways to read the outbox, this one among them
+- [Types across ports](/reference/events/types-across-ports/) - what changes when another
+  language's service reads your events
 - [`event_notifications`](/reference/tables/event-notifications/) - the table and its states
 - [Distributed jobs](/reference/jobs/distributed-jobs/) - what both jobs are

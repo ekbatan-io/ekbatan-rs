@@ -277,7 +277,8 @@ backslash, a newline and a control character. What each format does with them:
 - **Protobuf:** a `string` field keeps the number's text; a `double` field keeps about 17 digits.
 - **Your own types:** [`tree_to_value`](#your-own-type) hands each number over as written. A
   `Decimal` keeps at most 28 digits, and rounds the decimals past them; an `f64` about 17.
-  serde_json's `Number` keeps any number whole.
+  serde_json's `Number` keeps any number whole. [Types across ports](/reference/events/types-across-ports/)
+  lists what changes between Java, Python and Rust.
 
 ## Per database
 
@@ -321,5 +322,7 @@ The JSON readers hand back serde_json values, so two of serde_json's features ma
 - [Consuming events](/learn/consuming-events/#path-b---streaming-the-table-out) - choosing a
   delivery path
 - [`events`](/reference/tables/events/) - the table's columns
+- [Types across ports](/reference/events/types-across-ports/) - what changes when Java, Python
+  and Rust read each other's events
 - [Local event handler](/reference/events/local-event-handler/) - handling events inside your
   own service
