@@ -344,3 +344,65 @@ fn protobuf_keeps_every_number_a_string_field_holds() {
     want.push(TEXT.to_owned());
     assert_eq!(shown, want);
 }
+
+/// The `avro-text` message: the same event with each decimal in a `string` field, as a schema
+/// declares a decimal with no limit on its decimal places, plus one with 300 decimal places and
+/// three doubles Java writes as text. Java's transform puts each number's own text into its
+/// `string` field, the text a Protobuf `string` field holds.
+fn as_text() -> Vec<(&'static str, String)> {
+    let mut texts: Vec<(&'static str, String)> = WRITTEN[..7]
+        .iter()
+        .map(|(key, text)| (*key, (*text).to_owned()))
+        .collect();
+    texts.push(("unlimitedDecimal", format!("0.{}", "1234567890".repeat(30))));
+    texts
+}
+
+fn avro_text_payload() -> std::collections::BTreeMap<String, AvroValue> {
+    let event = ActionEvent::from_avro(&fixture("avro-text/awkward.bin")).unwrap();
+    let schema = Schema::parse_str(&fixture_text("avro-text/AwkwardEvent.avsc")).unwrap();
+    let AvroValue::Record(fields) =
+        read_avro_payload(event.payload.as_deref().unwrap(), &schema).unwrap()
+    else {
+        panic!("a record");
+    };
+    fields.into_iter().collect()
+}
+
+#[test]
+fn the_text_input_is_the_awkward_event_and_more() {
+    let payload = fixture_text("input/payload-text.json");
+    for (key, text) in as_text() {
+        assert!(payload.contains(&format!("\"{key}\":{text}")), "{key}");
+    }
+    for (key, text) in [
+        ("notANumber", "NaN"),
+        ("plusInfinity", "Infinity"),
+        ("minusInfinity", "-Infinity"),
+    ] {
+        assert!(payload.contains(&format!("\"{key}\":\"{text}\"")), "{key}");
+    }
+}
+
+#[test]
+fn avro_string_fields_keep_each_numbers_text() {
+    let fields = avro_text_payload();
+    // A string field is text: the number's own text, `1E-7` included, as Protobuf's holds it.
+    for (key, text) in as_text() {
+        assert_eq!(fields[key], AvroValue::String(text), "{key}");
+    }
+    assert_eq!(fields["largestLong"], AvroValue::Long(i64::MAX));
+    assert_eq!(fields["aDouble"], AvroValue::Double(0.1));
+    assert_eq!(fields["text"], AvroValue::String(TEXT.to_owned()));
+}
+
+#[test]
+fn avro_doubles_hold_nan_and_infinity() {
+    let fields = avro_text_payload();
+    assert!(matches!(fields["notANumber"], AvroValue::Double(value) if value.is_nan()));
+    assert_eq!(fields["plusInfinity"], AvroValue::Double(f64::INFINITY));
+    assert_eq!(
+        fields["minusInfinity"],
+        AvroValue::Double(f64::NEG_INFINITY)
+    );
+}
