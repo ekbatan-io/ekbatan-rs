@@ -1,0 +1,44 @@
+"NaN"
+"Infinity"
+"-Infinity"
+"+Infinity"
+"INF"
+"-INF"
+"+INF"
+"Inf"
+"-Inf"
+"inf"
+"nan"
+"NAN"
+"infinity"
+"-infinity"
+"+NaN"
+"-NaN"
+" NaN"
+"NaN "
+"1.5"
+" 1.5 "
+"-0.0"
+"1e400"
+"0x1p3"
+"1.5f"
+"1.5d"
+"1_000"
+""
+" "
+"abc"
+"null"
+null
+1.5
+-0.0
+0
+1e400
+-1e400
+1e-400
+3.4028235E38
+3.5E38
+1E-46
+123456789012345678901234567890
+true
+[]
+{}

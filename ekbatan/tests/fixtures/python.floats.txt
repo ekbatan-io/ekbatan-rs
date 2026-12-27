@@ -1,0 +1,58 @@
+write	nan	"NaN"
+write	negative-nan	"NaN"
+write	infinity	"Infinity"
+write	negative-infinity	"-Infinity"
+write	zero	0.0
+write	negative-zero	-0.0
+write	tenth	0.1
+write	one	1.0
+write	largest	1.7976931348623157E308
+write	smallest	4.9E-324
+write	negative-large	-1.0E20
+write	null	null
+rust	double	nan	"NaN"	nan
+rust	double	negative-nan	"NaN"	nan
+rust	double	infinity	"Infinity"	inf
+rust	double	negative-infinity	"-Infinity"	-inf
+rust	double	zero	0.0	0.0
+rust	double	negative-zero	-0.0	-0.0
+rust	double	tenth	0.1	0.1
+rust	double	one	1.0	1.0
+rust	double	largest	1.7976931348623157E308	1.7976931348623157e+308
+rust	double	smallest	4.9E-324	5e-324
+rust	double	negative-large	-1.0E20	-1e+20
+rust	Double	nan	"NaN"	nan
+rust	Double	negative-nan	"NaN"	nan
+rust	Double	infinity	"Infinity"	inf
+rust	Double	negative-infinity	"-Infinity"	-inf
+rust	Double	zero	0.0	0.0
+rust	Double	negative-zero	-0.0	-0.0
+rust	Double	tenth	0.1	0.1
+rust	Double	one	1.0	1.0
+rust	Double	largest	1.7976931348623157E308	1.7976931348623157e+308
+rust	Double	smallest	4.9E-324	5e-324
+rust	Double	negative-large	-1.0E20	-1e+20
+rust	Double	null	null	None
+rust	float	nan	"NaN"	nan
+rust	float	negative-nan	"NaN"	nan
+rust	float	infinity	"Infinity"	inf
+rust	float	negative-infinity	"-Infinity"	-inf
+rust	float	zero	0.0	0.0
+rust	float	negative-zero	-0.0	-0.0
+rust	float	tenth	0.1	0.1
+rust	float	one	1.0	1.0
+rust	float	largest	3.4028235E38	3.4028235e+38
+rust	float	smallest	1.4E-45	1.4e-45
+rust	float	negative-large	-1.0E20	-1e+20
+rust	Float	nan	"NaN"	nan
+rust	Float	negative-nan	"NaN"	nan
+rust	Float	infinity	"Infinity"	inf
+rust	Float	negative-infinity	"-Infinity"	-inf
+rust	Float	zero	0.0	0.0
+rust	Float	negative-zero	-0.0	-0.0
+rust	Float	tenth	0.1	0.1
+rust	Float	one	1.0	1.0
+rust	Float	largest	3.4028235E38	3.4028235e+38
+rust	Float	smallest	1.4E-45	1.4e-45
+rust	Float	negative-large	-1.0E20	-1e+20
+rust	Float	null	null	None
