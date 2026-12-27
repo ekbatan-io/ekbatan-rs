@@ -1,5 +1,6 @@
 //! serde `with` modules for the values serde writes otherwise than Java's Jackson: bytes, local
-//! date-times, local times, date-times with an offset and durations. `#[model_event]` and
+//! date-times, local times, date-times with an offset, durations, and floating-point numbers
+//! (NaN and the infinities). `#[model_event]` and
 //! `#[action_params]` put them on such fields themselves (and on their `Option`s); a struct
 //! nested in an event or params keeps its own serde rules, so its fields take them by hand:
 //!
@@ -19,7 +20,8 @@
 //!
 //! Each reads back what it writes, and also what serde writes by default (an array of numbers
 //! for bytes, `.600` and `+00:00` for times), so rows written before these modules still read.
-//! `duration` reads what Java's Jackson reads for a `Duration`, and nothing else.
+//! `duration` reads what Java's Jackson reads for a `Duration`, and nothing else; `float` reads a
+//! number and the texts Jackson reads as NaN and the infinities.
 
 use std::fmt;
 use std::time::Duration as StdDuration;
@@ -502,6 +504,221 @@ fn exact_seconds(text: &str) -> Result<i128, &'static str> {
     Ok(if negative { -nanos } else { nanos })
 }
 
+/// An `f64` or `f32` as Java's Jackson writes a `double` or `float`: a number, and NaN and the
+/// infinities, which JSON has no number for, as the text `"NaN"`, `"Infinity"` and `"-Infinity"`
+/// (serde would write `null`, and the value would be lost). For `f64` and `f32`, and their
+/// `Option`s.
+///
+/// It reads a number, `null` into an `Option`, and the texts Java reads as NaN and the
+/// infinities: `"NaN"`, `"Infinity"`, `"-Infinity"`, `"+Infinity"`, `"INF"`, `"-INF"` and
+/// `"+INF"`, as written (no other case, no spaces around). Any other text is refused, as serde
+/// refuses it: Java's Jackson also reads a number written as text (`"1.5"`), and empty text as
+/// null; this port doesn't, for any number. A number too large for an `f64` (`1e400`) is refused,
+/// as Java refuses it; an `f32` takes the `f64` rounded, so `3.5e38` is infinity, as in Java.
+pub mod float {
+    use super::*;
+
+    pub fn serialize<T: FloatField, S: Serializer>(
+        value: &T,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match value.value() {
+            None => serializer.serialize_none(),
+            Some(value) => match value.special() {
+                Some(text) => serializer.serialize_str(text),
+                None => value.serialize_finite(serializer),
+            },
+        }
+    }
+
+    pub fn deserialize<'de, T: FloatField, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<T, D::Error> {
+        let value = deserializer.deserialize_any(FloatVisitor)?;
+        T::from_f64(value).map_err(de::Error::custom)
+    }
+
+    struct FloatVisitor;
+
+    impl<'de> Visitor<'de> for FloatVisitor {
+        /// The number as an `f64`; `None` for null.
+        type Value = Option<f64>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a number, \"NaN\", \"Infinity\" or \"-Infinity\"")
+        }
+
+        fn visit_str<E: de::Error>(self, text: &str) -> Result<Self::Value, E> {
+            super::read_special(text).map(Some).ok_or_else(|| {
+                E::custom(
+                    "text where a number was expected: only NaN and the infinities are written \
+                     as text (\"NaN\", \"Infinity\", \"-Infinity\")",
+                )
+            })
+        }
+
+        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        /// serde_json's number with `arbitrary_precision`: its text, under a key of its own.
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            match map.next_key::<String>()? {
+                Some(key) if key == super::JSON_NUMBER => {
+                    let text: String = map.next_value()?;
+                    super::read_number(&text)
+                        .map(Some)
+                        .map_err(de::Error::custom)
+                }
+                _ => Err(de::Error::invalid_type(Unexpected::Map, &self)),
+            }
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
+            d.deserialize_any(FloatVisitor)
+        }
+    }
+}
+
+/// A floating-point field `float` takes: `f64` or `f32`, or an `Option` of one.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a number Ekbatan writes as Java's `double` or `float`",
+    note = "`ekbatan::json::float` takes `f64` and `f32`, and their `Option`s"
+)]
+pub trait FloatField: Sized {
+    type Kind: FloatKind;
+    fn value(&self) -> Option<Self::Kind>;
+    /// From the number read; `None` is null.
+    fn from_f64(value: Option<f64>) -> Result<Self, &'static str>;
+}
+
+/// `f64` or `f32`.
+#[doc(hidden)]
+pub trait FloatKind: Copy {
+    /// Java's text for NaN and the infinities; `None` for a finite value.
+    fn special(self) -> Option<&'static str>;
+    fn serialize_finite<S: Serializer>(self, serializer: S) -> Result<S::Ok, S::Error>;
+    fn from_f64(value: f64) -> Self;
+}
+
+impl FloatKind for f64 {
+    fn special(self) -> Option<&'static str> {
+        special_text(self.is_nan(), self.is_infinite(), self.is_sign_negative())
+    }
+
+    fn serialize_finite<S: Serializer>(self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f64(self)
+    }
+
+    fn from_f64(value: f64) -> Self {
+        value
+    }
+}
+
+impl FloatKind for f32 {
+    fn special(self) -> Option<&'static str> {
+        special_text(self.is_nan(), self.is_infinite(), self.is_sign_negative())
+    }
+
+    fn serialize_finite<S: Serializer>(self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_f32(self)
+    }
+
+    /// Java's `(float)` of the double: rounded, past `f32::MAX` infinity.
+    fn from_f64(value: f64) -> Self {
+        value as f32
+    }
+}
+
+macro_rules! float_field {
+    ($($kind:ty),*) => {$(
+        impl FloatField for $kind {
+            type Kind = $kind;
+
+            fn value(&self) -> Option<$kind> {
+                Some(*self)
+            }
+
+            fn from_f64(value: Option<f64>) -> Result<Self, &'static str> {
+                value
+                    .map(<$kind as FloatKind>::from_f64)
+                    .ok_or("null where a number was expected")
+            }
+        }
+
+        impl FloatField for Option<$kind> {
+            type Kind = $kind;
+
+            fn value(&self) -> Option<$kind> {
+                *self
+            }
+
+            fn from_f64(value: Option<f64>) -> Result<Self, &'static str> {
+                Ok(value.map(<$kind as FloatKind>::from_f64))
+            }
+        }
+    )*};
+}
+
+float_field!(f64, f32);
+
+/// Java's text for NaN and the infinities: `Double.toString`'s, quoted by Jackson. Every NaN is
+/// `NaN`, whatever its sign or bits.
+fn special_text(nan: bool, infinite: bool, negative: bool) -> Option<&'static str> {
+    if nan {
+        Some("NaN")
+    } else if infinite {
+        Some(if negative { "-Infinity" } else { "Infinity" })
+    } else {
+        None
+    }
+}
+
+/// The texts Java's Jackson reads as NaN and the infinities, exactly as written.
+fn read_special(text: &str) -> Option<f64> {
+    match text {
+        "NaN" => Some(f64::NAN),
+        "Infinity" | "+Infinity" | "INF" | "+INF" => Some(f64::INFINITY),
+        "-Infinity" | "-INF" => Some(f64::NEG_INFINITY),
+        _ => None,
+    }
+}
+
+/// A JSON number's text as an `f64`, correctly rounded; one too large for an `f64` is refused,
+/// as Java refuses it, where Rust's parse would give infinity.
+fn read_number(text: &str) -> Result<f64, &'static str> {
+    let value: f64 = text.parse().map_err(|_| "not a number")?;
+    if value.is_infinite() {
+        return Err("a number too large for a double");
+    }
+    Ok(value)
+}
+
 /// `.6`, `.123456`: Java's fraction of a second, no trailing zeros; empty for none.
 fn fraction(nanos: u32) -> String {
     if nanos == 0 {
@@ -787,5 +1004,130 @@ mod tests {
         );
         assert_eq!(read_seconds("9223372036854775808"), Err(PAST_JAVA));
         assert_eq!(read_seconds("1e20"), Err(PAST_JAVA));
+    }
+
+    #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+    struct Floats {
+        #[serde(with = "float")]
+        double: f64,
+        #[serde(with = "float")]
+        single: f32,
+        #[serde(with = "float", default)]
+        maybe: Option<f64>,
+    }
+
+    fn floats(json: &str) -> Result<Floats, String> {
+        serde_json::from_str(json).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn nan_and_the_infinities_are_java_s_text() {
+        let written = crate::json::to_string(&Floats {
+            double: f64::NAN,
+            single: f32::INFINITY,
+            maybe: Some(f64::NEG_INFINITY),
+        })
+        .unwrap();
+        assert_eq!(
+            written,
+            r#"{"double":"NaN","single":"Infinity","maybe":"-Infinity"}"#
+        );
+        // Every NaN is NaN, whatever its sign.
+        let negative_nan = f64::from_bits(0xfff8_0000_0000_0000);
+        assert!(negative_nan.is_nan() && negative_nan.is_sign_negative());
+        let written = crate::json::to_string(&Floats {
+            double: negative_nan,
+            single: -f32::NAN,
+            maybe: None,
+        })
+        .unwrap();
+        assert_eq!(written, r#"{"double":"NaN","single":"NaN","maybe":null}"#);
+        // A finite value is Java's number, as without the module.
+        let written = crate::json::to_string(&Floats {
+            double: 0.1,
+            single: -0.0,
+            maybe: Some(1e20),
+        })
+        .unwrap();
+        assert_eq!(written, r#"{"double":0.1,"single":-0.0,"maybe":1.0E20}"#);
+    }
+
+    #[test]
+    fn the_texts_java_reads_read_back() {
+        for (text, want) in [
+            ("NaN", f64::NAN),
+            ("Infinity", f64::INFINITY),
+            ("+Infinity", f64::INFINITY),
+            ("INF", f64::INFINITY),
+            ("+INF", f64::INFINITY),
+            ("-Infinity", f64::NEG_INFINITY),
+            ("-INF", f64::NEG_INFINITY),
+        ] {
+            let read = floats(&format!(
+                r#"{{"double":"{text}","single":"{text}","maybe":"{text}"}}"#
+            ))
+            .unwrap();
+            for (got, kind) in [
+                (read.double, "double"),
+                (f64::from(read.single), "single"),
+                (read.maybe.unwrap(), "maybe"),
+            ] {
+                if want.is_nan() {
+                    assert!(got.is_nan(), "{text} {kind}");
+                } else {
+                    assert_eq!(got, want, "{text} {kind}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_text_is_refused_without_quoting_it() {
+        for text in [
+            "nan", "inf", "Inf", "-NaN", " NaN", "NaN ", "1.5", "", "hunter2",
+        ] {
+            let refused = floats(&format!(r#"{{"double":"{text}","single":1}}"#)).unwrap_err();
+            assert!(
+                refused.starts_with("text where a number was expected"),
+                "{text}: {refused}"
+            );
+            if !text.trim().is_empty() {
+                assert!(!refused.contains(&format!("\"{text}\"")), "{refused}");
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_read_as_without_the_module() {
+        let read = floats(r#"{"double":-0.0,"single":3.5E38,"maybe":null}"#).unwrap();
+        assert!(read.double == 0.0 && read.double.is_sign_negative());
+        assert_eq!(read.single, f32::INFINITY);
+        assert_eq!(read.maybe, None);
+        let read = floats(r#"{"double":123456789012345678901234567890,"single":1E-46}"#).unwrap();
+        assert_eq!(read.double, 1.2345678901234568e29);
+        assert_eq!(read.single, 0.0);
+        assert_eq!(read.maybe, None);
+        let too_large = floats(r#"{"double":1e400,"single":1}"#).unwrap_err();
+        assert!(
+            too_large.starts_with("a number too large for a double"),
+            "{too_large}"
+        );
+        let null = floats(r#"{"double":null,"single":1}"#).unwrap_err();
+        assert!(
+            null.starts_with("null where a number was expected"),
+            "{null}"
+        );
+        // From serde's own numbers too, as a Value or another format hands them over.
+        use serde::de::value::{F64Deserializer, I64Deserializer, U64Deserializer};
+        type E = serde::de::value::Error;
+        let double: Result<f64, E> = float::deserialize(F64Deserializer::<E>::new(1.5));
+        assert_eq!(double.unwrap(), 1.5);
+        let single: Result<f32, E> = float::deserialize(I64Deserializer::<E>::new(-2));
+        assert_eq!(single.unwrap(), -2.0);
+        let maybe: Result<Option<f64>, E> = float::deserialize(U64Deserializer::<E>::new(3));
+        assert_eq!(maybe.unwrap(), Some(3.0));
+        let value: serde_json::Value = serde_json::from_str("0.1").unwrap();
+        let from_value: f64 = float::deserialize(value).unwrap();
+        assert_eq!(from_value, 0.1);
     }
 }

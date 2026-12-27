@@ -11,7 +11,9 @@
 //! - a `Decimal` is a JSON number in Java's `BigDecimal.toString()` form: `10.50`, `0.00`, and
 //!   `1E-7` once the exponent is below -6; never `-0`;
 //! - an `f64` / `f32` is Java's `Double.toString()` / `Float.toString()`: `0.1`, `1.0`,
-//!   `1.0E20`, `1.234E-5`.
+//!   `1.0E20`, `1.234E-5`; NaN and the infinities, which JSON has no number for, are the text
+//!   `"NaN"`, `"Infinity"` and `"-Infinity"`, as Jackson writes them (the [`float`] module, which
+//!   `#[model_event]` and `#[action_params]` put on `f64` and `f32` fields themselves).
 //!
 //! Proven against values Jackson wrote (`tests/fixtures`).
 
@@ -19,8 +21,8 @@ mod ids;
 mod with;
 
 #[doc(hidden)]
-pub use with::{DurationField, JavaField};
-pub use with::{bytes, duration, local_date_time, local_time, offset_date_time};
+pub use with::{DurationField, FloatField, FloatKind, JavaField};
+pub use with::{bytes, duration, float, local_date_time, local_time, offset_date_time};
 
 use std::io;
 
@@ -69,7 +71,12 @@ pub fn java_double(value: f64) -> String {
         .to_owned();
     }
     let magnitude = value.abs();
-    java_floating(&format!("{value:e}"), (1e-3..1e7).contains(&magnitude))
+    let digits = java_digits(
+        format!("{value:e}"),
+        |precision| format!("{value:.precision$e}"),
+        |text| text.parse::<f64>() == Ok(value),
+    );
+    java_floating(&digits, (1e-3..1e7).contains(&magnitude))
 }
 
 /// Java's `Float.toString(value)` for a finite value.
@@ -83,7 +90,40 @@ pub fn java_float(value: f32) -> String {
         .to_owned();
     }
     let magnitude = value.abs();
-    java_floating(&format!("{value:e}"), (1e-3..1e7).contains(&magnitude))
+    let digits = java_digits(
+        format!("{value:e}"),
+        |precision| format!("{value:.precision$e}"),
+        |text| text.parse::<f32>() == Ok(value),
+    );
+    java_floating(&digits, (1e-3..1e7).contains(&magnitude))
+}
+
+/// The digits Java (JDK 19 and later) picks, in `{:e}` form, from Rust's shortest. Both write the
+/// fewest digits that read back as the value, but where more than one decimal of that length
+/// does, Java takes the one nearest the value, the even one on a tie (`-172042.12` for the
+/// float `-172042.125`, where Rust's shortest is `-172042.13`); and Java writes at least two
+/// digits, so when one would do it takes the two-digit decimal nearest the value
+/// (`Double.MIN_VALUE` is `4.9E-324`, Rust's shortest `5e-324`). `exact(p)` is the value rounded
+/// to `p` digits after the first, half to even (`{:.p$e}`); `round_trips` says whether text
+/// reads back as the value.
+fn java_digits(
+    shortest: String,
+    exact: impl Fn(usize) -> String,
+    round_trips: impl Fn(&str) -> bool,
+) -> String {
+    let (mantissa, _) = shortest.split_once('e').expect("{:e} has an exponent");
+    let length = mantissa.bytes().filter(u8::is_ascii_digit).count();
+    let nearest = exact(length.max(2) - 1);
+    if !round_trips(&nearest) {
+        return shortest;
+    }
+    if length > 1 {
+        return nearest;
+    }
+    // Two digits where one would do: a trailing zero is dropped, so `2e-3` stays `0.002`.
+    let (mantissa, exponent) = nearest.split_once('e').expect("{:e} has an exponent");
+    let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+    format!("{mantissa}e{exponent}")
 }
 
 /// From Rust's shortest `{:e}` form (`-1.234e-5`): Java's plain form inside [10^-3, 10^7),
@@ -172,5 +212,17 @@ mod tests {
         assert_eq!(java_double(0.0001), "1.0E-4");
         assert_eq!(java_double(-1.234e-5), "-1.234E-5");
         assert_eq!(java_double(-0.0), "-0.0");
+        // At least two digits, the nearest two: Java's Double.MIN_VALUE and Float.MIN_VALUE.
+        assert_eq!(java_double(f64::from_bits(1)), "4.9E-324");
+        assert_eq!(java_double(-f64::from_bits(1)), "-4.9E-324");
+        assert_eq!(java_double(f64::from_bits(2)), "9.9E-324");
+        assert_eq!(java_float(f32::from_bits(1)), "1.4E-45");
+        assert_eq!(java_double(1e23), "1.0E23");
+        assert_eq!(java_double(0.002), "0.002");
+        assert_eq!(java_double(2.0), "2.0");
+        assert_eq!(java_double(100.0), "100.0");
+        // Of two shortest decimals equally near, the even one.
+        // The float -172042.125, by its bits.
+        assert_eq!(java_float(f32::from_bits(0xc828_0288)), "-172042.12");
     }
 }

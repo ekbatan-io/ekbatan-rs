@@ -221,3 +221,84 @@ fn serde_s_own_shapes_are_not_java_s() {
             .is_err()
     );
 }
+
+/// Floating-point numbers: `f64` and `f32`, plain or optional, NaN and the infinities as Java's
+/// text.
+#[ekbatan::model_event(Wallet)]
+pub struct MeasuredEvent {
+    pub ratio: f64,
+    pub peak: f32,
+    pub low: f64,
+    pub maybe: Option<f64>,
+    pub maybe_single: Option<f32>,
+    pub plain: f64,
+}
+
+#[ekbatan::action_params]
+pub struct MeasureParams {
+    pub threshold: f64,
+    pub cap: Option<f32>,
+}
+
+fn measured() -> MeasuredEvent {
+    MeasuredEvent {
+        ratio: f64::NAN,
+        peak: f32::INFINITY,
+        low: f64::NEG_INFINITY,
+        maybe: None,
+        maybe_single: Some(f32::NAN),
+        plain: 0.1,
+    }
+}
+
+#[test]
+fn an_event_writes_nan_and_the_infinities_as_jackson() {
+    let text = measured().to_json().unwrap();
+    assert_eq!(
+        text,
+        r#"{"ratio":"NaN","peak":"Infinity","low":"-Infinity","maybe":null,"maybeSingle":"NaN","plain":0.1}"#
+    );
+    let back: MeasuredEvent = serde_json::from_str(&text).unwrap();
+    assert!(back.ratio.is_nan() && back.maybe_single.unwrap().is_nan());
+    assert_eq!((back.peak, back.low), (f32::INFINITY, f64::NEG_INFINITY));
+    assert_eq!((back.maybe, back.plain), (None, 0.1));
+    // An `Option` left out reads as `None`; Java's other spellings read too.
+    let java: MeasuredEvent =
+        serde_json::from_str(r#"{"ratio":"NaN","peak":"+INF","low":"-INF","plain":1.0E20}"#)
+            .unwrap();
+    assert_eq!((java.peak, java.low), (f32::INFINITY, f64::NEG_INFINITY));
+    assert_eq!(
+        (java.maybe, java.maybe_single, java.plain),
+        (None, None, 1e20)
+    );
+}
+
+#[test]
+fn params_write_nan_and_the_infinities_as_jackson() {
+    let params = MeasureParams {
+        threshold: f64::NEG_INFINITY,
+        cap: Some(f32::NAN),
+    };
+    let text = to_string(&params).unwrap();
+    assert_eq!(text, r#"{"threshold":"-Infinity","cap":"NaN"}"#);
+    let read: MeasureParams = serde_json::from_str(&text).unwrap();
+    assert_eq!(read.threshold, f64::NEG_INFINITY);
+    assert!(read.cap.unwrap().is_nan());
+}
+
+/// Without the module serde writes `null` for NaN and the infinities: the value is lost, and
+/// Java's text is refused.
+#[test]
+fn serde_s_own_floats_lose_nan() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Plain {
+        ratio: f64,
+        peak: f32,
+    }
+    let plain = Plain {
+        ratio: f64::NAN,
+        peak: f32::INFINITY,
+    };
+    assert_eq!(to_string(&plain).unwrap(), r#"{"ratio":null,"peak":null}"#);
+    assert!(serde_json::from_str::<Plain>(r#"{"ratio":"NaN","peak":"Infinity"}"#).is_err());
+}

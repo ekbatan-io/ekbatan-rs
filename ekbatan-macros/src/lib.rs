@@ -819,8 +819,9 @@ fn names_self(ty: &syn::Type) -> bool {
 /// Puts Ekbatan's serde `with` module on each field whose type serde writes otherwise than Java's
 /// Jackson (`ekbatan::json`): `Vec<u8>` (base64), `NaiveDateTime`, `NaiveTime` and
 /// `DateTime<FixedOffset>` (fractions with no trailing zeros), `TimeDelta` and `Duration` (Java's
-/// `PT1.5S`), and their `Option`s, which also get
-/// `default` so a missing key reads as `None`, as serde's own `Option` does. A field with a
+/// `PT1.5S`), `f64` and `f32` (NaN and the infinities as Java's `"NaN"` text, not `null`), and
+/// their `Option`s, which also get `default` so a missing key reads as `None`, as serde's own
+/// `Option` does. A field with a
 /// `with`, `serialize_with` or `deserialize_with` of its own, or skipped, is left alone. Seen by
 /// the type's written name: an alias of one of these types is not.
 fn java_shapes(fields: &mut syn::FieldsNamed) {
@@ -901,6 +902,8 @@ fn java_module(ty: &Type) -> Option<&'static str> {
         // other type named `Duration` fails to compile, saying so, rather than being written in
         // serde's shape.
         "TimeDelta" | "Duration" => Some("duration"),
+        // NaN and the infinities as Java's text, where serde would write `null`.
+        "f64" | "f32" => Some("float"),
         _ => None,
     }
 }
