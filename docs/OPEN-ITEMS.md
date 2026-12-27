@@ -1,6 +1,6 @@
 # Open items (Java, Python, Rust)
 
-Written 2026-12-26 at the user's request: every open problem in one place, each with enough detail to
+Written 2026-12-26 at the user's request, updated 2026-12-27 after group 1 was done: every open problem in one place, each with enough detail to
 decide it on its own. The numbers are the ones in the table printed in the conversation; keep them.
 
 Each item says **who is wrong and what is lost** first, then how we know, the options and a
@@ -19,31 +19,36 @@ Where the runs came from:
 | # | Port | Problem | Status |
 |---|---|---|---|
 | 1 | Rust | Durations were written as `[seconds, nanos]`, not `PT1.5S` | **Done** (EKB-0253..0258, not pushed) |
-| 2 | Rust | NaN and Infinity quietly become null | Open |
-| 3 | Rust | Decimals longer than 28 digits are quietly rounded | Open (user's call) |
-| 4 | Rust | Reading an event into your own type refuses big whole numbers | Open |
-| 5 | Java | Java loses the time offset when reading (`+03:30` becomes UTC) | Open; local-handler case not yet run |
-| 6 | Java | The Protobuf transform's error says only "null" | Open |
+| 2 | Rust | NaN and Infinity quietly become null | **Done** (Rust EKB-0261..0263) |
+| 3 | Rust | Decimals longer than 28 digits are quietly rounded | Open (user's call): new option, Rust switches to `bigdecimal` |
+| 4 | Rust | Reading an event into your own type refuses big whole numbers | **Done** (Rust `tree_to_value`, EKB-0264) |
+| 5 | Java | Java loses the time offset when reading (`+03:30` becomes UTC) | **Done**: proven by a run (offset lost in Java's handler too); docs note; no library change |
+| 6 | Java | The Protobuf transform's error says only "null" | **Done** (Java, uncommitted) |
 | 7 | Java | Numbers over 1,000 digits: Java writes them, its own reader refuses them | Open (user's call) |
-| 8 | all 3 | No single docs page lists what is lost between ports | Open |
-| 9 | all 3 | "Upgrading" notes sit inside pages new users read | Open |
-| 10 | Python | The typed reader accepts text in a number field | Open, low priority |
-| 11 | Rust | serde 1.0.229, locked in the workspace, was withdrawn from crates.io | Open |
-| 12 | Python | Bug 15: four kinds of cron pattern run differently from Java | Open since 2026-12-15 |
-| 13 | Java, Python | MySQL may lose fractions of a second in a multi-row update (fixed in Rust) | Never checked |
-| 14 | all 3 | Pulsar is offered in the docs but never run | Open (worry 6) |
+| 8 | all 3 | No single docs page lists what is lost between ports | **Done** in all 3 |
+| 9 | all 3 | "Upgrading" notes sit inside pages new users read | **Done** in all 3 |
+| 10 | Python | The typed reader accepts text in a number field | **Done**: Python and Rust read text in number fields as Jackson does |
+| 11 | Rust | serde 1.0.229, locked in the workspace, was withdrawn from crates.io | **Done** (serde 1.0.230, pin-project-lite 0.2.19) |
+| 12 | Python | Bug 15: four kinds of cron pattern run differently from Java | **Done**: every cron style read as cron-utils reads it (Python EKB-0650) |
+| 13 | Java, Python | MySQL may lose fractions of a second in a multi-row update (fixed in Rust) | **Checked**: no bug in Java or Python; the tests stay |
+| 14 | all 3 | Pulsar is offered in the docs but never run | **Done** in all 3 |
 | 15 | all 3 | Code or config file: which wins differs per port | Open (user's call) |
-| 16 | Python | Examples log in as the database's root user | Open |
-| 17 | Java | Maven examples leave a database container running after `./mvnw test` | Open |
-| 18 | Java | A renamed event schema in a native image | Never tested |
-| 19 | Java | Debezium end to end with a renamed event schema | Never tested |
-| 20 | Java | Quarkus and Micronaut: "your own bean wins over the key" | Tested in Spring only |
-| 21 | all 3 | `WORRIES.md` still calls worry 5 "not started" | Bookkeeping |
+| 16 | Python | Examples log in as the database's root user | **Done**: examples and the setup guide log in as `wallet` |
+| 17 | Java | Maven examples leave a database container running after `./mvnw test` | **Done** (18 Maven examples) |
+| 18 | Java | A renamed event schema in a native image | **Done**: native run passed, nothing needed changing |
+| 19 | Java | Debezium end to end with a renamed event schema | **Done**: real Debezium run passed; script in `scripts/java-checks/` |
+| 20 | Java | Quarkus and Micronaut: "your own bean wins over the key" | **Done** with a library fix (the starters' beans clashed) |
+| 21 | all 3 | `WORRIES.md` still calls worry 5 "not started" | **Done** |
 | 22 | Java | All recent Java work is uncommitted | The user's to commit |
-| 23 | Python, Rust | Commits not pushed | Waiting for "push" |
+| 23 | Python, Rust | Commits not pushed | Waiting for "push" (Python 20, Rust 47) |
 | 24 | Java, Python | The next release | To decide |
 | 25 | Java | 1.3.2 waits on Sonatype | The user's to publish |
-| 26 | Java, Python | Time zone names never travel | Open (user's call) |
+| 26 | Java, Python | Time zone names never travel | **Done** as a docs line (types pages) |
+| 27 | Java | Quarkus and Micronaut: the other starter beans clash with an app's own bean | Open (found 2026-12-27) |
+| 28 | Java | The Avro transform refuses any event holding NaN or Infinity, Java's own too | Open (found 2026-12-27) |
+| 29 | Java | The Protobuf transform writes `0.0` for a number that is missing | Open (found 2026-12-27) |
+| 30 | Java | One PostgreSQL time-zone test fails now and then (539 vs 540 minutes) | Open (found 2026-12-27) |
+| 31 | Python | Cron days that depend on leap years are not found after 2099 (croniter's years end there) | Documented (found 2026-12-27) |
 
 Decided and therefore not in the list: worry 4 (nothing deletes old event rows) is left as it is
 (user, 2026-12-25); the jobs do not filter by `namespace` (user chose docs only, 2026-12-26).
@@ -345,3 +350,49 @@ Decided and therefore not in the list: worry 4 (nothing deletes old event rows) 
   have to read it, Rust would need chrono-tz); (b) document "offsets only" and advise storing the
   zone name in its own text field when it matters.
 - **Recommendation:** (b), simple and honest; the user's call.
+
+---
+
+## Group 1 done (2026-12-27)
+
+The user approved group 1 on 2026-12-26 (items 2, 4, 5, 6, 8 to 14, 16 to 21, 26). Each was settled
+by a run; the proof per item is in the ledgers: `docs/FINISH-JAVA-LEDGER.md` (Java, uncommitted in
+the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
+`docs/FINISH-RUST-LEDGER.md` (EKB-0260..0269). Items 3, 7 and 15 are left for the user.
+
+## 27. Quarkus and Micronaut: the other starter beans clash with an app's own bean
+
+- **Who is wrong:** Java's Quarkus and Micronaut starters. Item 20's run showed an app's own
+  `ShardingConfig` or `DatabaseRegistry` bean clashed with the starter's (Micronaut: "Multiple
+  possible bean candidates"; Quarkus would not build). Those two are fixed (`@Secondary`,
+  `@DefaultBean`). The starters' other beans (Clock, JsonMapper, ActionExecutor, the jobs
+  connection and others) still clash; Spring's give way.
+- **Recommendation:** the same one-line change on each, with a test each.
+
+## 28. Java's Avro transform refuses events holding NaN or Infinity
+
+- **Who is wrong / what is lost:** Java's Avro transform refuses any event with a `double` holding
+  NaN or Infinity, Java's own rows included, so such an event can't go through Avro at all.
+  Protobuf carries them. Found by the Rust helper's run (item 2).
+- **Recommendation:** check whether Avro's `double` can carry them (it can hold NaN as a binary
+  value) and make the transform pass them; otherwise document it on the types page.
+
+## 29. Java's Protobuf transform writes `0.0` for a missing number
+
+- **Who is wrong / what is lost:** with a number field set to `null` in the row, Java's Protobuf
+  transform quietly wrote `0.0`. A missing value becomes a real-looking zero. Found by the Rust
+  helper's run. It may come from Protobuf itself (a plain `double` field has no "missing").
+- **Recommendation:** check by a run with `optional double` in the schema; if that keeps it
+  missing, say so in the docs; if not, fix the transform.
+
+## 30. A Java PostgreSQL time-zone test fails now and then
+
+- **What:** an unchanged PostgreSQL time-zone test failed once (539 vs 540 minutes) and passed 3 of
+  3 on rerun. Probably a timing edge in the test.
+- **Recommendation:** find the cause and make the test steady.
+
+## 31. Python cron: leap-year days after 2099
+
+- **What:** a February day that depends on leap years (`L`, the last day) is not found after 2099,
+  because croniter's years stop there. Java goes on. Documented in `PORTING.md`.
+- **Recommendation:** leave it documented.
