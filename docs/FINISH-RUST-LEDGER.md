@@ -11,7 +11,7 @@ today. Each row is settled by a run.
 | 2 | NaN and Infinity as Java writes them | done | see below | EKB-0261..0263 |
 | 4 | a payload read into the app's own type, exactly | done | see below | EKB-0264 |
 | 8 | "Types across ports" page | done | see below | EKB-0265 |
-| 9 | delete the one upgrading note | | | |
+| 9 | delete the one upgrading note | done | see below | EKB-0266 |
 | 14 | Pulsar: expected to work, not tested | | | |
 | 21 | worry 5 marked fixed | | | |
 
@@ -103,3 +103,13 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
   every class resolves, 46 internal targets, 0 broken. Each fact on the page comes from a recorded
   run: the types check and long-decimal run (`docs/OPEN-ITEMS.md`), the floats and streaming twins
   (item 2), `tree_to_value`'s tests (item 4), the durations twin (EKB-0253..0258).
+
+## 9. The upgrading note
+
+- Deleted "Upgrading from a version without the limit" from the handler time limit section of
+  `docs/reference/events/local-event-handler.md` and its website twin: Rust was never published,
+  so nobody is upgrading. What it said for everyone (a handler's own `timeout()`, `handler_timeout`,
+  the switch) is already in the section above it.
+- **Checked:** no "upgrading" note is left in Rust's learn or reference pages, docs or website
+  (searched); the section reads the same in both twins (diffed); the website builds and its link
+  check passes.

@@ -341,10 +341,6 @@ work again: one more reason [handlers must be safe to repeat](#handlers-must-be-
 limit. The job's limit is the last resort: it frees the batch, but a blocking call it gives up on
 still holds its thread.
 
-**Upgrading from a version without the limit.** The job used to wait for every call however
-long it took. A handler that needs more than a minute now times out and is retried: give it its
-own `timeout()`, raise `handler_timeout`, or switch the limit off.
-
 ## Handlers must be safe to repeat
 
 Delivery is **at least once**: never less, occasionally more. A handler runs twice when:
