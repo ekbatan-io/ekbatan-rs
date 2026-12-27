@@ -16,7 +16,7 @@ reader, in every direction.
 | --- | --- | --- |
 | a decimal longer than 28 digits | Rust rounds it when it reads it | carry it as text |
 | a number longer than 1,000 characters | Java refuses it when it reads it | carry it as text |
-| NaN, Infinity, -Infinity | travel as text; the Avro transform refuses them | use JSON or Protobuf for such events |
+| NaN, Infinity, -Infinity | travel as text; Java 1.3.2's Avro transform refuses them, its next release takes them | with 1.3.2, use JSON or Protobuf for such events |
 | a time with an offset (`+03:30`) | Java's readers give it in UTC | keep times in UTC, or turn one Jackson setting off |
 | a time zone name (`Asia/Tehran`) | never travels | store the name in a text field of its own |
 | a time's nanoseconds | Python and Avro keep microseconds | keep times to the microsecond |
@@ -48,8 +48,9 @@ to 128 bits (`i128`, `u128`). A Rust Kafka consumer reads a payload into its own
 **Doubles** (`double`, `float`, `f64`) keep about 17 digits, in every port.
 
 - **NaN, Infinity and -Infinity** are written as the text `"NaN"`, `"Infinity"` and `"-Infinity"`
-  by all three ports, and read back by all three. Java's Avro transform refuses an event holding
-  one: an Avro `double` takes only a number. Protobuf carries them.
+  by all three ports, and read back by all three. Protobuf carries them in a `double`, and so does
+  Avro from Java's next release; Ekbatan for Java 1.3.2's Avro transform refuses an event holding
+  one.
 - **`-0.0`** comes back as `0.0` from PostgreSQL, and in Java from every database.
 
 **Numbers written as text** (`"5"`, `" 1.5 "`) read as numbers in every port, as Java's Jackson
@@ -60,9 +61,13 @@ value. Two Rust differences: an `i8` refuses 128 to 255, which Java's `byte` rea
 **Through Avro**, a decimal comes back at its schema's scale: `120.50` in a field of scale 18 is
 `120.500000000000000000`, the same number. One that doesn't fit the scale is refused, naming the
 field. Ekbatan for Java 1.3.2's Avro transform reads a number as a double first, so past about 17
-digits it is already rounded.
+digits it is already rounded. A decimal with no limit on its decimal places goes in a `string`
+field, which receives the number's text, every digit, as in Protobuf. That arrives with Java's next
+release: 1.3.2's Avro transform refuses a number in a `string` field.
 
-**Through Protobuf**, give a decimal a `string` field: a `double` field keeps about 17 digits.
+**Through Protobuf**, give a decimal a `string` field: a `double` field keeps about 17 digits. A
+number that can be null needs `optional` (or a wrapper type such as `DoubleValue`): a plain number
+field turns null into `0`.
 
 ## Times
 

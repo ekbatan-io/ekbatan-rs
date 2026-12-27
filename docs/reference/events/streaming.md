@@ -178,7 +178,8 @@ What the transform makes of the payload's JSON, by the event field's Rust type:
 
 | the event's field | its Avro type |
 | --- | --- |
-| `Decimal` | `bytes` with `decimal`: the number is taken at the schema's scale, and one with more decimal places or more digits than the schema allows fails the record, never rounded |
+| `Decimal` | with a known number of decimal places: `bytes` with `decimal`, its precision and scale. The number is taken at the schema's scale, and one with more decimal places or more digits than the schema allows fails the record, never rounded. With no limit: `string`, which receives the number's text, every digit, as in Protobuf |
+| `f64`, `f32` | `double`, `float`; NaN, Infinity and -Infinity included, which the app writes as text |
 | `DateTime<Utc>` | `long` with `timestamp-micros` |
 | `NaiveDateTime` | `string`: the transform fills no local date-time type, so it stays the text the app wrote |
 | `Uuid` | `string` with `uuid` |
@@ -186,7 +187,9 @@ What the transform makes of the payload's JSON, by the event field's Rust type:
 | `TimeDelta`, `std::time::Duration` | `string`: Java's text the app wrote, `PT1.5S` |
 | `Option<T>` | `["null", T]` with `"default": null` |
 
-A key the schema lacks is dropped, with a warning in Kafka Connect's log.
+A decimal in a `string` field and NaN or Infinity in a `double` arrive with Java's next release:
+Ekbatan for Java 1.3.2's Avro transform refuses a number in a `string` field, and NaN or Infinity
+in a `double`. A key the schema lacks is dropped, with a warning in Kafka Connect's log.
 
 A type of your own reads a duration from the record with `apache_avro::from_value`, its field
 marked as the macro marks an event's:
@@ -234,7 +237,7 @@ fn read(value: &[u8]) -> Result<Option<WalletCreatedEvent>, Box<dyn std::error::
 | `Uuid` | `string` |
 | `Vec<u8>` | `bytes` |
 | `TimeDelta`, `std::time::Duration` | `string`: Java's text the app wrote, `PT1.5S` |
-| `Option<T>` | `optional T` |
+| `Option<T>` | `optional T`, or a wrapper type such as `google.protobuf.DoubleValue`: a `None` arrives as not set. A plain number field can't be "not set", so a `None` arrives as `0` |
 
 prost gives a duration's field as its text. Read it as a duration with `ekbatan::json::duration`:
 
@@ -272,8 +275,9 @@ backslash, a newline and a control character. What each format does with them:
   (see [below](#serde_jsons-features)). serde_json writes an exponent with a small `e`: `1E-7`
   reads back as `1e-7`, the same number.
 - **Avro:** each decimal at its schema's scale, which must fit it: `1E-7` in a field of scale 7
-  is `0.0000001`. Ekbatan for Java 1.3.2's Avro transform reads a payload's numbers as doubles,
-  so past about 17 digits its message already holds them rounded.
+  is `0.0000001`. A `string` field holds the number's own text, `1E-7`, as Protobuf's does (from
+  Java's next release). Ekbatan for Java 1.3.2's Avro transform reads a payload's numbers as
+  doubles, so past about 17 digits its message already holds them rounded.
 - **Protobuf:** a `string` field keeps the number's text; a `double` field keeps about 17 digits.
 - **Your own types:** [`tree_to_value`](#your-own-type) hands each number over as written. A
   `Decimal` keeps at most 28 digits, and rounds the decimals past them; an `f64` about 17.
@@ -311,8 +315,9 @@ The JSON readers hand back serde_json values, so two of serde_json's features ma
 - **This port's rows through Java's transforms.** Rows this port wrote on PostgreSQL, MySQL and
   MariaDB, encoded by Java's transforms and read back: bytes, a decimal, an instant, a local
   date-time and an optional field.
-- **The awkward event.** The Avro and Protobuf messages Java's transforms wrote for it, and its
-  JSON row both ways Debezium sends one, read back with every digit
+- **The awkward event.** The Avro and Protobuf messages Java's transforms wrote for it, an Avro
+  one with each decimal in a `string` field and NaN and Infinity doubles, and its JSON row both
+  ways Debezium sends one, read back with every digit
   (`ekbatan-action-event/tests/exact_numbers.rs`).
 - **End to end.** On PostgreSQL and MySQL: this port's app, Debezium 3.7.0.Final with Java's
   transforms, Kafka, and all three formats read back.
