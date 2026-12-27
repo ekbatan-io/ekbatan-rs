@@ -3,7 +3,8 @@
 //! On PostgreSQL, MySQL and MariaDB the app writes, through its executor, an action's events:
 //! a `WalletCreatedEvent` and two `StreamingProbeEvent`s, between them bytes (empty once), a
 //! decimal, an instant (once before 1970), a local date-time and an optional field (set once,
-//! empty once); and a sentinel row, from an action that emitted nothing. `rows_on_<db>` reads the
+//! empty once); two `MeasuredProbeEvent`s, one with NaN and the infinities (Java's `"NaN"` text),
+//! one with finite numbers; and a sentinel row, from an action that emitted nothing. `rows_on_<db>` reads the
 //! rows back as Debezium's JSON converter carries them (ids and JSON columns as text, times as
 //! microseconds from the epoch, `delivered` as PostgreSQL's boolean or MySQL's `TINYINT(1)`
 //! number) and reads each with `ActionEvent::from_message`.
@@ -64,6 +65,37 @@ pub struct StreamingProbeEvent {
     pub pause: Option<std::time::Duration>,
 }
 
+/// Floating-point numbers: NaN and the infinities, which JSON has no number for, are written as
+/// Java writes them, `"NaN"`, `"Infinity"`, `"-Infinity"`. A double and a float in both schemas.
+#[model_event(Wallet)]
+pub struct MeasuredProbeEvent {
+    pub label: String,
+    pub ratio: f64,
+    pub peak: f32,
+    pub low: f64,
+    pub maybe: Option<f64>,
+}
+
+fn special_measures() -> MeasuredProbeEvent {
+    MeasuredProbeEvent {
+        label: "special".to_owned(),
+        ratio: f64::NAN,
+        peak: f32::INFINITY,
+        low: f64::NEG_INFINITY,
+        maybe: Some(f64::NAN),
+    }
+}
+
+fn finite_measures() -> MeasuredProbeEvent {
+    MeasuredProbeEvent {
+        label: "finite".to_owned(),
+        ratio: 0.1,
+        peak: 1.5,
+        low: -1.0e20,
+        maybe: None,
+    }
+}
+
 #[action_params]
 pub struct ProbeParams {
     pub owner_id: Uuid,
@@ -72,9 +104,12 @@ pub struct ProbeParams {
     pub raw: Vec<u8>,
 }
 
-/// Opens a wallet (its `WalletCreatedEvent`) with two probe events.
+/// Opens a wallet (its `WalletCreatedEvent`) with two probe events, and with `measures` two
+/// `MeasuredProbeEvent`s as well. The end-to-end run leaves them out: Java's Avro transform
+/// refuses NaN (from Java's rows as from these), which would stop its connector.
 struct StreamingProbeAction {
     clock: Arc<VirtualClock>,
+    measures: bool,
 }
 
 #[action]
@@ -104,7 +139,14 @@ impl StreamingProbeAction {
             note: None,
             wait: second_wait(),
             pause: None,
-        })
+        });
+        let wallet = if self.measures {
+            wallet
+                .with_event(special_measures())
+                .with_event(finite_measures())
+        } else {
+            wallet
+        }
         .build()?;
         plan.add(wallet)?;
         Ok("ok".to_owned())
@@ -175,7 +217,7 @@ async fn rows_on_mariadb() {
 
 async fn rows(dialect: Dialect, db: &str) {
     let cluster = start(dialect).await;
-    write_events(cluster.registry().await).await;
+    write_events(cluster.registry().await, true).await;
 
     let rows = debezium_rows(&cluster, dialect).await;
     // Written before any check, so Java's probes can be given rows that fail one.
@@ -186,7 +228,7 @@ async fn rows(dialect: Dialect, db: &str) {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(format!("{dir}/rows.{db}.jsonl"), lines.join("\n") + "\n").unwrap();
     }
-    assert_eq!(rows.len(), 4, "three events and a sentinel");
+    assert_eq!(rows.len(), 6, "five events and a sentinel");
     check_the_json_reader(&rows);
     // The recorded rows are this test's, with other ids: what Java's recorded messages hold.
     let recorded = std::fs::read_to_string(format!("{}/rows.{db}.jsonl", fixtures()))
@@ -203,8 +245,9 @@ async fn rows(dialect: Dialect, db: &str) {
     );
 }
 
-/// The app's two actions: the probe's three events, then the sentinel row.
-async fn write_events(registry: AsyncDatabaseRegistry) {
+/// The app's two actions: the probe's events (five with `measures`, else three), then the
+/// sentinel row.
+async fn write_events(registry: AsyncDatabaseRegistry, measures: bool) {
     let clock = Arc::new(VirtualClock::new());
     clock.pause_at(t0());
     let executor = AsyncActionExecutor::builder()
@@ -220,6 +263,7 @@ async fn write_events(registry: AsyncDatabaseRegistry) {
             ActionRegistry::builder()
                 .with_action(StreamingProbeAction {
                     clock: clock.clone(),
+                    measures,
                 })
                 .with_action(NoOpAction)
                 .build(),
@@ -362,10 +406,17 @@ fn check_the_json_reader(rows: &[Value]) {
         assert_eq!(payload["modelId"].as_str(), event.model_id.as_deref());
         assert_eq!(payload["modelName"], "Wallet");
     }
-    assert_eq!(events[1].event_type.as_deref(), Some("StreamingProbeEvent"));
-    assert_eq!(events[3].event_type.as_deref(), Some("WalletCreatedEvent"));
-    let first = events[1..3]
-        .iter()
+    let of_type = |event_type: &str| -> Vec<&ActionEvent<JsonObject>> {
+        events
+            .iter()
+            .filter(|event| event.event_type.as_deref() == Some(event_type))
+            .collect()
+    };
+    assert_eq!(of_type("StreamingProbeEvent").len(), 2);
+    assert_eq!(of_type("WalletCreatedEvent").len(), 1);
+    check_measures(&of_type("MeasuredProbeEvent"));
+    let first = of_type("StreamingProbeEvent")
+        .into_iter()
         .find(|event| !event.payload.as_ref().unwrap()["note"].is_null())
         .unwrap();
     let payload = first.payload.as_ref().unwrap();
@@ -382,6 +433,66 @@ fn check_the_json_reader(rows: &[Value]) {
         (typed.wait, typed.pause),
         (first_wait(), Some(first_pause()))
     );
+}
+
+/// The `MeasuredProbeEvent`s, if the run wrote them: NaN and the infinities as Java's text, and
+/// read back by the typed event.
+fn check_measures(measured: &[&ActionEvent<JsonObject>]) {
+    if measured.is_empty() {
+        return;
+    }
+    assert_eq!(measured.len(), 2);
+    let payload = |label: &str| {
+        measured
+            .iter()
+            .map(|event| event.payload.clone().unwrap())
+            .find(|payload| payload["label"] == label)
+            .unwrap()
+    };
+    // NaN and the infinities as Java's text, which every database keeps as written.
+    let special = payload("special");
+    for (key, text) in [
+        ("ratio", "NaN"),
+        ("peak", "Infinity"),
+        ("low", "-Infinity"),
+        ("maybe", "NaN"),
+    ] {
+        assert_eq!(special[key], text, "{key}");
+    }
+    // Finite numbers stay numbers (PostgreSQL's JSONB writes -1.0E20 its own way, the same value).
+    let finite = payload("finite");
+    for (key, value) in [("ratio", 0.1), ("peak", 1.5), ("low", -1.0e20)] {
+        assert_eq!(
+            finite[key].to_string().parse::<f64>().unwrap(),
+            value,
+            "{key}"
+        );
+    }
+    assert!(finite["maybe"].is_null());
+    let typed: MeasuredProbeEvent =
+        serde_json::from_value(Value::Object(payload("special"))).unwrap();
+    assert_same_measures(&typed, &special_measures());
+    let typed: MeasuredProbeEvent =
+        serde_json::from_value(Value::Object(payload("finite"))).unwrap();
+    assert_same_measures(&typed, &finite_measures());
+}
+
+/// The same numbers, NaN counting as equal to NaN.
+fn assert_same_measures(got: &MeasuredProbeEvent, want: &MeasuredProbeEvent) {
+    let same = |a: f64, b: f64| (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits();
+    assert_eq!(got.label, want.label);
+    assert!(same(got.ratio, want.ratio), "ratio {}", got.ratio);
+    assert!(
+        same(f64::from(got.peak), f64::from(want.peak)),
+        "peak {}",
+        got.peak
+    );
+    assert!(same(got.low, want.low), "low {}", got.low);
+    match (got.maybe, want.maybe) {
+        (None, None) => {}
+        (Some(a), Some(b)) => assert!(same(a, b), "maybe {a}"),
+        other => panic!("maybe: {other:?}"),
+    }
 }
 
 // ---------------------------------------------------------------------- what Java made of them
@@ -424,6 +535,25 @@ struct StreamingProbeEventProto {
     pause: Option<String>,
 }
 
+/// `wallet.streaming.proto.MeasuredProbeEvent`, for prost.
+#[derive(Clone, PartialEq, Message)]
+struct MeasuredProbeEventProto {
+    #[prost(string, tag = "1")]
+    model_id: String,
+    #[prost(string, tag = "2")]
+    model_name: String,
+    #[prost(string, tag = "3")]
+    label: String,
+    #[prost(double, tag = "4")]
+    ratio: f64,
+    #[prost(float, tag = "5")]
+    peak: f32,
+    #[prost(double, tag = "6")]
+    low: f64,
+    #[prost(double, optional, tag = "7")]
+    maybe: Option<f64>,
+}
+
 #[derive(Clone, PartialEq, Message)]
 struct WalletCreatedEventProto {
     #[prost(string, tag = "1")]
@@ -450,6 +580,7 @@ fn java_s_messages(db: &str) {
         .collect();
     let schemas = payload_schemas();
     let mut checked = 0;
+    let mut refused = 0;
     for format in ["avro", "protobuf"] {
         let index = std::fs::read_to_string(format!("{dir}/java.{format}.{db}.out"))
             .unwrap_or_else(|e| panic!("Java's {format} answers for {db}, in {dir}: {e}"));
@@ -463,6 +594,21 @@ fn java_s_messages(db: &str) {
                     format!("{n}\tSKIPPED"),
                     "Java drops the sentinel row"
                 );
+                continue;
+            }
+            if format == "avro" && is_special_measures(&expected) {
+                // Avro has no text for NaN: Java's transform refuses Java's `"NaN"` in a double
+                // field, from Java's own rows as from these.
+                assert_eq!(
+                    answer,
+                    format!(
+                        "{n}\tERR DataException: Field \
+                         'wallet.streaming.avro.MeasuredProbeEvent.ratio' is declared DOUBLE so it \
+                         needs a number, but the payload has a STRING (\"NaN\")."
+                    ),
+                    "{format} row {n}"
+                );
+                refused += 1;
                 continue;
             }
             let (answer, java_read) = answer.split_once("\tread ").unwrap_or((answer, ""));
@@ -479,13 +625,61 @@ fn java_s_messages(db: &str) {
             checked += 1;
         }
     }
-    assert_eq!(checked, 6, "three events, in two formats");
+    assert_eq!(
+        (checked, refused),
+        (9, 1),
+        "five events in two formats, NaN refused by Avro"
+    );
+}
+
+/// The `MeasuredProbeEvent` with NaN and the infinities.
+fn is_special_measures(event: &ActionEvent<JsonObject>) -> bool {
+    event.event_type.as_deref() == Some("MeasuredProbeEvent")
+        && event.payload.as_ref().unwrap()["label"] == "special"
+}
+
+/// A double as Java prints it, `Double.toString`: NaN, Infinity, 0.1, -1.0E20.
+fn java_shown(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else {
+        ekbatan::json::java_double(value)
+    }
+}
+
+fn java_shown_float(value: f32) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else if value.is_infinite() {
+        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
+    } else {
+        ekbatan::json::java_float(value)
+    }
 }
 
 /// What Java read back from its own message (`Duration.parse` of each duration's text, as a Java
 /// consumer of the topic would): the durations the app wrote. `wait=s,n pause=s,n|null`, Java's
 /// seconds and nanoseconds, for a `StreamingProbeEvent`; nothing for another event.
 fn check_java_s_read(what: &str, java_read: &str, expected: &ActionEvent<JsonObject>) {
+    if expected.event_type.as_deref() == Some("MeasuredProbeEvent") {
+        // Each number as a Java consumer of the topic reads it from the message.
+        let typed: MeasuredProbeEvent =
+            serde_json::from_value(Value::Object(expected.payload.clone().unwrap())).unwrap();
+        assert_eq!(
+            java_read,
+            format!(
+                "ratio={} peak={} low={} maybe={}",
+                java_shown(typed.ratio),
+                java_shown_float(typed.peak),
+                java_shown(typed.low),
+                typed.maybe.map_or("null".to_owned(), java_shown),
+            ),
+            "{what}"
+        );
+        return;
+    }
     if expected.event_type.as_deref() != Some("StreamingProbeEvent") {
         assert_eq!(java_read, "", "{what}");
         return;
@@ -518,14 +712,18 @@ fn typed_probe(written: &JsonObject) -> StreamingProbeEvent {
 
 /// The payload schemas of the event types, by event type.
 fn payload_schemas() -> BTreeMap<String, Schema> {
-    ["StreamingProbeEvent", "WalletCreatedEvent"]
-        .into_iter()
-        .map(|event_type| {
-            let path = format!("{}/schemas/{NAMESPACE}.avro.{event_type}.avsc", fixtures());
-            let text = std::fs::read_to_string(path).unwrap();
-            (event_type.to_owned(), Schema::parse_str(&text).unwrap())
-        })
-        .collect()
+    [
+        "StreamingProbeEvent",
+        "WalletCreatedEvent",
+        "MeasuredProbeEvent",
+    ]
+    .into_iter()
+    .map(|event_type| {
+        let path = format!("{}/schemas/{NAMESPACE}.avro.{event_type}.avsc", fixtures());
+        let text = std::fs::read_to_string(path).unwrap();
+        (event_type.to_owned(), Schema::parse_str(&text).unwrap())
+    })
+    .collect()
 }
 
 /// A message Java's transform wrote, read with this port's reader: the envelope must be the row,
@@ -640,6 +838,32 @@ fn check_avro_payload(event_type: &str, payload: &[u8], schema: &Schema, written
             let typed = typed_probe(written);
             assert_eq!((waits.wait, waits.pause), (typed.wait, typed.pause));
         }
+        "MeasuredProbeEvent" => {
+            // Only the finite one reaches here: Avro refused the other.
+            let number = |name: &str| match field(name) {
+                Avro::Double(value) => value,
+                Avro::Float(value) => f64::from(value),
+                Avro::Union(_, value) => match *value {
+                    Avro::Double(value) => value,
+                    other => panic!("{name}: {other:?}"),
+                },
+                other => panic!("{name}: {other:?}"),
+            };
+            let maybe = match field("maybe") {
+                Avro::Union(_, value) if *value == Avro::Null => None,
+                _ => Some(number("maybe")),
+            };
+            let got = MeasuredProbeEvent {
+                label: text("label"),
+                ratio: number("ratio"),
+                peak: number("peak") as f32,
+                low: number("low"),
+                maybe,
+            };
+            let typed: MeasuredProbeEvent =
+                serde_json::from_value(Value::Object(written.clone())).unwrap();
+            assert_same_measures(&got, &typed);
+        }
         "WalletCreatedEvent" => {
             assert_eq!(text("ownerId"), written["ownerId"].as_str().unwrap());
             assert_eq!(text("currency"), written["currency"].as_str().unwrap());
@@ -675,6 +899,20 @@ fn check_protobuf_payload(event_type: &str, payload: &[u8], written: &JsonObject
                 event.wait.as_str().into_deserializer();
             let wait: TimeDelta = ekbatan::json::duration::deserialize(text).unwrap();
             assert_eq!(wait, typed_probe(written).wait);
+        }
+        "MeasuredProbeEvent" => {
+            let event = MeasuredProbeEventProto::decode(payload).unwrap();
+            assert_eq!(event.model_id, written["modelId"].as_str().unwrap());
+            let got = MeasuredProbeEvent {
+                label: event.label,
+                ratio: event.ratio,
+                peak: event.peak,
+                low: event.low,
+                maybe: event.maybe,
+            };
+            let typed: MeasuredProbeEvent =
+                serde_json::from_value(Value::Object(written.clone())).unwrap();
+            assert_same_measures(&got, &typed);
         }
         "WalletCreatedEvent" => {
             let event = WalletCreatedEventProto::decode(payload).unwrap();
@@ -782,7 +1020,11 @@ async fn e2e_write() {
     let (_, _, config) = e2e_database();
     let primary = ConnectionProvider::from_config(&config).expect("a pool");
     let manager = AsyncTransactionManager::new(GLOBAL, primary, None);
-    write_events(AsyncDatabaseRegistry::new(GLOBAL, vec![manager]).expect("a registry")).await;
+    write_events(
+        AsyncDatabaseRegistry::new(GLOBAL, vec![manager]).expect("a registry"),
+        false,
+    )
+    .await;
 }
 
 /// Kafka's console consumer, given `BytesDeserializer`, prints one message a line: printable

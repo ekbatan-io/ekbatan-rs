@@ -3088,3 +3088,36 @@ waits, nested placeholders, and the largest version.
 7. **On SQLite a `begin()` inside a transaction fails after `busy_timeout`**, as every
    transaction takes the write lock first (`BEGIN IMMEDIATE`, decided with the SQLite port);
    the no-nesting section now says so. Not changed.
+
+## Finishing the open items: Rust (EKB-0260-)
+
+`docs/FINISH-RUST-LEDGER.md`.
+
+1. **NaN and the infinities follow the other Java shapes: a `with` module (`ekbatan::json::float`)
+   that `#[model_event]` and `#[action_params]` put on `f64` and `f32` fields and their
+   `Option`s.** So, like bytes, times and durations, an `f64` inside a `Vec`, a map or a nested
+   struct keeps serde's rule (NaN is `null`) unless the nested struct takes the module by hand.
+   Not taken: a serializer and deserializer wrapping every value, which would catch nested
+   numbers too, but would differ from how every other Java shape is done here, and would wrap
+   serde_path_to_error's own wrapping.
+2. **The module reads a number, `null` into an `Option`, and the seven texts Jackson reads as NaN
+   and the infinities** (`NaN`, `Infinity`, `-Infinity`, `+Infinity`, `INF`, `-INF`, `+INF`,
+   case and spaces as given). The twin run shows Jackson also reads a number written as text
+   (`"1.5"`, `" 1.5 "`, `"1e400"` as infinity) and empty or `"null"` text as null into a
+   `Double`; Rust refuses those, as it refuses text in every other number type. Whether to read
+   text as a number is open item 10's question (asked of Python); the twin lists each such input
+   as a known difference, so a change shows.
+3. **`-0.0` read as a number keeps its sign.** Java reads it as `0.0`: its JSON columns read a
+   number with a fraction as a `BigDecimal`, which has no negative zero (already among the
+   facts of open item 8). Not copied: it loses a sign Rust and Python keep.
+4. **A finite double or float is now written with Java's exact digits** where Rust's shortest
+   form differed: on a tie between two shortest decimals Java takes the even one (the float
+   `-172042.125` is `-172042.12`, Rust's shortest gave `-172042.13`), and Java writes at least
+   two digits, the nearest two (`Double.MIN_VALUE` is `4.9E-324`, Rust gave `5.0E-324`). Found
+   by the floats twin; proven on 2,000,000 random values against a real JDK 25
+   (`run.sh --many`) and 4,000 through Ekbatan's own Jackson path. Python already did the
+   second (its `_java_double`).
+5. **The streaming twin writes its NaN event only in the twin run, not in the end-to-end run
+   (`e2e.sh`)**: Java's Avro transform refuses the event (Avro has no text for NaN, and its
+   double field takes only a number), which would stop that run's connector. The twin records
+   the refusal and its message.

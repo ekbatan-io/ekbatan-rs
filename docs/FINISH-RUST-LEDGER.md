@@ -8,7 +8,7 @@ today. Each row is settled by a run.
 | # | Item | Status | Proof | Commit |
 |---|---|---|---|---|
 | 11 | serde off the withdrawn 1.0.229 | done | see below | EKB-0260 |
-| 2 | NaN and Infinity as Java writes them | | | |
+| 2 | NaN and Infinity as Java writes them | done | see below | EKB-0261..0263 |
 | 4 | a payload read into the app's own type, exactly | | | |
 | 8 | "Types across ports" page | | | |
 | 9 | delete the one upgrading note | | | |
@@ -27,3 +27,42 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
 - Checked: the same index check finds none withdrawn; `cargo clippy --workspace --all-targets
   -- -D warnings` passes; the library's, the macros' and the event reader's own tests pass, and the
   Java-shape tests (`java_json`, `java_shapes`, `java_durations`).
+
+## 2. NaN and the infinities
+
+- **What Java does** (floats twin, Java Ekbatan af8bc16 in a throwaway clone, Ekbatan's own path:
+  the app's mapper `valueToTree`, the JSON column's mapper writes; read back by `readTree` then
+  `treeToValue`): writes `"NaN"`, `"Infinity"`, `"-Infinity"` for `double`, `Double`, `float` and
+  `Float`, any NaN as `"NaN"`; reads those, `"+Infinity"`, `"INF"`, `"-INF"` and `"+INF"`, and
+  refuses `"nan"`, `"Inf"`, `" NaN"` and the like. Python (`_java_double`) writes the same three.
+- **Built:** `ekbatan::json::float`, put on `f64`, `f32` and their `Option`s by `#[model_event]` and
+  `#[action_params]`. It writes Java's three texts and reads Jackson's seven; other text is refused
+  without quoting it, as before.
+- **Found on the way, fixed:** Rust's double and float writer differed from Java's
+  `Double.toString` / `Float.toString` in two rare cases: a tie between two shortest decimals (Java
+  takes the even one: the float `-172042.125` is `-172042.12`), and a one-digit shortest form (Java
+  writes the nearest two digits: `Double.MIN_VALUE` is `4.9E-324`, not `5.0E-324`).
+- **Proof** (`scripts/floats-twins/run.sh [--record] [--many]`, `ekbatan/tests/java_floats.rs`):
+  - Rust writes Java's text for all 46 cases (11 values in each of 4 kinds, and two nulls), and for
+    3,998 more values by their bits, through Ekbatan's Jackson path; and Python's text for its 12;
+  - of 44 inputs read into 4 kinds (176 reads), Rust matches Java on all but the 26 listed as known
+    differences (text read as a number, empty text as null, `-0.0` as `0.0`: decision 2 and 3);
+  - Java reads all 46 texts Rust wrote as the same values (`-0.0` as `0.0`, as it reads its own);
+    Python reads all 46 as the same values;
+  - the deep run: 1,996,727 random doubles and floats, Rust's text equal to JDK 25's.
+- **Through the outbox** (`wallet-example/tests/float_events.rs`): on PostgreSQL, MySQL, MariaDB and
+  SQLite the row holds Java's text (byte for byte; jsonb in its own layout), each handler's copy is
+  the row, and an async and a blocking handler are given `NaN inf -inf Some(NaN) None 0.1`; the
+  params' `-Infinity` reads back.
+- **Through Java's transforms** (`scripts/events-twins/streaming/run.sh`, a `MeasuredProbeEvent`
+  with NaN and one with finite numbers, on PostgreSQL, MySQL and MariaDB): Protobuf carries both, a
+  Java consumer reads `ratio=NaN peak=Infinity low=-Infinity maybe=NaN`, and Rust's prost type
+  reads the same; Avro carries the finite one and refuses the NaN one: "Field
+  'wallet.streaming.avro.MeasuredProbeEvent.ratio' is declared DOUBLE so it needs a number, but
+  the payload has a STRING ("NaN")." The row is the text Java writes, so a Java app's NaN event is
+  refused the same way: Avro has no text for NaN.
+- **Regression proof:** with the macro's `f64 | f32` line switched off, the macro tests fail (2),
+  the rows hold `null`, the streaming twin's row check fails on all three databases, Java's Avro
+  transform refuses with another message ("is null but the schema declares DOUBLE"), and its
+  Protobuf transform writes `0.0` for every one of them without a word: a Java consumer reads
+  `ratio=0.0 peak=0.0 low=0.0 maybe=null`.

@@ -1,0 +1,14 @@
+{
+  "type": "record",
+  "name": "MeasuredProbeEvent",
+  "namespace": "wallet.streaming.avro",
+  "fields": [
+    {"name": "modelId", "type": "string"},
+    {"name": "modelName", "type": "string"},
+    {"name": "label", "type": "string"},
+    {"name": "ratio", "type": "double"},
+    {"name": "peak", "type": "float"},
+    {"name": "low", "type": "double"},
+    {"name": "maybe", "type": ["null", "double"], "default": null}
+  ]
+}

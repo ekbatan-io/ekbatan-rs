@@ -1,4 +1,6 @@
 0	SKIPPED
-1	WRITTEN	read wait=0,1 pause=null
-2	WRITTEN	read wait=-3601,500000000 pause=93784,5000
-3	WRITTEN
+1	WRITTEN	read ratio=0.1 peak=1.5 low=-1.0E20 maybe=null
+2	ERR DataException: Field 'wallet.streaming.avro.MeasuredProbeEvent.ratio' is declared DOUBLE so it needs a number, but the payload has a STRING ("NaN").
+3	WRITTEN	read wait=0,1 pause=null
+4	WRITTEN	read wait=-3601,500000000 pause=93784,5000
+5	WRITTEN

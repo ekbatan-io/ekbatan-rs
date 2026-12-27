@@ -30,3 +30,15 @@ message WalletCreatedEvent {
   string currency = 4;
   string initial_balance = 5;
 }
+
+// NaN and the infinities reach the transform as Java's text ("NaN", "Infinity", "-Infinity"),
+// which Protobuf's JSON mapping reads into a double or a float.
+message MeasuredProbeEvent {
+  string model_id = 1;
+  string model_name = 2;
+  string label = 3;
+  double ratio = 4;
+  float peak = 5;
+  double low = 6;
+  optional double maybe = 7;
+}

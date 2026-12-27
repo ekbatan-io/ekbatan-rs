@@ -29,7 +29,7 @@ import org.junit.jupiter.api.Test;
  * Debezium's JSON converter carries them), and keeps what it wrote: protobuf.<db>.<n>.bin, and one
  * line per row in java.protobuf.<db>.out; for a StreamingProbeEvent the line adds what a Java
  * consumer reads back from the message: each duration's text through Duration.parse, as
- * seconds,nanos. The payload descriptors are wallet.streaming.proto of
+ * seconds,nanos; for a MeasuredProbeEvent, each double and float as Java prints it. The payload descriptors are wallet.streaming.proto of
  * ekbatan-rs's wallet-example/tests/fixtures/streaming-twins/schemas, built here as protoc would
  * with --include_imports. Copied into this module by ekbatan-rs's
  * scripts/events-twins/streaming/run.sh, in a throwaway clone.
@@ -53,7 +53,8 @@ class StreamingTwinProtobufProbeTest {
                 System.getProperty("ekbatan.actionEventDescriptor"),
                 OutboxToProtobufTransform.PAYLOAD_DESCRIPTORS_CONFIG,
                 "wallet.streaming.proto.StreamingProbeEvent:" + descriptors
-                        + ",wallet.streaming.proto.WalletCreatedEvent:" + descriptors));
+                        + ",wallet.streaming.proto.WalletCreatedEvent:" + descriptors
+                        + ",wallet.streaming.proto.MeasuredProbeEvent:" + descriptors));
         for (var db : List.of("pg", "mysql", "mariadb")) {
             var rows = dir.resolve("rows." + db + ".jsonl");
             if (!Files.exists(rows)) {
@@ -89,11 +90,21 @@ class StreamingTwinProtobufProbeTest {
     static String readBack(byte[] bytes) throws Exception {
         var envelope = UnknownFieldSet.parseFrom(bytes);
         var type = envelope.getField(10).getLengthDelimitedList();
+        var file = FileDescriptor.buildFrom(payloadFile(), new FileDescriptor[] {TimestampProto.getDescriptor()});
+        if (!type.isEmpty() && type.get(0).toStringUtf8().equals("MeasuredProbeEvent")) {
+            var descriptor = file.findMessageTypeByName("MeasuredProbeEvent");
+            var payload =
+                    DynamicMessage.parseFrom(descriptor, envelope.getField(11).getLengthDelimitedList().get(0));
+            var maybe = descriptor.findFieldByName("maybe");
+            return "\tread ratio=" + payload.getField(descriptor.findFieldByName("ratio")) + " peak="
+                    + payload.getField(descriptor.findFieldByName("peak")) + " low="
+                    + payload.getField(descriptor.findFieldByName("low")) + " maybe="
+                    + (payload.hasField(maybe) ? payload.getField(maybe) : null);
+        }
         if (type.isEmpty() || !type.get(0).toStringUtf8().equals("StreamingProbeEvent")) {
             return "";
         }
-        var descriptor = FileDescriptor.buildFrom(payloadFile(), new FileDescriptor[] {TimestampProto.getDescriptor()})
-                .findMessageTypeByName("StreamingProbeEvent");
+        var descriptor = file.findMessageTypeByName("StreamingProbeEvent");
         var payload = DynamicMessage.parseFrom(descriptor, envelope.getField(11).getLengthDelimitedList().get(0));
         var wait = descriptor.findFieldByName("wait");
         var pause = descriptor.findFieldByName("pause");
@@ -136,6 +147,18 @@ class StreamingTwinProtobufProbeTest {
                 .addField(field("owner_id", 3, FieldDescriptorProto.Type.TYPE_STRING))
                 .addField(field("currency", 4, FieldDescriptorProto.Type.TYPE_STRING))
                 .addField(field("initial_balance", 5, FieldDescriptorProto.Type.TYPE_STRING));
+        var measured = DescriptorProto.newBuilder()
+                .setName("MeasuredProbeEvent")
+                .addField(field("model_id", 1, FieldDescriptorProto.Type.TYPE_STRING))
+                .addField(field("model_name", 2, FieldDescriptorProto.Type.TYPE_STRING))
+                .addField(field("label", 3, FieldDescriptorProto.Type.TYPE_STRING))
+                .addField(field("ratio", 4, FieldDescriptorProto.Type.TYPE_DOUBLE))
+                .addField(field("peak", 5, FieldDescriptorProto.Type.TYPE_FLOAT))
+                .addField(field("low", 6, FieldDescriptorProto.Type.TYPE_DOUBLE))
+                .addField(field("maybe", 7, FieldDescriptorProto.Type.TYPE_DOUBLE).toBuilder()
+                        .setProto3Optional(true)
+                        .setOneofIndex(0))
+                .addOneofDecl(OneofDescriptorProto.newBuilder().setName("_maybe"));
         return FileDescriptorProto.newBuilder()
                 .setName("wallet/streaming.proto")
                 .setPackage("wallet.streaming.proto")
@@ -143,6 +166,7 @@ class StreamingTwinProtobufProbeTest {
                 .addDependency("google/protobuf/timestamp.proto")
                 .addMessageType(probe)
                 .addMessageType(created)
+                .addMessageType(measured)
                 .build();
     }
 

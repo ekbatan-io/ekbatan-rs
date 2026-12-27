@@ -23,8 +23,9 @@ import org.junit.jupiter.api.Test;
  * the outbox rows the Rust port wrote (rows.<db>.jsonl in $STREAMING_TWINS_DIR, as Debezium's
  * JSON converter carries them), and keeps what it wrote: avro.<db>.<n>.bin, and one line per row
  * in java.avro.<db>.out. For a StreamingProbeEvent the line adds what a Java consumer reads back
- * from the message: each duration's text through Duration.parse, as seconds,nanos. Copied into
- * this module by ekbatan-rs's
+ * from the message: each duration's text through Duration.parse, as seconds,nanos; for a
+ * MeasuredProbeEvent, each double and float as Java prints it. Copied into this module by
+ * ekbatan-rs's
  * scripts/events-twins/streaming/run.sh, in a throwaway clone.
  */
 class StreamingTwinAvroProbeTest {
@@ -39,11 +40,14 @@ class StreamingTwinAvroProbeTest {
                 .parse(Files.readString(Path.of(System.getProperty("ekbatan.actionEventSchema"))));
         var probe = new org.apache.avro.Schema.Parser()
                 .parse(Files.readString(schemas.resolve("wallet.streaming.avro.StreamingProbeEvent.avsc")));
+        var measured = new org.apache.avro.Schema.Parser()
+                .parse(Files.readString(schemas.resolve("wallet.streaming.avro.MeasuredProbeEvent.avsc")));
         var transform = new OutboxToAvroTransform<SourceRecord>();
         transform.configure(Map.of(
                 OutboxToAvroTransform.ACTION_EVENT_SCHEMA_CONFIG, System.getProperty("ekbatan.actionEventSchema"),
                 OutboxToAvroTransform.SCHEMAS_CONFIG,
-                binding(schemas, "StreamingProbeEvent") + "," + binding(schemas, "WalletCreatedEvent")));
+                binding(schemas, "StreamingProbeEvent") + "," + binding(schemas, "WalletCreatedEvent") + ","
+                        + binding(schemas, "MeasuredProbeEvent")));
         for (var db : List.of("pg", "mysql", "mariadb")) {
             var rows = dir.resolve("rows." + db + ".jsonl");
             if (!Files.exists(rows)) {
@@ -60,7 +64,7 @@ class StreamingTwinAvroProbeTest {
                     } else {
                         var bytes = (byte[]) encoded.value();
                         Files.write(dir.resolve("avro." + db + "." + n + ".bin"), bytes);
-                        answer = "WRITTEN" + readBack(bytes, envelope, probe);
+                        answer = "WRITTEN" + readBack(bytes, envelope, probe, measured);
                     }
                 } catch (RuntimeException e) {
                     answer = "ERR " + e.getClass().getSimpleName() + ": " + e.getMessage();
@@ -72,10 +76,20 @@ class StreamingTwinAvroProbeTest {
         }
     }
 
-    /** A Java consumer's read of the message: the durations of a StreamingProbeEvent. */
-    static String readBack(byte[] bytes, org.apache.avro.Schema envelope, org.apache.avro.Schema probe)
+    /**
+     * A Java consumer's read of the message: the durations of a StreamingProbeEvent, the numbers of a
+     * MeasuredProbeEvent.
+     */
+    static String readBack(
+            byte[] bytes, org.apache.avro.Schema envelope, org.apache.avro.Schema probe, org.apache.avro.Schema measured)
             throws Exception {
         var event = new BinaryMessageDecoder<GenericRecord>(GenericData.get(), envelope).decode(bytes);
+        if ("MeasuredProbeEvent".equals(String.valueOf(event.get("event_type")))) {
+            var payload = new BinaryMessageDecoder<GenericRecord>(GenericData.get(), measured)
+                    .decode((ByteBuffer) event.get("payload"));
+            return "\tread ratio=" + payload.get("ratio") + " peak=" + payload.get("peak") + " low="
+                    + payload.get("low") + " maybe=" + payload.get("maybe");
+        }
         if (!"StreamingProbeEvent".equals(String.valueOf(event.get("event_type")))) {
             return "";
         }
