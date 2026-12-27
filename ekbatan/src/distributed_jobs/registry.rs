@@ -7,7 +7,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use db_scheduler::jdbc::{DataSource, JdbcCustomization};
+use db_scheduler::jdbc::{DataSource, JdbcCustomization, JdbcTaskRepository};
 use db_scheduler::repository::ScheduledExecutionsFilter;
 use db_scheduler::stats::{OpenTelemetryStatsRegistry, StatsRegistry};
 use db_scheduler::task::helper::{RecurringTask, Tasks};
@@ -17,6 +17,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use tracing::{error, info};
 
+use super::config::check_jobs_schema;
 use super::{
     DEFAULT_POLLING_INTERVAL, EKBATAN_HEARTBEAT_INTERVAL, ExecutionContext, IntoSchedule,
     JobsConfig, ManualScheduler, Schedule, Scheduler, SchedulerBuilder, SettableClock,
@@ -67,6 +68,8 @@ pub struct JobRegistry {
     /// The jobs that must have a row once started: all but those whose schedule is disabled,
     /// for which db-scheduler deliberately writes none.
     names_requiring_registration: Vec<String>,
+    /// The jobs table as the scheduler names it, for the messages.
+    table_name: String,
 }
 
 impl JobRegistry {
@@ -77,6 +80,7 @@ impl JobRegistry {
             poll_interval: DEFAULT_POLLING_INTERVAL,
             heartbeat_interval: EKBATAN_HEARTBEAT_INTERVAL,
             shutdown_max_wait: None,
+            schema: None,
             customizer: None,
         }
     }
@@ -101,7 +105,12 @@ impl JobRegistry {
     pub async fn start(&self) -> Result<(), Error> {
         log_start(&self.job_names);
         self.scheduler.start().await;
-        verify_every_job_registered(&self.scheduler, &self.names_requiring_registration).await
+        verify_every_job_registered(
+            &self.scheduler,
+            &self.names_requiring_registration,
+            &self.table_name,
+        )
+        .await
     }
 
     /// Stops polling, then waits for running jobs: up to `shutdown_max_wait` for them to end, then
@@ -144,6 +153,7 @@ pub struct ManualJobRegistry {
     scheduler: ManualScheduler,
     job_names: Vec<String>,
     names_requiring_registration: Vec<String>,
+    table_name: String,
 }
 
 impl ManualJobRegistry {
@@ -161,7 +171,12 @@ impl ManualJobRegistry {
     pub async fn start(&self) -> Result<(), Error> {
         log_start(&self.job_names);
         self.scheduler.start().await;
-        verify_every_job_registered(&self.scheduler, &self.names_requiring_registration).await
+        verify_every_job_registered(
+            &self.scheduler,
+            &self.names_requiring_registration,
+            &self.table_name,
+        )
+        .await
     }
 
     pub async fn stop(&self) {
@@ -195,7 +210,11 @@ fn java_list(names: &[String]) -> String {
 
 /// Java's `verifyEveryJobRegistered`. All executions are looked at, the picked ones too: a job
 /// that started running between `start()` and this check is registered.
-async fn verify_every_job_registered(scheduler: &Scheduler, names: &[String]) -> Result<(), Error> {
+async fn verify_every_job_registered(
+    scheduler: &Scheduler,
+    names: &[String],
+    table_name: &str,
+) -> Result<(), Error> {
     let all = ScheduledExecutionsFilter::all();
     let mut missing = Vec::new();
     for name in names {
@@ -205,8 +224,8 @@ async fn verify_every_job_registered(scheduler: &Scheduler, names: &[String]) ->
             .await
             .map_err(|e| {
                 Error::Unexpected(format!(
-                    "JobRegistry.start() could not verify that its jobs were registered. The \
-                     scheduler is running but may have no work: {} ({e})",
+                    "JobRegistry.start() could not verify that its jobs were registered in \
+                     {table_name}. The scheduler is running but may have no work: {} ({e})",
                     java_list(names)
                 ))
             })?;
@@ -219,7 +238,7 @@ async fn verify_every_job_registered(scheduler: &Scheduler, names: &[String]) ->
     }
     Err(Error::Unexpected(format!(
         "JobRegistry.start() completed but {} of {} job(s) were not registered: {}. db-scheduler \
-         logs the cause at ERROR during startup - usually a missing scheduled_tasks table, or a \
+         logs the cause at ERROR during startup - usually a missing {table_name} table, or a \
          database the jobs pool cannot write to. Those jobs would never run.",
         missing.len(),
         names.len(),
@@ -237,12 +256,15 @@ pub struct JobRegistryBuilder {
     poll_interval: Duration,
     heartbeat_interval: Duration,
     shutdown_max_wait: Option<Duration>,
+    schema: Option<String>,
     customizer: Option<Customizer>,
 }
 
 /// What both builds start from: the jobs, checked, as recurring tasks.
 struct Prepared {
     connection_provider: ConnectionProvider,
+    /// The jobs table as the scheduler names it: `scheduled_tasks`, or `<schema>.scheduled_tasks`.
+    table_name: String,
     job_names: Vec<String>,
     names_requiring_registration: Vec<String>,
     tasks: Vec<RecurringTask<()>>,
@@ -305,6 +327,20 @@ impl JobRegistryBuilder {
         self
     }
 
+    /// The schema the jobs table, `scheduled_tasks`, lives in (a database of its own on MySQL and
+    /// MariaDB): the scheduler then names it `<schema>.scheduled_tasks`. Left out, the table is
+    /// named without one and lives where the pool's connection points (PostgreSQL's
+    /// `search_path`, normally `public`; the database in the URL on MySQL and MariaDB). Set it
+    /// when several services share one database, so each one's jobs, Ekbatan's event jobs among
+    /// them, keep to a table of their own: otherwise each service's scheduler sees the others'
+    /// rows as tasks it doesn't know, and deletes them. 1 to 63 lowercase letters, digits or `_`,
+    /// not starting with a digit, checked when the registry is built. No effect on SQLite, where
+    /// the table is in the app's file. `jobs.schema` in a config file.
+    pub fn schema(mut self, schema: impl Into<String>) -> Self {
+        self.schema = Some(schema.into());
+        self
+    }
+
     /// Applies the `ekbatan.jobs` settings that are set.
     pub fn jobs_config(mut self, config: &JobsConfig) -> Self {
         if let Some(interval) = config.polling_interval {
@@ -315,6 +351,9 @@ impl JobRegistryBuilder {
         }
         if let Some(wait) = config.shutdown_max_wait {
             self.shutdown_max_wait = Some(wait);
+        }
+        if let Some(schema) = &config.schema {
+            self.schema = Some(schema.clone());
         }
         self
     }
@@ -340,6 +379,7 @@ impl JobRegistryBuilder {
     pub async fn build(self) -> Result<JobRegistry, Error> {
         let Prepared {
             connection_provider,
+            table_name,
             job_names,
             names_requiring_registration,
             tasks,
@@ -351,6 +391,7 @@ impl JobRegistryBuilder {
             builder = builder.start_task(task);
         }
         builder = builder
+            .table_name(table_name.clone())
             .threads(job_names.len())
             .heartbeat_interval(self.heartbeat_interval)
             .polling_interval(self.poll_interval)
@@ -366,6 +407,7 @@ impl JobRegistryBuilder {
             scheduler: builder.build().await?,
             job_names,
             names_requiring_registration,
+            table_name,
         })
     }
 
@@ -379,6 +421,7 @@ impl JobRegistryBuilder {
     pub async fn build_manual(self, clock: Arc<SettableClock>) -> Result<ManualJobRegistry, Error> {
         let Prepared {
             connection_provider,
+            table_name,
             job_names,
             names_requiring_registration,
             tasks,
@@ -390,6 +433,7 @@ impl JobRegistryBuilder {
             builder = builder.start_task(task);
         }
         let builder = builder
+            .table_name(table_name.clone())
             .threads(job_names.len())
             .heartbeat_interval(self.heartbeat_interval)
             .jdbc_customization(customization);
@@ -397,6 +441,7 @@ impl JobRegistryBuilder {
             scheduler: builder.build().await?,
             job_names,
             names_requiring_registration,
+            table_name,
         })
     }
 
@@ -463,12 +508,28 @@ impl JobRegistryBuilder {
                     .to_owned(),
             ));
         }
+        if let Some(schema) = &self.schema {
+            check_jobs_schema(schema)?;
+        }
+        let table_name = jobs_table(self.schema.as_deref(), connection_provider.dialect());
         Ok(Prepared {
             connection_provider,
+            table_name,
             job_names,
             names_requiring_registration,
             tasks,
         })
+    }
+}
+
+/// The jobs table as the scheduler names it: `<schema>.scheduled_tasks` with a schema, except on
+/// SQLite, whose table is in the app's file whatever the setting.
+fn jobs_table(schema: Option<&str>, dialect: Dialect) -> String {
+    match schema {
+        Some(schema) if dialect != Dialect::Sqlite => {
+            format!("{schema}.{}", JdbcTaskRepository::DEFAULT_TABLE_NAME)
+        }
+        _ => JdbcTaskRepository::DEFAULT_TABLE_NAME.to_owned(),
     }
 }
 

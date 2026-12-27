@@ -390,6 +390,7 @@ async fn the_jobs_config_applies_only_what_is_set() {
         polling_interval: Some(Duration::from_millis(500)),
         heartbeat_interval: None,
         shutdown_max_wait: Some(Duration::ZERO),
+        schema: None,
     };
     let (seen, _) = handed_over(builder().with_job(noop("a")).jobs_config(&config)).await;
     for expected in [
@@ -399,6 +400,115 @@ async fn the_jobs_config_applies_only_what_is_set() {
     ] {
         assert!(seen.contains(expected), "{expected}: {seen}");
     }
+}
+
+/// `jobs.schema`: the scheduler names the table `<schema>.scheduled_tasks` on PostgreSQL, MySQL
+/// and MariaDB, and plain `scheduled_tasks` when it is left out.
+#[tokio::test]
+async fn the_schema_names_the_jobs_table() {
+    let (seen, _) = handed_over(builder().with_job(noop("a"))).await;
+    assert!(seen.contains("table_name: \"scheduled_tasks\""), "{seen}");
+    for url in [NOWHERE_POSTGRES, NOWHERE_MYSQL, NOWHERE_MARIADB] {
+        let (seen, _) = handed_over(
+            JobRegistry::builder()
+                .connection_provider(nowhere_at(url))
+                .with_job(noop("a"))
+                .schema("orders_jobs"),
+        )
+        .await;
+        assert!(
+            seen.contains("table_name: \"orders_jobs.scheduled_tasks\""),
+            "{url}: {seen}"
+        );
+    }
+}
+
+/// From `ekbatan.jobs`, and, as for every jobs setting here, what the code sets after it wins.
+#[tokio::test]
+async fn the_jobs_config_sets_the_schema_and_code_after_it_wins() {
+    let config = JobsConfig {
+        schema: Some("orders_jobs".to_owned()),
+        ..JobsConfig::default()
+    };
+    let (seen, _) = handed_over(builder().with_job(noop("a")).jobs_config(&config)).await;
+    assert!(seen.contains("\"orders_jobs.scheduled_tasks\""), "{seen}");
+    let (seen, _) = handed_over(
+        builder()
+            .with_job(noop("a"))
+            .jobs_config(&config)
+            .schema("billing_jobs"),
+    )
+    .await;
+    assert!(seen.contains("\"billing_jobs.scheduled_tasks\""), "{seen}");
+    // a config that leaves it out leaves the code's schema alone
+    let (seen, _) = handed_over(
+        builder()
+            .with_job(noop("a"))
+            .schema("billing_jobs")
+            .jobs_config(&JobsConfig::default()),
+    )
+    .await;
+    assert!(seen.contains("\"billing_jobs.scheduled_tasks\""), "{seen}");
+}
+
+/// On SQLite the table is in the app's file: the setting changes nothing.
+#[tokio::test]
+async fn the_schema_has_no_effect_on_sqlite() {
+    let file = std::env::temp_dir().join(format!("jobs-schema-{}.db", std::process::id()));
+    let provider = ConnectionProvider::from_config(
+        &DataSourceConfig::from_url(&format!("sqlite://{}", file.display()), 1).unwrap(),
+    )
+    .unwrap();
+    let (seen, _) = handed_over(
+        JobRegistry::builder()
+            .connection_provider(provider)
+            .with_job(noop("a"))
+            .schema("orders_jobs"),
+    )
+    .await;
+    assert!(seen.contains("table_name: \"scheduled_tasks\""), "{seen}");
+    let _ = std::fs::remove_file(file);
+}
+
+/// The name rule, checked when the registry is built, whether the schema came from the code or
+/// from a `JobsConfig` made by hand: the same message as the event tables' `eventlog_schema`.
+#[tokio::test]
+async fn a_schema_outside_the_rule_is_refused_when_built() {
+    for bad in [
+        "Orders",
+        "orders-jobs",
+        "1x",
+        "",
+        "orders.jobs",
+        &"a".repeat(64),
+    ] {
+        let expected = format!(
+            "schema must be 1 to 63 lowercase letters, digits or underscores, not starting with \
+             a digit; got '{bad}'"
+        );
+        assert_eq!(
+            refused(builder().with_job(noop("a")).schema(bad)).await,
+            expected
+        );
+        let config = JobsConfig {
+            schema: Some(bad.to_owned()),
+            ..JobsConfig::default()
+        };
+        assert_eq!(
+            refused(builder().with_job(noop("a")).jobs_config(&config)).await,
+            expected
+        );
+    }
+    let manual = builder()
+        .with_job(noop("a"))
+        .schema("Orders")
+        .build_manual(Arc::new(SettableClock::new()))
+        .await;
+    assert!(
+        matches!(&manual, Err(Error::Config(m)) if m.ends_with("got 'Orders'")),
+        "{:?}",
+        manual.err()
+    );
 }
 
 /// ekbatan-py's `test_the_default_is_one_worker_per_registered_job`: a recurring job is one

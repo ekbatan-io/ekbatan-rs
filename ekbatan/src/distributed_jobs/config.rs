@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::persistence::eventlog::is_schema_name;
 use crate::{Error, canonical_key};
 
 /// `ekbatan.jobs`: Java's `JobsConfig`. Durations are ISO-8601 text, as Java's
@@ -14,6 +15,14 @@ pub struct JobsConfig {
     pub polling_interval: Option<Duration>,
     pub heartbeat_interval: Option<Duration>,
     pub shutdown_max_wait: Option<Duration>,
+    /// The schema the jobs table (`scheduled_tasks`) lives in, a database of its own on MySQL and
+    /// MariaDB: `jobs.schema` in a config file. Left out, the table is named without one and
+    /// lives where the jobs pool's connection points (PostgreSQL's `search_path`, normally
+    /// `public`; the database in the URL on MySQL and MariaDB). Set it when several services share
+    /// one database, so each one's jobs keep to a table of their own. 1 to 63 lowercase letters,
+    /// digits or `_`, not starting with a digit. No effect on SQLite, where the table is in the
+    /// app's file.
+    pub schema: Option<String>,
 }
 
 impl JobsConfig {
@@ -26,6 +35,10 @@ impl JobsConfig {
         let mut config = JobsConfig::default();
         for (key, value) in map {
             let name = canonical_key(key);
+            if name == "schema" {
+                config.schema = schema_from_value(value)?;
+                continue;
+            }
             let (slot, property, positive) = match name.as_str() {
                 "pollingInterval" => (
                     &mut config.polling_interval,
@@ -45,7 +58,7 @@ impl JobsConfig {
                 _ => {
                     return Err(Error::Config(format!(
                         "ekbatan.jobs.{key} means nothing here; known keys: polling_interval, \
-                         heartbeat_interval, shutdown_max_wait"
+                         heartbeat_interval, shutdown_max_wait, schema"
                     )));
                 }
             };
@@ -78,6 +91,36 @@ impl JobsConfig {
             *slot = non_negative(nanos);
         }
         Ok(config)
+    }
+}
+
+/// The name rule of `schema`, the same as the event tables' `eventlog_schema` and the same in Java
+/// and Python: 1 to 63 lowercase letters, digits or `_`, not starting with a digit (63 is
+/// PostgreSQL's limit; MySQL's is 64).
+pub(crate) fn check_jobs_schema(name: &str) -> Result<(), Error> {
+    if is_schema_name(name) {
+        Ok(())
+    } else {
+        Err(Error::Config(format!(
+            "schema must be {SCHEMA_RULE}; got '{name}'"
+        )))
+    }
+}
+
+const SCHEMA_RULE: &str =
+    "1 to 63 lowercase letters, digits or underscores, not starting with a digit";
+
+/// `ekbatan.jobs.schema` as a config file gives it: text keeping the name rule, or null for unset.
+fn schema_from_value(value: &Value) -> Result<Option<String>, Error> {
+    match value {
+        Value::Null => Ok(None),
+        Value::String(name) if is_schema_name(name) => Ok(Some(name.clone())),
+        Value::String(name) => Err(Error::Config(format!(
+            "ekbatan.jobs.schema must be {SCHEMA_RULE}; got '{name}'"
+        ))),
+        other => Err(Error::Config(format!(
+            "ekbatan.jobs.schema must be {SCHEMA_RULE}; got {other}"
+        ))),
     }
 }
 
@@ -486,6 +529,54 @@ mod tests {
     fn an_unknown_property_fails_fast() {
         let error = read(json!({"pollingInterval": "PT5S", "notARealField": "x"})).unwrap_err();
         assert!(error.contains("notARealField"), "{error}");
+    }
+
+    #[test]
+    fn the_schema_reads_beside_the_other_keys_and_null_is_unset() {
+        // one word, so its snake, kebab and camel spellings are the same
+        let config = read(json!({"schema": "orders_jobs", "polling-interval": "PT5S"})).unwrap();
+        assert_eq!(config.schema.as_deref(), Some("orders_jobs"));
+        assert_eq!(config.polling_interval, Some(Duration::from_secs(5)));
+        assert_eq!(read(json!({"schema": null})).unwrap().schema, None);
+        assert_eq!(read(json!({})).unwrap().schema, None);
+    }
+
+    #[test]
+    fn a_schema_outside_the_rule_is_refused_naming_the_key() {
+        let rule = "1 to 63 lowercase letters, digits or underscores, not starting with a digit";
+        for bad in [
+            "Orders",
+            "orders-jobs",
+            "1x",
+            "",
+            "orders.jobs",
+            &"a".repeat(64),
+        ] {
+            assert_eq!(
+                read(json!({ "schema": bad })).unwrap_err(),
+                format!("invalid configuration: ekbatan.jobs.schema must be {rule}; got '{bad}'")
+            );
+        }
+        assert_eq!(
+            read(json!({"schema": 5})).unwrap_err(),
+            format!("invalid configuration: ekbatan.jobs.schema must be {rule}; got 5")
+        );
+        for good in ["orders_jobs", "_jobs", "j1", &"a".repeat(63)] {
+            assert_eq!(
+                read(json!({ "schema": good })).unwrap().schema.as_deref(),
+                Some(good)
+            );
+        }
+    }
+
+    #[test]
+    fn the_code_path_message_has_no_key() {
+        assert_eq!(
+            check_jobs_schema("Orders").unwrap_err().to_string(),
+            "invalid configuration: schema must be 1 to 63 lowercase letters, digits or \
+             underscores, not starting with a digit; got 'Orders'"
+        );
+        check_jobs_schema("orders_jobs").unwrap();
     }
 
     #[test]

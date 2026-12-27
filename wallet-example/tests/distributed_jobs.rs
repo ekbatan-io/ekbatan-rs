@@ -825,8 +825,8 @@ async fn start_fails_when_it_cannot_check_the_rows(env: &Env) {
     };
     assert!(
         message.starts_with(
-            "JobRegistry.start() could not verify that its jobs were registered. The scheduler \
-             is running but may have no work: [unregistered-1] ("
+            "JobRegistry.start() could not verify that its jobs were registered in \
+             scheduled_tasks. The scheduler is running but may have no work: [unregistered-1] ("
         ),
         "{message}"
     );

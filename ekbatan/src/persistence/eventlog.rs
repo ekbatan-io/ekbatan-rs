@@ -37,12 +37,7 @@ const TABLES: [&str; 2] = ["events", "event_notifications"];
 /// unquoted and Ekbatan's queries quoted, so `Orders` would be created as `orders` on PostgreSQL
 /// and then not found.
 pub(crate) fn check_eventlog_schema(name: &str) -> Result<(), Error> {
-    let fits = (1..=63).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && !name.as_bytes()[0].is_ascii_digit();
-    if fits {
+    if is_schema_name(name) {
         Ok(())
     } else {
         Err(Error::Config(format!(
@@ -50,6 +45,16 @@ pub(crate) fn check_eventlog_schema(name: &str) -> Result<(), Error> {
              starting with a digit; got '{name}'"
         )))
     }
+}
+
+/// Whether `name` keeps the name rule above: 1 to 63 lowercase letters, digits and `_`, not
+/// starting with a digit. The jobs table's schema (`jobs.schema`) keeps the same rule.
+pub(crate) fn is_schema_name(name: &str) -> bool {
+    (1..=63).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !name.as_bytes()[0].is_ascii_digit()
 }
 
 /// One of Ekbatan's queries on the event tables, with the tables in `schema`.
