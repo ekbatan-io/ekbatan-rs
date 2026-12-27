@@ -44,7 +44,7 @@ Where the runs came from:
 | 24 | Java, Python | The next release | To decide |
 | 25 | Java | 1.3.2 waits on Sonatype | The user's to publish |
 | 26 | Java, Python | Time zone names never travel | **Done** as a docs line (types pages) |
-| 27 | Java | Quarkus and Micronaut: the other starter beans clash with an app's own bean | Open (found 2026-12-27) |
+| 27 | Java | Quarkus and Micronaut: the other starter beans clash with an app's own bean | **Done** (user's yes 2026-12-27), except Quarkus's two event jobs, documented |
 | 28 | Java | The Avro transform refuses any event holding NaN or Infinity, Java's own too | Open (found 2026-12-27) |
 | 29 | Java | The Protobuf transform writes `0.0` for a number that is missing | Open (found 2026-12-27) |
 | 30 | Java | One PostgreSQL time-zone test fails now and then (539 vs 540 minutes) | Open (found 2026-12-27) |
@@ -368,6 +368,14 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
   `@DefaultBean`). The starters' other beans (Clock, JsonMapper, ActionExecutor, the jobs
   connection and others) still clash; Spring's give way.
 - **Recommendation:** the same one-line change on each, with a test each.
+- **Done 2026-12-27** (user said yes; Java, uncommitted). A run first proved every clash: Micronaut
+  12 of 12 ("Multiple possible bean candidates"), Quarkus 12 of 12 (app won't build). Now Micronaut
+  lets an app replace all 12 (10 `@Secondary`, the two event jobs `@Requires(missingBeans=...)` so the
+  replaced one disappears, as in Spring). Quarkus lets an app replace 10 (`@DefaultBean`). Its two
+  event jobs are kept as they were: with `@DefaultBean`, any job of the app's own made Quarkus drop
+  both from the job list and no events were handled (run). A test guards it and the Quarkus page says
+  so. Tests: Micronaut 78/78, Quarkus 69/69, Spring 53/53, DI integration 8/8, 20/20, 32/32; Quarkus and
+  Micronaut examples 5/5 each. Docs: step "Replace one of Ekbatan's beans" on both wiring pages.
 
 ## 28. Java's Avro transform refuses events holding NaN or Infinity
 
