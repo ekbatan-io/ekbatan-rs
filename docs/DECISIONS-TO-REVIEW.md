@@ -3192,3 +3192,34 @@ docs/JOBS-SCHEMA-LEDGER.md is the spec; these are the calls it left to the Rust 
    and `RENAME TABLE` on MySQL and MariaDB keep the row (its `version` goes on, 7 -> 11) and the
    job runs on; and on MySQL and MariaDB a login with only its own database can't start the jobs
    in `orders_jobs` until it has the docs' `GRANT ... ON orders_jobs.*`.
+
+## Avro follows Protobuf (2026-12-27, Java's Avro transform)
+
+docs/AVRO-FOLLOWS-PROTOBUF-LEDGER.md is the spec and holds every run; these are the calls it left
+open.
+
+1. **The exact text, not the plain form.** A number in a `string` field gets the text it was
+   written with. Jackson's tree keeps only the value, and `BigDecimal.toString()` would have given
+   `1E+5` for `1e5`, `1E-7` for PostgreSQL's `0.0000001`, `1.0E+10` for `1.0E10` and `0` for `-0`,
+   where Protobuf keeps each as written. So the transform reads the payload tree with a small
+   reader of its own (`WrittenNumbers`, a Jackson module for `JsonNode`) whose number nodes keep
+   their text; all else is read as Jackson reads a tree (same number types, last duplicate key
+   wins, same 1,000-character number limit). The existing Avro fixture comes out byte for byte the
+   same. Not taken: the plain form, which the brief allowed only if matching meant big work.
+2. **A union prefers the branch that takes the value as it is**, before the existing key-count
+   rule. Only the two new conversions count as changing the value (a number into `string`, NaN or
+   Infinity text into `double`/`float`); the older ones (text into a decimal or a timestamp) rank
+   as before, so a union of `string` and `decimal` holding text still ties and warns, as it did.
+3. **Kept strict, as the brief's survey rule says:** a number in an `enum` or a `uuid` string, and
+   a boolean in a `string`, still fail (Protobuf takes an enum number and `true` as `"true"`). The
+   error for other text in a `double` now names the three texts it takes.
+4. **The real Debezium test's event is shared**, so `unlimitedDecimal` (300 decimal places) and
+   `notANumber` (NaN) were added to `WalletAwkwardEvent` in the common module and to its
+   `values()`. The JSON test therefore compares them too, and the Protobuf test's `.proto` got the
+   same two fields, so both binary formats are shown to deliver the same text. All three tests ran.
+5. **A new fixture folder, `avro-text/`**, with its own input `payload-text.json`, rather than
+   changing `avro/`, which keeps proving the `decimal` path. Written by ekbatan-py's
+   exact-numbers probe (a second test method), run in a throwaway copy of the Java working tree.
+6. **The docs say "Java's next release"**, not a number: which number comes next is item 24.
+7. **The survey found one silent loss** (S.6, S.7: `1.5` in an Avro `int` becomes `1`). Not
+   changed, per the brief; added as open item 32.

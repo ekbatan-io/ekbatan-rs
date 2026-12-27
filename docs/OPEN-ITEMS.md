@@ -45,13 +45,16 @@ Where the runs came from:
 | 25 | Java | 1.3.2 waits on Sonatype | The user's to publish |
 | 26 | Java, Python | Time zone names never travel | **Done** as a docs line (types pages) |
 | 27 | Java | Quarkus and Micronaut: the other starter beans clash with an app's own bean | **Done** (user's yes 2026-12-27), except Quarkus's two event jobs, documented |
-| 28 | Java | The Avro transform refuses any event holding NaN or Infinity, Java's own too | Open (found 2026-12-27) |
-| 29 | Java | The Protobuf transform writes `0.0` for a number that is missing | Open (found 2026-12-27) |
+| 28 | Java | The Avro transform refuses any event holding NaN or Infinity, Java's own too | **Done** (Java, uncommitted): takes `"NaN"`, `"Infinity"`, `"-Infinity"` as Protobuf does |
+| 29 | Java | The Protobuf transform writes `0.0` for a number that is missing | **Done** as docs: `optional` or `DoubleValue` keeps it missing (run); no code change |
 | 30 | Java | One PostgreSQL time-zone test fails now and then (539 vs 540 minutes) | Open (found 2026-12-27) |
 | 31 | Python | Cron days that depend on leap years are not found after 2099 (croniter's years end there) | Documented (found 2026-12-27) |
+| 32 | Java | The Avro transform cuts `1.5` to `1` in an `int` or `long` field, without an error; Protobuf refuses it | Open (found 2026-12-27) |
 
 Decided and therefore not in the list: worry 4 (nothing deletes old event rows) is left as it is
-(user, 2026-12-25); the jobs do not filter by `namespace` (user chose docs only, 2026-12-26).
+(user, 2026-12-25); the jobs do not filter by `namespace` (user chose docs only, 2026-12-26);
+Avro's `string` field takes a number's text, like Protobuf (user, 2026-12-27; built, see
+`AVRO-FOLLOWS-PROTOBUF-LEDGER.md`).
 
 ---
 
@@ -384,6 +387,12 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
   Protobuf carries them. Found by the Rust helper's run (item 2).
 - **Recommendation:** check whether Avro's `double` can carry them (it can hold NaN as a binary
   value) and make the transform pass them; otherwise document it on the types page.
+- **Done 2026-12-27** (user: "follow the protobuf model"; Java, uncommitted). The Avro transform
+  takes exactly the texts Protobuf takes in a `double` or `float`: `"NaN"`, `"Infinity"`,
+  `"-Infinity"`. Other spellings (`"nan"`, `"+Infinity"`, `"Inf"`, ...) are refused by both (run:
+  `scripts/java-checks/avro-follows-protobuf/run.sh`). Proven end to end in the real Debezium test
+  and by the Python and Rust readers (EKB-0659, EKB-0278). Docs in all three ports say it arrives
+  with Java's next release. Ledger: `AVRO-FOLLOWS-PROTOBUF-LEDGER.md`.
 
 ## 29. Java's Protobuf transform writes `0.0` for a missing number
 
@@ -392,6 +401,11 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
   helper's run. It may come from Protobuf itself (a plain `double` field has no "missing").
 - **Recommendation:** check by a run with `optional double` in the schema; if that keeps it
   missing, say so in the docs; if not, fix the transform.
+- **Done 2026-12-27, docs only.** Run (twin check cases 29.1-29.9): with `optional double` and
+  with `google.protobuf.DoubleValue`, a `null` and a left-out field both arrive as not set; a set
+  `0` stays set. Only a plain `double` turns `null` into `0.0`, proto3's own rule for a field
+  without presence. The Protobuf docs in all three ports now say: a number that can be null needs
+  `optional` (or a wrapper type). No change to the transform.
 
 ## 30. A Java PostgreSQL time-zone test fails now and then
 
@@ -404,3 +418,19 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
 - **What:** a February day that depends on leap years (`L`, the last day) is not found after 2099,
   because croniter's years stop there. Java goes on. Documented in `PORTING.md`.
 - **Recommendation:** leave it documented.
+
+## 32. Java's Avro transform cuts a fraction off in a whole-number field
+
+- **Who is wrong / what is lost:** Java's Avro transform. A payload number with a fraction in an
+  Avro `int` or `long` field is cut without an error: `1.5` arrives as `1`, `2.5` as `2`. The
+  Protobuf transform refuses it ("Not an int32 value: 1.5"). Jackson's `canConvertToInt` checks
+  only the range, and `intValue()` then drops the fraction. `1.0` and `1e2` are whole and fine in
+  both.
+- **How we know:** the twin check's survey, cases S.6 and S.7
+  (`scripts/java-checks/avro-follows-protobuf/run.sh`, `AVRO-FOLLOWS-PROTOBUF-LEDGER.md`).
+  Ekbatan's writers never put a fraction in a whole-number field of the same event, so it needs a
+  schema that disagrees with the event class.
+- **Options:** (a) refuse it, naming the field, as Protobuf does and as the transform already
+  refuses a number too big for the field; (b) leave it and document it.
+- **Recommendation:** (a): the transform's own rule is that a value that doesn't fit fails.
+
