@@ -14,6 +14,7 @@ today. Each row is settled by a run.
 | 9 | delete the one upgrading note | done | see below | EKB-0266 |
 | 14 | Pulsar: expected to work, not tested | nothing to change in Rust | see below | EKB-0267 |
 | 21 | worry 5 marked fixed | done | see below | EKB-0267 |
+| 10 (Rust) | number fields read text as Jackson does (coordinator's follow-up) | done | see below | EKB-0268, EKB-0269 |
 
 Item 11 was done first: it changes the lockfile, so every later run builds on it once.
 
@@ -127,3 +128,28 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
   was built (a time limit per handler call, `PT1M` unless set, a switch, a handler's own
   `timeout()`), that runs prove it in each port and the twin lines agree, the commits per port, and
   points at `docs/HANDLER-TIMEOUT-LEDGER.md`; the worry as raised stays below it, as worry 1 does.
+
+## Follow-up: number fields read text as Jackson does
+
+Asked by the coordinator on 2026-12-27: the user's rule for item 10 is "match Java"; ekbatan-py
+did it in EKB-0646 (f1721112), checked against 270 answers from Jackson 3.1.8.
+
+- **Built:** `ekbatan::json::number` (it replaces item 2's `float` module), put by
+  `#[model_event]` and `#[action_params]` on `i8` to `i128`, `u8` to `u128`, `f32`, `f64`,
+  `Decimal` and their `Option`s. It writes as before (NaN and the infinities as Java's text) and
+  reads what Jackson reads into the Java twin: text holding a number, a whole-number field
+  cutting a fraction toward zero, each Java type's own range rule at the edges, NaN texts for
+  doubles, empty text and `"null"` as no value.
+- **Inputs:** ekbatan-py's 54 values and its recorded answers (copied as
+  `ekbatan/tests/fixtures/python.jackson-numbers.txt`), plus 103 values for Rust's types (range
+  edges, fractions at the edges, other digits, `"null"`, double rounding), read by Jackson into
+  all 14 of Java's number types in the throwaway clone (`scripts/numbers-twins/run.sh`): 2,198
+  answers. The fresh run gives the same 270 answers ekbatan-py recorded.
+- **Proof** (`ekbatan/tests/java_numbers.rs`): 4,082 reads (26 Rust types, 157 values) all give
+  Jackson's answer, 103 of them different on purpose (byte wraps 12, `-0.0` 4, no value in a
+  bare field 35, 28 digits 52); ekbatan-py's recording: 324 reads, all Jackson's. The floats
+  twin's known differences shrank from 11 to 1 (the number `-0.0`). With the macro's line
+  switched off, 1,040 of the 4,082 and 84 of the 324 differ.
+- **Also checked:** the library's unit tests (316), the Java-shape tests, and the wallet example's
+  event tests on all four databases (exact numbers, exact event JSON, events twins, float events,
+  hand-written event, local event handler, durations, streaming twins).

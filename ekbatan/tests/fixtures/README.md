@@ -27,6 +27,20 @@ Recorded from Java Ekbatan's default Jackson 3 mapper, by the ekbatan-py parity 
     from that text.
 - `python.durations.txt`: the same run: what ekbatan-py read from this port's text, as its
   handler reads an event, in microseconds.
+- `java.floats.txt`: from `scripts/floats-twins/run.sh --record` (Java Ekbatan af8bc16), read by
+  `tests/java_floats.rs`: what Jackson wrote for a `double`, `Double`, `float` and `Float` (NaN and
+  the infinities among them, and 4,000 values by their bits), what it read from
+  `scripts/floats-twins/inputs.txt`, and what it read from this port's text.
+- `python.floats.txt`: the same run: what ekbatan-py wrote for its doubles, and read from this
+  port's text.
+- `java.numbers.txt`: from `scripts/numbers-twins/run.sh --record` (Java Ekbatan af8bc16, Jackson
+  3.1.8, JDK 25.0.1), read by `tests/java_numbers.rs`: `PROBE <field> <value> <result>`, what
+  Jackson read from each value of `scripts/numbers-twins/inputs.txt` into each of Java's 14
+  number types, the way Ekbatan's handler reads an event; `WHY` lines give each refusal's
+  exception; `DIGITS` lines the Unicode digits Java's `Character.digit` reads.
+- `python.jackson-numbers.txt`: ekbatan-py's `tests/fixtures/number_text/java.out` (EKB-0646,
+  commit f1721112), copied unchanged: Jackson 3.1.8 reading its 54 values into `long`, `Long`,
+  `double`, `Double` and `BigDecimal`, recorded by ekbatan-py's own probe.
 
 Config files (`tests/config.rs`):
 

@@ -3134,3 +3134,25 @@ waits, nested placeholders, and the largest version.
    part. A type's own message (rust_decimal's, uuid's, an app's `try_from`) is left out, as it
    may quote the value: `amount: holds a number its type refuses`. Jackson's `treeToValue`
    quotes the value; not copied, as `action_params` is whatever an action was given.
+8. **Settled by the coordinator, 2026-12-27 (the user's rule for item 10, "match Java"): a number
+   field reads text as Jackson does.** This replaces decision 2's "other text is refused" and
+   decision 1's `float` module: one module, `ekbatan::json::number`, which the macros put on every
+   number type (`i8` to `i128`, `u8` to `u128`, `f32`, `f64`, `Decimal`) and their `Option`s. Each
+   reads as Jackson reads its Java twin (`i8` `byte`, `i16` `short`, `i32` `int`, `i64` `long`,
+   `f32` `float`, `f64` `double`, `Decimal` `BigDecimal`; an `Option` the boxed type); `i128` and
+   the unsigned types have no twin and read as a `BigInteger`, within their range. Checked on
+   4,082 reads and on ekbatan-py's 270 recorded answers (`tests/java_numbers.rs`). Not taken: a
+   module per kind (`float`, `whole`, `decimal`), three names for one rule.
+9. **Kept different from Jackson, on purpose:** Java's `byte` reads 128 to 255 as -128 to -1
+   (Jackson allows an unsigned byte); an `i8` refuses them, as the number would change, and `u8`
+   holds them. The number `-0.0` keeps its sign in an `f64` (decision 3; Python keeps it too). A
+   bare `i128`, unsigned or `Decimal` field refuses null and empty text, where Java's `BigInteger`
+   and `BigDecimal` take them as null: the Rust field can't be empty, like Java's primitives.
+10. **The unsigned types and `i128` read text as a `BigInteger` does: 0-9 only**, where Java's
+    `byte` to `long` take any Unicode digit (`"\u0665"` is 5, from `Character.digit`, table
+    recorded from JDK 25). One rule for every type without a Java twin. Not taken: Unicode digits
+    for `u8` to `u32` (as `long` would) but not `u64`, which would split one family in two.
+11. **The macros now see a type a `macro_rules!` passed in** (`$ty:ty` arrives wrapped in an
+    invisible group, and was not recognised, so such a field kept serde's shape, for every
+    Java shape, not just numbers). Found because the numbers twin declares its 26 holders with a
+    `macro_rules!`.
