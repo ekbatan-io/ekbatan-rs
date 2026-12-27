@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use ekbatan_action_event::avro::{apache_avro, read_avro_payload};
-use ekbatan_action_event::{ActionEvent, JsonObject, MessageOptions};
+use ekbatan_action_event::{ActionEvent, JsonObject, MessageOptions, tree_to_value};
 use prost::Message;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
@@ -32,6 +32,24 @@ fn read_json(value: &[u8]) -> Result<Option<ActionEvent<JsonObject>>> {
         return Ok(None); // an action that emitted no event
     }
     Ok(Some(event))
+}
+
+/// The page's "Your own type" example.
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WalletCreated {
+    owner_id: uuid::Uuid,
+    currency: String,
+    initial_balance: rust_decimal::Decimal,
+}
+
+fn wallet_created(
+    event: &ActionEvent<JsonObject>,
+) -> std::result::Result<Option<WalletCreated>, ekbatan_action_event::Error> {
+    match (event.event_type.as_deref(), &event.payload) {
+        (Some("WalletCreatedEvent"), Some(payload)) => Ok(Some(tree_to_value(payload)?)),
+        _ => Ok(None),
+    }
 }
 
 /// The page's Avro example's payload type: `wallet.avro.TestEvent` here.
@@ -96,6 +114,27 @@ fn the_json_example_reads_debezium_s_messages() {
     let update = br#"{"op":"u","after":{}}"#;
     assert!(read_json(update).unwrap().is_none());
     assert!(read_json(b"not json").is_err());
+}
+
+#[test]
+fn the_own_type_example_reads_debezium_s_messages() {
+    // The MySQL rows were recorded when the event log used MySQL's `JSON` type (before
+    // EKB-0225), which keeps a number as a double.
+    for (db, balance) in [("pg", "1.50"), ("mysql", "1.5")] {
+        let text = String::from_utf8(fixture(&format!("debezium/{db}.jsonl"))).unwrap();
+        let created: Vec<WalletCreated> = text
+            .lines()
+            .filter_map(|line| read_json(line.as_bytes()).unwrap())
+            .filter_map(|event| wallet_created(&event).unwrap())
+            .collect();
+        assert_eq!(created.len(), 1, "{db}");
+        assert_eq!(
+            created[0].owner_id.to_string(),
+            "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+        );
+        assert_eq!(created[0].currency, "EUR");
+        assert_eq!(created[0].initial_balance.to_string(), balance, "{db}");
+    }
 }
 
 #[test]

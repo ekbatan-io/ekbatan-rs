@@ -15,11 +15,17 @@
 //! A value the typed fields cannot hold (an id that is not a UUID, `action_params` that is not
 //! a JSON object, a time outside the years a date holds) is refused with an [`Error`] that names
 //! the field and never repeats what it holds: `action_params` is whatever an action was given.
+//!
+//! [`tree_to_value`] turns a JSON payload, or the `action_params` from any of the three, into a
+//! type of the app's own, every number as it was written.
 
 use std::fmt;
 
 use chrono::{DateTime, Utc};
+use serde::de::DeserializeOwned;
+use serde_json::error::Category;
 use serde_json::{Map, Value};
+use serde_path_to_error::Segment;
 use uuid::Uuid;
 
 #[cfg(feature = "avro")]
@@ -335,4 +341,147 @@ pub(crate) fn outside_the_years(column: &str) -> Error {
     Error::new(format!(
         "{column} is outside the years a date can hold here, about 262,000 years either side of year 0"
     ))
+}
+
+/// Turns a JSON object the readers hand over, an event's `payload` or its `action_params`, into a
+/// type of the app's own: Jackson's `treeToValue`, as a Java consumer calls it
+/// (`mapper.treeToValue(event.payload(), Deposited.class)`).
+///
+/// ```
+/// # use ekbatan_action_event::{JsonObject, tree_to_value};
+/// #[derive(serde::Deserialize)]
+/// struct Deposited {
+///     amount: rust_decimal::Decimal,
+/// }
+///
+/// let payload: JsonObject =
+///     serde_json::from_str(r#"{"amount":12345678901234567890123456790}"#).unwrap();
+/// let event: Deposited = tree_to_value(&payload).unwrap();
+/// assert_eq!(event.amount.to_string(), "12345678901234567890123456790");
+/// ```
+///
+/// The object is read from its text, so each number reaches the type as it was written: a whole
+/// number past 64 bits into a `Decimal`, and any number into serde_json's `Number`, which keeps
+/// every digit. `serde_json::from_value` refuses a whole number past 64 bits for every type but
+/// `u128`, `i128` and `Number`.
+///
+/// # Errors
+///
+/// When the object does not fit the type. The error names the field and the kind of value it
+/// holds, and what the field takes when serde says it; it never repeats the value, which may be
+/// anything an action was given.
+pub fn tree_to_value<T: DeserializeOwned>(tree: &JsonObject) -> Result<T, Error> {
+    let text = serde_json::to_string(tree)
+        .map_err(|_| Error::new("the object could not be written as JSON text"))?;
+    let mut deserializer = serde_json::Deserializer::from_str(&text);
+    serde_path_to_error::deserialize(&mut deserializer).map_err(|error| refusal(tree, &error))
+}
+
+/// [`tree_to_value`]'s error: serde's own message where it holds no value (a missing field, a
+/// list's length), and otherwise the field, the kind of value it holds and what it takes.
+fn refusal(tree: &JsonObject, error: &serde_path_to_error::Error<serde_json::Error>) -> Error {
+    let inner = error.inner();
+    let full = inner.to_string();
+    let message = full
+        .strip_suffix(&format!(
+            " at line {} column {}",
+            inner.line(),
+            inner.column()
+        ))
+        .unwrap_or(&full);
+    // serde_json hands a number to a type that reads it whole (`Decimal`) under a key of its
+    // own, which is no field of the app's.
+    let segments: Vec<&Segment> = error
+        .path()
+        .iter()
+        .filter(|segment| !matches!(segment, Segment::Map { key } if key == NUMBER_KEY))
+        .collect();
+    let path = shown_path(&segments);
+    let at = |what: &str| {
+        if path.is_empty() {
+            what.to_owned()
+        } else {
+            format!("{path}: {what}")
+        }
+    };
+    if inner.classify() != Category::Data
+        || [
+            "missing field `",
+            "unknown field `",
+            "duplicate field `",
+            "invalid length ",
+        ]
+        .iter()
+        .any(|start| message.starts_with(start))
+    {
+        return Error::new(at(message));
+    }
+    let kind = value_at(tree, &segments).map_or("a value", json_kind_noun);
+    let takes = ["invalid type: ", "invalid value: ", "unknown variant `"]
+        .iter()
+        .any(|start| message.starts_with(start))
+        .then(|| message.rsplit_once(", expected ").map(|(_, takes)| takes))
+        .flatten();
+    Error::new(at(&match takes {
+        Some(takes) => format!("holds {kind}, where it takes {takes}"),
+        None => format!("holds {kind} its type refuses"),
+    }))
+}
+
+/// The key serde_json gives a number under, with `arbitrary_precision`, to a type that asks for
+/// any value.
+const NUMBER_KEY: &str = "$serde_json::private::Number";
+
+/// A field's path as serde_path_to_error writes it: `items[1].amount`.
+fn shown_path(segments: &[&Segment]) -> String {
+    let mut path = String::new();
+    for segment in segments {
+        match segment {
+            Segment::Seq { index } => path.push_str(&format!("[{index}]")),
+            Segment::Map { key: name } | Segment::Enum { variant: name } => {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(name);
+            }
+            Segment::Unknown => {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push('?');
+            }
+        }
+    }
+    path
+}
+
+/// The value at a path in the object, as far as the path can be followed.
+fn value_at<'a>(tree: &'a JsonObject, segments: &[&Segment]) -> Option<&'a Value> {
+    let mut segments = segments.iter().copied();
+    let mut value = match segments.next()? {
+        Segment::Map { key } | Segment::Enum { variant: key } => tree.get(key)?,
+        _ => return None,
+    };
+    for segment in segments {
+        value = match (segment, value) {
+            (Segment::Map { key } | Segment::Enum { variant: key }, Value::Object(object)) => {
+                object.get(key)?
+            }
+            (Segment::Seq { index }, Value::Array(items)) => items.get(*index)?,
+            _ => return None,
+        };
+    }
+    Some(value)
+}
+
+/// A JSON value's kind, as the subject of "holds".
+fn json_kind_noun(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "text",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
+    }
 }

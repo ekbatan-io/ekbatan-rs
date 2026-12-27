@@ -9,7 +9,7 @@ today. Each row is settled by a run.
 |---|---|---|---|---|
 | 11 | serde off the withdrawn 1.0.229 | done | see below | EKB-0260 |
 | 2 | NaN and Infinity as Java writes them | done | see below | EKB-0261..0263 |
-| 4 | a payload read into the app's own type, exactly | | | |
+| 4 | a payload read into the app's own type, exactly | done | see below | EKB-0264 |
 | 8 | "Types across ports" page | | | |
 | 9 | delete the one upgrading note | | | |
 | 14 | Pulsar: expected to work, not tested | | | |
@@ -66,3 +66,22 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
   transform refuses with another message ("is null but the schema declares DOUBLE"), and its
   Protobuf transform writes `0.0` for every one of them without a word: a Java consumer reads
   `ratio=0.0 peak=0.0 low=0.0 maybe=null`.
+
+## 4. The payload into the app's own type
+
+- **Built:** `ekbatan_action_event::tree_to_value::<T>(&JsonObject)`, named after Jackson's
+  `treeToValue`, which Java's consumers call (Java's readers have no method of their own). It reads
+  the object from its text, so no number passes through a fixed-size integer on the way. Its error
+  names the field (`items[1].amount`) and the kind of value, never the value.
+- **Proof** (`ekbatan-action-event/tests/tree_to_value.rs`, 5 tests):
+  - `serde_json::from_value` refuses `12345678901234567890123456790` for a `Decimal` ("invalid
+    type: integer ... as u128, expected a Decimal"); `tree_to_value` reads it into a `Decimal`, a
+    `u128`, an `i128` (negative), an `Option<Decimal>`, and 50 decimals into a `Number`;
+  - the same from a JSON row (objects, and Debezium's text columns), from Java's Avro message and
+    from Java's Protobuf message (`fixtures/streaming/exact-numbers`, their `action_params` given
+    the number);
+  - 8 refusals, each naming the field and never holding the value (a password-like text, an
+    11-digit number); one is a type's own message (rust_decimal on `1e40`), replaced by the kind.
+- **Docs:** the streaming page and its website twin have a "Your own type" section, its code run
+  by `docs_examples.rs` on Debezium's PostgreSQL and MySQL messages; the consuming-events guide
+  names it.

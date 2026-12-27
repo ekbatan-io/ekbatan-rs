@@ -3121,3 +3121,16 @@ waits, nested placeholders, and the largest version.
    (`e2e.sh`)**: Java's Avro transform refuses the event (Avro has no text for NaN, and its
    double field takes only a number), which would stop that run's connector. The twin records
    the refusal and its message.
+6. **The payload-to-type function is `ekbatan_action_event::tree_to_value`, a free function on a
+   `JsonObject`.** Java's `ActionEvent` readers have no such method: a Java consumer calls
+   Jackson's `mapper.treeToValue(event.payload(), Deposited.class)` (Java's `ActionEventTest`,
+   and the local handler's `objectMapper.treeToValue`), so the name is that call's. A free
+   function, like Jackson's, reads `action_params` from all three readers as well as a JSON
+   payload. Not taken: a method on `ActionEvent<JsonObject>`, which would cover only the JSON
+   payload.
+7. **`tree_to_value`'s error never repeats the value**, as the crate's other errors promise:
+   serde's own message where it holds none (a missing field, a list's length), and otherwise
+   the field, the kind of value it holds and what the field takes, from serde's `expected`
+   part. A type's own message (rust_decimal's, uuid's, an app's `try_from`) is left out, as it
+   may quote the value: `amount: holds a number its type refuses`. Jackson's `treeToValue`
+   quotes the value; not copied, as `action_params` is whatever an action was given.

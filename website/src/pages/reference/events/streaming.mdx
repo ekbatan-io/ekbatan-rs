@@ -99,6 +99,41 @@ milliseconds instead, which a number alone cannot tell apart. `delivered` arrive
 from PostgreSQL, and as a number from MySQL and MariaDB, whose `BOOLEAN` is `TINYINT(1)`;
 both read.
 
+## Your own type
+
+`tree_to_value` turns the payload into a type of your own, as Jackson's `treeToValue` does in
+Java:
+
+```rust
+use ekbatan_action_event::{ActionEvent, Error, JsonObject, tree_to_value};
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WalletCreated {
+    owner_id: uuid::Uuid,
+    currency: String,
+    initial_balance: rust_decimal::Decimal,
+}
+
+fn wallet_created(event: &ActionEvent<JsonObject>) -> Result<Option<WalletCreated>, Error> {
+    match (event.event_type.as_deref(), &event.payload) {
+        (Some("WalletCreatedEvent"), Some(payload)) => Ok(Some(tree_to_value(payload)?)),
+        _ => Ok(None),
+    }
+}
+```
+
+It reads the object from its text, so every number reaches your type as it was written. Use it
+rather than `serde_json::from_value`, which refuses a whole number past 64 bits
+(`12345678901234567890123456790`) for a `Decimal`.
+
+It reads `action_params` the same way, which is a JSON object from all three readers, Avro and
+Protobuf too.
+
+A value your type can't take fails, naming the field and the kind of value it holds, never the
+value itself: `items[1].amount: holds text, where it takes a Decimal type representing a
+fixed-point number`.
+
 ## Avro
 
 Java's `OutboxToAvroTransform` writes each event as one Avro message: the envelope, Java's
@@ -243,8 +278,9 @@ backslash, a newline and a control character. What each format does with them:
   is `0.0000001`. Ekbatan for Java 1.3.2's Avro transform reads a payload's numbers as doubles,
   so past about 17 digits its message already holds them rounded.
 - **Protobuf:** a `string` field keeps the number's text; a `double` field keeps about 17 digits.
-- **Your own types:** a `Decimal` keeps at most 28 digits, and rounds the decimals past them; an
-  `f64` about 17. serde_json's `Number` keeps any number whole.
+- **Your own types:** [`tree_to_value`](#your-own-type) hands each number over as written. A
+  `Decimal` keeps at most 28 digits, and rounds the decimals past them; an `f64` about 17.
+  serde_json's `Number` keeps any number whole.
 
 ## Per database
 

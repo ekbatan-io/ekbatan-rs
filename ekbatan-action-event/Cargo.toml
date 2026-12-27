@@ -14,6 +14,9 @@ protobuf = ["dep:prost"]
 
 [dependencies]
 chrono.workspace = true
+# `tree_to_value`: the app's own type, and the field a value it can't take is in.
+serde.workspace = true
+serde_path_to_error.workspace = true
 # `arbitrary_precision`: a number keeps its text, here and in the consumer's own serde_json, so
 # `120.50` stays `120.50` and no digit is lost; without it every number is an `f64`.
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
@@ -28,7 +31,8 @@ prost = { workspace = true, features = ["derive"] }
 prost-types = "0.14.4"
 # An Avro decimal's unscaled value, as apache-avro hands it over, to write it as text.
 num-bigint = "0.4.8"
-serde.workspace = true
+# The app's own decimal type, as a consumer declares its events (`tree_to_value`'s tests).
+rust_decimal.workspace = true
 # `raw_value`, as axum turns it on in a web service: the JSON tests check the readers survive
 # RUSTSEC-2026-0650's input in that build too.
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -51,4 +55,8 @@ required-features = ["avro", "protobuf"]
 
 [[test]]
 name = "exact_numbers"
+required-features = ["avro", "protobuf"]
+
+[[test]]
+name = "tree_to_value"
 required-features = ["avro", "protobuf"]
