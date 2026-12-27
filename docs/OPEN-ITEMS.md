@@ -433,4 +433,11 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
 - **Options:** (a) refuse it, naming the field, as Protobuf does and as the transform already
   refuses a number too big for the field; (b) leave it and document it.
 - **Recommendation:** (a): the transform's own rule is that a value that doesn't fit fails.
+- **Done (2026-12-27, Java uncommitted):** (a), under the transform's own rule that a value that
+  doesn't fit fails. A fraction in an `int`, `long`, timestamp or date, or a number past the range,
+  is refused naming the field; `1.0` and `1e2` pass. The same check caught one more silent change: a
+  number past a `double`'s or `float`'s range (`1e400`, `3.5e38`) turned into Infinity, and is now
+  refused too, as in Protobuf. A fraction in a union of `int` and `double` now goes to the `double`.
+  Tests: Avro transform module 101 of 101; twin check 89 of 89 (S.6, S.7, S.11, S.12 now refused by
+  both, new case 32.1). Docs: Java's streaming page and its website copy.
 

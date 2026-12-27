@@ -119,9 +119,9 @@ and 25 are known differences, listed here. None was changed.
 | S.1-S.3 | a number as text (`"42"`, `"1.5"`, `"7"`) in a long, double, int | refused | takes it as the number |
 | S.4 | `"true"` in a boolean | refused | `true` |
 | S.5 | `true` in a string | refused | `"true"` |
-| S.6-S.7 | `1.5` in an int, `2.5` in a long | **cut to `1` and `2`, silently** | refused |
-| S.11 | `1e400` in a double | Infinity | refused (out of range) |
-| S.12 | `3.5e38` in a float | Infinity | refused (out of range) |
+| S.6-S.7 | `1.5` in an int, `2.5` in a long | was **cut to `1` and `2`, silently**; refused since item 32 | refused |
+| S.11 | `1e400` in a double | was Infinity; refused since item 32 | refused (out of range) |
+| S.12 | `3.5e38` in a float | was Infinity; refused since item 32 | refused (out of range) |
 | S.14 | `null` in a string | refused (no null branch) | `""` |
 | S.15 | `null` in a long | refused | `0` |
 | S.16 | a string field left out | refused (no default) | `""` |
@@ -143,7 +143,8 @@ object in a string (refused), a UTC time and a time with an offset, empty text i
 (refused), `1` in a boolean (refused), a whole number past 64 bits in a double, a key the schema
 lacks (dropped), text after the JSON (ignored).
 
-Only S.6-S.7 loses data without an error; the rest either refuse or are shapes Ekbatan's writers
+S.6-S.7 and S.11-S.12 changed a value without an error; item 32 (below) made both transforms refuse
+them. Of the rest, none loses data on Avro's side; they either refuse or are shapes Ekbatan's writers
 never produce (S.29, S.30) or that only a hand-written payload has.
 
 ## Results
@@ -163,3 +164,16 @@ never produce (S.29, S.30) or that only a hand-written payload has.
   them `string` and `double`; the Protobuf test's `.proto` declares them `string` and `double` too.
   Avro 4 of 4, Protobuf 4 of 4, JSON 7 of 7 (the JSON test compares every value of the event,
   the two new ones included). Both binary formats deliver the same 300-decimal text and NaN.
+
+## Item 32: a number that doesn't fit (done, user's request for improvements, 2026-12-27)
+
+- **Rule:** a number that doesn't fit an Avro field is refused, naming the field, never cut: a
+  fraction in an `int`, `long`, timestamp or date, a value past an `int`'s or `long`'s range, and a
+  number past a `float`'s or `double`'s range. Whole values written with a fraction or an exponent
+  (`1.0`, `1e2`, `1.0E10`) pass. Only the texts `"Infinity"` and `"-Infinity"` mean Infinity.
+- **Java (uncommitted):** `JsonToAvro.whole(...)` (BigDecimal `intValueExact` / `longValueExact`)
+  for int, long, timestamps given as numbers and dates; a range check in `floating(...)` and the
+  `float` case. New `JsonToAvroTest.WholeNumbers`, 17 cases.
+- **Runs:** Avro transform module 101 of 101. Twin check 89 of 89: S.6, S.7, S.11, S.12 now `same`
+  (both refuse), new Avro-only case 32.1 (`1.5` in `["null","int","double"]` is the double `1.5`;
+  before, the int branch could take it as `1`).

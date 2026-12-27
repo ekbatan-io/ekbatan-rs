@@ -57,13 +57,14 @@ S.2	v	"type":"double"	double	{"v":"1.5"}	differs	a number as text, in a double
 S.3	v	"type":"int"	int32	{"v":"7"}	differs	a number as text, in an int
 S.4	v	"type":"boolean"	bool	{"v":"true"}	differs	true as text, in a boolean
 S.5	v	"type":"string"	string	{"v":true}	differs	true in a string
-S.6	v	"type":"int"	int32	{"v":1.5}	differs	1.5 in an int
-S.7	v	"type":"long"	int64	{"v":2.5}	differs	2.5 in a long
+S.6	v	"type":"int"	int32	{"v":1.5}	same	1.5 in an int (item 32: both refuse)
+S.7	v	"type":"long"	int64	{"v":2.5}	same	2.5 in a long (item 32: both refuse)
+32.1	v	"type":["null","int","double"],"default":null	-	{"v":1.5}	avro=double:1.5	1.5 in a union of int and double goes to the double (item 32)
 S.8	v	"type":"int"	int32	{"v":1.0}	same	1.0 in an int
 S.9	v	"type":"long"	int64	{"v":1e2}	same	1e2 in a long
 S.10	v	"type":"long"	int64	{"v":9223372036854775808}	same	past the largest long
-S.11	v	"type":"double"	double	{"v":1e400}	differs	past the largest double
-S.12	v	"type":"float"	float	{"v":3.5e38}	differs	past the largest float
+S.11	v	"type":"double"	double	{"v":1e400}	same	past the largest double (item 32: both refuse)
+S.12	v	"type":"float"	float	{"v":3.5e38}	same	past the largest float (item 32: both refuse)
 S.13	v	"type":"double"	double	{"v":-0.0}	same	minus zero in a double
 S.14	v	"type":"string"	string	{"v":null}	differs	null in a string
 S.15	v	"type":"long"	int64	{"v":null}	differs	null in a long
