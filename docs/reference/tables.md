@@ -49,7 +49,8 @@ the executor, the fan-out job and the handling job name them themselves.
 | MySQL, MariaDB | `wallet_eventlog.events`, `wallet_eventlog.event_notifications` - a database of their own, **beside yours, on the same server**, so named after your service (here `wallet`) |
 | SQLite | `events`, `event_notifications` - plain tables in your own file, beside yours: SQLite has no schemas |
 
-`scheduled_tasks` sits in your own schema or database, beside your tables, under that name.
+`scheduled_tasks` sits in your own schema or database, beside your tables, under that name,
+unless [`jobs.schema`](/reference/tables/scheduled-tasks/#services-sharing-one-database) puts it in a schema of its own.
 
 On MySQL and MariaDB a schema *is* a database, so the event tables' schema is a database of its
 own, beside yours, and it belongs to the server, not to your database: every service on the
@@ -123,8 +124,9 @@ CREATE TABLE orders_eventlog.events (
 
 and the login needs that database: `GRANT ALL PRIVILEGES ON orders_eventlog.* TO 'orders'@'%';`.
 
-The name is one per registry, the same on every shard. `scheduled_tasks` and the migrator's
-`flyway_schema_history` keep their names.
+The name is one per registry, the same on every shard. The migrator's `flyway_schema_history`
+keeps its name; `scheduled_tasks` has a setting of its own,
+[`jobs.schema`](/reference/tables/scheduled-tasks/#services-sharing-one-database).
 
 #### Renaming it later
 

@@ -212,6 +212,9 @@ This path needs [`event_notifications`](/reference/tables/event-notifications/) 
 [`scheduled_tasks`](/reference/tables/scheduled-tasks/) beside
 [`events`](/reference/tables/events/), and an index on `events` for the fan-out read - partial on
 PostgreSQL and SQLite, composite on MySQL and MariaDB. The examples' migrations have all of it.
+The two jobs are rows in the job registry's table, so they follow its
+[`jobs.schema`](/reference/tables/scheduled-tasks/#services-sharing-one-database): give each service on one database its own, or the
+second service's events are never handled.
 
 ## Fan-out
 

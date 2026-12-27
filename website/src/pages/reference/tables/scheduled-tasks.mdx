@@ -10,7 +10,8 @@ lead: "Optional. One row per distributed job: the slot, the claim, the heartbeat
 **Written by:** the `JobRegistry`, on the pool you give it.
 **Created by:** your migration (`V0002__scheduled_tasks.sql` in the examples).
 **Where:** `scheduled_tasks`, in your own schema or database (on SQLite, your file), beside your
-tables. The name is fixed.
+tables, unless `jobs.schema` puts it in a schema of its own: see
+[Services sharing one database](#services-sharing-one-database). The table's own name is fixed.
 
 The table's layout is **[db-scheduler](https://github.com/kagkarlsson/db-scheduler)'s**, the
 scheduling library Ekbatan for Java runs its jobs on. This framework runs its jobs on
@@ -149,6 +150,90 @@ it, and deletes it once an instance has seen it there, unknown, for 14 days in a
 (`delete_unresolved_after`, settable through `customize_scheduler`). Delete it by hand to be rid
 of it sooner.
 
+## Services sharing one database
+
+When two services use one database and both run jobs, give each one's jobs a schema of their own.
+Left out, both use the one `scheduled_tasks`, and:
+
+- the local event handler's two jobs have the same names in every service, so the services share
+  one row each. The service that started first holds both rows for as long as it runs, and the
+  other service's events are never handled;
+- each service's scheduler finds the other's rows, jobs it doesn't know, and deletes them once it
+  has seen them for 14 days (`delete_unresolved_after`). Those jobs then never run again.
+
+Name the schema in the [config file](/reference/config-files/#jobs):
+
+```toml
+[ekbatan.jobs]
+schema = "orders_jobs"
+```
+
+or in code, `.schema("orders_jobs")` on `JobRegistry::builder()`; set in code after
+`jobs_config(...)`, it replaces the file's. The registry then uses `orders_jobs.scheduled_tasks`,
+for your jobs and the event handler's alike. Left out, nothing changes: the table is named
+without a schema.
+
+The name follows the event tables' rule: 1 to 63 lowercase letters, digits or underscores, not
+starting with a digit. Anything else is refused when the config is read or the registry is built:
+
+```
+schema must be 1 to 63 lowercase letters, digits or underscores, not starting with a digit; got 'Orders'
+```
+
+From a file, the message starts with the key: `ekbatan.jobs.schema must be ...`.
+
+**Create the schema and the table in your migrations yourself.** The framework fills nothing in:
+write the name where the DDL above writes `scheduled_tasks`. On PostgreSQL:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_jobs;
+
+create table orders_jobs.scheduled_tasks (
+    ...
+);
+
+CREATE INDEX execution_time_idx ON orders_jobs.scheduled_tasks (execution_time);
+...
+```
+
+On MySQL and MariaDB a schema is a database of the server:
+
+```sql
+CREATE DATABASE IF NOT EXISTS orders_jobs;
+
+create table orders_jobs.scheduled_tasks (
+    ...
+);
+```
+
+and the jobs pool's login needs that database: `GRANT ALL PRIVILEGES ON orders_jobs.* TO
+'orders'@'%';`. If the table isn't there, `start()` fails, naming the table it looked for.
+
+On SQLite the setting has no effect: the table stays `scheduled_tasks` in your file. It is not
+refused there, so one config file can serve PostgreSQL in production and SQLite in tests.
+
+### Moving an existing table
+
+A migration that has run is not run again, so setting `jobs.schema` later doesn't move the
+table. Move it in a new migration of your own, released with the setting, with every running
+copy of the service stopped first. On PostgreSQL:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS orders_jobs;
+ALTER TABLE scheduled_tasks SET SCHEMA orders_jobs;
+```
+
+On MySQL and MariaDB, once the login has the new database:
+
+```sql
+CREATE DATABASE IF NOT EXISTS orders_jobs;
+RENAME TABLE scheduled_tasks TO orders_jobs.scheduled_tasks;
+```
+
+The rows move with the table, so each job keeps its schedule. If another service's jobs were in
+the same table, their rows move too: delete the rows of that service's own jobs from the moved
+table. That service writes them again in its own table when it starts with its own schema.
+
 ## The heartbeat is why the jobs pool is separate
 
 `last_heartbeat` is written by its own loop, over and over, for every job this instance is
@@ -161,4 +246,6 @@ and big enough for the polling, the heartbeats and whatever your jobs do on it.
 ## See also
 
 - [Distributed jobs](/reference/jobs/distributed-jobs/) - the registry that writes this table
+- [Another schema name](/reference/tables/#another-schema-name) - the same setting for the event
+  tables
 - [Framework tables](/reference/tables/) - the map

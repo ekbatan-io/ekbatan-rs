@@ -239,7 +239,7 @@ refuses, such as a missed-heartbeats limit below 4, comes back as `Error::Schedu
 The scheduler only logs a row it could not write, so without this check a missing
 `scheduled_tasks` table, or a pool that cannot write to it, would leave jobs that never run while
 the app looks healthy. Instead `start()` fails with `Error::Unexpected`, saying either that it
-could not check (the table is missing) or which jobs have no row. The scheduler is left running
+could not check (the table is missing) or which jobs have no row, and naming the table. The scheduler is left running
 when that happens: call `stop()` if you give up starting.
 
 ### The settings
@@ -249,12 +249,20 @@ when that happens: call `stop()` if you give up starting.
 | `poll_interval(d)` | `polling_interval` | 10s | how often each instance asks for due work, and so how late a job may start |
 | `heartbeat_interval(d)` | `heartbeat_interval` | 10s | how often a running job's row is stamped |
 | `shutdown_max_wait(d)` | `shutdown_max_wait` | 30 minutes | how long `stop()` waits for running jobs, in each of its two steps |
+| `schema(name)` | `schema` | none: the table is named without a schema | the schema (a database on MySQL and MariaDB) that holds `scheduled_tasks`, for services sharing one database. No effect on SQLite. See [Services sharing one database](/reference/tables/scheduled-tasks/#services-sharing-one-database) |
 | `customize_scheduler(f)` | - | - | anything else on the scheduler's builder (`SchedulerBuilder`): `missed_heartbeats_limit` (6, at least 4), `clock`, listeners, `threads`, your own stats registry in place of the [job metrics](/reference/runtime/observability/#distributed-jobs), ... Applied last, so what it sets wins |
 
 A run is declared dead after `heartbeat_interval x` the missed-heartbeats limit: 60 seconds on the
 defaults. The short window is on purpose: the local event handler runs on two jobs, and a job is
 a single row, so a crashed instance freezes that job until its row is revived. Lengthen it if
 your jobs run long and a second run costs more than a delay.
+
+### Services sharing one database
+
+Two services on one database, each with jobs, need a jobs table each: set `schema` for each, as
+`schema = "orders_jobs"` under `[ekbatan.jobs]`. Left out, they share one `scheduled_tasks`: one
+service's event jobs never run, and each service's scheduler deletes the other's jobs as unknown.
+See [Services sharing one database](/reference/tables/scheduled-tasks/#services-sharing-one-database) for the migration.
 
 ### Give the jobs a pool of their own
 
@@ -319,7 +327,8 @@ clock is the one given. It reports no job metrics either.
 
 One row per job. The row *is* the coordination, not a log of it: the next due time, which
 instance holds the job, and its heartbeat. The layout is db-scheduler's, unchanged; its
-PostgreSQL time columns are `timestamp with time zone`, and on SQLite they hold UTC text. See
+PostgreSQL time columns are `timestamp with time zone`, and on SQLite they hold UTC text. With
+`schema` set, it is `<schema>.scheduled_tasks`. See
 [`scheduled_tasks`](/reference/tables/scheduled-tasks/) for the DDL and every column.
 
 ## See also

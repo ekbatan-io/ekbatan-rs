@@ -356,6 +356,7 @@ Read by `JobsConfig::from_value`, applied with `JobRegistry::builder().jobs_conf
 | `polling_interval` | `PT10S` | how often each instance asks for due jobs. Not zero |
 | `heartbeat_interval` | `PT10S` | how often a running job stamps its heartbeat. Not zero |
 | `shutdown_max_wait` | `PT30M` | how long `stop()` waits for running jobs, in each of its two steps. Zero is allowed |
+| `schema` | none | the schema (a database on MySQL and MariaDB) that holds `scheduled_tasks`, for services sharing one database; named without a schema when left out. The rule of `eventlog_schema`; no effect on SQLite. See [Services sharing one database](/reference/tables/scheduled-tasks/#services-sharing-one-database) |
 
 See [Distributed jobs](/reference/jobs/distributed-jobs/).
 

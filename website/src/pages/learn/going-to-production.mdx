@@ -87,6 +87,11 @@ Either way:
   name in the migrations): there a schema is a database of the whole server, and two services
   that both keep `eventlog` would take each other's events. Renaming later means moving the two
   tables: see [Renaming it later](/reference/tables/#renaming-it-later);
+- if several services share one database, give each one's jobs a schema of their own before its
+  first migration (`schema = "wallet_jobs"` under `[ekbatan.jobs]`, and
+  `wallet_jobs.scheduled_tasks` in the migration): on one table, one service's event jobs never
+  run, and each scheduler deletes the other's jobs. Moving the table later: see
+  [Moving an existing table](/reference/tables/scheduled-tasks/#moving-an-existing-table);
 - `migrate` visits shards in config order, **stops at the first failure, and logs the shards it
   had already migrated**. Half-migrated shards are a state an operator has to reason about, so
   the log says which half;

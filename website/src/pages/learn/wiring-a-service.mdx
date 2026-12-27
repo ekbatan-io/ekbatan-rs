@@ -416,7 +416,13 @@ its own. The event handler stays off until `local_event_handler.handling.enabled
 
 `jobs.start()` writes a row in `scheduled_tasks` for each job that has none and starts
 polling, then checks that every job has its row: a missing table, or a pool without write
-access, fails it rather than leaving jobs that never run. [Consuming events](/learn/consuming-events/), next in this path,
+access, fails it rather than leaving jobs that never run.
+
+**Another service on the same database?** Give each service's jobs a table of their own:
+`schema = "wallet_jobs"` under `[ekbatan.jobs]`, and `wallet_jobs.scheduled_tasks` in your
+migration. Two services on one `scheduled_tasks` share the event handler's job rows, so one
+service's events are never handled. See
+[Services sharing one database](/reference/tables/scheduled-tasks/#services-sharing-one-database). [Consuming events](/learn/consuming-events/), next in this path,
 is about the handler itself.
 
 ## Start and stop

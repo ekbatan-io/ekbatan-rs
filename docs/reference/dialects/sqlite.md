@@ -145,7 +145,8 @@ connection would commit on its own; that is why they are not in one.) The framew
 connection sends those names as `events` and `event_notifications`. In SQL of your own, write
 `events`. The `sharding.eventlog_schema` setting changes nothing here: with any name, the tables
 are these two, in your file. It is not refused, so one config file can serve PostgreSQL in
-production and SQLite in tests.
+production and SQLite in tests. The same holds for `jobs.schema`: the jobs table stays
+`scheduled_tasks`, in your file.
 
 **A keyed lock is a row.** SQLite has no lock a connection holds, so `SqlKeyedLockProvider` keeps
 each held key as a row of the `keyed_locks` table your migrations create. Without the table,

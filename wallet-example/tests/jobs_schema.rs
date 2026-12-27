@@ -534,6 +534,9 @@ async fn run(dialect: Dialect) -> Vec<String> {
     with_the_setting_no_service_deletes_the_other_services_job(&fx, &mut probes).await;
     a_table_only_under_a_named_schema_needs_the_setting(&fx, &mut probes).await;
     a_name_that_breaks_the_rule_is_refused(&fx, &mut probes).await;
+    if dialect != Dialect::Postgres {
+        a_login_with_the_docs_grant_runs_the_jobs(&fx).await;
+    }
     // last: it moves the shared database's own table away
     moving_an_existing_table_keeps_its_rows(&fx, dialect).await;
     probes.lines
@@ -785,6 +788,55 @@ async fn a_name_that_breaks_the_rule_is_refused(fx: &Fixture, probes: &mut Probe
     };
     assert_eq!(message, format!("schema must be {RULE}; got 'Orders'"));
     probes.probe("rule.message", &message);
+}
+
+/// MySQL and MariaDB: the docs' grant is what the jobs pool's login needs. A login with its own
+/// database only can't start the jobs in `orders_jobs`; given `orders_jobs.*` as the docs say, it
+/// can.
+async fn a_login_with_the_docs_grant_runs_the_jobs(fx: &Fixture) {
+    let db = fx.database;
+    for statement in [
+        "CREATE USER 'orders'@'%' IDENTIFIED BY 'orders-pw'".to_owned(),
+        format!("GRANT ALL PRIVILEGES ON {db}.* TO 'orders'@'%'"),
+    ] {
+        fx.server.run_sql(db, &statement).await;
+    }
+    let orders_login = || {
+        ConnectionProvider::from_config(&DataSourceConfig {
+            username: Some("orders".to_owned()),
+            password: Some("orders-pw".to_owned()),
+            ..fx.server.config(db)
+        })
+        .unwrap()
+    };
+    let start = async || {
+        fx.empty_the_tables().await;
+        let runs = Arc::new(AtomicUsize::new(0));
+        let jobs = report_job(orders_login(), ORDERS_REPORT, &runs, false)
+            .schema(ORDERS_JOBS)
+            .build()
+            .await
+            .unwrap();
+        let started = jobs.start().await;
+        let ran = started.is_ok()
+            && wait_until(Duration::from_secs(10), async || {
+                runs.load(Ordering::SeqCst) > 0
+            })
+            .await;
+        jobs.stop().await;
+        ran
+    };
+    let without_grant = start().await;
+    fx.server
+        .run_sql(
+            db,
+            &format!("GRANT ALL PRIVILEGES ON {ORDERS_JOBS}.* TO 'orders'@'%'"),
+        )
+        .await;
+    let with_grant = start().await;
+    println!("login without the grant runs: {without_grant}; with it: {with_grant}");
+    assert!(!without_grant);
+    assert!(with_grant);
 }
 
 /// The docs' "Moving an existing table": a service that used the plain table moves it into a

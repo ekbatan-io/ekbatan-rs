@@ -3156,3 +3156,39 @@ waits, nested placeholders, and the largest version.
     invisible group, and was not recognised, so such a field kept serde's shape, for every
     Java shape, not just numbers). Found because the numbers twin declares its 26 holders with a
     `macro_rules!`.
+
+## The jobs table's schema (EKB-0273-)
+
+docs/JOBS-SCHEMA-LEDGER.md is the spec; these are the calls it left to the Rust side.
+
+1. **`JobsConfig` gets the field only, no builder.** Rust's `JobsConfig` is a plain struct with
+   public `Option` fields and no builder (Java's has one), so `schema: Option<String>` is a fourth
+   field, and the builder method the ledger names is `JobRegistryBuilder::schema(...)`. Not taken:
+   a `JobsConfig` builder for one setting, when the other three have none.
+2. **The rule is checked twice, as for the other jobs settings**: `JobsConfig::from_value` refuses
+   a config value naming the key (`ekbatan.jobs.schema must be ...`), and `build()` /
+   `build_manual()` refuse it again without the key, since a registry wired by hand or a
+   `JobsConfig` made in code never passes through the reader. A non-text value in a file (`5`)
+   gets the same message with the value as written.
+3. **The `schema` key has one spelling.** It is one word, so its snake, kebab and camel spellings
+   are the same; nothing to add to `canonical_key`.
+4. **`customize_scheduler` still wins.** The registry sets `table_name("<schema>.scheduled_tasks")`
+   before the customizer runs, so a customizer that sets its own table name keeps it, as every
+   other scheduler setting does; the start-failure messages name the registry's table, as Java's
+   do.
+5. **The rule function moved, not copied**: `persistence::eventlog::is_schema_name` is now shared
+   by `eventlog_schema` and `jobs.schema`, so the two rules can't drift apart.
+6. **db-scheduler needed no change (decision 8).** The port already took `schema.table`
+   (`is_table_name`: one dot at most, each part an identifier), proven by the crate's
+   `a_table_in_another_schema` case on PostgreSQL, two MySQLs and MariaDB, and by Java's
+   db-scheduler 16.12.0 itself (`scripts/jobs-schema-twins/upstream/run.sh`): the same row in
+   `orders_jobs.scheduled_tasks`. Kept different, as before: a name that is not a table name
+   (`scheduled tasks; drop table x`) is refused by the port's builder, where Java's builds and
+   then fails at its first statement (PORTING.md already lists it).
+7. **`ekbatan::persistence::tables::scheduled_tasks` stays unqualified.** It is the Diesel table
+   the wallet example's tests read; with a schema set, an app reads `<schema>.scheduled_tasks` in
+   its own SQL. Not changed: nothing in the framework reads it.
+8. **The docs' table move was run, not only written**: `ALTER TABLE ... SET SCHEMA` on PostgreSQL
+   and `RENAME TABLE` on MySQL and MariaDB keep the row (its `version` goes on, 7 -> 11) and the
+   job runs on; and on MySQL and MariaDB a login with only its own database can't start the jobs
+   in `orders_jobs` until it has the docs' `GRANT ... ON orders_jobs.*`.
