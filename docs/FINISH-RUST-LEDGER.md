@@ -12,8 +12,8 @@ today. Each row is settled by a run.
 | 4 | a payload read into the app's own type, exactly | done | see below | EKB-0264 |
 | 8 | "Types across ports" page | done | see below | EKB-0265 |
 | 9 | delete the one upgrading note | done | see below | EKB-0266 |
-| 14 | Pulsar: expected to work, not tested | | | |
-| 21 | worry 5 marked fixed | | | |
+| 14 | Pulsar: expected to work, not tested | nothing to change in Rust | see below | EKB-0267 |
+| 21 | worry 5 marked fixed | done | see below | EKB-0267 |
 
 Item 11 was done first: it changes the lockfile, so every later run builds on it once.
 
@@ -113,3 +113,17 @@ Item 11 was done first: it changes the lockfile, so every later run builds on it
 - **Checked:** no "upgrading" note is left in Rust's learn or reference pages, docs or website
   (searched); the section reads the same in both twins (diffed); the website builds and its link
   check passes.
+
+## 14. Pulsar
+
+- Rust's docs, website, crates and examples never name Pulsar: a search of the whole repository
+  (build output left out) finds it only in `docs/WORRIES.md`, `docs/OPEN-ITEMS.md` and the ledgers.
+  The streaming page names Kafka only. So nothing to reword here; worry 6 in `docs/WORRIES.md` now
+  says so, and that the wording lives in Java's and Python's pages (the other helpers' items).
+
+## 21. Worry 5
+
+- `docs/WORRIES.md`, worry 5: its heading says fixed 2026-12-26, and a first paragraph says what
+  was built (a time limit per handler call, `PT1M` unless set, a switch, a handler's own
+  `timeout()`), that runs prove it in each port and the twin lines agree, the commits per port, and
+  points at `docs/HANDLER-TIMEOUT-LEDGER.md`; the worry as raised stays below it, as worry 1 does.

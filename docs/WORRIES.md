@@ -119,7 +119,15 @@ delivered rows you no longer need is up to you"); Java's docs don't mention it. 
 worse on MySQL and MariaDB. To decide: document safe cleanup SQL per database (and what it means for
 Debezium: deletes are skipped by the transforms), or offer a cleanup job.
 
-## 5. A handler that never returns stops all local handling (found by reading, proven by a run in all three ports, 2026-12-25)
+## 5. A handler that never returns stops all local handling (found by reading, proven by a run in all three ports, 2026-12-25; fixed 2026-12-26)
+
+**Fixed 2026-12-26** in all three ports, built from `docs/HANDLER-TIMEOUT-LEDGER.md`: each handler
+call has a time limit, one minute (`PT1M`) unless set, with a switch to turn it off and a handler's
+own `timeout()` taking precedence; a call past its limit is recorded as failed and retried, and the
+batch goes on. Proven by runs in each port, and the three ports' twin lines agree (the ledger's
+"Progress" and "Twin result"). Java: working tree, uncommitted; Python EKB-0637, EKB-0638; Rust
+EKB-0237 to EKB-0240. What was left as it is is in the ledger's last section. The text below is the
+worry as raised.
 
 Each port's handling job runs a batch's handlers side by side, waits for every one of them with no
 time limit, and saves the batch's results only after the last one returns. The job takes its next
@@ -161,6 +169,9 @@ user isn't sure yet which default to pick.
 The streaming docs name Debezium Server with a Pulsar sink, and Pulsar IO, as options ("the SMTs and
 the `ActionEvent` schemas are broker-agnostic"). Nothing runs it. Either test it once or word it as
 untested.
+
+Rust's docs and website never name Pulsar (searched 2026-12-27): the wording is in Java's and
+Python's pages.
 
 ## Next release: one release that collects the fixes
 
