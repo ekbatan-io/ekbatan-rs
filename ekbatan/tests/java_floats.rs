@@ -1,4 +1,4 @@
-//! `ekbatan::json::float` against Java's Jackson and ekbatan-py, from runs of both
+//! `ekbatan::json::number` on doubles and floats against Java's Jackson and ekbatan-py, from runs of both
 //! (`scripts/floats-twins/run.sh`, recorded in `tests/fixtures/`):
 //!
 //! - this port writes the text Java wrote for a `double`, `Double`, `float` and `Float` (NaN and
@@ -16,46 +16,33 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
 struct Double {
-    #[serde(with = "ekbatan::json::float")]
+    #[serde(with = "ekbatan::json::number")]
     value: f64,
 }
 
 #[derive(Serialize, Deserialize)]
 struct MaybeDouble {
-    #[serde(with = "ekbatan::json::float", default)]
+    #[serde(with = "ekbatan::json::number", default)]
     value: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct Single {
-    #[serde(with = "ekbatan::json::float")]
+    #[serde(with = "ekbatan::json::number")]
     value: f32,
 }
 
 #[derive(Serialize, Deserialize)]
 struct MaybeSingle {
-    #[serde(with = "ekbatan::json::float", default)]
+    #[serde(with = "ekbatan::json::number", default)]
     value: Option<f32>,
 }
 
 /// Inputs this port reads otherwise than Java: the input, Java's kind, and what this port gives.
-/// Java's Jackson also reads a number written as text, and empty text (or the text `null`) as
-/// null; this port, like serde, reads neither, for any number type (open item 10 asks the same
-/// of Python). And Java reads the JSON number `-0.0` as `0.0` (its JSON columns read a number
-/// with a fraction as a `BigDecimal`, which has no negative zero); this port keeps the sign.
-const KNOWN_DIFFERENCES: &[(&str, &str, &str)] = &[
-    ("\"1.5\"", "*", "REFUSED"),
-    ("\" 1.5 \"", "*", "REFUSED"),
-    ("\"-0.0\"", "*", "REFUSED"),
-    ("\"1e400\"", "*", "REFUSED"),
-    ("\"\"", "Double", "REFUSED"),
-    ("\"\"", "Float", "REFUSED"),
-    ("\" \"", "Double", "REFUSED"),
-    ("\" \"", "Float", "REFUSED"),
-    ("\"null\"", "Double", "REFUSED"),
-    ("\"null\"", "Float", "REFUSED"),
-    ("-0.0", "*", "-0.0"),
-];
+/// Java reads the JSON number `-0.0` as `0.0` (its JSON columns read a number with a fraction as
+/// a `BigDecimal`, which has no negative zero); this port keeps the sign. Text, `"-0.0"`
+/// included, reads as Java reads it (`tests/java_numbers.rs` checks every number type).
+const KNOWN_DIFFERENCES: &[(&str, &str, &str)] = &[("-0.0", "*", "-0.0")];
 
 const KINDS: [&str; 4] = ["double", "Double", "float", "Float"];
 

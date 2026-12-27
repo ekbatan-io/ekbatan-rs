@@ -819,7 +819,8 @@ fn names_self(ty: &syn::Type) -> bool {
 /// Puts Ekbatan's serde `with` module on each field whose type serde writes otherwise than Java's
 /// Jackson (`ekbatan::json`): `Vec<u8>` (base64), `NaiveDateTime`, `NaiveTime` and
 /// `DateTime<FixedOffset>` (fractions with no trailing zeros), `TimeDelta` and `Duration` (Java's
-/// `PT1.5S`), `f64` and `f32` (NaN and the infinities as Java's `"NaN"` text, not `null`), and
+/// `PT1.5S`), every number type (read as Jackson reads the matching Java type, text included;
+/// NaN and the infinities as Java's `"NaN"` text, not `null`), and
 /// their `Option`s, which also get `default` so a missing key reads as `None`, as serde's own
 /// `Option` does. A field with a
 /// `with`, `serialize_with` or `deserialize_with` of its own, or skipped, is left alone. Seen by
@@ -858,9 +859,19 @@ fn java_shapes(fields: &mut syn::FieldsNamed) {
     }
 }
 
+/// A type as written: a type a `macro_rules!` passed in (`$ty:ty`) comes wrapped in an invisible
+/// group, and `(T)` in parentheses.
+fn unwrapped(ty: &Type) -> &Type {
+    match ty {
+        Type::Group(group) => unwrapped(&group.elem),
+        Type::Paren(paren) => unwrapped(&paren.elem),
+        other => other,
+    }
+}
+
 /// `T` of an `Option<T>`.
 fn option_inner(ty: &Type) -> Option<&Type> {
-    let Type::Path(path) = ty else {
+    let Type::Path(path) = unwrapped(ty) else {
         return None;
     };
     let last = path.path.segments.last()?;
@@ -882,7 +893,7 @@ fn single_type_argument(segment: &syn::PathSegment) -> Option<&Type> {
 
 /// The `ekbatan::json` module for a type serde writes otherwise than Jackson.
 fn java_module(ty: &Type) -> Option<&'static str> {
-    let Type::Path(path) = ty else {
+    let Type::Path(path) = unwrapped(ty) else {
         return None;
     };
     if path.qself.is_some() {
@@ -902,8 +913,11 @@ fn java_module(ty: &Type) -> Option<&'static str> {
         // other type named `Duration` fails to compile, saying so, rather than being written in
         // serde's shape.
         "TimeDelta" | "Duration" => Some("duration"),
-        // NaN and the infinities as Java's text, where serde would write `null`.
-        "f64" | "f32" => Some("float"),
+        // Every number: read as Jackson reads the matching Java type, text included, and NaN and
+        // the infinities written as Java's text, where serde would write `null`. Any other type
+        // named `Decimal` fails to compile, saying so.
+        "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
+        | "f64" | "Decimal" => Some("number"),
         _ => None,
     }
 }

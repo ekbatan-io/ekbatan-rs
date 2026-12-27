@@ -12,17 +12,25 @@
 //!   `1E-7` once the exponent is below -6; never `-0`;
 //! - an `f64` / `f32` is Java's `Double.toString()` / `Float.toString()`: `0.1`, `1.0`,
 //!   `1.0E20`, `1.234E-5`; NaN and the infinities, which JSON has no number for, are the text
-//!   `"NaN"`, `"Infinity"` and `"-Infinity"`, as Jackson writes them (the [`float`] module, which
-//!   `#[model_event]` and `#[action_params]` put on `f64` and `f32` fields themselves).
+//!   `"NaN"`, `"Infinity"` and `"-Infinity"`, as Jackson writes them.
+//!
+//! Every number field, whole, floating or `Decimal`, takes the [`number`] module, which
+//! `#[model_event]` and `#[action_params]` put on it themselves: it writes NaN and the infinities
+//! as that text, and reads what Jackson reads into the matching Java type, text included
+//! (`"5"`, `" 1.5 "`).
 //!
 //! Proven against values Jackson wrote (`tests/fixtures`).
 
 mod ids;
 mod with;
 
+pub mod number;
+
 #[doc(hidden)]
-pub use with::{DurationField, FloatField, FloatKind, JavaField};
-pub use with::{bytes, duration, float, local_date_time, local_time, offset_date_time};
+pub use number::{NumberField, NumberKind};
+#[doc(hidden)]
+pub use with::{DurationField, JavaField};
+pub use with::{bytes, duration, local_date_time, local_time, offset_date_time};
 
 use std::io;
 

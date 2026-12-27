@@ -194,14 +194,28 @@ The full list of columns is on [`events`](/reference/tables/events/).
 - **An enum** is written by serde's rules: a unit variant `Opened` is `"Opened"`. To write
   `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum.
 
-`#[model_event]` writes those date-times, bytes, durations and floats this way itself, on fields
-of those types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
+`#[model_event]` writes those date-times, bytes, durations and numbers this way itself, on
+fields of those types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
 well: bytes as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event
 keeps its own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
-`local_date_time`, `local_time`, `offset_date_time`, `duration`, `float`.
+`local_date_time`, `local_time`, `offset_date_time`, `duration`, `number`.
 
-A float reads a number, and the texts Java reads as NaN and the infinities: `"NaN"`,
-`"Infinity"`, `"-Infinity"`, `"+Infinity"`, `"INF"`, `"-INF"` and `"+INF"`. Other text is refused.
+A number field reads what Java reads into the matching Java type (`i64` as a `long`, `f64` as a
+`double`, `Decimal` as a `BigDecimal`), so a Java or Python service's events read the same here:
+
+- **Text holding a number** reads as the number: `"5"`, `" 5 "`, `"-007"`. A whole-number field
+  takes a sign and digits only, so `"5.0"`, `"1e3"` and `"1_0"` are refused; an `f64` or a
+  `Decimal` also takes `".5"`, `"5."` and `"1E3"`.
+- **A whole-number field cuts a fraction** toward zero: `5.99` is 5, `-5.5` is -5. A number
+  outside the field's range is refused.
+- **NaN and the infinities**: an `f64` or `f32` takes `"NaN"`, `"Infinity"`, `"-Infinity"`,
+  `"+Infinity"`, `"INF"`, `"-INF"` and `"+INF"`, exactly as written.
+- **Empty text and `"null"`** are no value: `None` in an `Option`, refused otherwise.
+- **`true`, `false`, an array or an object** are refused.
+
+`i128` and the unsigned types have no Java twin: they read as Java reads a `BigInteger`, within
+their own range. Two differences on purpose: Java's `byte` reads 128 to 255 as -128 to -1, where
+an `i8` refuses them, and Java reads the number `-0.0` as `0.0`, where an `f64` keeps the sign.
 
 A duration reads what Java reads, and nothing else: the text in every form Java takes (`P1DT2H`
 with days, `-PT1S`, `PT1H-30M`, lowercase `pt1.5s`), a JSON number of seconds (`1.5`), and empty

@@ -52,6 +52,11 @@ to 128 bits (`i128`, `u128`). A Rust Kafka consumer reads a payload into its own
   one: an Avro `double` takes only a number. Protobuf carries them.
 - **`-0.0`** comes back as `0.0` from PostgreSQL, and in Java from every database.
 
+**Numbers written as text** (`"5"`, `" 1.5 "`) read as numbers in every port, as Java's Jackson
+reads them; a whole-number field cuts a fraction toward zero (`5.99` is 5); empty text is no
+value. Two Rust differences: an `i8` refuses 128 to 255, which Java's `byte` reads as -128 to
+-1; and an `f64` keeps the sign of the number `-0.0`.
+
 **Through Avro**, a decimal comes back at its schema's scale: `120.50` in a field of scale 18 is
 `120.500000000000000000`, the same number. One that doesn't fit the scale is refused, naming the
 field. Ekbatan for Java 1.3.2's Avro transform reads a number as a double first, so past about 17
