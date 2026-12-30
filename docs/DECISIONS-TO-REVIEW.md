@@ -3223,3 +3223,40 @@ open.
 6. **The docs say "Java's next release"**, not a number: which number comes next is item 24.
 7. **The survey found one silent loss** (S.6, S.7: `1.5` in an Avro `int` becomes `1`). Not
    changed, per the brief; added as open item 32.
+
+## Event fields: whose job is each problem? (2026-12-30, EKB-0284-)
+
+Delegated by the user: every yellow, red or hatched item of the "Event fields end to end" page,
+settled as the framework's job, the app's, or both. Full table: `EVENT-FIELDS-LEDGER.md`.
+
+1. **A `Decimal` refuses a number it can't hold, rather than round it** (open item 3, which was
+   the user's call; option (a), the recommendation). Zeros at the end past the 28th decimal place
+   are dropped without a refusal: no number changes. rust_decimal's own serde, in a consumer's
+   type without Ekbatan's module, still rounds; the docs say so and name the module.
+2. **Numbers of any size are the app's choice of crate, written by Ekbatan.** No big-number
+   crate in Ekbatan's dependencies: `ekbatan::json::big_number` takes any type that prints and
+   reads itself as a number, and the macros put it on `BigInt`, `BigUint` and `BigDecimal` by
+   name, as they treat `Decimal`. Alternative: features for num-bigint and bigdecimal: more
+   surface for no gain.
+3. **A `BigInt` refuses a fraction or an exponent** (`1.5`, `1E+3`), read by its own `FromStr`,
+   where Jackson's `BigInteger` cuts `1.5` to 1 and Ekbatan's `i128` follows Jackson. Ekbatan's
+   writers never put a fraction there; it takes a writer and a reader that disagree on the type,
+   and refusing says so instead of changing the number.
+4. **Numbers with an exponent are written in Java's `BigDecimal.toString()` form** (`1.23E-7`,
+   `1.5E+3`, `0.0015`), where the writer used to pass serde_json's `1.23e-7` through. It also
+   changes a `serde_json::Value` number with an exponent in an event: `1e5` is now `1E+5`, as
+   Java's `ExactJsonMapper` writes it.
+5. **Rust's Avro reader gets `record_to_json`** rather than with-modules per logical type: one
+   payload type for the JSON and Avro streams, and a decimal's scale taken from the schema, which
+   no with-module could see. `apache_avro::from_value` stays available, documented with what it
+   hands over.
+6. **Nested structs and enum spelling stay the app's job, in docs.** Considered and not built: an
+   attribute for types inside an event that gives them camelCase keys, Java's enum names and
+   Ekbatan's field modules in one line. serde's own attributes already do it; the docs now say
+   what happens without them (Java and Python read two-word fields as null, checked by a run).
+7. **Python keeps cutting times and durations past the microsecond**, as Python's own
+   `fromisoformat` does, for all four kinds alike, rather than refusing them: a refusal would
+   make every event with nanoseconds from Java or Rust unreadable in Python. Already documented.
+8. **Java's Protobuf transform refuses an enum value protobuf would drop** (an unknown or
+   wrong-case name, and the other values `ignoringUnknownFields` turns into the first value),
+   rather than keep the silent first value; Avro already refuses. Java, uncommitted.

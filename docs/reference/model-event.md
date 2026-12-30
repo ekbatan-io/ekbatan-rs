@@ -172,7 +172,9 @@ The full list of columns is on [`events`](/reference/tables/events/).
 - **`modelId` and `modelName` come first**, then the event's own fields in the order they are
   declared.
 - **Keys are camelCase**: `new_balance` is written `newBalance`. A struct nested inside an event
-  keeps its own field names, unless you give it `#[serde(rename_all = "camelCase")]` too.
+  keeps its own field names, unless you give it `#[serde(rename_all = "camelCase")]` too. Without
+  it, Java's and Python's readers don't refuse `unit_price`: they skip a key they don't know, so
+  their `unitPrice` reads as null (checked by a run).
 - **A `Decimal` is a JSON number**, with its digits kept: `10.50`, `0.00`, and `1E-7` once the
   exponent is below -6. Never `-0`.
 - **An `f64` or `f32`** is written like `0.1`, `1.0`, `1.0E20`, `1.234E-5`. NaN and the
@@ -189,13 +191,18 @@ The full list of columns is on [`events`](/reference/tables/events/).
 - **A `Uuid`** is its text. **An `Id` or `ShardedId`** is `{"id":"...","value":"..."}`, both
   the same UUID.
 - **An enum** is written by serde's rules: a unit variant `Opened` is `"Opened"`. To write
-  `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum.
+  `"OPENED"`, put `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum. Java's and
+  Python's readers and Java's Avro transform refuse `"Opened"` where their enum has `OPENED`, and
+  so does the Protobuf transform from Java's next release; Ekbatan for Java 1.3.2's turns it into
+  the enum's first value.
 
 `#[model_event]` writes those date-times, bytes, durations and numbers this way itself, on
 fields of those types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
 well: bytes as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event
 keeps its own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
-`local_date_time`, `local_time`, `offset_date_time`, `duration`, `number`, `big_number`.
+`local_date_time`, `local_time`, `offset_date_time`, `duration`, `number`, `big_number`. Without
+them serde writes its own shapes, which Java's readers don't take: NaN as null, so the value is
+lost; a duration as `{"secs":1,"nanos":500000000}`; bytes as `[1,2,255]`.
 
 A number field reads what Java reads into the matching Java type (`i64` as a `long`, `f64` as a
 `double`, `Decimal` as a `BigDecimal`), so a Java or Python service's events read the same here:
