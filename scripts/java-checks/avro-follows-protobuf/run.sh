@@ -37,12 +37,18 @@ cp "$HERE/java/AvroFollowsProtobufProtobufProbeTest.java" "$clone/$smt/protobuf/
 
 status=0
 (cd "$clone" && AVRO_PROTOBUF_CASES="$HERE/cases.tsv" AVRO_PROTOBUF_OUT="$out" ./gradlew --quiet \
-  :ekbatan-events-streaming-debezium-smt-avro:test --tests '*AvroFollowsProtobufAvroProbeTest' \
-  :ekbatan-events-streaming-debezium-smt-protobuf:test --tests '*AvroFollowsProtobufProtobufProbeTest' \
-  --rerun) > "$WORK/avro-follows-protobuf.log" 2>&1 || status=$?
+  :ekbatan-events-streaming-debezium-smt-avro:test --tests '*AvroFollowsProtobufAvroProbeTest' --rerun \
+  :ekbatan-events-streaming-debezium-smt-protobuf:test --tests '*AvroFollowsProtobufProtobufProbeTest' --rerun) > "$WORK/avro-follows-protobuf.log" 2>&1 || status=$?
 if [ "$status" -ne 0 ]; then
   echo "FAILED (exit $status); Gradle's output: $WORK/avro-follows-protobuf.log" >&2
   exit "$status"
 fi
+
+for f in avro protobuf; do
+  if [ ! -s "$out/$f.tsv" ]; then
+    echo "FAILED: the $f probe wrote nothing ($out/$f.tsv); Gradle's output: $WORK/avro-follows-protobuf.log" >&2
+    exit 1
+  fi
+done
 
 python3 "$HERE/compare.py" "$HERE/cases.tsv" "$out/avro.tsv" "$out/protobuf.tsv"
