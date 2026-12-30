@@ -367,7 +367,7 @@ event for one wallet then lands on one partition.
 | format | what Kafka carries | written by | read with |
 | --- | --- | --- | --- |
 | JSON | Debezium's change event, the row under `after` | Debezium's own JSON converter | `ActionEvent::from_message`, then `tree_to_value` into your type |
-| Avro | one message per event: the row, with the event inside | Java Ekbatan's `OutboxToAvroTransform` | `ActionEvent::from_avro`, then `read_avro_payload` |
+| Avro | one message per event: the row, with the event inside | Java Ekbatan's `OutboxToAvroTransform` | `ActionEvent::from_avro`, then `read_avro_payload` and `record_to_json` |
 | Protobuf | the same, in Protobuf | Java Ekbatan's `OutboxToProtobufTransform` | `ActionEvent::from_protobuf`, then your prost type |
 
 JSON needs nothing but Debezium. Avro and Protobuf need a schema for each event type, which the

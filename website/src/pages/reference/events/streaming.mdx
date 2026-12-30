@@ -148,14 +148,16 @@ named `WalletCreatedEvent` in the Avro namespace `wallet.avro`. Read the payload
 schema:
 
 ```rust
-use ekbatan_action_event::ActionEvent;
-use ekbatan_action_event::avro::{apache_avro, read_avro_payload};
+use ekbatan_action_event::avro::{apache_avro, read_avro_payload, record_to_json};
+use ekbatan_action_event::{ActionEvent, tree_to_value};
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WalletCreated {
-    #[serde(rename = "ownerId")]
-    owner_id: String,
+    owner_id: uuid::Uuid,
     currency: String,
+    initial_balance: rust_decimal::Decimal,
+    created_at: chrono::DateTime<chrono::Utc>,
 }
 
 fn read(
@@ -167,9 +169,20 @@ fn read(
         return Ok(None);
     };
     let record = read_avro_payload(payload, schema)?;
-    Ok(Some(apache_avro::from_value(&record)?))
+    Ok(Some(tree_to_value(&record_to_json(&record, schema)?)?))
 }
 ```
+
+`record_to_json` gives the record the shapes the JSON stream's payload has: a `decimal` as a
+number at its schema's scale (`120.50`), a timestamp as Java's `Instant` text, a `date` as
+`2026-12-30`, a `time-micros` as `10:15:30.123456`, bytes as base64 text, an enum as its symbol.
+So one type of your own reads an event from either stream, with the same `tree_to_value`, and the
+same marks on its fields: `#[serde(with = "ekbatan::json::bytes")]` on a `Vec<u8>`, `duration`
+on a duration, `number` on an `f64` that may be NaN.
+
+`apache_avro::from_value` reads the record too, in apache-avro's own shapes rather than Java's: a
+decimal as its unscaled bytes, with no scale, a timestamp as a number of microseconds, a date as
+a number of days; a `Decimal`, `DateTime<Utc>`, `NaiveDate` or plain `Vec<u8>` field refuses them.
 
 A message written with another version of a schema is refused, and the error names its
 fingerprint as Java's logs print it. Give the reader that version to read it:
@@ -194,8 +207,8 @@ A decimal in a `string` field and NaN or Infinity in a `double` arrive with Java
 Ekbatan for Java 1.3.2's Avro transform refuses a number in a `string` field, and NaN or Infinity
 in a `double`. A key the schema lacks is dropped, with a warning in Kafka Connect's log.
 
-A type of your own reads a duration from the record with `apache_avro::from_value`, its field
-marked as the macro marks an event's:
+A duration is Java's text in a `string` field: a type of your own reads it marked as the macro
+marks an event's field:
 
 ```rust
 #[derive(serde::Deserialize)]
