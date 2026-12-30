@@ -11,15 +11,20 @@
 //! misread. Other versions of a schema are read once given as writer schemas (Java's
 //! `addSchema`): Avro's schema resolution then takes each to the schema in hand.
 
+use std::str::FromStr;
 use std::sync::LazyLock;
 
 pub use apache_avro;
 use apache_avro::Schema;
 use apache_avro::error::Details;
 use apache_avro::reader::datum::GenericDatumReader;
+use apache_avro::schema::{NamesRef, ResolvedSchema};
 use apache_avro::types::Value;
+use chrono::{DateTime, NaiveTime, SecondsFormat, TimeDelta, Utc};
+use num_bigint::{BigInt, Sign};
+use serde_json::Value as Json;
 
-use crate::{ActionEvent, Error, object_in, time_in, uuid_in};
+use crate::{ActionEvent, Error, JsonObject, object_in, time_in, uuid_in};
 
 /// The envelope's schema: Java's `ActionEvent.avsc`, byte for byte. The transform is configured
 /// with the same file (`action.event.schema`).
@@ -487,6 +492,260 @@ fn unwrap_union(value: Value) -> Value {
         Value::Union(_, inner) => *inner,
         other => other,
     }
+}
+
+/// An Avro payload record as the JSON object the JSON stream carries for the same event, so
+/// [`tree_to_value`](crate::tree_to_value) reads it into the same type of the app's own: one type
+/// for both streams, with natural Rust types where `apache_avro::from_value` would hand over Avro's
+/// raw values or refuse them.
+///
+/// Each value takes the shape Java's JSON payload gives it:
+///
+/// | Avro | JSON | reads into |
+/// | --- | --- | --- |
+/// | `decimal` | a number at the schema's scale: `120.50` | `Decimal`, `BigDecimal` |
+/// | `timestamp-millis`, `-micros`, `-nanos` | Java's `Instant` text: `2026-12-30T10:15:30.123456Z` | `DateTime<Utc>` |
+/// | `local-timestamp-*` | `2026-12-30T10:15:30.123456` | `NaiveDateTime` |
+/// | `date` | `2026-12-30` | `NaiveDate` |
+/// | `time-millis`, `time-micros` | `10:15:30.123` | `NaiveTime` |
+/// | `bytes`, `fixed` | base64 text, as Java's Jackson writes a `byte[]` | `Vec<u8>` with `ekbatan::json::bytes` |
+/// | `uuid` | its text | `Uuid` |
+/// | `enum` | its symbol | an enum of the app's |
+/// | `double`, `float` | a number; NaN and the infinities as Java's text, `"NaN"` | `f64` with `ekbatan::json::number` for NaN |
+/// | a union | its branch's value; `null` for the null branch | `Option<T>` |
+/// | `array`, `map`, `record` | an array, an object | `Vec`, a map, a struct |
+///
+/// `schema` is the one the payload was read with (`read_avro_payload`'s): a decimal's scale is
+/// in the schema, not in the value.
+///
+/// # Errors
+///
+/// When the record doesn't match `schema`, or holds a time or date outside the years a date can
+/// hold here. The error names the field, never its value.
+pub fn record_to_json(record: &Value, schema: &Schema) -> Result<JsonObject, Error> {
+    let resolved = ResolvedSchema::try_from(schema)
+        .map_err(|_| Error::new("the payload's schema names a type it does not define"))?;
+    match to_json(record, schema, resolved.get_names(), "")? {
+        Json::Object(object) => Ok(object),
+        _ => Err(Error::new("the payload is not a record")),
+    }
+}
+
+/// One value as JSON, by its schema; `path` names it in an error (`items[1].amount`).
+fn to_json(value: &Value, schema: &Schema, names: &NamesRef, path: &str) -> Result<Json, Error> {
+    let schema = match schema {
+        Schema::Ref { name } => names.get(name).copied().ok_or_else(|| {
+            Error::new(format!(
+                "{}: its schema names a type it does not define",
+                shown(path)
+            ))
+        })?,
+        schema => schema,
+    };
+    let at = |what: &str| Error::new(format!("{}: {what}", shown(path)));
+    Ok(match (value, schema) {
+        (Value::Null, Schema::Null) => Json::Null,
+        (Value::Boolean(value), Schema::Boolean) => Json::Bool(*value),
+        (Value::Int(value), Schema::Int) => Json::from(*value),
+        (Value::Long(value), Schema::Long) => Json::from(*value),
+        (Value::Float(value), Schema::Float) => {
+            floating(f64::from(*value), value.is_finite(), || format!("{value}"))
+        }
+        (Value::Double(value), Schema::Double) => {
+            floating(*value, value.is_finite(), || format!("{value:?}"))
+        }
+        (Value::Bytes(bytes), Schema::Bytes) | (Value::Fixed(_, bytes), Schema::Fixed(_)) => {
+            Json::String(base64(bytes))
+        }
+        (Value::String(text), Schema::String) => Json::String(text.clone()),
+        (Value::Uuid(uuid), Schema::Uuid(_)) => Json::String(uuid.to_string()),
+        (Value::Enum(_, symbol), Schema::Enum(_)) => Json::String(symbol.clone()),
+        (Value::Union(index, inner), Schema::Union(union)) => {
+            let branch = usize::try_from(*index)
+                .ok()
+                .and_then(|index| union.variants().get(index))
+                .ok_or_else(|| at("it picks a union branch the schema does not have"))?;
+            to_json(inner, branch, names, path)?
+        }
+        (Value::Array(items), Schema::Array(array)) => Json::Array(
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| to_json(item, &array.items, names, &format!("{path}[{i}]")))
+                .collect::<Result<_, _>>()?,
+        ),
+        (Value::Map(entries), Schema::Map(map)) => Json::Object(
+            entries
+                .iter()
+                .map(|(key, item)| {
+                    Ok((
+                        key.clone(),
+                        to_json(item, &map.types, names, &joined(path, key))?,
+                    ))
+                })
+                .collect::<Result<_, Error>>()?,
+        ),
+        (Value::Record(fields), Schema::Record(record)) => {
+            let mut object = JsonObject::new();
+            for (name, item) in fields {
+                let field = record
+                    .lookup
+                    .get(name)
+                    .and_then(|at| record.fields.get(*at))
+                    .ok_or_else(|| at("it holds a field the schema does not have"))?;
+                object.insert(
+                    name.clone(),
+                    to_json(item, &field.schema, names, &joined(path, name))?,
+                );
+            }
+            Json::Object(object)
+        }
+        (Value::Decimal(decimal), Schema::Decimal(schema)) => {
+            number(&scaled(&BigInt::from(decimal.clone()), schema.scale))
+        }
+        (Value::BigDecimal(decimal), Schema::BigDecimal) => number(&decimal.to_string()),
+        (Value::Date(days), Schema::Date) => {
+            let date = DateTime::UNIX_EPOCH
+                .date_naive()
+                .checked_add_signed(TimeDelta::days(i64::from(*days)))
+                .ok_or_else(|| at(OUTSIDE_THE_YEARS))?;
+            Json::String(date.format("%Y-%m-%d").to_string())
+        }
+        (Value::TimeMillis(millis), Schema::TimeMillis) => {
+            time_of_day(i64::from(*millis) * 1_000_000)
+                .ok_or_else(|| at("it holds a time of day outside the day"))?
+        }
+        (Value::TimeMicros(micros), Schema::TimeMicros) => {
+            time_of_day(micros.saturating_mul(1_000))
+                .ok_or_else(|| at("it holds a time of day outside the day"))?
+        }
+        (Value::TimestampMillis(n), Schema::TimestampMillis) => {
+            instant(DateTime::from_timestamp_millis(*n), &at)?
+        }
+        (Value::TimestampMicros(n), Schema::TimestampMicros) => {
+            instant(DateTime::from_timestamp_micros(*n), &at)?
+        }
+        (Value::TimestampNanos(n), Schema::TimestampNanos) => {
+            instant(Some(DateTime::from_timestamp_nanos(*n)), &at)?
+        }
+        (Value::LocalTimestampMillis(n), Schema::LocalTimestampMillis) => {
+            local(DateTime::from_timestamp_millis(*n), &at)?
+        }
+        (Value::LocalTimestampMicros(n), Schema::LocalTimestampMicros) => {
+            local(DateTime::from_timestamp_micros(*n), &at)?
+        }
+        (Value::LocalTimestampNanos(n), Schema::LocalTimestampNanos) => {
+            local(Some(DateTime::from_timestamp_nanos(*n)), &at)?
+        }
+        // The transform never writes Avro's own `duration`; Java writes a duration as text.
+        (Value::Duration(duration), Schema::Duration(_)) => serde_json::json!({
+            "months": u32::from(duration.months()),
+            "days": u32::from(duration.days()),
+            "millis": u32::from(duration.millis()),
+        }),
+        _ => return Err(at("it does not match its schema")),
+    })
+}
+
+const OUTSIDE_THE_YEARS: &str = "it holds a date outside the years a date can hold here, about 262,000 years either side of year 0";
+
+/// A path for an error: the field's, or "the payload" for the record itself.
+fn shown(path: &str) -> &str {
+    if path.is_empty() { "the payload" } else { path }
+}
+
+fn joined(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}.{name}")
+    }
+}
+
+/// A finite number as JSON, by its shortest text; NaN and the infinities as Java's text.
+fn floating(value: f64, finite: bool, text: impl Fn() -> String) -> Json {
+    if finite {
+        number(&text())
+    } else if value.is_nan() {
+        Json::String("NaN".to_owned())
+    } else if value > 0.0 {
+        Json::String("Infinity".to_owned())
+    } else {
+        Json::String("-Infinity".to_owned())
+    }
+}
+
+/// A number's text as a JSON number, every digit kept (serde_json's `arbitrary_precision`).
+fn number(text: &str) -> Json {
+    serde_json::Number::from_str(text).map_or_else(|_| Json::String(text.to_owned()), Json::Number)
+}
+
+/// An unscaled whole number at a scale, as text: `12050` at scale 2 is `120.50`.
+fn scaled(unscaled: &BigInt, scale: usize) -> String {
+    let digits = unscaled.magnitude().to_string();
+    let sign = if unscaled.sign() == Sign::Minus {
+        "-"
+    } else {
+        ""
+    };
+    if scale == 0 {
+        return format!("{sign}{digits}");
+    }
+    let digits = format!("{digits:0>width$}", width = scale + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - scale);
+    format!("{sign}{whole}.{fraction}")
+}
+
+/// A time of day from nanoseconds since midnight, as Java's `LocalTime` text.
+fn time_of_day(nanos: i64) -> Option<Json> {
+    let nanos = u64::try_from(nanos).ok()?;
+    let seconds = u32::try_from(nanos / 1_000_000_000).ok()?;
+    let time = NaiveTime::from_num_seconds_from_midnight_opt(
+        seconds,
+        u32::try_from(nanos % 1_000_000_000).ok()?,
+    )?;
+    Some(Json::String(time.format("%H:%M:%S%.f").to_string()))
+}
+
+/// A moment as Java's `Instant` text.
+fn instant(moment: Option<DateTime<Utc>>, at: &impl Fn(&str) -> Error) -> Result<Json, Error> {
+    let moment = moment.ok_or_else(|| at(OUTSIDE_THE_YEARS))?;
+    Ok(Json::String(
+        moment.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+    ))
+}
+
+/// A local date-time as Java's `LocalDateTime` text.
+fn local(moment: Option<DateTime<Utc>>, at: &impl Fn(&str) -> Error) -> Result<Json, Error> {
+    let moment = moment.ok_or_else(|| at(OUTSIDE_THE_YEARS))?;
+    Ok(Json::String(
+        moment
+            .naive_utc()
+            .format("%Y-%m-%dT%H:%M:%S%.f")
+            .to_string(),
+    ))
+}
+
+/// Base64 with the standard alphabet, padded: Java's Jackson's `byte[]`.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if i <= chunk.len() {
+                out.push(ALPHABET[(n >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

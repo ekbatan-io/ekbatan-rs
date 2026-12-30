@@ -4,7 +4,7 @@
 
 use std::error::Error;
 
-use ekbatan_action_event::avro::{apache_avro, read_avro_payload};
+use ekbatan_action_event::avro::{apache_avro, read_avro_payload, record_to_json};
 use ekbatan_action_event::{ActionEvent, JsonObject, MessageOptions, tree_to_value};
 use prost::Message;
 
@@ -52,10 +52,13 @@ fn wallet_created(
     }
 }
 
-/// The page's Avro example's payload type: `wallet.avro.TestEvent` here.
+/// The page's Avro example's payload type: `wallet.avro.TestEvent` here, with the natural types
+/// the page's `WalletCreated` uses: a `Decimal` and a `DateTime<Utc>`.
 #[derive(Debug, serde::Deserialize)]
 struct TestEvent {
     name: String,
+    amount: rust_decimal::Decimal,
+    at: chrono::DateTime<chrono::Utc>,
     #[serde(rename = "ref")]
     reference: Option<String>,
 }
@@ -67,7 +70,7 @@ fn read_avro(value: &[u8], schema: &apache_avro::Schema) -> Result<Option<TestEv
         return Ok(None);
     };
     let record = read_avro_payload(payload, schema)?;
-    Ok(Some(apache_avro::from_value(&record)?))
+    Ok(Some(tree_to_value(&record_to_json(&record, schema)?)?))
 }
 
 /// The page's Protobuf example's payload type: `wallet.proto.TestEvent` here, as prost-build
@@ -147,6 +150,8 @@ fn the_avro_example_reads_java_s_message() {
         .unwrap()
         .unwrap();
     assert_eq!(event.name, "Ada");
+    assert_eq!(event.amount.to_string(), "77.10");
+    assert_eq!(event.at.to_rfc3339(), "2026-07-31T10:15:30.123+00:00");
     assert_eq!(event.reference.as_deref(), Some("ORDER-123"));
 }
 

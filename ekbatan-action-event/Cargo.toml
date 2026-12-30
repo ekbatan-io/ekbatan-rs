@@ -9,7 +9,7 @@ publish = false
 # JSON is always on. Each binary format is a feature of its own, so a consumer pulls in only the
 # library its topic needs. No database crate is used: this is the consumer's side.
 [features]
-avro = ["dep:apache-avro"]
+avro = ["dep:apache-avro", "dep:num-bigint"]
 protobuf = ["dep:prost"]
 
 [dependencies]
@@ -22,6 +22,9 @@ serde_path_to_error.workspace = true
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 uuid.workspace = true
 apache-avro = { workspace = true, optional = true }
+# An Avro decimal's unscaled number, to write it at its schema's scale (`avro::record_to_json`).
+# apache-avro hands it over as this crate's `BigInt` already.
+num-bigint = { version = "0.4.8", optional = true }
 prost = { workspace = true, optional = true }
 
 [dev-dependencies]

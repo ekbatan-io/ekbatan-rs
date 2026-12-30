@@ -7,14 +7,15 @@
 //! envelope, whose payload stays encoded, then the payload with its event type's own schema.
 
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use chrono::{DateTime, TimeZone, Utc};
-use ekbatan_action_event::ActionEvent;
 use ekbatan_action_event::avro::apache_avro::types::Value;
 use ekbatan_action_event::avro::apache_avro::{Decimal, Schema};
 use ekbatan_action_event::avro::{
-    ACTION_EVENT_SCHEMA, read_avro_payload, read_avro_payload_with_writer_schemas,
+    ACTION_EVENT_SCHEMA, read_avro_payload, read_avro_payload_with_writer_schemas, record_to_json,
 };
+use ekbatan_action_event::{ActionEvent, tree_to_value};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -226,4 +227,280 @@ fn writer_schemas_are_only_looked_at_for_another_fingerprint() {
         read_avro_payload_with_writer_schemas(&payload, &payload_schema(), &[unrelated]).unwrap(),
         read_avro_payload(&payload, &payload_schema()).unwrap()
     );
+}
+
+// ------------------------------------------------------------------- record_to_json
+
+/// A payload type of the app's own with natural Rust types: the same type reads the JSON stream's
+/// payload, so `record_to_json` + `tree_to_value` give one type for both streams.
+#[derive(serde::Deserialize, Debug, PartialEq)]
+struct TestEvent {
+    name: String,
+    amount: rust_decimal::Decimal,
+    at: DateTime<Utc>,
+    #[serde(rename = "ref")]
+    reference: Option<serde_json::Value>,
+}
+
+#[test]
+fn a_java_written_payload_reads_into_natural_types_through_record_to_json() {
+    let event = ActionEvent::from_avro(&fixture("event.bin")).unwrap();
+    let schema = payload_schema();
+    let record = read_avro_payload(event.payload.as_deref().unwrap(), &schema).unwrap();
+    let object = record_to_json(&record, &schema).unwrap();
+    assert_eq!(
+        serde_json::to_string(&object).unwrap(),
+        r#"{"amount":77.10,"at":"2026-07-31T10:15:30.123Z","name":"Ada","ref":"ORDER-123"}"#
+    );
+    let payload: TestEvent = tree_to_value(&object).unwrap();
+    assert_eq!(payload.amount.to_string(), "77.10", "at the schema's scale");
+    assert_eq!(payload.at, time("2026-07-31T10:15:30.123Z"));
+    assert_eq!(payload.reference, Some(json!("ORDER-123")));
+
+    // The other branch of the union, and a decimal below one.
+    let event = ActionEvent::from_avro(&fixture("no-model.bin")).unwrap();
+    let record = read_avro_payload(event.payload.as_deref().unwrap(), &schema).unwrap();
+    let payload: TestEvent = tree_to_value(&record_to_json(&record, &schema).unwrap()).unwrap();
+    assert_eq!(payload.amount.to_string(), "0.50");
+    assert_eq!(payload.reference, Some(json!(42)));
+}
+
+const EVERY_TYPE: &str = r#"{
+  "type": "record", "name": "Every", "namespace": "wallet.avro",
+  "fields": [
+    {"name": "amount", "type": {"type": "bytes", "logicalType": "decimal", "precision": 70, "scale": 2}},
+    {"name": "negative", "type": {"type": "bytes", "logicalType": "decimal", "precision": 10, "scale": 3}},
+    {"name": "whole", "type": {"type": "bytes", "logicalType": "decimal", "precision": 70, "scale": 0}},
+    {"name": "fixedAmount", "type": {"type": "fixed", "name": "Money", "size": 8, "logicalType": "decimal", "precision": 18, "scale": 4}},
+    {"name": "micros", "type": {"type": "long", "logicalType": "timestamp-micros"}},
+    {"name": "nanos", "type": {"type": "long", "logicalType": "timestamp-nanos"}},
+    {"name": "localMicros", "type": {"type": "long", "logicalType": "local-timestamp-micros"}},
+    {"name": "on", "type": {"type": "int", "logicalType": "date"}},
+    {"name": "clock", "type": {"type": "long", "logicalType": "time-micros"}},
+    {"name": "clockMillis", "type": {"type": "int", "logicalType": "time-millis"}},
+    {"name": "data", "type": "bytes"},
+    {"name": "id", "type": {"type": "string", "logicalType": "uuid"}},
+    {"name": "color", "type": {"type": "enum", "name": "Color", "symbols": ["RED", "GREEN"]}},
+    {"name": "ratio", "type": "double"},
+    {"name": "notANumber", "type": "double"},
+    {"name": "small", "type": "float"},
+    {"name": "count", "type": "long"},
+    {"name": "maybe", "type": ["null", "string"], "default": null},
+    {"name": "lines", "type": {"type": "array", "items": {"type": "record", "name": "Line", "fields": [
+      {"name": "price", "type": {"type": "bytes", "logicalType": "decimal", "precision": 10, "scale": 2}}
+    ]}}},
+    {"name": "first", "type": ["null", "Line"], "default": null},
+    {"name": "byKey", "type": {"type": "map", "values": {"type": "long", "logicalType": "timestamp-millis"}}}
+  ]
+}"#;
+
+/// Avro's decimal bytes: the shortest two's complement form of `unscaled`, as Java writes them.
+fn decimal_of(unscaled: &str) -> Value {
+    let big: num_bigint::BigInt = unscaled.parse().unwrap();
+    Value::Decimal(Decimal::new(big.to_signed_bytes_be()).unwrap())
+}
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+enum Color {
+    #[serde(rename = "RED")]
+    Red,
+    #[serde(rename = "GREEN")]
+    Green,
+}
+
+#[derive(serde::Deserialize, Debug)]
+struct Line {
+    price: rust_decimal::Decimal,
+}
+
+#[derive(serde::Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Every {
+    amount: serde_json::Number,
+    negative: rust_decimal::Decimal,
+    whole: serde_json::Number,
+    fixed_amount: rust_decimal::Decimal,
+    micros: DateTime<Utc>,
+    nanos: DateTime<Utc>,
+    local_micros: chrono::NaiveDateTime,
+    on: chrono::NaiveDate,
+    clock: chrono::NaiveTime,
+    clock_millis: chrono::NaiveTime,
+    data: String,
+    id: Uuid,
+    color: Color,
+    ratio: f64,
+    not_a_number: String,
+    small: f32,
+    count: i64,
+    maybe: Option<String>,
+    lines: Vec<Line>,
+    first: Option<Line>,
+    by_key: std::collections::BTreeMap<String, DateTime<Utc>>,
+}
+
+fn every_record() -> Value {
+    let sixty = "123456789012345678901234567890123456789012345678901234567890";
+    Value::Record(vec![
+        ("amount".into(), decimal_of(&format!("{sixty}50"))),
+        ("negative".into(), decimal_of("-5")),
+        ("whole".into(), decimal_of(sixty)),
+        ("fixedAmount".into(), {
+            let Value::Decimal(decimal) = decimal_of("12345") else {
+                unreachable!()
+            };
+            let mut bytes = vec![0u8; 8];
+            let raw: Vec<u8> = num_bigint::BigInt::from(decimal).to_signed_bytes_be();
+            bytes[8 - raw.len()..].copy_from_slice(&raw);
+            Value::Decimal(Decimal::new(&bytes).unwrap())
+        }),
+        (
+            "micros".into(),
+            Value::TimestampMicros(1_798_592_150_123_456),
+        ),
+        (
+            "nanos".into(),
+            Value::TimestampNanos(1_798_592_150_123_456_789),
+        ),
+        (
+            "localMicros".into(),
+            Value::LocalTimestampMicros(1_798_592_150_100_000),
+        ),
+        ("on".into(), Value::Date(20_817)),
+        ("clock".into(), Value::TimeMicros(36_930_120_000)),
+        ("clockMillis".into(), Value::TimeMillis(36_930_120)),
+        ("data".into(), Value::Bytes(vec![1, 2, 255])),
+        ("id".into(), Value::Uuid(Uuid::nil())),
+        ("color".into(), Value::Enum(1, "GREEN".into())),
+        ("ratio".into(), Value::Double(0.1)),
+        ("notANumber".into(), Value::Double(f64::NAN)),
+        ("small".into(), Value::Float(1.1)),
+        ("count".into(), Value::Long(i64::MAX)),
+        ("maybe".into(), Value::Union(0, Box::new(Value::Null))),
+        (
+            "lines".into(),
+            Value::Array(vec![
+                Value::Record(vec![("price".into(), decimal_of("12050"))]),
+                Value::Record(vec![("price".into(), decimal_of("1"))]),
+            ]),
+        ),
+        (
+            "first".into(),
+            Value::Union(
+                1,
+                Box::new(Value::Record(vec![("price".into(), decimal_of("700"))])),
+            ),
+        ),
+        (
+            "byKey".into(),
+            Value::Map(
+                [
+                    ("b".to_owned(), Value::TimestampMillis(0)),
+                    ("a".to_owned(), Value::TimestampMillis(1_500)),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
+    ])
+}
+
+#[test]
+fn record_to_json_gives_each_avro_type_java_s_json_shape() {
+    let schema = Schema::parse_str(EVERY_TYPE).unwrap();
+    let record = every_record();
+    // The value is one Avro accepts for the schema.
+    record
+        .validate(&schema)
+        .expect("the test record matches its schema");
+    let object = record_to_json(&record, &schema).unwrap();
+    let sixty = "123456789012345678901234567890123456789012345678901234567890";
+    assert_eq!(
+        serde_json::Value::Object(object.clone()),
+        json!({
+            "amount": serde_json::Number::from_str(&format!("{sixty}.50")).unwrap(),
+            "negative": serde_json::Number::from_str("-0.005").unwrap(),
+            "whole": serde_json::Number::from_str(sixty).unwrap(),
+            "fixedAmount": serde_json::Number::from_str("1.2345").unwrap(),
+            "micros": "2026-12-30T00:55:50.123456Z",
+            "nanos": "2026-12-30T00:55:50.123456789Z",
+            "localMicros": "2026-12-30T00:55:50.100",
+            "on": "2026-12-30",
+            "clock": "10:15:30.120",
+            "clockMillis": "10:15:30.120",
+            "data": "AQL/",
+            "id": "00000000-0000-0000-0000-000000000000",
+            "color": "GREEN",
+            "ratio": 0.1,
+            "notANumber": "NaN",
+            "small": serde_json::Number::from_str("1.1").unwrap(),
+            "count": i64::MAX,
+            "maybe": null,
+            "lines": [{"price": serde_json::Number::from_str("120.50").unwrap()},
+                      {"price": serde_json::Number::from_str("0.01").unwrap()}],
+            "first": {"price": serde_json::Number::from_str("7.00").unwrap()},
+            "byKey": {"a": "1970-01-01T00:00:01.500Z", "b": "1970-01-01T00:00:00Z"},
+        })
+    );
+    let every: Every = tree_to_value(&object).unwrap();
+    assert_eq!(
+        every.amount.to_string(),
+        format!("{sixty}.50"),
+        "every digit"
+    );
+    assert_eq!(every.negative.to_string(), "-0.005");
+    assert_eq!(every.whole.to_string(), sixty);
+    assert_eq!(every.fixed_amount.to_string(), "1.2345");
+    assert_eq!(every.micros, time("2026-12-30T00:55:50.123456Z"));
+    assert_eq!(every.nanos, time("2026-12-30T00:55:50.123456789Z"));
+    assert_eq!(every.local_micros.to_string(), "2026-12-30 00:55:50.100");
+    assert_eq!(every.on.to_string(), "2026-12-30");
+    assert_eq!(every.clock.to_string(), "10:15:30.120");
+    assert_eq!(every.clock_millis, every.clock);
+    assert_eq!(every.data, "AQL/");
+    assert_eq!(every.id, Uuid::nil());
+    assert!(matches!(every.color, Color::Green));
+    assert_eq!((every.ratio, every.not_a_number.as_str()), (0.1, "NaN"));
+    assert_eq!(every.small, 1.1_f32);
+    assert_eq!(every.count, i64::MAX);
+    assert_eq!(every.maybe, None);
+    assert_eq!(every.lines[0].price.to_string(), "120.50");
+    assert_eq!(every.first.unwrap().price.to_string(), "7.00");
+    assert_eq!(every.by_key["a"], time("1970-01-01T00:00:01.5Z"));
+}
+
+#[test]
+fn record_to_json_names_the_field_it_can_t_turn_and_never_its_value() {
+    let schema = Schema::parse_str(
+        r#"{"type": "record", "name": "Dated", "fields": [
+            {"name": "lines", "type": {"type": "array", "items": {"type": "record", "name": "L", "fields": [
+                {"name": "on", "type": {"type": "int", "logicalType": "date"}}]}}}]}"#,
+    )
+    .unwrap();
+    let record = Value::Record(vec![(
+        "lines".into(),
+        Value::Array(vec![
+            Value::Record(vec![("on".into(), Value::Date(0))]),
+            Value::Record(vec![("on".into(), Value::Date(i32::MAX))]),
+        ]),
+    )]);
+    let error = record_to_json(&record, &schema).unwrap_err().to_string();
+    assert!(
+        error.starts_with("lines[1].on: it holds a date outside the years"),
+        "{error}"
+    );
+    assert!(!error.contains(&i32::MAX.to_string()));
+
+    // A value that doesn't match its schema: a string where a date is due.
+    let wrong = Value::Record(vec![(
+        "lines".into(),
+        Value::Array(vec![Value::Record(vec![(
+            "on".into(),
+            Value::String("secret".into()),
+        )])]),
+    )]);
+    let error = record_to_json(&wrong, &schema).unwrap_err().to_string();
+    assert_eq!(error, "lines[0].on: it does not match its schema");
 }
