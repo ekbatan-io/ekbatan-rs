@@ -19,10 +19,13 @@ reader, in every direction.
 | NaN, Infinity, -Infinity | travel as text; Java 1.3.2's Avro transform refuses them, its next release takes them | with 1.3.2, use JSON or Protobuf for such events |
 | a time with an offset (`+03:30`) | Java's readers give it in UTC | keep times in UTC, or turn one Jackson setting off |
 | a time zone name (`Asia/Tehran`) | never travels | store the name in a text field of its own |
-| a time's nanoseconds | Python and Avro keep microseconds | keep times to the microsecond |
+| a time's nanoseconds | Python and an Avro `timestamp-micros` field keep microseconds | keep times to the microsecond |
 | a year after 9999 | Python refuses it | keep dates within years 1 to 9999 |
 | text holding `\u0000` | PostgreSQL refuses it: the action fails | leave that character out |
 | an empty list, in Protobuf | reads the same as a missing one | treat the two the same |
+| a struct nested in an event | keeps serde's own field names: Java and Python skip `unit_price` and read their `unitPrice` as null | `#[serde(rename_all = "camelCase")]` on the struct |
+| an enum variant `Red` | Java's and Python's readers and Java's transforms refuse it where the enum has `RED` | `#[serde(rename_all = "SCREAMING_SNAKE_CASE")]` on the enum |
+| an enum name the schema lacks | refused, naming the field; Java 1.3.2's Protobuf transform turns it into the enum's first value | add new names to the schema before the app sends them |
 
 ## Numbers
 
@@ -80,7 +83,8 @@ field turns null into `0`.
 every port reads it as the same moment. It is the simplest choice for a time that travels.
 
 **Fractions of a second.** Java and Rust keep nanoseconds. Python keeps microseconds and drops the
-rest without a warning, and Avro keeps microseconds, even from Java to Java.
+rest without a warning, and an Avro `timestamp-micros` field keeps microseconds, even from Java
+to Java; a `timestamp-nanos` field keeps nanoseconds.
 
 **Years.** Python's `datetime` holds years 1 to 9999: year 10000 is refused.
 
