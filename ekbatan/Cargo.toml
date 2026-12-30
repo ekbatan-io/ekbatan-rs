@@ -45,3 +45,7 @@ redis = ["dep:redis"]
 
 [dev-dependencies]
 tokio = { workspace = true }
+# Numbers of any size, as an app picks them: `ekbatan::json::big_number`'s tests. Both are in the
+# build already, through apache-avro and mysql_common.
+bigdecimal = { version = "0.4.11", default-features = false, features = ["std"] }
+num-bigint = "0.4.8"

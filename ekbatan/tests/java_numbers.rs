@@ -38,8 +38,10 @@ use serde::de::DeserializeOwned;
 /// - **No value in a field that must have one**: a `BigInteger` or `BigDecimal` field takes
 ///   `null` and empty text as null; the bare Rust type can't be empty, so it refuses them, as
 ///   Java's primitive types do. Its `Option` reads `None`.
-/// - **28 digits**: a `Decimal` holds 28 significant digits and 28 decimals; reading more, it
-///   rounds the decimals and refuses a longer whole part (open item 3: the user's to decide).
+/// - **28 digits**: a `Decimal` holds about 28 digits; a number it can't hold exactly is refused,
+///   where rust_decimal's own `from_str` would round its decimals. Zeros at the end past the 28th
+///   decimal place are dropped, which changes no number. `BigDecimal` with
+///   `ekbatan::json::big_number` holds them all.
 const ON_PURPOSE: [&str; 4] = ["byte wraps", "-0.0", "no value", "28 digits"];
 
 /// What a field ends up holding: Java's `Type:value` without the type, `null`, or `REFUSED`.
@@ -247,20 +249,32 @@ fn rust_types() -> Vec<Rust> {
     ]
 }
 
-/// Significant digits and decimals of a decimal's text (`1.50E+3`): whether a `Decimal` holds it
-/// exactly.
+/// Whether a `Decimal` holds a decimal's text (`1.50E+3`) exactly, worked out from its digits
+/// rather than by asking rust_decimal: the number without the zeros at its end is `digits` times
+/// ten to `power`, and a `Decimal` is a whole number below 2^96 divided by ten to 0 to 28.
 fn decimal_fits(text: &str) -> bool {
+    const LARGEST: &str = "79228162514264337593543950335";
     let unsigned = text.trim_start_matches('-');
     let (mantissa, exponent) = match unsigned.split_once(['E', 'e']) {
         Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().unwrap()),
         None => (unsigned, 0),
     };
     let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = format!("{whole}{fraction}");
-    let significant = digits.trim_start_matches('0').len();
-    let decimals = fraction.len() as i64 - exponent;
-    significant <= 28 && decimals <= 28 && Decimal::from_scientific(text).is_ok()
-        || Decimal::from_str(text).is_ok() && significant <= 28
+    let all = format!("{whole}{fraction}");
+    let significant = all.trim_start_matches('0');
+    let digits = significant.trim_end_matches('0');
+    if digits.is_empty() {
+        return true;
+    }
+    let power = exponent - fraction.len() as i64 + (significant.len() - digits.len()) as i64;
+    let at_most_largest = |number: &str| {
+        number.len() < LARGEST.len() || number.len() == LARGEST.len() && number <= LARGEST
+    };
+    if power >= 0 {
+        power <= 29 && at_most_largest(&format!("{digits}{}", "0".repeat(power as usize)))
+    } else {
+        -power <= 28 && at_most_largest(digits)
+    }
 }
 
 /// What this port should give, from Java's answer for its twin; and, where it differs on
@@ -307,13 +321,7 @@ fn expected(
                             None,
                         )
                     } else {
-                        // Today's rule, the user's to decide: rounded to 28 digits, or refused.
-                        (
-                            java_value.map_or(Answer::Refused, |v| {
-                                Answer::Value(v.normalize().to_string())
-                            }),
-                            Some("28 digits"),
-                        )
+                        (Answer::Refused, Some("28 digits"))
                     }
                 }
                 _ => (java.clone(), None),

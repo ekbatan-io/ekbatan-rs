@@ -17,13 +17,16 @@
 //! Every number field, whole, floating or `Decimal`, takes the [`number`] module, which
 //! `#[model_event]` and `#[action_params]` put on it themselves: it writes NaN and the infinities
 //! as that text, and reads what Jackson reads into the matching Java type, text included
-//! (`"5"`, `" 1.5 "`).
+//! (`"5"`, `" 1.5 "`). A number past what those types hold, as Java's `BigInteger` and
+//! `BigDecimal` hold it, takes a type of the app's choice (num-bigint's `BigInt`, bigdecimal's
+//! `BigDecimal`) and the [`big_number`] module, which the macros put on those two by name.
 //!
 //! Proven against values Jackson wrote (`tests/fixtures`).
 
 mod ids;
 mod with;
 
+pub mod big_number;
 pub mod number;
 
 #[doc(hidden)]
@@ -163,12 +166,14 @@ fn java_floating(scientific: &str, plain: bool) -> String {
     }
 }
 
-/// Java's `BigDecimal.toString()` from a plain decimal (`-0.000000120`): unchanged, except
-/// scientific notation once the adjusted exponent is below -6 (`-1.20E-7`), and no minus sign
-/// on zero. Text already in exponent form is left alone.
+/// Java's `BigDecimal.toString()` of a JSON number's text: a plain decimal (`-0.000000120`)
+/// unchanged, except scientific notation once the adjusted exponent is below -6 (`-1.20E-7`),
+/// and no minus sign on zero; one with an exponent (serde_json keeps it as `1.23e-7`), as Java
+/// writes it: `1.23E-7`, `1.5E+3`, and plain where Java wouldn't use one (`1.5e-3` is
+/// `0.0015`).
 pub fn java_big_decimal(text: &str) -> String {
     if text.contains(['e', 'E']) {
-        return text.to_owned();
+        return java_exponent(text);
     }
     let (negative, rest) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -193,9 +198,83 @@ pub fn java_big_decimal(text: &str) -> String {
     }
 }
 
+/// [`java_big_decimal`] of a number with an exponent: its digits and scale, written as Java
+/// writes them.
+fn java_exponent(text: &str) -> String {
+    let Some((mantissa, exponent)) = text.split_once(['e', 'E']) else {
+        return text.to_owned();
+    };
+    let Ok(exponent) = exponent.parse::<i64>() else {
+        return text.to_owned();
+    };
+    let (sign, unsigned) = match mantissa.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", mantissa),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let digits = format!("{whole}{fraction}");
+    let unscaled = match digits.trim_start_matches('0') {
+        "" => "0",
+        unscaled => unscaled,
+    };
+    let sign = if unscaled == "0" { "" } else { sign };
+    let Some(scale) = i64::try_from(fraction.len())
+        .ok()
+        .and_then(|decimals| decimals.checked_sub(exponent))
+    else {
+        return text.to_owned();
+    };
+    let length = unscaled.len() as i64;
+    let adjusted = length - 1 - scale;
+    if scale >= 0 && adjusted >= -6 {
+        // Plain, as Java writes it: at most six zeros after the point before the digits.
+        let scale = scale as usize;
+        return if scale == 0 {
+            format!("{sign}{unscaled}")
+        } else if scale < unscaled.len() {
+            let (whole, fraction) = unscaled.split_at(unscaled.len() - scale);
+            format!("{sign}{whole}.{fraction}")
+        } else {
+            format!("{sign}0.{}{unscaled}", "0".repeat(scale - unscaled.len()))
+        };
+    }
+    let (first, others) = unscaled.split_at(1);
+    let point = if others.is_empty() { "" } else { "." };
+    let plus = if adjusted > 0 { "+" } else { "" };
+    format!("{sign}{first}{point}{others}E{plus}{adjusted}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Java's `new BigDecimal(text).toString()` for each, as Java 25 printed them.
+
+    #[test]
+    fn exponents_are_written_as_java_s_big_decimal_writes_them() {
+        for (text, java) in [
+            ("1.23e-7", "1.23E-7"),
+            ("1.5e+3", "1.5E+3"),
+            ("1.5e-3", "0.0015"),
+            ("1e+30", "1E+30"),
+            ("-0e5", "0E+5"),
+            ("0.0123e2", "1.23"),
+            ("1E-7", "1E-7"),
+            ("-1.20E-7", "-1.20E-7"),
+            ("0E-7", "0E-7"),
+            ("5e-6", "0.000005"),
+            ("5e-7", "5E-7"),
+            ("12.5e1", "125"),
+            ("1.0e1", "10"),
+            (
+                "123456789012345678901234567890e-5",
+                "1234567890123456789012345.67890",
+            ),
+            ("120.50", "120.50"),
+        ] {
+            assert_eq!(java_big_decimal(text), java, "{text}");
+        }
+    }
 
     #[test]
     fn decimals_as_big_decimal_writes_them() {

@@ -31,7 +31,10 @@
 //! Checked against Jackson 3.1.8's answers (`tests/java_numbers.rs`). Where this port differs on
 //! purpose: a `byte` takes 128 to 255 as -128 to -1, an `i8` refuses them; a `double` reads the
 //! number `-0.0` as `0.0` (a `BigDecimal` has no negative zero), an `f64` keeps the sign; and a
-//! `Decimal` holds 28 digits where a `BigDecimal` holds any number of them.
+//! `Decimal` holds 28 digits where a `BigDecimal` holds any number of them. A number a `Decimal`
+//! can't hold exactly is refused, never rounded; zeros at the end of the decimals past the 28th
+//! place are dropped, which changes no number. For more digits, use `BigDecimal` (see
+//! [`big_number`](super::big_number)).
 //!
 //! A refusal never repeats the value: it says what kind of value the field was given, or why the
 //! number doesn't fit.
@@ -121,7 +124,7 @@ number_field!(
 );
 
 /// The JSON value a number field was given.
-enum Input {
+pub(super) enum Input {
     Null,
     /// A JSON number, by its text.
     Number(String),
@@ -131,7 +134,7 @@ enum Input {
 /// serde_json's key for a number it hands over as text (`arbitrary_precision`).
 const JSON_NUMBER: &str = "$serde_json::private::Number";
 
-struct InputVisitor;
+pub(super) struct InputVisitor;
 
 impl<'de> Visitor<'de> for InputVisitor {
     type Value = Input;
@@ -289,12 +292,12 @@ fn cut(text: &str) -> Option<(Whole, bool)> {
 }
 
 /// Java's `String.trim()`: every character up to and including the space, at both ends.
-fn java_trim(text: &str) -> &str {
+pub(super) fn java_trim(text: &str) -> &str {
     text.trim_matches(|c: char| c <= ' ')
 }
 
 /// Empty text and `"null"`, which Jackson reads as no value.
-fn no_value(trimmed: &str) -> bool {
+pub(super) fn no_value(trimmed: &str) -> bool {
     trimmed.is_empty() || trimmed == "null"
 }
 
@@ -435,7 +438,7 @@ whole_kind! {
 
 /// Text Jackson reads as a decimal number into a `double` or a `BigDecimal`: a sign, digits
 /// with an optional point (`.5`, `5.`), and an optional exponent; 0-9 only.
-fn decimal_text(text: &str) -> bool {
+pub(super) fn decimal_text(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut at = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
     let digits = |at: &mut usize| {
@@ -558,16 +561,51 @@ impl NumberKind for f32 {
 
 // ----------------------------------------------------------------------------------- Decimal
 
-/// A number's text as a `Decimal`, as rust_decimal's own serde reads it; zero has no sign, as
-/// Java's `BigDecimal` has none.
+/// A number's text as a `Decimal`; zero has no sign, as Java's `BigDecimal` has none.
+///
+/// A number a `Decimal` can't hold exactly, past its 28 digits, is refused. rust_decimal's own
+/// `from_str` (and so its own serde) would round it without a word:
+/// `0.12345678901234567890123456789` would become `0.1234567890123456789012345679`. Zeros at the
+/// end of the decimals, past the 28th place, are dropped: that changes no number.
 fn read_decimal(text: &str) -> Result<Decimal, String> {
+    const CANT_HOLD: &str = "a number a Decimal can't hold: past 28 digits, or not a number";
     let mut value = Decimal::from_str(text)
         .or_else(|_| Decimal::from_scientific(text))
-        .map_err(|_| "a number a Decimal can't hold: past 28 digits, or not a number".to_owned())?;
+        .map_err(|_| CANT_HOLD.to_owned())?;
+    let written = digits_of(text);
+    if written.is_none() || written != digits_of(&value.to_string()) {
+        return Err(CANT_HOLD.to_owned());
+    }
     if value.is_zero() {
         value.set_sign_positive(true);
     }
     Ok(value)
+}
+
+/// A decimal number's text as its value: the sign, the digits without the zeros at either end,
+/// and the power of ten of the last digit. `120.50`, `1.205E+2` and `+120.5` are all
+/// `(false, "1205", -1)`; zero, with any sign, is `(false, "", 0)`. `None` for an exponent past
+/// 64 bits.
+fn digits_of(text: &str) -> Option<(bool, String, i64)> {
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (mantissa, exponent) = match unsigned.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i64>().ok()?),
+        None => (unsigned, 0),
+    };
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let significant = digits.trim_start_matches('0');
+    let core = significant.trim_end_matches('0');
+    if core.is_empty() {
+        return Some((false, String::new(), 0));
+    }
+    let zeros_after = i64::try_from(significant.len() - core.len()).ok()?;
+    let decimals = i64::try_from(fraction.len()).ok()?;
+    let power = exponent.checked_sub(decimals)?.checked_add(zeros_after)?;
+    Some((negative, core.to_owned(), power))
 }
 
 impl NumberKind for Decimal {

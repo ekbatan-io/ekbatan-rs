@@ -1260,6 +1260,7 @@ name = "ekbatan"
 version = "0.0.0"
 dependencies = [
  "bb8",
+ "bigdecimal",
  "chrono",
  "db-scheduler",
  "diesel",
@@ -1268,6 +1269,7 @@ dependencies = [
  "futures-util",
  "libsqlite3-sys",
  "mysql_async",
+ "num-bigint",
  "opentelemetry",
  "redis",
  "rust_decimal",

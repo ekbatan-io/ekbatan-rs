@@ -820,7 +820,8 @@ fn names_self(ty: &syn::Type) -> bool {
 /// Jackson (`ekbatan::json`): `Vec<u8>` (base64), `NaiveDateTime`, `NaiveTime` and
 /// `DateTime<FixedOffset>` (fractions with no trailing zeros), `TimeDelta` and `Duration` (Java's
 /// `PT1.5S`), every number type (read as Jackson reads the matching Java type, text included;
-/// NaN and the infinities as Java's `"NaN"` text, not `null`), and
+/// NaN and the infinities as Java's `"NaN"` text, not `null`), `BigInt`, `BigUint` and
+/// `BigDecimal` (a JSON number holding every digit, as Java's `BigInteger` and `BigDecimal`), and
 /// their `Option`s, which also get `default` so a missing key reads as `None`, as serde's own
 /// `Option` does. A field with a
 /// `with`, `serialize_with` or `deserialize_with` of its own, or skipped, is left alone. Seen by
@@ -847,6 +848,12 @@ fn java_shapes(fields: &mut syn::FieldsNamed) {
         }) {
             continue;
         }
+        // `big_number` takes any type that reads and prints itself as a number, so its `Option`
+        // has a module of its own.
+        let module = match (module, optional) {
+            ("big_number", true) => "big_number::option",
+            (module, _) => module,
+        };
         let path = syn::LitStr::new(
             &format!("::ekbatan::json::{module}"),
             proc_macro2::Span::call_site(),
@@ -918,6 +925,11 @@ fn java_module(ty: &Type) -> Option<&'static str> {
         // named `Decimal` fails to compile, saying so.
         "i8" | "i16" | "i32" | "i64" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" | "f32"
         | "f64" | "Decimal" => Some("number"),
+        // A number of any size, as Java's `BigInteger` and `BigDecimal`: num-bigint's and
+        // bigdecimal's types, written as a JSON number where their own serde writes text or a
+        // list of digits. Any type with one of these names that doesn't read and print itself as a
+        // number fails to compile, saying so.
+        "BigInt" | "BigUint" | "BigDecimal" => Some("big_number"),
         _ => None,
     }
 }
