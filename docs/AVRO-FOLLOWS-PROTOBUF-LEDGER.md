@@ -126,7 +126,7 @@ and 25 are known differences, listed here. None was changed.
 | S.15 | `null` in a long | refused | `0` |
 | S.16 | a string field left out | refused (no default) | `""` |
 | S.17 | an enum given by its number (`1`) | refused | the value numbered 1 |
-| S.18 | an enum name the schema lacks | refused | the first value (unknown names are skipped) |
+| S.18 | an enum name the schema lacks | refused | was **the first value, silently** (unknown names were skipped); refused since 2026-12-30 (EVENT-FIELDS-LEDGER.md item 6), so the two now match |
 | S.21 | URL-safe base64 (`-_8=`) in bytes | refused | decoded |
 | S.22 | base64 without its padding | refused | decoded |
 | S.23 | `theValue` for a field named `the_value` | refused (missing field) | taken (Protobuf's JSON name) |
@@ -141,7 +141,10 @@ The same in both (checked): `1.0` in an int, `1e2` in a long, past the largest l
 in a double (both `0.0`), an enum name, standard base64, the same key twice (the last wins), an
 object in a string (refused), a UTC time and a time with an offset, empty text in a double
 (refused), `1` in a boolean (refused), a whole number past 64 bits in a double, a key the schema
-lacks (dropped), text after the JSON (ignored).
+lacks (dropped), text after the JSON (ignored). Since 2026-12-30 also an enum name the schema
+lacks (S.18), one in the wrong case (S.39), `true` (S.40) and `1.5` (S.41) where an enum goes:
+all refused by both. The run then counts 92 cases: 63 must match, 20 known differences, 9 Avro
+only; 0 not as expected.
 
 S.6-S.7 and S.11-S.12 changed a value without an error; item 32 (below) made both transforms refuse
 them. Of the rest, none loses data on Avro's side; they either refuse or are shapes Ekbatan's writers

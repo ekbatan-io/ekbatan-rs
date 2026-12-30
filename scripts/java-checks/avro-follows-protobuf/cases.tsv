@@ -70,7 +70,7 @@ S.14	v	"type":"string"	string	{"v":null}	differs	null in a string
 S.15	v	"type":"long"	int64	{"v":null}	differs	null in a long
 S.16	v	"type":"string"	string	{}	differs	a string left out
 S.17	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":1}	differs	an enum by its number
-S.18	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":"BLUE"}	differs	an enum name the schema lacks
+S.18	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":"BLUE"}	same	an enum name the schema lacks
 S.19	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":"GREEN"}	same	an enum name
 S.20	v	"type":"bytes"	bytes	{"v":"+/8="}	same	base64
 S.21	v	"type":"bytes"	bytes	{"v":"-_8="}	differs	URL-safe base64
@@ -91,3 +91,6 @@ S.35	v	"type":"boolean"	bool	{"v":1}	same	1 in a boolean
 S.36	v	"type":"double"	double	{"v":1180591620717411303424}	same	a whole number past 64 bits in a double
 S.37	v	"type":"string"	string	{"v":"x","extra":1}	same	a key the schema lacks
 S.38	v	"type":"string"	string	{"v":"x"} trailing	same	text after the JSON
+S.39	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":"Green"}	same	an enum name in the wrong case
+S.40	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":true}	same	true where an enum goes
+S.41	v	"type":{"type":"enum","name":"Colour","symbols":["RED","GREEN"]}	enum	{"v":1.5}	same	a fraction where an enum goes
