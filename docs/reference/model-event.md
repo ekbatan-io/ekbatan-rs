@@ -195,7 +195,7 @@ The full list of columns is on [`events`](/reference/tables/events/).
 fields of those types and on their `Option`s (a missing key reads as `None`). Rows written before read back as
 well: bytes as an array of numbers, times with `.600` or `+00:00`. A struct nested inside an event
 keeps its own serde rules: give its fields `#[serde(with = "ekbatan::json::bytes")]`, or
-`local_date_time`, `local_time`, `offset_date_time`, `duration`, `number`.
+`local_date_time`, `local_time`, `offset_date_time`, `duration`, `number`, `big_number`.
 
 A number field reads what Java reads into the matching Java type (`i64` as a `long`, `f64` as a
 `double`, `Decimal` as a `BigDecimal`), so a Java or Python service's events read the same here:
@@ -214,6 +214,35 @@ A number field reads what Java reads into the matching Java type (`i64` as a `lo
 their own range. Two differences on purpose: Java's `byte` reads 128 to 255 as -128 to -1, where
 an `i8` refuses them, and Java reads the number `-0.0` as `0.0`, where an `f64` keeps the sign.
 
+A `Decimal` holds about 28 digits. A number it can't hold exactly is refused, never rounded:
+rust_decimal's own `from_str` would turn `0.12345678901234567890123456789` into
+`0.1234567890123456789012345679` without a word. Zeros at the end past the 28th decimal place
+are dropped, which changes no number.
+
+**A number of any size**, as Java's `BigInteger` and `BigDecimal` hold it, takes a type of your
+choice: num-bigint's `BigInt` or `BigUint`, bigdecimal's `BigDecimal`. Add the crate you need;
+Ekbatan depends on neither, so only an app that needs every digit pays for it. The macro gives
+fields of those three types, and their `Option`s, `ekbatan::json::big_number`:
+
+```rust
+#[ekbatan::model_event(Wallet)]
+pub struct TokensMinted {
+    pub amount: bigdecimal::BigDecimal, // 120.50, or 297 decimals: written as a JSON number
+    pub supply: num_bigint::BigUint,    // 2^256 - 1
+}
+```
+
+- **Writing**: a JSON number holding every digit, as Java writes a `BigInteger` or a
+  `BigDecimal`: `120.50`, and `1.23E-7` where Java uses an exponent. Without the module,
+  num-bigint would write `[1,[...]]` and bigdecimal text.
+- **Reading**: a JSON number or text holding one, read by the type's own `FromStr`. A `BigInt`
+  refuses a fraction or an exponent (`1.5`, `1E+3`), where Java's `BigInteger` would cut `1.5` to
+  1.
+
+`big_number` takes any type that prints itself as a number and reads itself from one, so a type
+with another name (a `U256` of your own) works too:
+`#[serde(with = "ekbatan::json::big_number")]`, or `big_number::option` on its `Option`.
+
 A duration reads what Java reads, and nothing else: the text in every form Java takes (`P1DT2H`
 with days, `-PT1S`, `PT1H-30M`, lowercase `pt1.5s`), a JSON number of seconds (`1.5`), and empty
 text as no value. A value the field can't hold is refused too:
@@ -231,9 +260,9 @@ This is the JSON Ekbatan for Java writes for the same event, checked against val
 a Java service reads these rows, and a Rust one reads Java's. Known gaps, both avoidable:
 
 - **A `HashMap`** comes out in random order. Use `BTreeMap` (sorted) or an ordered map.
-- **A `Decimal`** keeps at most 28 digits, and no negative scale (`1E+3`). Reading more, it
-  rounds the decimals past the 28th and refuses a number whose whole part alone is longer. For
-  more, use serde_json's `Number`, which keeps a number's text whole.
+- **A `Decimal`** keeps at most 28 digits, and no negative scale (`1E+3`): it is written
+  `1000`. Reading a number it can't hold, it refuses it. For more, use `BigDecimal` (see
+  above).
 
 Every database keeps the digits: PostgreSQL's `jsonb`, MySQL's and MariaDB's text with a JSON
 check, and SQLite's `TEXT`. On MySQL that takes the text columns the

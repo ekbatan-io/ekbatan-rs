@@ -20,7 +20,7 @@ Where the runs came from:
 |---|---|---|---|
 | 1 | Rust | Durations were written as `[seconds, nanos]`, not `PT1.5S` | **Done** (EKB-0253..0258, not pushed) |
 | 2 | Rust | NaN and Infinity quietly become null | **Done** (Rust EKB-0261..0263) |
-| 3 | Rust | Decimals longer than 28 digits are quietly rounded | Open (user's call): new option, Rust switches to `bigdecimal` |
+| 3 | Rust | Decimals longer than 28 digits are quietly rounded | **Done** (2026-12-30, delegated): (a) refused, plus `BigInt`/`BigDecimal` as the app's choice (EVENT-FIELDS-LEDGER.md) |
 | 4 | Rust | Reading an event into your own type refuses big whole numbers | **Done** (Rust `tree_to_value`, EKB-0264) |
 | 5 | Java | Java loses the time offset when reading (`+03:30` becomes UTC) | **Done**: proven by a run (offset lost in Java's handler too); docs note; no library change |
 | 6 | Java | The Protobuf transform's error says only "null" | **Done** (Java, uncommitted) |
@@ -49,7 +49,7 @@ Where the runs came from:
 | 29 | Java | The Protobuf transform writes `0.0` for a number that is missing | **Done** as docs: `optional` or `DoubleValue` keeps it missing (run); no code change |
 | 30 | Java | One PostgreSQL time-zone test fails now and then (539 vs 540 minutes) | Open (found 2026-12-27) |
 | 31 | Python | Cron days that depend on leap years are not found after 2099 (croniter's years end there) | Documented (found 2026-12-27) |
-| 32 | Java | The Avro transform cuts `1.5` to `1` in an `int` or `long` field, without an error; Protobuf refuses it | Open (found 2026-12-27) |
+| 32 | Java | The Avro transform cuts `1.5` to `1` in an `int` or `long` field, without an error; Protobuf refuses it | **Done** (2026-12-27, Java uncommitted): refused, naming the field |
 
 Decided and therefore not in the list: worry 4 (nothing deletes old event rows) is left as it is
 (user, 2026-12-25); the jobs do not filter by `namespace` (user chose docs only, 2026-12-26);
@@ -103,6 +103,15 @@ Avro's `string` field takes a number's text, like Protobuf (user, 2026-12-27; bu
   unlimited-precision decimal type (big change, every app's types change).
 - **Recommendation:** (a). It matches how Avro and the rest of Ekbatan behave: refuse rather than
   change a number. The user's call.
+- **Done (2026-12-30, in the delegated event-fields work; see `EVENT-FIELDS-LEDGER.md`):** (a),
+  and (c) as the app's choice rather than a switch. Ekbatan's reader (`ekbatan::json::number`,
+  which `#[model_event]` and `#[action_params]` put on a `Decimal`) refuses a number a `Decimal`
+  can't hold exactly; zeros at the end past the 28th place are dropped, which changes no number.
+  An app that needs every digit uses bigdecimal's `BigDecimal` (or num-bigint's `BigInt` for whole
+  numbers past `i128`): the macros give those `ekbatan::json::big_number`, which writes them as
+  JSON numbers, every digit, in Java's `BigDecimal.toString()` form. Ekbatan depends on neither
+  crate. rust_decimal's own serde, in a consumer's type without Ekbatan's module, still rounds:
+  documented, with the module that refuses instead.
 
 ## 4. Rust: reading an event into your own type refuses big whole numbers
 

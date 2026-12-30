@@ -280,8 +280,11 @@ backslash, a newline and a control character. What each format does with them:
   doubles, so past about 17 digits its message already holds them rounded.
 - **Protobuf:** a `string` field keeps the number's text; a `double` field keeps about 17 digits.
 - **Your own types:** [`tree_to_value`](#your-own-type) hands each number over as written. A
-  `Decimal` keeps at most 28 digits, and rounds the decimals past them; an `f64` about 17.
-  serde_json's `Number` keeps any number whole. [Types across ports](/reference/events/types-across-ports/)
+  `Decimal` keeps at most 28 digits: rust_decimal's own serde rounds the decimals past them
+  without a word, and `#[serde(with = "ekbatan::json::number")]` on the field refuses such a
+  number instead. An `f64` keeps about 17. serde_json's `Number` keeps any number whole, and so
+  do num-bigint's `BigInt` and bigdecimal's `BigDecimal` marked
+  `#[serde(with = "ekbatan::json::big_number")]`. [Types across ports](/reference/events/types-across-ports/)
   lists what changes between Java, Python and Rust.
 
 ## Per database

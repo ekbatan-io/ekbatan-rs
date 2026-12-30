@@ -14,7 +14,7 @@ reader, in every direction.
 
 | the value | what happens on the way | what to do |
 | --- | --- | --- |
-| a decimal longer than 28 digits | Rust rounds it when it reads it | carry it as text |
+| a decimal longer than 28 digits | a Rust `Decimal` can't hold it: Ekbatan's reader refuses it, rust_decimal's own serde rounds it | in Rust, read it into a `BigDecimal` |
 | a number longer than 1,000 characters | Java refuses it when it reads it | carry it as text |
 | NaN, Infinity, -Infinity | travel as text; Java 1.3.2's Avro transform refuses them, its next release takes them | with 1.3.2, use JSON or Protobuf for such events |
 | a time with an offset (`+03:30`) | Java's readers give it in UTC | keep times in UTC, or turn one Jackson setting off |
@@ -27,10 +27,12 @@ reader, in every direction.
 ## Numbers
 
 **Decimals.** Java's `BigDecimal` and Python's `Decimal` keep every digit. Rust's `Decimal` holds
-28 significant digits: reading a longer number, it rounds the decimals past the 28th without an
-error (`0.123456789012345678901234567890` reads as `0.1234567890123456789012345679`), and it
-refuses a number whose whole part alone is longer. A Rust service can't make such a number, so it
-never sends one.
+about 28 digits. Ekbatan's reader, which `#[model_event]` puts on a `Decimal` field
+(`ekbatan::json::number`), refuses a longer number rather than round it; rust_decimal's own serde,
+in a consumer's type without that module, rounds the decimals past the 28th without a word
+(`0.123456789012345678901234567890` reads as `0.1234567890123456789012345679`). For every digit,
+Rust has bigdecimal's `BigDecimal`: `#[model_event]` writes and reads it as a JSON number, and a
+consumer's type marks it `#[serde(with = "ekbatan::json::big_number")]`.
 
 **Very long numbers.** Java writes a number of any length, but its own JSON reader and its Avro
 transform refuse one longer than 1,000 characters: "Number value length (1200) exceeds the maximum
@@ -38,12 +40,15 @@ allowed (1000 ...)". That is Jackson's guard against slow parsing. Python reads 
 
 **When every digit matters, carry the number as text.** A text field (`String`, `str`) arrives
 unchanged in every port and every format, at any length. In Rust, serde_json's `Number` also keeps
-a number whole.
+a number whole, and so do `BigInt` and `BigDecimal`.
 
-**Whole numbers.** Java's `BigInteger` and Python's `int` have no limit; Rust's integer types go
-to 128 bits (`i128`, `u128`). A Rust Kafka consumer reads a payload into its own type with
+**Whole numbers.** Java's `BigInteger` has no limit, and Python's `int` reads up to 4,300
+digits; Rust's integer types go to 128 bits (`i128`, `u128`), about 38 digits, and refuse a longer
+number. Past that, Rust has num-bigint's `BigInt`, which `#[model_event]` writes and reads as a
+JSON number, and a consumer's type marks `#[serde(with = "ekbatan::json::big_number")]`. A Rust
+Kafka consumer reads a payload into its own type with
 [`tree_to_value`](/reference/events/streaming/#your-own-type), so a number past 64 bits reaches a
-`Decimal` or a `u128` as it was written.
+`Decimal`, a `u128` or a `BigInt` as it was written.
 
 **Doubles** (`double`, `float`, `f64`) keep about 17 digits, in every port.
 
