@@ -446,19 +446,34 @@ async fn a_converter_wraps_what_the_column_is_without_it() {
     assert_eq!(field(code, "doc"), "crate::Doc");
     assert!(generated.warnings.is_empty(), "{:?}", generated.warnings);
 
-    // A column with no Rust type of its own can't be converted from
+    // TINYINT, MySQL's own, converts from the i16 that holds it
     let folder = format!("{}/tests/mysql-only-types", env!("CARGO_MANIFEST_DIR"));
-    let error = Schemagen::new(Dialect::MySql)
+    let code = Schemagen::new(Dialect::MySql)
         .migrations(folder)
         .forced_type(ForcedType::converter("crate::Level").include_expression("level"))
         .generate_async()
         .await
-        .unwrap_err()
-        .to_string();
+        .unwrap();
+    assert_eq!(field(&code, "level"), "crate::Level");
+    assert!(
+        code.contains("<crate::Level as ::core::convert::TryFrom<i16>>::try_from(row.3)?"),
+        "{code}"
+    );
+
+    // A column with no Rust type of its own can't be converted from: SQLite's DECIMAL
+    let error = generate(
+        Dialect::Sqlite,
+        "CREATE TABLE levels (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL,
+             state VARCHAR(24) NOT NULL, level DECIMAL(19,4) NOT NULL);",
+        |s| s.forced_type(ForcedType::converter("crate::Level").include_expression("level")),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains(
             "the forced type 1 (converter crate::Level) takes levels.level, which has no Rust \
-             type of its own to convert from: levels.level has type tinyint"
+             type of its own to convert from: levels.level is DECIMAL(19,4)"
         ),
         "{error}"
     );

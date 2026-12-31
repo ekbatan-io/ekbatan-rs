@@ -25,7 +25,7 @@ use diesel::mariadb::{Mariadb, MariadbValue};
 use diesel::mysql::{Mysql, MysqlValue};
 use diesel::pg::{Pg, PgValue};
 use diesel::serialize::{self, IsNull, Output, ToSql};
-use diesel::sql_types::{HasSqlType, Numeric};
+use diesel::sql_types::{BigInt, HasSqlType, Numeric, Unsigned};
 use diesel::sqlite::{Sqlite, SqliteType, SqliteValue};
 use rust_decimal::Decimal;
 
@@ -90,10 +90,23 @@ impl ToSql<Numeric, Mysql> for DbDecimal {
 
 impl FromSql<Numeric, Mysql> for DbDecimal {
     fn from_sql(value: MysqlValue<'_>) -> deserialize::Result<Self> {
+        if let Some(whole) = unsigned_big(&value)? {
+            return Ok(whole);
+        }
         Ok(DbDecimal(<Decimal as FromSql<Numeric, Mysql>>::from_sql(
             value,
         )?))
     }
+}
+
+/// A MySQL or MariaDB `BIGINT UNSIGNED` (which no signed Rust integer holds, so schemagen makes
+/// it a decimal): sent as an integer, not as a decimal's text. `None` for any other value.
+fn unsigned_big(value: &MysqlValue<'_>) -> deserialize::Result<Option<DbDecimal>> {
+    if value.value_type() != diesel::mysql::MysqlType::UnsignedLongLong {
+        return Ok(None);
+    }
+    let whole = <u64 as FromSql<Unsigned<BigInt>, Mysql>>::from_sql(value.clone())?;
+    Ok(Some(DbDecimal(Decimal::from(whole))))
 }
 
 impl ToSql<Numeric, Mariadb> for DbDecimal {
@@ -105,6 +118,9 @@ impl ToSql<Numeric, Mariadb> for DbDecimal {
 
 impl FromSql<Numeric, Mariadb> for DbDecimal {
     fn from_sql(value: MariadbValue<'_>) -> deserialize::Result<Self> {
+        if let Some(whole) = unsigned_big(&value)? {
+            return Ok(whole);
+        }
         Ok(DbDecimal(Decimal::from_str(std::str::from_utf8(
             value.as_bytes(),
         )?)?))

@@ -81,7 +81,7 @@ fn labels(code: &str, built_ins: bool) -> Vec<String> {
     let mut table = "";
     let mut out = Vec::new();
     for line in code.lines() {
-        if let Some(rest) = line.strip_prefix("/// One `") {
+        if let Some(rest) = line.strip_prefix("/// A row of the `") {
             table = rest.split('`').next().unwrap_or("");
         } else if let Some(rest) = line.strip_prefix("    pub ")
             && let Some((field, ty)) = rest.split_once(": ")

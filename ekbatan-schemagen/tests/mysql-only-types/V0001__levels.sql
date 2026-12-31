@@ -1,4 +1,4 @@
--- A TINYINT: MySQL's only, so schemagen asks for a ForcedType instead of writing code that can't compile.
+-- A TINYINT: MySQL's own; schemagen reads it as an i16, the smallest type every database shares that holds each value.
 CREATE TABLE levels (
     id      CHAR(36)    PRIMARY KEY,
     version BIGINT      NOT NULL,

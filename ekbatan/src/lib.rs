@@ -47,9 +47,9 @@ pub use domain::{
 };
 pub use error::Error;
 pub use persistence::{
-    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbDecimal, DbDecimalSql,
-    DbInstant, DbInstantSql, DbJson, DbJsonSql, DbUuid, DbUuidSql, Dialect, MultiBackend,
-    TransactionManager, UnknownShardPolicy,
+    AnyConnection, Connection, ConnectionProvider, DatabaseRegistry, DbAsBytes, DbAsText, DbBytes,
+    DbCast, DbDecimal, DbDecimalSql, DbInstant, DbInstantSql, DbJson, DbJsonSql, DbOtherSql,
+    DbUuid, DbUuidSql, Dialect, MultiBackend, SqlCasts, TransactionManager, UnknownShardPolicy,
 };
 /// The Redis client crate the Redis keyed lock provider runs on (the `redis` feature), so an app
 /// builds its `redis::Client` with the same version: `ekbatan::redis::Client::open(url)`.

@@ -3187,6 +3187,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemagen-completeness"
+version = "0.0.0"
+dependencies = [
+ "chrono",
+ "diesel",
+ "diesel-async",
+ "ekbatan",
+ "ekbatan-schemagen",
+ "rust_decimal",
+ "testcontainers-modules",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "schemagen-roundtrip"
 version = "0.0.0"
 dependencies = [

@@ -1,7 +1,7 @@
 //! The generator on real databases, from the wallet example's migrations.
 
 use ekbatan::Dialect;
-use ekbatan_schemagen::Schemagen;
+use ekbatan_schemagen::{ForcedType, Schemagen};
 
 fn migrations(folder: &str) -> String {
     format!(
@@ -156,19 +156,122 @@ async fn awkward_column_names_get_rust_names_and_keep_their_sql_names() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_mysql_only_type_stops_the_build_naming_the_column() {
+async fn a_mysql_only_type_takes_the_smallest_shared_rust_type() {
+    // TINYINT is MySQL's own: an i16 holds every value it takes, on every database.
     let folder = format!("{}/tests/mysql-only-types", env!("CARGO_MANIFEST_DIR"));
-    let error = Schemagen::new(Dialect::MySql)
+    let code = Schemagen::new(Dialect::MySql)
         .migrations(folder)
         .generate_async()
         .await
-        .unwrap_err()
-        .to_string();
-    println!("{error}");
-    assert!(error.contains("levels.level has type tinyint"), "{error}");
-    assert!(error.contains("add a ForcedType"), "{error}");
-    // It names the connection type that has no SQL type for the column.
-    assert!(error.contains("ekbatan::MultiBackend"), "{error}");
+        .unwrap();
+    assert!(code.contains("pub level: i16,"), "{code}");
+    assert!(code.contains("level -> SmallInt,"), "{code}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_type_with_no_rust_type_is_kept_as_its_text() {
+    // An enum and an array: no type every database shares, so a String, read cast to text and
+    // written cast to the column's type.
+    let folder = folder_with(
+        "other",
+        "CREATE TYPE mood AS ENUM ('ok', 'sad');
+         CREATE TABLE feelings (id UUID PRIMARY KEY, version BIGINT NOT NULL,
+             state VARCHAR(24) NOT NULL, mood mood NOT NULL, tags TEXT[]);",
+    );
+    let generated = Schemagen::new(Dialect::Postgres)
+        .migrations(folder.0.to_str().unwrap())
+        .generate_with_warnings_async()
+        .await
+        .unwrap();
+    let code = &generated.code;
+    assert!(generated.warnings.is_empty(), "{:?}", generated.warnings);
+    assert!(code.contains("pub mood: ::std::string::String,"), "{code}");
+    assert!(code.contains("mood -> DbOtherSql,"), "{code}");
+    assert!(
+        code.contains("#[diesel(select_expression = ::ekbatan::DbAsText(feelings::mood))]"),
+        "{code}"
+    );
+    assert!(code.contains("::ekbatan::DbCast::new("), "{code}");
+    assert!(code.contains(", \"mood\")"), "{code}");
+    assert!(
+        code.contains("pub tags: ::core::option::Option<::std::string::String>,"),
+        "{code}"
+    );
+    assert!(code.contains("tags -> Nullable<DbOtherSql>,"), "{code}");
+    assert!(
+        code.contains("impl ::ekbatan::TableRecord for FeelingsRecord"),
+        "{code}"
+    );
+
+    // A converter takes the enum by its type's name, made from the text; still cast both ways.
+    let code = Schemagen::new(Dialect::Postgres)
+        .migrations(folder.0.to_str().unwrap())
+        .forced_type(ForcedType::converter("crate::Mood").include_types("mood"))
+        .generate_async()
+        .await
+        .unwrap();
+    assert!(code.contains("pub mood: crate::Mood,"), "{code}");
+    assert!(
+        code.contains("<crate::Mood as ::core::convert::TryFrom<::std::string::String>>"),
+        "{code}"
+    );
+    assert!(
+        code.contains("::ekbatan::DbAsText(feelings::mood)"),
+        "{code}"
+    );
+    assert!(code.contains(", \"mood\")"), "{code}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_gets_a_record_to_read_and_nothing_to_write() {
+    let folder = folder_with(
+        "view",
+        "CREATE TABLE notes (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL,
+             state VARCHAR(24) NOT NULL, note TEXT);
+         CREATE VIEW live_notes AS SELECT id, note FROM notes WHERE state = 'ACTIVE';",
+    );
+    let generated = Schemagen::new(Dialect::Sqlite)
+        .migrations(folder.0.to_str().unwrap())
+        .generate_with_warnings_async()
+        .await
+        .unwrap();
+    let code = &generated.code;
+    assert!(generated.warnings.is_empty(), "{:?}", generated.warnings);
+    assert!(code.contains("pub struct LiveNotesRecord"), "{code}");
+    assert!(code.contains("live_notes (id) {"), "{code}");
+    assert!(
+        code.contains("impl ::ekbatan::TableRecord for NotesRecord"),
+        "{code}"
+    );
+    assert!(
+        !code.contains("impl ::ekbatan::TableRecord for LiveNotesRecord"),
+        "{code}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_past_32_columns_is_warned_about() {
+    let columns: Vec<String> = (0..30).map(|i| format!("c{i} INTEGER")).collect();
+    let folder = folder_with(
+        "wide",
+        &format!(
+            "CREATE TABLE wide (id CHAR(36) PRIMARY KEY, version BIGINT NOT NULL,
+                 state VARCHAR(24) NOT NULL, {});",
+            columns.join(", ")
+        ),
+    );
+    let generated = Schemagen::new(Dialect::Sqlite)
+        .migrations(folder.0.to_str().unwrap())
+        .generate_with_warnings_async()
+        .await
+        .unwrap();
+    assert_eq!(generated.warnings.len(), 1, "{:?}", generated.warnings);
+    assert!(
+        generated.warnings[0].contains("wide has 33 columns")
+            && generated.warnings[0].contains("64-column-tables"),
+        "{:?}",
+        generated.warnings
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

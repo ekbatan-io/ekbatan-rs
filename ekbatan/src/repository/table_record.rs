@@ -44,14 +44,15 @@ impl<T, E> Condition<T> for E where
 
 /// One table's ready-made operations, on the record schemagen generates for it (a table with
 /// `id`, `version` and `state`). Reads skip soft-deleted rows (`state = 'DELETED'`), as Java's
-/// do; writes set every column, and an update raises the version and matches on the current one.
+/// do; writes set every column but the ones the database fills (generated and identity
+/// columns), and an update raises the version and matches on the current one.
 pub trait TableRecord: Sized + Send + Sync + 'static {
     /// The table's name, for errors and spans.
     const TABLE: &'static str;
 
-    /// How many columns a row has: the values one row carries in `insert` and `update_all`. A
-    /// batch with more rows than one statement can carry is written in several
-    /// ([`rows_per_statement`]).
+    /// How many columns a row writes: the values one row carries in `insert` and `update_all`
+    /// (a column the database fills is read, never written). A batch with more rows than one
+    /// statement can carry is written in several ([`rows_per_statement`]).
     const COLUMNS: usize;
 
     /// The `table!` type (`wallets::table`), which conditions are typed against.
@@ -165,6 +166,16 @@ pub fn rows_per_statement(dialect: crate::Dialect, values_per_row: usize) -> usi
     (max_values_per_statement(dialect) / values_per_row.max(1)).max(1)
 }
 
+/// `name` as an identifier of `dialect`'s SQL: in double quotes (backticks on MySQL and
+/// MariaDB), a quote inside it doubled.
+fn quoted(dialect: crate::Dialect, name: &str) -> String {
+    use crate::Dialect;
+    match dialect {
+        Dialect::Postgres | Dialect::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
+        Dialect::MySql | Dialect::MariaDb => format!("`{}`", name.replace('`', "``")),
+    }
+}
+
 /// The SQL of a multi-row INSERT of `rows` rows of `columns`, with a placeholder for every value,
 /// row after row, in `columns`' order: `INSERT INTO t (c, ...) VALUES (?, ...), ...`. For the
 /// code schemagen generates, which writes SQLite's INSERT so (its values bound through the
@@ -177,10 +188,7 @@ pub fn insert_all_sql(
     rows: usize,
 ) -> String {
     use crate::Dialect;
-    let quote = |name: &str| match dialect {
-        Dialect::Postgres | Dialect::Sqlite => format!("\"{name}\""),
-        Dialect::MySql | Dialect::MariaDb => format!("`{name}`"),
-    };
+    let quote = |name: &str| quoted(dialect, name);
     let mut next = 0;
     let mut placeholder = || {
         next += 1;
@@ -217,28 +225,57 @@ pub fn insert_all_sql(
 ///   once another row's value of the column is NULL (measured on MySQL 8.4).
 /// - SQLite: `WITH v (id, version, c, ...) AS (VALUES (...), ...) UPDATE t SET version =
 ///   v.version + 1, c = v.c, ... FROM v WHERE t.id = v.id AND t.version = v.version
-///   [RETURNING *]`
+///   [RETURNING c, ...]`
+///
+/// `text_columns` are the columns of a type schemagen has no Rust type for, with their type as
+/// the database spells it: their values are text, which PostgreSQL turns into the column's type
+/// only when told (`CAST($3 AS inet)`), and which RETURNING sends back as text
+/// (`CAST(t.c AS TEXT) AS c`). `returning` lists the columns RETURNING gives back (PostgreSQL's
+/// and SQLite's).
 #[doc(hidden)]
 pub fn update_all_sql(
     dialect: crate::Dialect,
     table: &str,
     columns: &[&str],
     casts: &[(&str, &str)],
+    text_columns: &[(&str, &str)],
     rows: usize,
-    returning: bool,
+    returning: Option<&[&str]>,
 ) -> String {
     use crate::Dialect;
     assert!(
         columns.len() >= 2 && columns[0] == "id" && columns[1] == "version",
         "the bulk UPDATE's columns start with id and version"
     );
-    let quote = |name: &str| match dialect {
-        Dialect::Postgres | Dialect::Sqlite => format!("\"{name}\""),
-        Dialect::MySql | Dialect::MariaDb => format!("`{name}`"),
-    };
+    let quote = |name: &str| quoted(dialect, name);
     let t = quote(table);
     let (id, version) = (quote("id"), quote("version"));
     let others: Vec<String> = columns[2..].iter().map(|c| quote(c)).collect();
+    let text_type = |column: &str| {
+        text_columns
+            .iter()
+            .find(|(name, _)| *name == column)
+            .map(|(_, sql_type)| *sql_type)
+    };
+    // `t.c`, or `CAST(t.c AS TEXT) AS c` for a column kept as text.
+    let returned_list = |returned: &[&str], owner: &str| {
+        returned
+            .iter()
+            .map(|c| {
+                let column = if owner.is_empty() {
+                    quote(c)
+                } else {
+                    format!("{owner}.{}", quote(c))
+                };
+                if text_type(c).is_some() {
+                    format!("CAST({column} AS TEXT) AS {}", quote(c))
+                } else {
+                    column
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let mut next = 0;
     let mut placeholder = || {
         next += 1;
@@ -251,7 +288,13 @@ pub fn update_all_sql(
         Dialect::Postgres => {
             let tuples: Vec<String> = (0..rows)
                 .map(|_| {
-                    let values: Vec<String> = columns.iter().map(|_| placeholder()).collect();
+                    let values: Vec<String> = columns
+                        .iter()
+                        .map(|c| match text_type(c) {
+                            Some(sql_type) => format!("CAST({} AS {sql_type})", placeholder()),
+                            None => placeholder(),
+                        })
+                        .collect();
                     format!("({})", values.join(", "))
                 })
                 .collect();
@@ -265,8 +308,8 @@ pub fn update_all_sql(
                 tuples = tuples.join(", "),
                 names = names.join(", "),
             );
-            if returning {
-                sql.push_str(&format!(" RETURNING {t}.*"));
+            if let Some(returned) = returning {
+                sql.push_str(&format!(" RETURNING {}", returned_list(returned, &t)));
             }
             sql
         }
@@ -288,9 +331,9 @@ pub fn update_all_sql(
                 tuples = tuples.join(", "),
                 names = names.join(", "),
             );
-            // SQLite's RETURNING takes no `table.*`; its `*` is the updated table's alone.
-            if returning {
-                sql.push_str(" RETURNING *");
+            // SQLite's RETURNING takes no `table.`: its columns are the updated table's.
+            if let Some(returned) = returning {
+                sql.push_str(&format!(" RETURNING {}", returned_list(returned, "")));
             }
             sql
         }
@@ -369,13 +412,22 @@ mod tests {
     #[test]
     fn sqlite_s_bulk_update_names_its_values_in_a_with() {
         assert_eq!(
-            update_all_sql(Dialect::Sqlite, "w", &["id", "version", "c"], &[], 2, true),
+            update_all_sql(
+                Dialect::Sqlite,
+                "w",
+                &["id", "version", "c"],
+                &[],
+                &[],
+                2,
+                Some(&["id", "version", "c"])
+            ),
             "WITH \"v\" (\"id\", \"version\", \"c\") AS (VALUES (?, ?, ?), (?, ?, ?)) UPDATE \"w\" \
              SET \"version\" = \"v\".\"version\" + 1, \"c\" = \"v\".\"c\" FROM \"v\" WHERE \
-             \"w\".\"id\" = \"v\".\"id\" AND \"w\".\"version\" = \"v\".\"version\" RETURNING *"
+             \"w\".\"id\" = \"v\".\"id\" AND \"w\".\"version\" = \"v\".\"version\" RETURNING \"id\", \
+             \"version\", \"c\""
         );
         assert_eq!(
-            update_all_sql(Dialect::Sqlite, "w", &["id", "version"], &[], 1, false),
+            update_all_sql(Dialect::Sqlite, "w", &["id", "version"], &[], &[], 1, None),
             "WITH \"v\" (\"id\", \"version\") AS (VALUES (?, ?)) UPDATE \"w\" SET \"version\" = \
              \"v\".\"version\" + 1 FROM \"v\" WHERE \"w\".\"id\" = \"v\".\"id\" AND \
              \"w\".\"version\" = \"v\".\"version\""
@@ -390,7 +442,7 @@ mod tests {
                         AS `at`) AS `v` ON `w`.`id` = `v`.`id` AND `w`.`version` = `v`.`version` \
                         SET `w`.`version` = `v`.`version` + 1, `w`.`at` = `v`.`at`";
         for dialect in [Dialect::MySql, Dialect::MariaDb] {
-            let sql = update_all_sql(dialect, "w", &["id", "version", "at"], &casts, 2, false);
+            let sql = update_all_sql(dialect, "w", &["id", "version", "at"], &casts, &[], 2, None);
             assert_eq!(sql, expected);
         }
         // PostgreSQL's and SQLite's values carry their types already
@@ -400,10 +452,58 @@ mod tests {
                 "w",
                 &["id", "version", "at"],
                 &casts,
+                &[],
                 1,
-                false
+                None
             )
             .contains("CAST")
+        );
+    }
+
+    #[test]
+    fn a_column_kept_as_text_is_cast_on_postgres_only() {
+        let text = [("kind", "wallet_kind")];
+        let returned = ["id", "version", "kind", "total"];
+        assert_eq!(
+            update_all_sql(
+                Dialect::Postgres,
+                "w",
+                &["id", "version", "kind"],
+                &[],
+                &text,
+                2,
+                Some(&returned)
+            ),
+            "UPDATE \"w\" SET \"version\" = \"v\".\"version\" + 1, \"kind\" = \"v\".\"kind\" FROM \
+             (VALUES ($1, $2, CAST($3 AS wallet_kind)), ($4, $5, CAST($6 AS wallet_kind))) AS \
+             \"v\" (\"id\", \"version\", \"kind\") WHERE \"w\".\"id\" = \"v\".\"id\" AND \
+             \"w\".\"version\" = \"v\".\"version\" RETURNING \"w\".\"id\", \"w\".\"version\", \
+             CAST(\"w\".\"kind\" AS TEXT) AS \"kind\", \"w\".\"total\""
+        );
+        // MySQL and MariaDB turn text into the column's type themselves.
+        for dialect in [Dialect::MySql, Dialect::MariaDb] {
+            let sql = update_all_sql(
+                dialect,
+                "w",
+                &["id", "version", "kind"],
+                &[],
+                &text,
+                1,
+                None,
+            );
+            assert!(!sql.contains("CAST"), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_quote_inside_a_name_is_doubled() {
+        assert_eq!(
+            insert_all_sql(Dialect::Postgres, "a\"b", &["c\"d"], 1),
+            "INSERT INTO \"a\"\"b\" (\"c\"\"d\") VALUES ($1)"
+        );
+        assert_eq!(
+            insert_all_sql(Dialect::MySql, "a`b", &["c`d"], 1),
+            "INSERT INTO `a``b` (`c``d`) VALUES (?)"
         );
     }
 }

@@ -23,18 +23,25 @@
 //! 2. starts a throwaway database in Docker (Testcontainers): PostgreSQL 17, MySQL 8.4 or
 //!    MariaDB 11.8, or the image tag given; for SQLite, a throwaway file (no Docker);
 //! 3. runs the migrations into it with ekbatan's `Migrator`, the same code an app runs;
-//! 4. reads every table of the default schema from `information_schema` (SQLite's own catalog
-//!    on SQLite; ekbatan's tables, `scheduled_tasks`, the migration history, and on SQLite the
-//!    event log and `keyed_locks`, are left out);
+//! 4. reads every table and view of the default schema, with its columns, primary key, foreign
+//!    keys and comments, from the database's catalog (`pg_catalog` on PostgreSQL,
+//!    `information_schema` on MySQL and MariaDB, SQLite's own; ekbatan's tables,
+//!    `scheduled_tasks`, the migration history, and on SQLite the event log and `keyed_locks`, are
+//!    left out);
 //! 5. maps each column to a Rust type: the project's forced types first, then Ekbatan's built-in
-//!    ones, as Java's `forcedTypes`, then the default mapping;
-//! 6. writes, per table, Diesel's `table!` (jOOQ's table and fields), the row struct (jOOQ's
-//!    `Record`) with Diesel's `Selectable` and its reading impls, and for a table whose `id`,
-//!    `version` and `state` are a `NOT NULL` UUID, `BIGINT` and text its `TableRecord` impl: the
-//!    ready-made methods' code for that table. A crate using the schema depends on `diesel`,
-//!    `diesel-async`, `uuid`, `chrono` and `rust_decimal`;
-//! 7. warns about a forced type of the project's that took no column, and a table with `id`,
-//!    `version` and `state` that can't have its `TableRecord`.
+//!    ones, as Java's `forcedTypes`, then the default mapping, which keeps a type it has no Rust
+//!    type for as its text (a `String`, jOOQ's `OTHER`), so no column stops the build;
+//! 6. writes, per table or view, Diesel's `table!` (jOOQ's table and fields) keyed by its primary
+//!    key, the row struct (jOOQ's `Record`) with Diesel's `Selectable` and its reading impls, the
+//!    comments as doc comments, and for a table whose `id`, `version` and `state` are a
+//!    `NOT NULL` UUID, `BIGINT` and text its `TableRecord` impl: the ready-made methods' code for
+//!    that table, writing every column but the ones the database fills (generated and identity
+//!    columns); then Diesel's `joinable!` for each foreign key it can follow. Names that aren't
+//!    Rust's are made Rust's (`r#type`, `self_`, `_2fa`), each keeping its SQL name. A crate using
+//!    the schema depends on `diesel`, `diesel-async`, `uuid`, `chrono` and `rust_decimal`;
+//! 7. warns about a forced type of the project's that took no column, a table with `id`,
+//!    `version` and `state` that can't have its `TableRecord`, and a table of more than 32
+//!    columns (Diesel takes it with a feature turned on).
 
 mod forced;
 
@@ -202,10 +209,10 @@ impl Schemagen {
             .locations(self.locations.clone())
             .migrate()
             .await?;
-        let columns = database.columns().await?;
-        let (tables, warnings) = self.tables(&rules, columns)?;
+        let catalog = database.catalog().await?;
+        let (tables, joins, warnings) = self.tables(&rules, catalog)?;
         Ok(Generated {
-            code: render(self.dialect, &tables),
+            code: render(self.dialect, &tables, &joins),
             warnings,
         })
     }
@@ -225,14 +232,11 @@ impl Schemagen {
         Ok(rules)
     }
 
-    fn tables(
-        &self,
-        rules: &[Rule],
-        columns: Vec<ColumnRow>,
-    ) -> Result<(Vec<GenTable>, Vec<String>), Error> {
+    /// The tables and views to generate, the joins between them, and the warnings to give.
+    fn tables(&self, rules: &[Rule], catalog: Catalog) -> Result<Tables, Error> {
         let mut tables: Vec<GenTable> = Vec::new();
         let mut used = vec![false; rules.len()];
-        for row in columns {
+        for row in catalog.columns {
             if FRAMEWORK_TABLES.contains(&row.table.as_str())
                 || (self.dialect == Dialect::Sqlite
                     && SQLITE_FRAMEWORK_TABLES.contains(&row.table.as_str()))
@@ -250,17 +254,26 @@ impl Schemagen {
             let mapping = self.mapping(&row, rules, &mut used)?;
             let column = GenColumn {
                 name: row.column.clone(),
+                field: String::new(),
                 mapping,
                 nullable: row.nullable,
+                read_only: row.read_only,
+                key: row.key,
+                comment: row.comment.clone(),
             };
             match tables.iter_mut().find(|t| t.name == row.table) {
                 Some(table) => table.columns.push(column),
                 None => tables.push(GenTable {
                     name: row.table,
+                    module: String::new(),
+                    record: String::new(),
+                    view: row.view,
+                    comment: row.table_comment,
                     columns: vec![column],
                 }),
             }
         }
+        name_tables(&mut tables);
         // jOOQ's "Unused configuration elements": a forced type of the project's that took no
         // column. Ekbatan's own never warn: most projects lack some of their columns.
         let mut warnings: Vec<String> = rules
@@ -275,9 +288,9 @@ impl Schemagen {
                 )
             })
             .collect();
-        // A table that looks like a model's but can't have the ready-made methods: said, or the
-        // first sign would be a repository that doesn't compile.
         for table in &tables {
+            // A table that looks like a model's but can't have the ready-made methods: said, or
+            // the first sign would be a repository that doesn't compile.
             if let (true, Some(why)) = (table.diesel_ready(), table.record_misfit()) {
                 warnings.push(format!(
                     "{} has id, version and state, but {why}: it gets no TableRecord impl, so no \
@@ -285,8 +298,20 @@ impl Schemagen {
                     table.name
                 ));
             }
+            // Diesel's `table!` and its tuples take 32 columns unless a feature says more.
+            if table.diesel_ready() && table.columns.len() > 32 {
+                warnings.push(format!(
+                    "{} has {} columns: Diesel takes a table of more than 32 only with its \
+                     `64-column-tables` feature (`128-column-tables` past 64), so turn it on in \
+                     your Cargo.toml: diesel = {{ version = \"2.4\", features = \
+                     [\"64-column-tables\"] }}",
+                    table.name,
+                    table.columns.len()
+                ));
+            }
         }
-        Ok((tables, warnings))
+        let joins = joins(&tables, &catalog.foreign_keys);
+        Ok((tables, joins, warnings))
     }
 
     /// What a column becomes: the first forced type that takes it (a built-in one only where
@@ -384,13 +409,15 @@ impl Schemagen {
     }
 
     /// The default mapping: the type table below. Ekbatan's built-in forced types change some
-    /// of these columns (timestamps, JSON, `CHAR(36)` ids) before it is asked.
+    /// of these columns (timestamps, JSON, `CHAR(36)` ids) before it is asked. A type the table
+    /// lacks is kept as its text: a `String`, read as the database writes the value as text
+    /// and written back as such (jOOQ's `OTHER`).
     fn default_type(&self, row: &ColumnRow) -> Result<RustType, Error> {
         let db_type = row.db_type.to_lowercase();
-        let base = db_type.split('(').next().unwrap_or("").trim();
-        let unsigned = db_type.contains("unsigned");
+        let other = || RustType::Other(row.spelled.clone());
         let ty = match self.dialect {
-            Dialect::Postgres => match base {
+            // `db_type` is the type's name without its arguments (a domain's base type's).
+            Dialect::Postgres => match db_type.as_str() {
                 "uuid" => RustType::Uuid,
                 "bigint" => RustType::Copy("i64"),
                 "integer" => RustType::Copy("i32"),
@@ -409,41 +436,52 @@ impl Schemagen {
                 "bytea" => RustType::Bytes,
                 // jOOQ's `JSONB` / `JSON` wrapper: the JSON's text.
                 "jsonb" | "json" => RustType::Json,
-                _ => return Err(unsupported(row)),
+                _ => other(),
             },
-            Dialect::MySql | Dialect::MariaDb => match base {
-                "uuid" => RustType::Uuid,
-                // Unsigned integers and TINYINT are MySQL's and MariaDB's only:
-                // `ekbatan::MultiBackend`, the connection type every query runs on, has no
-                // SQL type for them.
-                "bigint" | "int" | "integer" | "smallint" | "tinyint" if unsigned => {
-                    return Err(not_shared(row));
+            // `db_type` is MySQL's and MariaDB's `COLUMN_TYPE`: `int(11) unsigned zerofill`.
+            // Integers MultiBackend has no type for (MySQL's TINYINT, MEDIUMINT, unsigned ones)
+            // take the smallest shared one that holds all their values.
+            Dialect::MySql | Dialect::MariaDb => {
+                let base = db_type.split(['(', ' ']).next().unwrap_or("");
+                let unsigned = db_type.contains(" unsigned");
+                match base {
+                    "uuid" => RustType::Uuid,
+                    "tinyint" if db_type.starts_with("tinyint(1)") && !unsigned => {
+                        RustType::Copy("bool")
+                    }
+                    "tinyint" => RustType::Copy("i16"),
+                    "smallint" if unsigned => RustType::Copy("i32"),
+                    "smallint" | "year" => RustType::Copy("i16"),
+                    "mediumint" => RustType::Copy("i32"),
+                    "int" | "integer" if unsigned => RustType::Copy("i64"),
+                    "int" | "integer" => RustType::Copy("i32"),
+                    "bigint" if unsigned => RustType::Copy(DECIMAL),
+                    "bigint" => RustType::Copy("i64"),
+                    "json" => RustType::Json,
+                    // MariaDB's JSON: `LONGTEXT` with a `json_valid` check.
+                    "longtext" if row.json => RustType::Json,
+                    "varchar" | "char" | "text" | "tinytext" | "mediumtext" | "longtext"
+                    | "enum" | "set" => RustType::Text,
+                    "decimal" => RustType::Copy(DECIMAL),
+                    "datetime" | "timestamp" => RustType::Copy(NAIVE_DATE_TIME),
+                    "date" => RustType::Copy("::chrono::NaiveDate"),
+                    "time" => RustType::Copy("::chrono::NaiveTime"),
+                    "double" => RustType::Copy("f64"),
+                    "float" => RustType::Copy("f32"),
+                    "bit" if db_type == "bit(1)" => RustType::Copy("bool"),
+                    // A bit string's bits and a vector's bytes, as the database keeps them.
+                    "bit" | "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary"
+                    | "varbinary" | "vector" => RustType::Bytes,
+                    // A spatial value's bytes: its SRID, then its well-known binary.
+                    "geometry" | "point" | "linestring" | "polygon" | "multipoint"
+                    | "multilinestring" | "multipolygon" | "geometrycollection"
+                    | "geomcollection" => RustType::Spatial,
+                    _ => other(),
                 }
-                "bigint" => RustType::Copy("i64"),
-                "int" | "integer" => RustType::Copy("i32"),
-                "smallint" => RustType::Copy("i16"),
-                "tinyint" if db_type.starts_with("tinyint(1)") => RustType::Copy("bool"),
-                "tinyint" => return Err(not_shared(row)),
-                "json" => RustType::Json,
-                // MariaDB's JSON: `LONGTEXT` with a `json_valid` check.
-                "longtext" if row.json => RustType::Json,
-                "varchar" | "char" | "text" | "tinytext" | "mediumtext" | "longtext" | "enum" => {
-                    RustType::Text
-                }
-                "decimal" => RustType::Copy(DECIMAL),
-                "datetime" | "timestamp" => RustType::Copy(NAIVE_DATE_TIME),
-                "date" => RustType::Copy("::chrono::NaiveDate"),
-                "time" => RustType::Copy("::chrono::NaiveTime"),
-                "double" => RustType::Copy("f64"),
-                "float" => RustType::Copy("f32"),
-                "blob" | "tinyblob" | "mediumblob" | "longblob" | "binary" | "varbinary" => {
-                    RustType::Bytes
-                }
-                _ => return Err(unsupported(row)),
-            },
+            }
             // The declared type, as the migration wrote it: SQLite keeps it as text and stores
             // by its affinity.
-            Dialect::Sqlite => match base {
+            Dialect::Sqlite => match db_type.split('(').next().unwrap_or("").trim() {
                 "uuid" => RustType::Uuid,
                 "bigint" => RustType::Copy("i64"),
                 "integer" | "int" => RustType::Copy("i32"),
@@ -478,7 +516,24 @@ impl Schemagen {
                 "double" | "double precision" => RustType::Copy("f64"),
                 "real" | "float" => RustType::Copy("f32"),
                 "blob" | "bytea" | "binary" | "varbinary" => RustType::Bytes,
-                _ => return Err(unsupported(row)),
+                // Any other declared type by SQLite's own affinity rules, in its order
+                // (sqlite.org/datatype3.html, 3.1); no declared type, or a NUMERIC affinity
+                // one, holds any kind of value: its text.
+                _ if db_type.contains("int") => RustType::Copy("i64"),
+                _ if db_type.contains("char")
+                    || db_type.contains("clob")
+                    || db_type.contains("text") =>
+                {
+                    RustType::Text
+                }
+                _ if db_type.contains("blob") => RustType::Bytes,
+                _ if db_type.contains("real")
+                    || db_type.contains("floa")
+                    || db_type.contains("doub") =>
+                {
+                    RustType::Copy("f64")
+                }
+                _ => other(),
             },
         };
         Ok(ty)
@@ -500,6 +555,7 @@ fn write(path: &Path, code: &str) -> Result<(), Error> {
 const DECIMAL: &str = "::rust_decimal::Decimal";
 const NAIVE_DATE_TIME: &str = "::chrono::NaiveDateTime";
 const JSON_VALUE: &str = "::ekbatan::serde_json::Value";
+const BYTES: &str = "::std::vec::Vec<u8>";
 
 /// What a kind makes of a column whose default mapping is `base`; `None` where it doesn't fit.
 /// MySQL, MariaDB and SQLite keep a UUID and JSON as text, so there a text column can be either;
@@ -546,6 +602,7 @@ fn kind_mapping(kind: Kind, base: &RustType, dialect: Dialect) -> Option<Mapping
         (Kind::Uuid, RustType::Text) if as_text => RustType::Uuid.mapping(),
         (Kind::Text, RustType::Text) => base.mapping(),
         (Kind::Text, RustType::Uuid | RustType::Json) if as_text => RustType::Text.mapping(),
+        (Kind::Text, RustType::Other(_)) => base.mapping(),
         _ => return None,
     })
 }
@@ -560,7 +617,10 @@ fn misfit(rule: &Rule, row: &ColumnRow, kind: Kind) -> Error {
         }
         Kind::Json => "a JSON or JSONB column, and on MySQL, MariaDB and SQLite a text column",
         Kind::Uuid => "a UUID column, and on MySQL, MariaDB and SQLite a text column",
-        Kind::Text => "a text column, and on MySQL, MariaDB and SQLite a UUID or JSON column",
+        Kind::Text => {
+            "a text column, a column of a type kept as text, and on MySQL, MariaDB and SQLite a \
+             UUID or JSON column"
+        }
     };
     Error::Config(format!(
         "{} takes {}.{}, which is {}: {kind} fits {fits} only; narrow its include_expression or \
@@ -569,22 +629,6 @@ fn misfit(rule: &Rule, row: &ColumnRow, kind: Kind) -> Error {
         row.table,
         row.column,
         row.spelled
-    ))
-}
-
-/// A type only MySQL and MariaDB have, which `ekbatan::MultiBackend` has no SQL type for.
-fn not_shared(row: &ColumnRow) -> Error {
-    Error::Config(format!(
-        "{}.{} has type {}, which only MySQL and MariaDB have, and ekbatan::MultiBackend (the \
-         connection type every query runs on) has no SQL type for it: add a ForcedType for it",
-        row.table, row.column, row.db_type
-    ))
-}
-
-fn unsupported(row: &ColumnRow) -> Error {
-    Error::Config(format!(
-        "{}.{} has type {}, which schemagen has no Rust type for: add a ForcedType for it",
-        row.table, row.column, row.db_type
     ))
 }
 
@@ -603,6 +647,57 @@ struct CatalogRow {
     spelled: String,
     #[diesel(sql_type = Text)]
     is_nullable: String,
+    /// `table` or `view` (a PostgreSQL materialized view too).
+    #[diesel(sql_type = Text)]
+    relation: String,
+    /// The column's place in the primary key, from 1; empty when it is not in it.
+    #[diesel(sql_type = Text)]
+    key_position: String,
+    /// `YES` for a column the database fills itself and refuses a value for: a generated
+    /// (computed) one, PostgreSQL's `GENERATED ALWAYS AS IDENTITY`.
+    #[diesel(sql_type = Text)]
+    read_only: String,
+    #[diesel(sql_type = Text)]
+    comment: String,
+    #[diesel(sql_type = Text)]
+    table_comment: String,
+}
+
+impl CatalogRow {
+    fn into_column(self, json: bool, collation: Option<String>) -> ColumnRow {
+        let text = |value: String| (!value.is_empty()).then_some(value);
+        ColumnRow {
+            schema: self.table_schema,
+            table: self.table_name,
+            column: self.column_name,
+            db_type: self.db_type,
+            spelled: self.spelled,
+            nullable: self.is_nullable == "YES",
+            json,
+            collation,
+            view: self.relation == "view",
+            key: self.key_position.parse().ok(),
+            read_only: self.read_only == "YES",
+            comment: text(self.comment),
+            table_comment: text(self.table_comment),
+        }
+    }
+}
+
+/// One column of a foreign key, every value as text.
+#[derive(diesel::QueryableByName)]
+struct ForeignKeyRow {
+    #[diesel(sql_type = Text)]
+    table_name: String,
+    #[diesel(sql_type = Text)]
+    constraint_name: String,
+    #[diesel(sql_type = Text)]
+    column_name: String,
+    #[diesel(sql_type = Text)]
+    referenced_table: String,
+    /// Empty on SQLite when the key names the other table only (its primary key).
+    #[diesel(sql_type = Text)]
+    referenced_column: String,
 }
 
 /// A MariaDB column-level check, from `information_schema.CHECK_CONSTRAINTS`.
@@ -616,23 +711,40 @@ struct CheckRow {
     clause: String,
 }
 
+/// What the catalog says: every column of every table and view, in table and column order,
+/// and the foreign keys, column by column in their order.
+struct Catalog {
+    columns: Vec<ColumnRow>,
+    foreign_keys: Vec<ForeignKeyRow>,
+}
+
 /// One column as the catalog describes it.
 struct ColumnRow {
     /// PostgreSQL's `current_schema()`, MySQL's and MariaDB's `DATABASE()`, SQLite's `main`.
     schema: String,
     table: String,
     column: String,
-    /// PostgreSQL's `data_type`; MySQL's and MariaDB's `column_type` (`char(36)`,
-    /// `bigint(20) unsigned`, ...); SQLite's declared type (`DECIMAL_TEXT(19,4)`).
+    /// PostgreSQL's type name without arguments (`character varying`, a domain's base type's);
+    /// MySQL's and MariaDB's `column_type` (`char(36)`, `bigint(20) unsigned`, ...); SQLite's
+    /// declared type (`DECIMAL_TEXT(19,4)`).
     db_type: String,
-    /// The type as the database spells it in full, for `include_types`: PostgreSQL's
-    /// `format_type` (`character varying(36)`, `numeric(19,4)`); `db_type` elsewhere.
+    /// The type as the database spells it in full, for `include_types` and for the casts of a
+    /// column kept as text: PostgreSQL's `format_type` (`character varying(36)`, `numeric(19,4)`,
+    /// `wallet_kind`, `integer[]`); `db_type` elsewhere.
     spelled: String,
     nullable: bool,
     /// MariaDB's: a `LONGTEXT` with a `json_valid` check, which is how it keeps `JSON`.
     json: bool,
     /// SQLite's: the column's collation (`decimal`), when it names one.
     collation: Option<String>,
+    /// A view's (or a PostgreSQL materialized view's) column.
+    view: bool,
+    /// Its place in the primary key, from 1.
+    key: Option<u32>,
+    /// The database fills it and refuses a value for it.
+    read_only: bool,
+    comment: Option<String>,
+    table_comment: Option<String>,
 }
 
 /// A column's type in the default mapping.
@@ -646,6 +758,11 @@ enum RustType {
     /// A `TIMESTAMPTZ`: `DbInstant`.
     Zoned,
     Copy(&'static str),
+    /// A type schemagen has no Rust type for, kept as its text: a `String`. Holds the type as
+    /// the database spells it, which PostgreSQL's writes cast the text to.
+    Other(String),
+    /// A MySQL or MariaDB spatial value: its bytes, read cast to binary.
+    Spatial,
 }
 
 impl RustType {
@@ -653,9 +770,18 @@ impl RustType {
         match self {
             RustType::Uuid => Mapping::plain("::ekbatan::DbUuid", Some("DbUuidSql"), true),
             RustType::Text => Mapping::plain("::std::string::String", Some("Text"), false),
-            RustType::Bytes => Mapping::plain("::std::vec::Vec<u8>", Some("Binary"), false),
+            RustType::Bytes => Mapping::plain(BYTES, Some("Binary"), false),
             RustType::Json => Mapping::plain("::ekbatan::DbJson", Some("DbJsonSql"), false),
             RustType::Zoned => Mapping::plain("::ekbatan::DbInstant", Some("DbInstantSql"), true),
+            RustType::Other(spelled) => Mapping {
+                text_cast: Some(spelled.clone()),
+                select_as: Some("DbAsText"),
+                ..Mapping::plain("::std::string::String", Some("DbOtherSql"), false)
+            },
+            RustType::Spatial => Mapping {
+                select_as: Some("DbAsBytes"),
+                ..RustType::Bytes.mapping()
+            },
             // A decimal crosses Diesel as `DbDecimal`, which every database's connection reads
             // and writes; the record keeps a plain `Decimal`.
             RustType::Copy(DECIMAL) => Mapping::coded(
@@ -697,6 +823,12 @@ struct Mapping {
     steps: Vec<Step>,
     /// `rust` is `Copy`: written without `.clone()`.
     copy: bool,
+    /// A column kept as text (`DbOtherSql`): its type as the database spells it, which
+    /// PostgreSQL's writes cast the text to; it is read cast to text.
+    text_cast: Option<String>,
+    /// The ekbatan expression the record selects the column through (`DbAsText`, `DbAsBytes`),
+    /// where the column can't be read as it is.
+    select_as: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -718,6 +850,8 @@ impl Mapping {
             wire: rust.to_owned(),
             steps: Vec::new(),
             copy,
+            text_cast: None,
+            select_as: None,
         }
     }
 
@@ -734,6 +868,8 @@ impl Mapping {
             wire: wire.to_owned(),
             steps: vec![Step::Code { read, write }],
             copy,
+            text_cast: None,
+            select_as: None,
         }
     }
 
@@ -775,12 +911,26 @@ impl Mapping {
 
 struct GenColumn {
     name: String,
+    /// The record's field and the `table!`'s column: see `rust_names`.
+    field: String,
     mapping: Mapping,
     nullable: bool,
+    /// The database fills it and refuses a value: never written by the generated code.
+    read_only: bool,
+    /// Its place in the primary key, from 1.
+    key: Option<u32>,
+    comment: Option<String>,
 }
 
 struct GenTable {
     name: String,
+    /// The `table!`'s module: see `rust_names`.
+    module: String,
+    /// The record's name: `{Module}Record`.
+    record: String,
+    /// A view or a PostgreSQL materialized view: read only, no `TableRecord`.
+    view: bool,
+    comment: Option<String>,
     columns: Vec<GenColumn>,
 }
 
@@ -794,15 +944,41 @@ impl GenTable {
         self.columns.iter().any(|c| c.name == column)
     }
 
+    /// The primary key's columns, in the key's order; empty when it has none (a view).
+    fn primary_key(&self) -> Vec<&GenColumn> {
+        let mut key: Vec<&GenColumn> = self.columns.iter().filter(|c| c.key.is_some()).collect();
+        key.sort_by_key(|c| c.key);
+        key
+    }
+
+    /// The `table!`'s key: the primary key; for a table or view without one, its `id`, else its
+    /// first column (Diesel's `table!` needs one).
+    fn diesel_key(&self) -> Vec<&GenColumn> {
+        let key = self.primary_key();
+        if !key.is_empty() {
+            return key;
+        }
+        let id = self.columns.iter().find(|c| c.name == "id");
+        vec![id.unwrap_or(&self.columns[0])]
+    }
+
     /// Whether it gets the `TableRecord` impl: an `id`, `version` and `state` the ready-made
     /// methods can query (a UUID, a BIGINT, text, none of them NULL).
     fn is_record(&self) -> bool {
-        self.has("id") && self.has("version") && self.has("state") && self.record_misfit().is_none()
+        !self.view
+            && self.has("id")
+            && self.has("version")
+            && self.has("state")
+            && self.record_misfit().is_none()
     }
 
     /// Why a table with `id`, `version` and `state` can't have the ready-made methods.
     fn record_misfit(&self) -> Option<String> {
         if !(self.has("id") && self.has("version") && self.has("state")) {
+            return None;
+        }
+        // A view is read only: no ready-made methods, and nothing to say about it.
+        if self.view {
             return None;
         }
         [
@@ -813,14 +989,101 @@ impl GenTable {
         .into_iter()
         .find_map(|(name, sql, what)| {
             let column = self.columns.iter().find(|c| c.name == name)?;
+            if column.read_only {
+                return Some(format!(
+                    "the database fills its {name} itself (a generated or identity column)"
+                ));
+            }
             (column.nullable || column.mapping.sql.as_deref() != Some(sql))
                 .then(|| format!("its {name} is not {what} that is NOT NULL"))
         })
     }
 }
 
+/// A foreign key Diesel's `joinable!` can carry: one column of `child` naming the one-column
+/// primary key of `parent` (indexes into the tables).
+struct Join {
+    child: usize,
+    column: usize,
+    parent: usize,
+}
+
+/// What [`Schemagen::tables`] finds: the tables, the joins between them, the warnings.
+type Tables = (Vec<GenTable>, Vec<Join>, Vec<String>);
+
+/// One foreign key: its table, its name, the table it refers to, and its column pairs in order.
+type ForeignKey<'a> = (&'a str, &'a str, &'a str, Vec<(&'a str, &'a str)>);
+
+/// The foreign keys `joinable!` can say: a key of one column, onto another table's primary key
+/// of one column, of the same SQL type; one such key between two tables, as Diesel takes one
+/// join per pair (a table joined to itself needs Diesel's `alias!`, so its keys are left out).
+fn joins(tables: &[GenTable], foreign_keys: &[ForeignKeyRow]) -> Vec<Join> {
+    // Each key's columns, in order.
+    let mut keys: Vec<ForeignKey> = Vec::new();
+    for row in foreign_keys {
+        let pair = (row.column_name.as_str(), row.referenced_column.as_str());
+        match keys
+            .iter_mut()
+            .find(|(table, name, _, _)| *table == row.table_name && *name == row.constraint_name)
+        {
+            Some((_, _, _, columns)) => columns.push(pair),
+            None => keys.push((
+                &row.table_name,
+                &row.constraint_name,
+                &row.referenced_table,
+                vec![pair],
+            )),
+        }
+    }
+    let mut found: Vec<Join> = Vec::new();
+    let mut doubled: Vec<(usize, usize)> = Vec::new();
+    for (table, _, referenced, columns) in keys {
+        let [(column, referenced_column)] = columns.as_slice() else {
+            continue;
+        };
+        let child = tables.iter().position(|t| t.name == table && !t.view);
+        let parent = tables.iter().position(|t| t.name == referenced && !t.view);
+        let (Some(child), Some(parent)) = (child, parent) else {
+            continue;
+        };
+        if child == parent || !tables[child].diesel_ready() || !tables[parent].diesel_ready() {
+            continue;
+        }
+        let parent_key = tables[parent].primary_key();
+        let [parent_key] = parent_key.as_slice() else {
+            continue;
+        };
+        if !referenced_column.is_empty() && parent_key.name != *referenced_column {
+            continue;
+        }
+        let Some(position) = tables[child].columns.iter().position(|c| c.name == *column) else {
+            continue;
+        };
+        if tables[child].columns[position].mapping.sql != parent_key.mapping.sql {
+            continue;
+        }
+        if found.iter().any(|j| j.child == child && j.parent == parent) {
+            doubled.push((child, parent));
+            continue;
+        }
+        found.push(Join {
+            child,
+            column: position,
+            parent,
+        });
+    }
+    found.retain(|j| !doubled.contains(&(j.child, j.parent)));
+    found
+}
+
 /// Ekbatan's Diesel SQL types, written `::ekbatan::...` outside the `table!`.
-const EKBATAN_SQL_TYPES: [&str; 4] = ["DbUuidSql", "DbInstantSql", "DbJsonSql", "DbDecimalSql"];
+const EKBATAN_SQL_TYPES: [&str; 5] = [
+    "DbUuidSql",
+    "DbInstantSql",
+    "DbJsonSql",
+    "DbDecimalSql",
+    "DbOtherSql",
+];
 
 /// A Diesel SQL type with its names written out in full (`DbUuidSql` -> `::ekbatan::DbUuidSql`,
 /// `Text` -> `::diesel::sql_types::Text`), for code outside the `table!`.
@@ -882,7 +1145,7 @@ impl DieselColumn {
             (sql, mapping.wire.clone())
         };
         DieselColumn {
-            field: field_name(&column.name),
+            field: column.field.clone(),
             sql_name: column.name.clone(),
             sql_path: sql_path(&sql),
             sql,
@@ -909,6 +1172,34 @@ impl DieselColumn {
         }
     }
 
+    /// Whether a Diesel write sends the value as bytes (`DbBytes`).
+    fn bytes(&self) -> bool {
+        self.mapping.sql.as_deref() == Some("Binary") && self.mapping.wire == BYTES
+    }
+
+    /// The type a Diesel write takes: the wire type, in `DbCast` for a column kept as text, in
+    /// `DbBytes` for bytes.
+    fn write_type(&self) -> String {
+        if self.mapping.text_cast.is_some() {
+            format!("::ekbatan::DbCast<{}>", self.wire)
+        } else if self.bytes() {
+            format!("::ekbatan::DbBytes<{}>", self.wire)
+        } else {
+            self.wire.clone()
+        }
+    }
+
+    /// The value a Diesel write takes, from `owner`: a column kept as text's in `DbCast`, cast
+    /// to its type on PostgreSQL; bytes in `DbBytes`, cast to binary on MySQL and MariaDB.
+    fn write_value(&self, owner: &str) -> String {
+        let value = self.value(owner);
+        match &self.mapping.text_cast {
+            Some(sql_type) => format!("::ekbatan::DbCast::new({value}, {sql_type:?})"),
+            None if self.bytes() => format!("::ekbatan::DbBytes({value})"),
+            None => value,
+        }
+    }
+
     /// The record's field from `value`, the wire value read (inside a function giving
     /// `diesel::deserialize::Result`).
     fn read(&self, value: &str) -> String {
@@ -927,29 +1218,141 @@ impl DieselColumn {
     }
 }
 
-const KEYWORDS: [&str; 38] = [
+/// Rust's keywords, strict and reserved, in every edition: a name that is one is written raw
+/// (`r#type`), or with `_` after it where Rust allows no raw form (`self_`, Diesel's own way).
+const KEYWORDS: [&str; 51] = [
     "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern",
     "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub",
     "ref", "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
-    "where", "while", "gen",
+    "where", "while", "gen", "abstract", "become", "box", "do", "final", "macro", "override",
+    "priv", "try", "typeof", "unsized", "virtual", "yield",
 ];
+
+/// Keywords Rust has no raw form for.
+const NOT_RAW: [&str; 4] = ["self", "super", "crate", "Self"];
 
 /// Names Diesel's `table!` defines inside each table's module: a column named like one gets
 /// `_column` added (its SQL name stays the real one).
 const DIESEL_NAMES: [&str; 5] = ["table", "star", "columns", "dsl", "all_columns"];
 
-fn field_name(column: &str) -> String {
-    let name = column.to_snake_case();
-    if KEYWORDS.contains(&name.as_str()) {
+/// Names a table's module can't take: Diesel's derives name the crate `diesel::...`, which a
+/// module of that name beside them would hide. Such a table's module gets `_table` added.
+const CRATE_NAMES: [&str; 1] = ["diesel"];
+
+/// The name without its `r#`.
+fn bare(name: &str) -> &str {
+    name.strip_prefix("r#").unwrap_or(name)
+}
+
+/// The Rust name a SQL name wants, before collisions: snake case, every character outside ASCII
+/// letters, digits and `_` made `_` (Python's rule), runs of `_` made one; `fallback` when
+/// nothing is left; `_` before a leading digit (`2fa` -> `_2fa`); a keyword raw (`r#type`), or
+/// with `_` after it where Rust has no raw form (`self_`); for a column (`table` is its table's
+/// module), `_column` after a name Diesel's `table!` takes for itself: one it defines
+/// (`table_column`) and the table's own; for a table, `_table` after the name of a crate the
+/// generated code needs (`diesel_table`).
+fn rust_name(sql: &str, fallback: &str, table: Option<&str>) -> String {
+    let mut name = String::new();
+    for c in sql.to_snake_case().chars() {
+        let c = if c.is_ascii_alphanumeric() {
+            c.to_ascii_lowercase()
+        } else {
+            '_'
+        };
+        if c == '_' && (name.is_empty() || name.ends_with('_')) {
+            continue;
+        }
+        name.push(c);
+    }
+    let mut name = name.trim_end_matches('_').to_owned();
+    if name.is_empty() {
+        name = fallback.to_owned();
+    }
+    if name.starts_with(|c: char| c.is_ascii_digit()) {
+        name.insert(0, '_');
+    }
+    if NOT_RAW.contains(&name.as_str()) {
+        format!("{name}_")
+    } else if KEYWORDS.contains(&name.as_str()) {
         format!("r#{name}")
-    } else if DIESEL_NAMES.contains(&name.as_str()) {
+    } else if table.is_some_and(|table| DIESEL_NAMES.contains(&name.as_str()) || name == table) {
         format!("{name}_column")
+    } else if table.is_none() && CRATE_NAMES.contains(&name.as_str()) {
+        format!("{name}_table")
     } else {
         name
     }
 }
 
-fn render(dialect: Dialect, tables: &[GenTable]) -> String {
+/// Each SQL name's Rust name, unique among them (Python's rule): a name that needed no change
+/// keeps it, the others take theirs in order, and one that would repeat a name already taken
+/// gets `_2`, `_3`, ... after it. Two columns `Name` and `name`: `name` and `name_2`.
+fn rust_names(names: &[&str], fallback: &str, table: Option<&str>) -> Vec<String> {
+    let wanted: Vec<String> = names
+        .iter()
+        .map(|name| rust_name(name, fallback, table))
+        .collect();
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    order.sort_by_key(|&i| (bare(&wanted[i]) != names[i], i));
+    let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out = vec![String::new(); names.len()];
+    for i in order {
+        let mut name = wanted[i].clone();
+        let mut number = 2;
+        while taken.contains(bare(&name)) {
+            name = format!("{}_{number}", bare(&wanted[i]).trim_end_matches('_'));
+            number += 1;
+        }
+        taken.insert(bare(&name).to_owned());
+        out[i] = name;
+    }
+    out
+}
+
+/// Every table's module and record name, and every column's field: unique, valid Rust.
+fn name_tables(tables: &mut [GenTable]) {
+    let names: Vec<String> = tables.iter().map(|t| t.name.clone()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let modules = rust_names(&names, "table", None);
+    let mut records: Vec<String> = Vec::new();
+    for (table, module) in tables.iter_mut().zip(modules) {
+        // jOOQ's and Python's `{Table}Record`; a `T` before a leading digit, as Python's.
+        let mut base = bare(&module).to_upper_camel_case();
+        if base.starts_with(|c: char| c.is_ascii_digit()) {
+            base.insert(0, 'T');
+        }
+        let mut record = format!("{base}Record");
+        let mut number = 2;
+        while records.contains(&record) {
+            record = format!("{base}{number}Record");
+            number += 1;
+        }
+        records.push(record.clone());
+        let columns: Vec<&str> = table.columns.iter().map(|c| c.name.as_str()).collect();
+        let fields = rust_names(&columns, "column", Some(bare(&module)));
+        table.module = module;
+        table.record = record;
+        for (column, field) in table.columns.iter_mut().zip(fields) {
+            column.field = field;
+        }
+    }
+}
+
+/// `text` as doc comment lines at `indent`: `///` lines, or `#[doc = "..."]` for a line holding
+/// a character a `///` line can't.
+fn doc(out: &mut String, indent: &str, text: &str) {
+    for line in text.lines() {
+        if line.chars().any(char::is_control) {
+            let _ = writeln!(out, "{indent}#[doc = {:?}]", format!(" {line}"));
+        } else if line.is_empty() {
+            let _ = writeln!(out, "{indent}///");
+        } else {
+            let _ = writeln!(out, "{indent}/// {line}");
+        }
+    }
+}
+
+fn render(dialect: Dialect, tables: &[GenTable], joins: &[Join]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -963,8 +1366,20 @@ fn render(dialect: Dialect, tables: &[GenTable]) -> String {
     for table in &diesel {
         render_diesel(&mut out, table);
     }
+    // Diesel's joins: `child::table.inner_join(parent::table)`.
+    for join in joins {
+        let child = &tables[join.child];
+        let _ = writeln!(
+            out,
+            "::diesel::joinable!({} -> {} ({}));",
+            child.module, tables[join.parent].module, child.columns[join.column].field
+        );
+    }
+    if !joins.is_empty() {
+        let _ = writeln!(out);
+    }
     if diesel.len() > 1 {
-        let names: Vec<&str> = diesel.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<&str> = diesel.iter().map(|t| t.module.as_str()).collect();
         let _ = writeln!(
             out,
             "::diesel::allow_tables_to_appear_in_same_query!({});\n",
@@ -975,27 +1390,42 @@ fn render(dialect: Dialect, tables: &[GenTable]) -> String {
 }
 
 fn render_table(out: &mut String, table: &GenTable) {
-    let record = format!("{}Record", table.name.to_upper_camel_case());
-    let _ = writeln!(out, "/// One `{}` row: jOOQ's record.", table.name);
+    let kind = if table.view { "view" } else { "table" };
+    doc(out, "", &format!("A row of the `{}` {kind}.", table.name));
+    if let Some(comment) = &table.comment {
+        doc(out, "", "");
+        doc(out, "", comment);
+    }
     if table.diesel_ready() {
         let _ = writeln!(
             out,
             "#[derive(Clone, Debug, PartialEq, ::diesel::prelude::Selectable)]"
         );
-        let _ = writeln!(out, "#[diesel(table_name = {})]", table.name);
+        let _ = writeln!(out, "#[diesel(table_name = {})]", table.module);
     } else {
         let _ = writeln!(out, "#[derive(Clone, Debug, PartialEq)]");
     }
-    let _ = writeln!(out, "pub struct {record} {{");
+    let _ = writeln!(out, "pub struct {} {{", table.record);
     for column in &table.columns {
-        let field = field_name(&column.name);
+        if let Some(comment) = &column.comment {
+            doc(out, "    ", comment);
+        }
+        // A column that can't be read as it is is selected through a cast.
+        if let (true, Some(wrapper)) = (table.diesel_ready(), column.mapping.select_as) {
+            let _ = writeln!(
+                out,
+                "    #[diesel(select_expression = ::ekbatan::{wrapper}({0}::{1}))]\n    \
+                 #[diesel(select_expression_type = ::ekbatan::{wrapper}<{0}::{1}>)]",
+                table.module, column.field
+            );
+        }
         let ty = &column.mapping.rust;
         let ty = if column.nullable {
             format!("::core::option::Option<{ty}>")
         } else {
             ty.clone()
         };
-        let _ = writeln!(out, "    pub {field}: {ty},");
+        let _ = writeln!(out, "    pub {}: {ty},", column.field);
     }
     let _ = writeln!(out, "}}\n");
 }
@@ -1112,50 +1542,112 @@ impl TestDatabase {
         }
     }
 
-    /// Every column of every base table in the default schema, in table and column order, read
-    /// through ekbatan's own connection, as the app reads its tables.
-    async fn columns(&self) -> Result<Vec<ColumnRow>, Error> {
-        let sql = match self.dialect {
-            Dialect::Postgres => {
-                "SELECT c.table_schema::text AS table_schema, c.table_name::text AS table_name, \
-                 c.column_name::text AS column_name, c.data_type::text AS db_type, \
+    /// Every column of every table and view in the default schema, in table and column order,
+    /// and the foreign keys between them, read through ekbatan's own connection, as the app
+    /// reads its tables.
+    async fn catalog(&self) -> Result<Catalog, Error> {
+        let (columns, foreign_keys) = match self.dialect {
+            // pg_catalog, not information_schema: it has the materialized views, and each
+            // column's generation and identity. A domain's column takes the type at the bottom
+            // of its domains (a domain over a domain too), NOT NULL if any of them is.
+            Dialect::Postgres => (
+                "WITH RECURSIVE domains(oid, base, not_null) AS ( \
+                   SELECT t.oid, t.typbasetype, t.typnotnull FROM pg_catalog.pg_type t \
+                   WHERE t.typtype = 'd' \
+                   UNION ALL \
+                   SELECT d.oid, t.typbasetype, d.not_null OR t.typnotnull FROM domains d \
+                   JOIN pg_catalog.pg_type t ON t.oid = d.base AND t.typtype = 'd') \
+                 SELECT n.nspname::text AS table_schema, c.relname::text AS table_name, \
+                 a.attname::text AS column_name, \
+                 format_type(COALESCE(d.base, a.atttypid), NULL) AS db_type, \
                  format_type(a.atttypid, a.atttypmod) AS spelled, \
-                 c.is_nullable::text AS is_nullable \
-                 FROM information_schema.columns c \
-                 JOIN information_schema.tables t \
-                   ON t.table_schema = c.table_schema AND t.table_name = c.table_name \
-                 JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema \
-                 JOIN pg_catalog.pg_class k ON k.relnamespace = n.oid AND k.relname = c.table_name \
+                 CASE WHEN a.attnotnull OR COALESCE(d.not_null, false) THEN 'NO' \
+                   ELSE 'YES' END AS is_nullable, \
+                 CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END AS relation, \
+                 COALESCE((SELECT array_position(i.indkey::int2[], a.attnum)::text \
+                   FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisprimary), '') \
+                   AS key_position, \
+                 CASE WHEN a.attgenerated <> '' OR a.attidentity = 'a' THEN 'YES' ELSE 'NO' END \
+                   AS read_only, \
+                 COALESCE(col_description(c.oid, a.attnum), '') AS comment, \
+                 COALESCE(obj_description(c.oid, 'pg_class'), '') AS table_comment \
+                 FROM pg_catalog.pg_class c \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                  JOIN pg_catalog.pg_attribute a \
-                   ON a.attrelid = k.oid AND a.attname = c.column_name \
-                 WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' \
-                 ORDER BY c.table_name, c.ordinal_position"
-            }
-            Dialect::MySql | Dialect::MariaDb => {
+                   ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                 LEFT JOIN domains d ON d.oid = a.atttypid AND NOT EXISTS ( \
+                   SELECT 1 FROM pg_catalog.pg_type b WHERE b.oid = d.base AND b.typtype = 'd') \
+                 WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm') \
+                 ORDER BY c.relname, a.attnum",
+                "SELECT c.relname::text AS table_name, k.conname::text AS constraint_name, \
+                 a.attname::text AS column_name, r.relname::text AS referenced_table, \
+                 ra.attname::text AS referenced_column \
+                 FROM pg_catalog.pg_constraint k \
+                 JOIN pg_catalog.pg_class c ON c.oid = k.conrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 JOIN pg_catalog.pg_class r ON r.oid = k.confrelid \
+                 JOIN pg_catalog.pg_namespace rn ON rn.oid = r.relnamespace \
+                 CROSS JOIN LATERAL generate_subscripts(k.conkey, 1) AS s(i) \
+                 JOIN pg_catalog.pg_attribute a \
+                   ON a.attrelid = k.conrelid AND a.attnum = k.conkey[s.i] \
+                 JOIN pg_catalog.pg_attribute ra \
+                   ON ra.attrelid = k.confrelid AND ra.attnum = k.confkey[s.i] \
+                 WHERE k.contype = 'f' AND n.nspname = current_schema() \
+                   AND rn.nspname = current_schema() \
+                 ORDER BY c.relname, k.conname, s.i",
+            ),
+            // Names compared byte for byte: the catalog's own comparison ignores letter case,
+            // which would mix the columns of `Wallets` and `wallets`.
+            Dialect::MySql | Dialect::MariaDb => (
                 "SELECT CAST(c.TABLE_SCHEMA AS CHAR) AS table_schema, \
                  CAST(c.TABLE_NAME AS CHAR) AS table_name, \
                  CAST(c.COLUMN_NAME AS CHAR) AS column_name, \
                  CAST(c.COLUMN_TYPE AS CHAR) AS db_type, \
                  CAST(c.COLUMN_TYPE AS CHAR) AS spelled, \
-                 CAST(c.IS_NULLABLE AS CHAR) AS is_nullable \
+                 CAST(c.IS_NULLABLE AS CHAR) AS is_nullable, \
+                 CASE WHEN t.TABLE_TYPE = 'VIEW' THEN 'view' ELSE 'table' END AS relation, \
+                 COALESCE(CAST((SELECT MIN(k.ORDINAL_POSITION) \
+                   FROM information_schema.KEY_COLUMN_USAGE k \
+                   WHERE k.TABLE_SCHEMA = c.TABLE_SCHEMA \
+                   AND CAST(k.TABLE_NAME AS BINARY) = CAST(c.TABLE_NAME AS BINARY) \
+                   AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_NAME = 'PRIMARY') AS CHAR), \
+                   '') AS key_position, \
+                 CASE WHEN COALESCE(c.GENERATION_EXPRESSION, '') <> '' THEN 'YES' ELSE 'NO' END \
+                   AS read_only, \
+                 CAST(COALESCE(c.COLUMN_COMMENT, '') AS CHAR) AS comment, \
+                 CAST(CASE WHEN t.TABLE_TYPE = 'VIEW' THEN '' \
+                   ELSE COALESCE(t.TABLE_COMMENT, '') END AS CHAR) AS table_comment \
                  FROM information_schema.COLUMNS c \
-                 JOIN information_schema.TABLES t \
-                   ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME \
-                 WHERE c.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE' \
-                 ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION"
-            }
+                 JOIN information_schema.TABLES t ON t.TABLE_SCHEMA = c.TABLE_SCHEMA \
+                   AND CAST(t.TABLE_NAME AS BINARY) = CAST(c.TABLE_NAME AS BINARY) \
+                 WHERE c.TABLE_SCHEMA = DATABASE() \
+                   AND t.TABLE_TYPE IN ('BASE TABLE', 'SYSTEM VERSIONED', 'VIEW') \
+                 ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION",
+                "SELECT CAST(TABLE_NAME AS CHAR) AS table_name, \
+                 CAST(CONSTRAINT_NAME AS CHAR) AS constraint_name, \
+                 CAST(COLUMN_NAME AS CHAR) AS column_name, \
+                 CAST(REFERENCED_TABLE_NAME AS CHAR) AS referenced_table, \
+                 CAST(REFERENCED_COLUMN_NAME AS CHAR) AS referenced_column \
+                 FROM information_schema.KEY_COLUMN_USAGE \
+                 WHERE TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_SCHEMA = DATABASE() \
+                   AND REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION",
+            ),
             Dialect::Sqlite => {
                 let path = self
                     .sqlite_file
                     .clone()
                     .expect("a SQLite database has its file");
-                return tokio::task::spawn_blocking(move || sqlite_columns(&path))
+                return tokio::task::spawn_blocking(move || sqlite_catalog(&path))
                     .await
                     .map_err(|e| Error::Config(format!("can't read SQLite's tables: {e}")))?;
             }
         };
         let provider = ConnectionProvider::from_config(&self.config())?;
-        let rows: Result<Vec<CatalogRow>, Error> = provider.db().load(diesel::sql_query(sql)).await;
+        let rows: Result<Vec<CatalogRow>, Error> =
+            provider.db().load(diesel::sql_query(columns)).await;
+        let keys: Result<Vec<ForeignKeyRow>, Error> =
+            provider.db().load(diesel::sql_query(foreign_keys)).await;
         // MariaDB keeps JSON as LONGTEXT with a column-level `json_valid` check.
         let checks: Result<Vec<CheckRow>, Error> = if self.dialect == Dialect::MariaDb {
             provider
@@ -1183,57 +1675,72 @@ impl TestDatabase {
                         .is_some_and(|found| &found[1] == column)
             })
         };
-        Ok(rows?
+        let columns = rows?
             .into_iter()
-            .map(|row| ColumnRow {
-                json: row.spelled.eq_ignore_ascii_case("longtext")
-                    && json(&row.table_name, &row.column_name),
-                schema: row.table_schema,
-                table: row.table_name,
-                column: row.column_name,
-                db_type: row.db_type,
-                spelled: row.spelled,
-                nullable: row.is_nullable == "YES",
-                collation: None,
+            .map(|row| {
+                let json = row.spelled.eq_ignore_ascii_case("longtext")
+                    && json(&row.table_name, &row.column_name);
+                row.into_column(json, None)
             })
-            .collect())
+            .collect();
+        Ok(Catalog {
+            columns,
+            foreign_keys: keys?,
+        })
     }
 }
 
-/// SQLite's tables and columns, from its own catalog (`sqlite_schema`, `table_info`), and each
-/// column's collation, which only SQLite's C call `sqlite3_table_column_metadata` gives. A
-/// primary key column is taken as NOT NULL, as on the other databases (SQLite lets a NULL into
-/// one that isn't an INTEGER PRIMARY KEY, unless it says NOT NULL).
-fn sqlite_columns(path: &Path) -> Result<Vec<ColumnRow>, Error> {
+/// SQLite's tables, views and columns, from its own catalog (`sqlite_schema`, `table_xinfo`,
+/// which unlike `table_info` has the generated columns), each table column's collation, which
+/// only SQLite's C call `sqlite3_table_column_metadata` gives, and the foreign keys. A primary
+/// key column is taken as NOT NULL, as on the other databases (SQLite lets a NULL into one that
+/// isn't an INTEGER PRIMARY KEY, unless it says NOT NULL).
+fn sqlite_catalog(path: &Path) -> Result<Catalog, Error> {
     use diesel::{Connection, RunQueryDsl};
     let path = path.to_string_lossy().into_owned();
     let mut connection = diesel::SqliteConnection::establish(&path)
         .map_err(|e| Error::Config(format!("can't open {path}: {e}")))?;
+    let failed =
+        |e: diesel::result::Error| Error::Config(format!("can't read SQLite's tables: {e}"));
     let rows: Vec<CatalogRow> = diesel::sql_query(
         "SELECT 'main' AS table_schema, m.name AS table_name, p.name AS column_name, \
              p.type AS db_type, p.type AS spelled, \
-             CASE WHEN p.\"notnull\" = 0 AND p.pk = 0 THEN 'YES' ELSE 'NO' END AS is_nullable \
-             FROM sqlite_schema m JOIN pragma_table_info(m.name) p \
-             WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             CASE WHEN p.\"notnull\" = 0 AND p.pk = 0 THEN 'YES' ELSE 'NO' END AS is_nullable, \
+             m.type AS relation, \
+             CASE WHEN p.pk > 0 THEN CAST(p.pk AS TEXT) ELSE '' END AS key_position, \
+             CASE WHEN p.hidden IN (2, 3) THEN 'YES' ELSE 'NO' END AS read_only, \
+             '' AS comment, '' AS table_comment \
+             FROM sqlite_schema m JOIN pragma_table_xinfo(m.name) p \
+             WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             AND p.hidden IN (0, 2, 3) \
              ORDER BY m.name, p.cid",
     )
     .load(&mut connection)
-    .map_err(|e| Error::Config(format!("can't read SQLite's tables: {e}")))?;
+    .map_err(failed)?;
+    let foreign_keys: Vec<ForeignKeyRow> = diesel::sql_query(
+        "SELECT m.name AS table_name, CAST(f.id AS TEXT) AS constraint_name, \
+             f.\"from\" AS column_name, f.\"table\" AS referenced_table, \
+             COALESCE(f.\"to\", '') AS referenced_column \
+             FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) f \
+             WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' \
+             ORDER BY m.name, f.id, f.seq",
+    )
+    .load(&mut connection)
+    .map_err(failed)?;
     let mut columns = Vec::with_capacity(rows.len());
     for row in rows {
-        let collation = sqlite_collation(&mut connection, &row.table_name, &row.column_name)?;
-        columns.push(ColumnRow {
-            schema: row.table_schema,
-            table: row.table_name,
-            column: row.column_name,
-            db_type: row.db_type,
-            spelled: row.spelled,
-            nullable: row.is_nullable == "YES",
-            json: false,
-            collation,
-        });
+        // A view's column has no collation of its own to read.
+        let collation = if row.relation == "view" {
+            None
+        } else {
+            sqlite_collation(&mut connection, &row.table_name, &row.column_name)?
+        };
+        columns.push(row.into_column(false, collation));
     }
-    Ok(columns)
+    Ok(Catalog {
+        columns,
+        foreign_keys,
+    })
 }
 
 /// A SQLite column's collation, when it names one (SQLite reports `BINARY` for one that
@@ -1292,41 +1799,60 @@ fn tuple(items: &[String]) -> String {
 /// with `id`, `version` and `state` the `TableRecord` impl (the ready-made methods' code for this
 /// table).
 fn render_diesel(out: &mut String, table: &GenTable) {
-    let module = table.name.as_str();
-    let record = format!("{}Record", table.name.to_upper_camel_case());
+    let module = table.module.as_str();
+    let record = table.record.as_str();
     let columns: Vec<(DieselColumn, &GenColumn)> = table
         .columns
         .iter()
         .map(|c| (DieselColumn::new(c), c))
         .collect();
-    let key = if table.has("id") {
-        "id".to_owned()
-    } else {
-        columns[0].0.field.clone()
-    };
+    let key: Vec<&str> = table
+        .diesel_key()
+        .into_iter()
+        .map(|c| c.field.as_str())
+        .collect();
 
     let _ = writeln!(out, "::diesel::table! {{");
     let _ = writeln!(out, "    use ::diesel::sql_types::*;");
-    for ekbatan_type in ["DbUuidSql", "DbInstantSql", "DbJsonSql"] {
+    for ekbatan_type in ["DbUuidSql", "DbInstantSql", "DbJsonSql", "DbOtherSql"] {
         if columns.iter().any(|(c, _)| c.sql.contains(ekbatan_type)) {
             let _ = writeln!(out, "    use ::ekbatan::{ekbatan_type};");
         }
     }
-    let _ = writeln!(out, "\n    /// The `{module}` table, for Diesel queries.");
-    let _ = writeln!(out, "    {module} ({key}) {{");
+    let _ = writeln!(out);
+    let kind = if table.view { "view" } else { "table" };
+    doc(
+        out,
+        "    ",
+        &format!("The `{}` {kind}, for Diesel queries.", table.name),
+    );
+    if let Some(comment) = &table.comment {
+        doc(out, "    ", "");
+        doc(out, "    ", comment);
+    }
+    if bare(module) != table.name {
+        let _ = writeln!(out, "    #[sql_name = {:?}]", table.name);
+    }
+    let _ = writeln!(out, "    {module} ({}) {{", key.join(", "));
     for (column, source) in &columns {
-        if column.field.trim_start_matches("r#") != source.name {
-            let _ = writeln!(out, "        #[sql_name = \"{}\"]", source.name);
+        if let Some(comment) = &source.comment {
+            doc(out, "        ", comment);
+        }
+        if bare(&column.field) != source.name {
+            let _ = writeln!(out, "        #[sql_name = {:?}]", source.name);
         }
         let _ = writeln!(out, "        {} -> {},", column.field, column.sql);
     }
     let _ = writeln!(out, "    }}\n}}\n");
 
-    render_reads(out, &record, &columns);
+    render_reads(out, record, &columns);
 
     if !table.is_record() {
         return;
     }
+    // What the ready-made methods write: every column but those the database fills itself.
+    let written: Vec<&(DieselColumn, &GenColumn)> =
+        columns.iter().filter(|(_, s)| !s.read_only).collect();
     let by_name = |name: &str| {
         columns
             .iter()
@@ -1343,7 +1869,7 @@ fn render_diesel(out: &mut String, table: &GenTable) {
             .expect("checked above");
         ordered.push((&found.0, found.1));
     }
-    for (column, source) in &columns {
+    for (column, source) in &written {
         if source.name != "id" && source.name != "version" {
             ordered.push((column, *source));
         }
@@ -1352,20 +1878,27 @@ fn render_diesel(out: &mut String, table: &GenTable) {
     let id = by_name("id");
     let version = by_name("version");
 
-    let value_types: Vec<String> = columns
+    let value_types: Vec<String> = written
         .iter()
         .map(|(c, _)| {
             format!(
                 "        ::diesel::dsl::Eq<{module}::{}, {}>,",
-                c.field, c.wire
+                c.field,
+                c.write_type()
             )
         })
         .collect();
-    let values: Vec<String> = columns
+    let values: Vec<String> = written
         .iter()
-        .map(|(c, _)| format!("            {module}::{}.eq({}),", c.field, c.value("self")))
+        .map(|(c, _)| {
+            format!(
+                "            {module}::{}.eq({}),",
+                c.field,
+                c.write_value("self")
+            )
+        })
         .collect();
-    let others: Vec<&(DieselColumn, &GenColumn)> = columns
+    let others: Vec<&&(DieselColumn, &GenColumn)> = written
         .iter()
         .filter(|(_, s)| s.name != "id" && s.name != "version")
         .collect();
@@ -1376,21 +1909,28 @@ fn render_diesel(out: &mut String, table: &GenTable) {
     change_types.extend(others.iter().map(|(c, _)| {
         format!(
             "        ::diesel::dsl::Eq<{module}::{}, {}>,",
-            c.field, c.wire
+            c.field,
+            c.write_type()
         )
     }));
     let mut changes = vec![format!(
         "            {module}::{}.eq(current_version + 1),",
         version.field
     )];
-    changes.extend(
-        others
-            .iter()
-            .map(|(c, _)| format!("            {module}::{}.eq({}),", c.field, c.value("self"))),
-    );
+    changes.extend(others.iter().map(|(c, _)| {
+        format!(
+            "            {module}::{}.eq({}),",
+            c.field,
+            c.write_value("self")
+        )
+    }));
     let all_columns: Vec<String> = ordered
         .iter()
-        .map(|(_, s)| format!("\"{}\"", s.name))
+        .map(|(_, s)| format!("{:?}", s.name))
+        .collect();
+    let returned: Vec<String> = columns
+        .iter()
+        .map(|(_, s)| format!("{:?}", s.name))
         .collect();
     let binds: Vec<String> = ordered
         .iter()
@@ -1402,36 +1942,80 @@ fn render_diesel(out: &mut String, table: &GenTable) {
             )
         })
         .collect();
-    // MySQL keeps only the whole seconds of a bulk UPDATE's time values once a row's is NULL,
-    // unless each is cast to its type with microseconds.
+    // MySQL reads the values of a bulk UPDATE's `SELECT ? ... UNION ALL` as text unless cast:
+    // it keeps only the whole seconds of a time value once a row's is NULL, refuses bytes that
+    // aren't text in the connection's character set, and puts a bool into a BIT(1) as the text
+    // '1'.
     let casts: Vec<String> = ordered
         .iter()
         .filter_map(|(c, s)| {
             let sql_type = match c.mapping.sql.as_deref() {
                 Some("Timestamp" | "DbInstantSql") => "DATETIME(6)",
                 Some("Time") => "TIME(6)",
+                Some("Binary") => "BINARY",
+                // A BIT(1) takes the text '1' as eight bits.
+                Some("Bool") => "SIGNED",
                 _ => return None,
             };
-            Some(format!("(\"{}\", \"{sql_type}\")", s.name))
+            Some(format!("({:?}, \"{sql_type}\")", s.name))
+        })
+        .collect();
+    // PostgreSQL turns the text of a column kept as text into its type when told.
+    let text_columns: Vec<String> = ordered
+        .iter()
+        .filter_map(|(c, s)| {
+            let sql_type = c.mapping.text_cast.as_ref()?;
+            Some(format!("({:?}, {sql_type:?})", s.name))
         })
         .collect();
 
-    let code = DIESEL_TABLE_TEMPLATE
-        .replace("@ALLOWS@", ALLOWS)
-        .replace("@RECORD@", &record)
-        .replace("@TABLE@", module)
-        .replace("@COLUMN_COUNT@", &table.columns.len().to_string())
-        .replace("@ID@", &id.field)
-        .replace("@VERSION@", &version.field)
-        .replace("@STATE@", &state.field)
-        .replace("@VALUE_TYPES@", &value_types.join("\n"))
-        .replace("@VALUES@", &values.join("\n"))
-        .replace("@CHANGE_TYPES@", &change_types.join("\n"))
-        .replace("@CHANGES@", &changes.join("\n"))
-        .replace("@ALL_COLUMNS@", &all_columns.join(", "))
-        .replace("@CASTS@", &casts.join(", "))
-        .replace("@BINDS@", &binds.join("\n"));
+    let table_name = format!("{:?}", table.name);
+    let column_count = ordered.len().to_string();
+    let code = fill(
+        DIESEL_TABLE_TEMPLATE,
+        &[
+            ("@ALLOWS@", ALLOWS),
+            ("@RECORD@", record),
+            ("@MODULE@", module),
+            ("@TABLE_NAME@", &table_name),
+            ("@COLUMN_COUNT@", &column_count),
+            ("@ID@", &id.field),
+            ("@VERSION@", &version.field),
+            ("@STATE@", &state.field),
+            ("@VALUE_TYPES@", &value_types.join("\n")),
+            ("@VALUES@", &values.join("\n")),
+            ("@CHANGE_TYPES@", &change_types.join("\n")),
+            ("@CHANGES@", &changes.join("\n")),
+            ("@ALL_COLUMNS@", &all_columns.join(", ")),
+            ("@CASTS@", &casts.join(", ")),
+            ("@TEXT_COLUMNS@", &text_columns.join(", ")),
+            ("@RETURNED@", &returned.join(", ")),
+            ("@BINDS@", &binds.join("\n")),
+        ],
+    );
     out.push_str(&code);
+}
+
+/// `template` with each `@KEY@` replaced by its value, in one pass: a value holding something
+/// like a key (a table named `@ID@`) is left as it is.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    'scan: while let Some(at) = rest.find('@') {
+        out.push_str(&rest[..at]);
+        let tail = &rest[at..];
+        for (key, value) in values {
+            if let Some(after) = tail.strip_prefix(key) {
+                out.push_str(value);
+                rest = after;
+                continue 'scan;
+            }
+        }
+        out.push('@');
+        rest = &tail[1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The clippy lints generated code trips by its shape, which a project can't change: on every
@@ -1491,7 +2075,7 @@ fn render_reads(out: &mut String, record: &str, columns: &[(DieselColumn, &GenCo
     );
     for (column, _) in columns {
         let get = format!(
-            "::diesel::row::NamedRow::get::<{}, {}>(row, \"{}\")?",
+            "::diesel::row::NamedRow::get::<{}, {}>(row, {:?})?",
             column.sql_path, column.wire, column.sql_name
         );
         if column.mapping.steps.is_empty() {
@@ -1544,9 +2128,9 @@ impl @RECORD@ {
 
 @ALLOWS@
 impl ::ekbatan::TableRecord for @RECORD@ {
-    const TABLE: &'static str = "@TABLE@";
+    const TABLE: &'static str = @TABLE_NAME@;
     const COLUMNS: usize = @COLUMN_COUNT@;
-    type Table = @TABLE@::table;
+    type Table = @MODULE@::table;
 
     async fn insert(
         db: &mut ::ekbatan::aio::AsyncDb<'_>,
@@ -1558,7 +2142,7 @@ impl ::ekbatan::TableRecord for @RECORD@ {
             // decimal as SQLite's text (Diesel's own would bind a float).
             let sql = ::ekbatan::repository::insert_all_sql(
                 db.dialect(),
-                "@TABLE@",
+                @TABLE_NAME@,
                 &[@ALL_COLUMNS@],
                 records.len(),
             );
@@ -1572,7 +2156,7 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         // A multi-row INSERT runs on each database's own connection: the multi-connection
         // can't write one.
         let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::insert_values).collect();
-        let insert = ::diesel::insert_into(@TABLE@::table).values(rows);
+        let insert = ::diesel::insert_into(@MODULE@::table).values(rows);
         db.with_connection(async move |connection| match connection {
             ::ekbatan::AnyConnection::Postgresql(connection) => Ok(insert.execute(connection).await?),
             ::ekbatan::AnyConnection::Mysql(connection) => Ok(insert.execute(connection).await?),
@@ -1591,7 +2175,7 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         use ::diesel::prelude::*;
         use ::diesel_async::RunQueryDsl;
         let rows: ::std::vec::Vec<_> = records.iter().map(@RECORD@::insert_values).collect();
-        let insert = ::diesel::insert_into(@TABLE@::table).values(rows);
+        let insert = ::diesel::insert_into(@MODULE@::table).values(rows);
         db.with_connection(async move |connection| match connection {
             ::ekbatan::AnyConnection::Postgresql(connection) => Ok(insert
                 .returning(@RECORD@::as_select())
@@ -1621,9 +2205,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         use ::diesel::prelude::*;
         db.execute(
             ::diesel::update(
-                @TABLE@::table
-                    .filter(@TABLE@::@ID@.eq(::ekbatan::DbUuid(id)))
-                    .filter(@TABLE@::@VERSION@.eq(current_version)),
+                @MODULE@::table
+                    .filter(@MODULE@::@ID@.eq(::ekbatan::DbUuid(id)))
+                    .filter(@MODULE@::@VERSION@.eq(current_version)),
             )
             .set(record.__diesel_changes(current_version)),
         )
@@ -1639,9 +2223,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         use ::diesel::prelude::*;
         use ::diesel_async::RunQueryDsl;
         let update = ::diesel::update(
-            @TABLE@::table
-                .filter(@TABLE@::@ID@.eq(::ekbatan::DbUuid(id)))
-                .filter(@TABLE@::@VERSION@.eq(current_version)),
+            @MODULE@::table
+                .filter(@MODULE@::@ID@.eq(::ekbatan::DbUuid(id)))
+                .filter(@MODULE@::@VERSION@.eq(current_version)),
         )
         .set(record.__diesel_changes(current_version));
         db.with_connection(async move |connection| match connection {
@@ -1663,11 +2247,12 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<usize, ::ekbatan::Error> {
         let sql = ::ekbatan::repository::update_all_sql(
             db.dialect(),
-            "@TABLE@",
+            @TABLE_NAME@,
             &[@ALL_COLUMNS@],
             &[@CASTS@],
+            &[@TEXT_COLUMNS@],
             records.len(),
-            false,
+            ::core::option::Option::None,
         );
         let mut query = ::diesel::sql_query(sql).into_boxed::<::ekbatan::MultiBackend>();
         for record in records {
@@ -1684,11 +2269,12 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         use ::diesel_async::RunQueryDsl;
         let sql = ::ekbatan::repository::update_all_sql(
             db.dialect(),
-            "@TABLE@",
+            @TABLE_NAME@,
             &[@ALL_COLUMNS@],
             &[@CASTS@],
+            &[@TEXT_COLUMNS@],
             records.len(),
-            true,
+            ::core::option::Option::Some(&[@RETURNED@]),
         );
         let mut query = ::diesel::sql_query(sql).into_boxed::<::diesel::pg::Pg>();
         for record in records {
@@ -1712,9 +2298,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<::core::option::Option<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.get_optional(
-            @TABLE@::table
-                .filter(@TABLE@::@ID@.eq(::ekbatan::DbUuid(id)))
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+            @MODULE@::table
+                .filter(@MODULE@::@ID@.eq(::ekbatan::DbUuid(id)))
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .select(@RECORD@::as_select()),
         )
         .await
@@ -1727,9 +2313,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         use ::diesel::prelude::*;
         let ids: ::std::vec::Vec<::ekbatan::DbUuid> = ids.into_iter().map(::ekbatan::DbUuid).collect();
         db.load(
-            @TABLE@::table
-                .filter(@TABLE@::@ID@.eq_any(ids))
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+            @MODULE@::table
+                .filter(@MODULE@::@ID@.eq_any(ids))
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .select(@RECORD@::as_select()),
         )
         .await
@@ -1741,9 +2327,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<bool, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.get_result(::diesel::select(::diesel::dsl::exists(
-            @TABLE@::table
-                .filter(@TABLE@::@ID@.eq(::ekbatan::DbUuid(id)))
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED"))),
+            @MODULE@::table
+                .filter(@MODULE@::@ID@.eq(::ekbatan::DbUuid(id)))
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED"))),
         )))
         .await
     }
@@ -1753,8 +2339,8 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.load(
-            @TABLE@::table
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+            @MODULE@::table
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .select(@RECORD@::as_select()),
         )
         .await
@@ -1765,8 +2351,8 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<i64, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.get_result(
-            @TABLE@::table
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+            @MODULE@::table
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .count(),
         )
         .await
@@ -1778,9 +2364,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<::std::vec::Vec<Self>, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.load(
-            @TABLE@::table
+            @MODULE@::table
                 .filter(condition)
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .select(@RECORD@::as_select()),
         )
         .await
@@ -1792,9 +2378,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
     ) -> ::core::result::Result<i64, ::ekbatan::Error> {
         use ::diesel::prelude::*;
         db.get_result(
-            @TABLE@::table
+            @MODULE@::table
                 .filter(condition)
-                .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+                .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                 .count(),
         )
         .await
@@ -1808,9 +2394,9 @@ impl ::ekbatan::TableRecord for @RECORD@ {
         // `SELECT 1 ... LIMIT 1`: the answer of Java's `fetchExists`, stopping at the first row.
         let first = db
             .get_optional::<i32, _>(
-                @TABLE@::table
+                @MODULE@::table
                     .filter(condition)
-                    .filter(@TABLE@::@STATE@.ne(::std::string::String::from("DELETED")))
+                    .filter(@MODULE@::@STATE@.ne(::std::string::String::from("DELETED")))
                     .select(::diesel::dsl::sql::<::diesel::sql_types::Integer>("1"))
                     .limit(1),
             )
@@ -1820,3 +2406,59 @@ impl ::ekbatan::TableRecord for @RECORD@ {
 }
 
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::{rust_name, rust_names};
+
+    #[test]
+    fn a_sql_name_becomes_a_rust_name() {
+        let column = |sql| rust_name(sql, "column", Some("wallets"));
+        // keywords: raw where Rust allows it, `_` after where it doesn't
+        assert_eq!(column("type"), "r#type");
+        assert_eq!(column("final"), "r#final");
+        assert_eq!(column("gen"), "r#gen");
+        assert_eq!(column("self"), "self_");
+        assert_eq!(column("Self"), "self_");
+        assert_eq!(column("crate"), "crate_");
+        assert_eq!(column("super"), "super_");
+        // snake case; other characters `_`; a leading digit after `_`
+        assert_eq!(column("createdDate"), "created_date");
+        assert_eq!(column("a b"), "a_b");
+        assert_eq!(column("a-b"), "a_b");
+        assert_eq!(column("naïve"), "na_ve");
+        assert_eq!(column("say \"hi\""), "say_hi");
+        assert_eq!(column("2fa"), "_2fa");
+        // nothing left: the fallback
+        assert_eq!(column("日本"), "column");
+        assert_eq!(column("_"), "column");
+        // names Diesel's `table!` takes for itself in the table's module, and the table's own
+        assert_eq!(column("table"), "table_column");
+        assert_eq!(column("star"), "star_column");
+        assert_eq!(column("wallets"), "wallets_column");
+        // a table: no module around it
+        assert_eq!(rust_name("Order Items", "table", None), "order_items");
+        assert_eq!(rust_name("wallets", "table", None), "wallets");
+        assert_eq!(rust_name("diesel", "table", None), "diesel_table");
+        assert_eq!(rust_name("diesel", "column", Some("t")), "diesel");
+    }
+
+    #[test]
+    fn names_that_needed_no_change_keep_theirs_and_repeats_get_numbers() {
+        let fields = |names: &[&str]| rust_names(names, "column", Some("t"));
+        assert_eq!(fields(&["Name", "name"]), ["name_2", "name"]);
+        assert_eq!(fields(&["a b", "a_b", "a-b"]), ["a_b_2", "a_b", "a_b_3"]);
+        assert_eq!(fields(&["self", "Self"]), ["self_", "self_2"]);
+        assert_eq!(
+            fields(&["日本", "😀", "_"]),
+            ["column", "column_2", "column_3"]
+        );
+        assert_eq!(fields(&["type", "Type"]), ["r#type", "type_2"]);
+        // a number already taken is passed over
+        assert_eq!(fields(&["a b", "a_b", "a_b_2"]), ["a_b_3", "a_b", "a_b_2"]);
+        assert_eq!(
+            rust_names(&["Wallets", "wallets"], "table", None),
+            ["wallets_2", "wallets"]
+        );
+    }
+}

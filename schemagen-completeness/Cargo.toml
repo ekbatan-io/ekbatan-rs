@@ -1,0 +1,24 @@
+[package]
+name = "schemagen-completeness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The proof that schemagen reads what jOOQ's code generator reads (docs/SCHEMAGEN-COMPLETENESS-LEDGER.md):
+# an awkward schema on each database - every column type, odd names, views, keys, generated
+# columns, foreign keys - generated, compiled, and each value written and read back.
+[dependencies]
+chrono.workspace = true
+diesel.workspace = true
+diesel-async.workspace = true
+ekbatan = { path = "../ekbatan" }
+rust_decimal.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+testcontainers-modules.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+ekbatan = { path = "../ekbatan" }
+ekbatan-schemagen = { path = "../ekbatan-schemagen" }
