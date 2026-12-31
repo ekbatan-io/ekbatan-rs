@@ -84,3 +84,7 @@ CREATE TABLE pets (
 );
 CREATE TABLE nodes (id CHAR(36) PRIMARY KEY NOT NULL, parent_id CHAR(36) REFERENCES nodes (id));
 CREATE TABLE pair_refs (a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES pk_pair (a, b));
+
+-- A view over a decimal, a uuid, JSON and bytes: read as its table's columns are.
+CREATE TABLE typed (id CHAR(36) PRIMARY KEY NOT NULL, version BIGINT NOT NULL, state TEXT NOT NULL, amount DECIMAL_TEXT(19,4) COLLATE decimal, ref_id CHAR(36), doc JSON, data BLOB);
+CREATE VIEW typed_view AS SELECT id, amount, ref_id, doc, data FROM typed;

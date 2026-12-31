@@ -587,6 +587,31 @@ async fn every_type_name_and_shape_round_trips() {
         }]
     );
 
+    // A view over a decimal, a uuid, JSON and bytes reads them as its table does.
+    let row = TypedRecord {
+        id: new_id(),
+        version: 1,
+        state: "ACTIVE".to_owned(),
+        amount: Some("123.4500".parse::<Decimal>().unwrap()),
+        ref_id: Some(new_id()),
+        doc: Some(json!({ "a": [1, 2.5], "b": "x" })),
+        data: Some(vec![0, 255, 7]),
+    };
+    TypedRecord::insert(&mut db, std::slice::from_ref(&row))
+        .await
+        .unwrap();
+    let seen: TypedViewRecord = db
+        .get_result(
+            typed_view::table
+                .filter(typed_view::id.eq(row.id))
+                .select(TypedViewRecord::as_select()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (seen.amount, seen.ref_id, seen.doc, seen.data),
+        (row.amount, row.ref_id, row.doc, row.data)
+    );
     keys(&mut db).await;
     computed(&mut db, dialect).await;
     joins(&mut db).await;

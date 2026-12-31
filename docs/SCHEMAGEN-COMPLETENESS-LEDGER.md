@@ -84,7 +84,7 @@ bigger addition written up for the user at the end, not built).
 | --- | --- | --- | --- | --- | --- | --- |
 | O1 | tables in another schema | yes | ok (`schemas`) | left out with no word (`other.things`) | yes | proposal P2 |
 | O2 | odd names: quoted, mixed case, reserved words, spaces, dashes, unicode, emoji, 63 characters | yes | ok | see N1, N2 | yes | fixed (EKB-0293): see N1, N2 |
-| O3 | views | yes (as tables) | ok | left out with no word on PG, MySQL, MariaDB and SQLite | yes | fixed (EKB-0293): a record and a `table!` to read them with, no `TableRecord`, no warning |
+| O3 | views | yes (as tables) | ok | left out with no word on PG, MySQL, MariaDB and SQLite | yes | fixed (EKB-0293, EKB-0296): a record and a `table!` to read them with, no `TableRecord`, no warning; a view's column has its table's type (a decimal, uuid, JSON and bytes column, measured on all four), but on MariaDB a view's JSON column is a `String`, as MariaDB marks JSON by a check on its table only (`Kind::Json` on the view's column makes it JSON); SQLite's catalog is read with ekbatan's `decimal` collation registered, without which a view reading a `COLLATE decimal` column stopped the build (EKB-0296, a regression of EKB-0293) |
 | O4 | PG materialized views | yes (as tables) | fixed | left out with no word | yes | fixed (EKB-0293): as views |
 | O5 | PG partitioned table and its partitions | parent and partitions as tables | as tables (EKB-0603) | parent and each partition as a table | yes | ok (read from `pg_catalog` now, the same result) |
 | O11 | sequences | yes | fixed | not carried | - | n/a: Diesel has no sequence object; `nextval` is `diesel::dsl::sql` |

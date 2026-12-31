@@ -449,6 +449,31 @@ macro_rules! mysql_like {
                 assert_eq!(live.len(), 1);
                 assert_eq!(live[0].state, "ACTIVE");
 
+                // A view over a decimal, a uuid, JSON and bytes reads them as its table does.
+                let row = TypedRecord {
+                    id: new_id(),
+                    version: 1,
+                    state: "ACTIVE".to_owned(),
+                    amount: Some("123.4500".parse::<Decimal>().unwrap()),
+                    ref_id: Some(new_id()),
+                    doc: Some(json!({ "a": [1, 2.5], "b": "x" })),
+                    data: Some(vec![0, 255, 7]),
+                };
+                TypedRecord::insert(&mut db, std::slice::from_ref(&row))
+                    .await
+                    .unwrap();
+                let seen: TypedViewRecord = db
+                    .get_result(
+                        typed_view::table
+                            .filter(typed_view::id.eq(row.id))
+                            .select(TypedViewRecord::as_select()),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    (seen.amount, seen.ref_id, super::AsJson::as_json(&seen.doc), seen.data),
+                    (row.amount, row.ref_id, row.doc, row.data)
+                );
                 keys(&mut db).await;
                 computed(&mut db, dialect).await;
                 joins(&mut db, dialect).await;
@@ -658,6 +683,25 @@ async fn own_types(db: &mut ekbatan::aio::AsyncDb<'_>, dialect: ekbatan::Dialect
 }
 
 use ekbatan::Dialect;
+
+/// A view's JSON column as JSON: MySQL's view keeps the JSON type; MariaDB's is its text, as
+/// MariaDB marks a JSON column by a check on its table only.
+trait AsJson {
+    fn as_json(&self) -> Option<ekbatan::serde_json::Value>;
+}
+
+impl AsJson for Option<ekbatan::serde_json::Value> {
+    fn as_json(&self) -> Option<ekbatan::serde_json::Value> {
+        self.clone()
+    }
+}
+
+impl AsJson for Option<String> {
+    fn as_json(&self) -> Option<ekbatan::serde_json::Value> {
+        self.as_ref()
+            .map(|text| ekbatan::serde_json::from_str(text).expect("JSON"))
+    }
+}
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_mysql() {

@@ -490,8 +490,11 @@ impl Schemagen {
                 "text" | "varchar" | "character varying" | "char" | "character" | "clob"
                 | "nvarchar" | "nchar" => RustType::Text,
                 "json" => RustType::Json,
+                // A view reads what its table holds: the table's column is the one checked.
                 "decimal_text" => {
-                    if row.collation.as_deref().map(str::to_lowercase).as_deref() != Some("decimal")
+                    if !row.view
+                        && row.collation.as_deref().map(str::to_lowercase).as_deref()
+                            != Some("decimal")
                     {
                         return Err(Error::Config(format!(
                             "{}.{} keeps decimals as text without COLLATE decimal: SQLite would \
@@ -1699,6 +1702,10 @@ fn sqlite_catalog(path: &Path) -> Result<Catalog, Error> {
     use diesel::{Connection, RunQueryDsl};
     let path = path.to_string_lossy().into_owned();
     let mut connection = diesel::SqliteConnection::establish(&path)
+        .map_err(|e| Error::Config(format!("can't open {path}: {e}")))?;
+    // As ekbatan's own connections have it: SQLite compiles a view that reads a
+    // `COLLATE decimal` column only on a connection that knows the collation.
+    ekbatan::persistence::sqlite::register_decimal_collation(&mut connection)
         .map_err(|e| Error::Config(format!("can't open {path}: {e}")))?;
     let failed =
         |e: diesel::result::Error| Error::Config(format!("can't read SQLite's tables: {e}"));

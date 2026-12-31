@@ -3345,7 +3345,13 @@ and writes and reads back a value of every type, name and shape through the gene
    when there was one, else the first column. A table whose key isn't `id` now has `find()` on
    its key; a model table (key `id`) is unchanged.
 6. **Views and materialized views are generated** (a record and a `table!` to read with, no
-   `TableRecord`, no warning), as jOOQ does; they were left out with no word.
+   `TableRecord`, no warning), as jOOQ does; they were left out with no word. A view's column
+   has its table's type, but on MariaDB a view's JSON column is a `String`: MariaDB marks a JSON
+   column by a check on its table, which a view lacks (`Kind::Json` on it gives JSON back). On
+   SQLite the catalog is read with ekbatan's `decimal` collation registered, as SQLite can't
+   compile a view reading a `COLLATE decimal` column without it (EKB-0296: EKB-0293 stopped the
+   build on such a view), and a view's `DECIMAL_TEXT` column isn't asked for the collation, as
+   its table's column is.
 7. **A column the database fills is read, never written**: generated columns (stored and
    virtual) and `GENERATED ALWAYS AS IDENTITY`; a model table whose `id`, `version` or `state` is
    one of them gets no `TableRecord`, with a warning. `BY DEFAULT` identity and `AUTO_INCREMENT`

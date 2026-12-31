@@ -146,7 +146,9 @@ impl ::ekbatan::TableRecord for WalletsRecord { /* the ready-made methods' SQL f
   value you give, as the database lets it.
 - **A view, or a materialized view, gets the struct and a `table!` to read with**:
   `live_wallets::table.select(LiveWalletsRecord::as_select())`. It gets no `TableRecord`: there
-  is nothing to write.
+  is nothing to write. Its columns have their table's types; on MariaDB, which marks a JSON
+  column by a check on its table, a view's JSON column is a `String` (a `Kind::Json` forced type
+  on it makes it JSON).
 - **A foreign key becomes Diesel's `joinable!`**, so a join needs no `ON`:
 
   ```rust

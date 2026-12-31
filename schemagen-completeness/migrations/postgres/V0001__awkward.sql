@@ -193,3 +193,7 @@ CREATE TABLE pair_refs (a INTEGER, b INTEGER, FOREIGN KEY (a, b) REFERENCES pk_p
 -- A partitioned table and its partition: each a table, as jOOQ gives them.
 CREATE TABLE measures (id INTEGER NOT NULL, at DATE NOT NULL, v INTEGER) PARTITION BY RANGE (at);
 CREATE TABLE measures_2026 PARTITION OF measures FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+
+-- A view over a decimal, a uuid, JSON and bytes: read as its table's columns are.
+CREATE TABLE typed (id UUID PRIMARY KEY, version BIGINT NOT NULL, state TEXT NOT NULL, amount NUMERIC(19,4), ref_id UUID, doc JSONB, data BYTEA);
+CREATE VIEW typed_view AS SELECT id, amount, ref_id, doc, data FROM typed;
