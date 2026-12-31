@@ -9,7 +9,7 @@ publish = false
 [dependencies]
 chrono = { workspace = true }
 # Java's ZoneId: named zones for Daily and cron schedules. iana-time-zone (already chrono's) names
-# the system's zone.
+# the system's zone, asked for when the TZ variable names none (on Linux it never reads TZ).
 chrono-tz = "0.10.4"
 iana-time-zone = "0.1.65"
 # The cron engine. Pinned: tests/cron_oracle.rs holds it to Java's recorded answers, and a new
@@ -43,6 +43,10 @@ opentelemetry = { workspace = true }
 [dev-dependencies]
 # The database tests: PostgreSQL, MySQL (8.4 and the current one) and MariaDB, in containers.
 testcontainers-modules = { workspace = true }
+# The SQLite tests: SQLite compiled in, as in the rest of the workspace, so `cargo test -p
+# db-scheduler` runs them on the same SQLite as a run of the whole workspace, and needs none on
+# the machine.
+libsqlite3-sys = { workspace = true }
 # Reads what the code logs, in tests that check a warning is written.
 tracing-subscriber = { workspace = true }
 # Reads the recorded Java answers in tests/cron_cases/*.jsonl.gz.

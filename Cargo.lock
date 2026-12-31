@@ -1031,6 +1031,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "iana-time-zone",
+ "libsqlite3-sys",
  "opentelemetry",
  "opentelemetry_sdk",
  "regex",

@@ -61,10 +61,33 @@ impl ZoneId {
     }
 
     /// The machine's zone: Java's `ZoneId.systemDefault()`, the default zone of Daily and cron
-    /// schedules, as in Java. `UTC` when the machine names no zone this crate knows.
+    /// schedules, as in Java. Found where Java finds it: first the zone the `TZ` environment
+    /// variable names (`America/New_York`; a leading `:` or `posix/` is passed over), then the
+    /// system's setting (`/etc/localtime` on Linux), then `UTC`. A `TZ` that names no zone is
+    /// passed over with a warning. `TZ` is read on Unix only, as Java reads it.
     pub fn system_default() -> ZoneId {
-        iana_time_zone::get_timezone()
-            .ok()
+        let tz = if cfg!(unix) {
+            std::env::var_os("TZ").map(|value| value.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        ZoneId::system_default_from(tz.as_deref(), || iana_time_zone::get_timezone().ok())
+    }
+
+    /// [`ZoneId::system_default`] from what it reads: the value of `TZ`, and the system's zone,
+    /// asked for only when `TZ` names none.
+    fn system_default_from(tz: Option<&str>, system: impl FnOnce() -> Option<String>) -> ZoneId {
+        if let Some(value) = tz.filter(|value| !value.is_empty()) {
+            let name = value.strip_prefix(':').unwrap_or(value);
+            let name = name.strip_prefix("posix/").unwrap_or(name);
+            match ZoneId::region(name) {
+                Ok(zone) => return zone,
+                Err(_) => tracing::warn!(
+                    "TZ names no zone this crate knows, so the system's zone is used: {value}"
+                ),
+            }
+        }
+        system()
             .and_then(|name| ZoneId::region(&name).ok())
             .unwrap_or_else(ZoneId::utc)
     }
@@ -271,6 +294,7 @@ impl<'de> serde::Deserialize<'de> for ZoneId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::Logs;
 
     fn at(text: &str) -> Instant {
         DateTime::parse_from_rfc3339(text)
@@ -390,5 +414,102 @@ mod tests {
     #[test]
     fn the_system_default_is_a_zone() {
         assert!(!ZoneId::system_default().id().is_empty());
+    }
+
+    /// What the system says its zone is, for `system_default_from`.
+    fn system_says(name: &'static str) -> impl FnOnce() -> Option<String> {
+        move || Some(name.to_owned())
+    }
+
+    #[test]
+    fn the_zone_tz_names_comes_first() {
+        for (tz, zone) in [
+            ("America/New_York", "America/New_York"),
+            (":America/New_York", "America/New_York"),
+            ("posix/America/New_York", "America/New_York"),
+            (":posix/America/New_York", "America/New_York"),
+            ("UTC", "UTC"),
+            ("Etc/UTC", "Etc/UTC"),
+            ("EST5EDT", "EST5EDT"),
+        ] {
+            let found = ZoneId::system_default_from(Some(tz), || panic!("the system was asked"));
+            assert_eq!(found.id(), zone, "TZ={tz}");
+        }
+    }
+
+    #[test]
+    fn without_tz_the_system_s_zone_is_taken() {
+        let unset = ZoneId::system_default_from(None, system_says("Europe/Rome"));
+        assert_eq!(unset.id(), "Europe/Rome");
+        let empty = ZoneId::system_default_from(Some(""), system_says("Europe/Rome"));
+        assert_eq!(empty.id(), "Europe/Rome");
+    }
+
+    /// As in ekbatan-py. Java takes the C library's offset at that moment as a fixed zone (`GMT`,
+    /// `GMT+01:00`), or, for its own three-letter ids, the zone it maps them to.
+    #[test]
+    fn a_tz_that_names_no_zone_is_passed_over_with_a_warning() {
+        for tz in [
+            "Nowhere/Nothing",
+            ":",
+            "america/new_york",
+            "CET-1CEST,M3.5.0,M10.5.0/3",
+            "UTC+1",
+            "GMT+5",
+            "+01:00",
+            "PST",
+            "/usr/share/zoneinfo/America/New_York",
+        ] {
+            let (logs, _guard) = Logs::capture();
+            let found = ZoneId::system_default_from(Some(tz), system_says("Europe/Rome"));
+            assert_eq!(found.id(), "Europe/Rome", "TZ={tz}");
+            let warning = format!(
+                " WARN db_scheduler::zone: TZ names no zone this crate knows, so the system's \
+                 zone is used: {tz}\n"
+            );
+            assert!(logs.text().contains(&warning), "TZ={tz}: {}", logs.text());
+        }
+    }
+
+    #[test]
+    fn utc_when_nothing_names_a_zone() {
+        assert_eq!(ZoneId::system_default_from(None, || None), ZoneId::utc());
+        let unknown = ZoneId::system_default_from(None, system_says("Nowhere/Nothing"));
+        assert_eq!(unknown, ZoneId::utc());
+        let neither = ZoneId::system_default_from(Some("Nowhere/Nothing"), || None);
+        assert_eq!(neither, ZoneId::utc());
+    }
+
+    const ZONE_CHILD: &str = "DB_SCHEDULER_ZONE_CHILD";
+
+    /// Run as a child process by the test below, with `TZ` set: the machine's zone is the one
+    /// it is told.
+    #[test]
+    fn zone_child() {
+        let Ok(expected) = std::env::var(ZONE_CHILD) else {
+            return;
+        };
+        assert_eq!(ZoneId::system_default().id(), expected);
+    }
+
+    /// The real lookup reads the real `TZ`: this test program runs again, for the test above
+    /// only, with `TZ` set (a test can't safely change its own process's environment). Linux's
+    /// system lookup never reads `TZ`, and macOS's doesn't take the `:`, so before `TZ` was read
+    /// here this failed on both.
+    #[cfg(unix)]
+    #[test]
+    fn tz_names_the_machine_s_zone() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "zone::tests::zone_child", "--test-threads=1"])
+            .env("TZ", ":Pacific/Chatham")
+            .env(ZONE_CHILD, "Pacific/Chatham")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(
+            stdout.contains("1 passed"),
+            "the child ran no test: {stdout}"
+        );
     }
 }

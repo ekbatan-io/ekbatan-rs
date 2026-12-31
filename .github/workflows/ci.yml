@@ -57,6 +57,26 @@ jobs:
       # --no-fail-fast: a failing test file doesn't stop the others from running and reporting.
       - run: cargo test --no-fail-fast
 
+  non-utc:
+    # A daily or cron schedule given no zone takes the machine's, which a run in UTC never shows:
+    # the scheduler's tests and the jobs tests again, in New York's zone, set with TZ, which Java
+    # reads first (ekbatan-py has the same job).
+    name: tests (scheduler and jobs, non-UTC process)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: non-utc }
+      # The scheduler's database tests' images, from Google's copy of Docker Hub; see the script.
+      - run: scripts/pull-test-images.sh postgres:17-alpine mysql:8.4 mysql:26.7 mariadb:11.8
+      - run: cargo test --no-fail-fast -p db-scheduler
+        env:
+          TZ: America/New_York
+      - run: cargo test --no-fail-fast -p ekbatan --lib distributed_jobs
+        env:
+          TZ: America/New_York
+
   examples:
     name: example ${{ matrix.example }}
     runs-on: ubuntu-latest

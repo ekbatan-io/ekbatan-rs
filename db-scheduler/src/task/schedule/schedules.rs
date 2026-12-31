@@ -25,7 +25,8 @@ static SCHEDULE_PARSER: LazyLock<CompositeParser> = LazyLock::new(|| {
 pub struct Schedules;
 
 impl Schedules {
-    /// At `times` every day, in the machine's zone.
+    /// At `times` every day, in the machine's zone ([`ZoneId::system_default`]: the zone `TZ`
+    /// names, or else the system's setting).
     pub fn daily(times: impl IntoIterator<Item = NaiveTime>) -> Result<Daily, Error> {
         Daily::new(times)
     }
@@ -42,7 +43,8 @@ impl Schedules {
         FixedDelay::of(delay)
     }
 
-    /// A cron pattern, in the machine's zone, in the default style (`SPRING53`).
+    /// A cron pattern, in the machine's zone ([`ZoneId::system_default`]), in the default style
+    /// (`SPRING53`).
     pub fn cron(pattern: &str) -> Result<CronSchedule, Error> {
         CronSchedule::new(pattern)
     }
