@@ -3297,3 +3297,76 @@ and after) now gives Java's answer for every setting that names a zone; the rest
    bare Linux container, where it failed to link).
 6. **ekbatan-py passes over neither `:` nor `posix/`** (a run: `TZ=:America/New_York` gives the
    system's zone with its warning, where Java gives New York). Open item 34; not changed here.
+
+## schemagen: completeness (2026-12-31, EKB-0293-)
+
+Item 4 of the Rust-next-to-Python audit, done as delegated work: Rust's schemagen checked against
+what jOOQ's generated code gives a Java user, the way ekbatan-py's was. Ledger:
+[SCHEMAGEN-COMPLETENESS-LEDGER.md](SCHEMAGEN-COMPLETENESS-LEDGER.md). Proof: the new
+`schemagen-completeness` crate generates from an awkward schema on each of the four databases
+and writes and reads back a value of every type, name and shape through the generated code.
+
+1. **A type with no Rust type every database shares is kept as its text** (a `String`, jOOQ's
+   `OTHER`), where it used to stop the build: PostgreSQL's enums, arrays, ranges, network,
+   geometric and text-search types, `money`, `interval`, composites, extension types; MariaDB's
+   `INET4`/`INET6`; SQLite's declared types outside its affinities. One rule for all of them (the
+   user's 2026-12-23 rule): read cast to text (the record's selection does it,
+   `ekbatan::DbAsText`), written as text cast to the column's type on PostgreSQL
+   (`ekbatan::DbCast`), as MySQL, MariaDB and SQLite turn text into the column's type themselves.
+   What a user sees: on PostgreSQL a condition on such a column compares through
+   `DbCast::new(value, "wallet_kind")` (a plain text value fails: `wallet_kind = text` has no
+   operator); a hand-written `SELECT *` into the record casts such a column itself, or gets an
+   error naming the way out; an `inet` reads with its mask in full (`::1/128`), as PostgreSQL's
+   cast writes it (not taken: reading each type its own way, the per-type special case the user
+   turned down). Not taken: Rust types of their own (`Vec<T>` for arrays, an enum per PostgreSQL
+   enum): proposal P1 in the ledger; each needs a wrapper every backend of `MultiBackend`
+   implements.
+2. **MySQL's integers take the smallest signed type every database shares that holds each
+   value**: `TINYINT` `i16`, `SMALLINT UNSIGNED` and `MEDIUMINT` `i32`, `INT UNSIGNED` `i64`,
+   `BIGINT UNSIGNED` a `Decimal`, `YEAR` `i16`; jOOQ's `unsignedTypes=false` does the same. Not
+   taken: `u8`..`u64`, whose Diesel type (`Unsigned<T>`) is MySQL's only and can't pass through
+   `MultiBackend`; `BIGINT UNSIGNED` as `i64`, which can't hold its top half. `BIT(1)` is a
+   `bool` (jOOQ's `Boolean`), `BIT(n)` its bytes, `SET` a `String`, spatial types and `VECTOR`
+   their bytes as the database keeps them.
+3. **SQLite: its own affinity rule after the named list** (`TINYINT` `i64`, `VARCHAR2` `String`,
+   `FLOAT8` `f64`, `MEDIUMBLOB` bytes, `MONEY` or no type `String`), as SQLite itself reads a
+   declared type. `DECIMAL` without `COLLATE decimal` still stops the build, as before.
+4. **Table modules are snake case now** (`"Order Items"` `order_items`, `OrderItems`
+   `order_items`, `2fa` `_2fa`, `type` `r#type`), with Python's rule for repeats (`Wallets`
+   beside `wallets`: `wallets_2`, `Wallets2Record`), as columns already were. Breaking for an app
+   with a table whose name isn't snake case: its code says `OrderItems::table` today and
+   `order_items::table` after (such a module drew rustc's `non_snake_case` warning before). Not
+   taken: keeping a name that is already a valid identifier as it is, which leaves `Wallets` and
+   `wallets` as two modules differing only in case and keeps the lint warning. A table named
+   `diesel` gets `diesel_table` (a module of that name hides the crate from Diesel's derives); a
+   table named `table` keeps `TableRecord`, ekbatan's trait's name (the generated code names the
+   trait by its path; a user importing both renames one).
+5. **The `table!` is keyed by the real primary key**, composite too, where it used to be `id`
+   when there was one, else the first column. A table whose key isn't `id` now has `find()` on
+   its key; a model table (key `id`) is unchanged.
+6. **Views and materialized views are generated** (a record and a `table!` to read with, no
+   `TableRecord`, no warning), as jOOQ does; they were left out with no word.
+7. **A column the database fills is read, never written**: generated columns (stored and
+   virtual) and `GENERATED ALWAYS AS IDENTITY`; a model table whose `id`, `version` or `state` is
+   one of them gets no `TableRecord`, with a warning. `BY DEFAULT` identity and `AUTO_INCREMENT`
+   take the value given, as the database lets them.
+8. **`joinable!` only for what Diesel can say**: a one-column key onto a one-column primary key
+   of the same type, one per pair of tables. A composite key, a table's key to itself and a
+   second key between the same tables are left out with no warning (they still work with the
+   `ON` written out). Not taken: a warning for each, noise for something Diesel can't express.
+9. **A table of more than 32 columns gets a warning** naming Diesel's `64-column-tables` feature.
+   Not taken: ekbatan turning that feature on for every user (Diesel says it slows compiling a
+   lot) or schemagen splitting the table. The awkward schema has no such table, so CI keeps the
+   workspace's features; the 40-column case compiled in a scratch crate with the feature.
+10. **Column comments and table comments become doc comments**, as jOOQ's Javadoc.
+11. **Bytes are written cast to `BINARY` on MySQL and MariaDB** (`ekbatan::DbBytes`, every bytes
+    column of the generated code), as MariaDB's `VECTOR` refuses bytes sent as text; harmless
+    for the other bytes columns. In MySQL's `update_all`, bytes are cast to `BINARY` and a `bool`
+    to `SIGNED` (a `BIT(1)` took `'1'` as eight bits).
+12. **`TableRecord::update_all_sql` takes the text columns and the returned columns**
+    (`#[doc(hidden)]`, called only by generated code, which a build regenerates).
+13. **Two bugs from before this pass, fixed on the way**: on MySQL and MariaDB the catalog
+    compared table names ignoring case, so `Wallets` and `wallets` mixed their columns; MySQL's
+    `update_all` refused bytes that aren't UTF-8 (`Incorrect string value`).
+14. **Not built, written up as proposals in the ledger**: PostgreSQL's own types as Rust types
+    (P1), tables in other schemas (P2, Python's `schemas` setting), routines (P3).
