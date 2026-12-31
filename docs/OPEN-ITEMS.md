@@ -50,6 +50,8 @@ Where the runs came from:
 | 30 | Java | One PostgreSQL time-zone test fails now and then (539 vs 540 minutes) | Open (found 2026-12-27) |
 | 31 | Python | Cron days that depend on leap years are not found after 2099 (croniter's years end there) | Documented (found 2026-12-27) |
 | 32 | Java | The Avro transform cuts `1.5` to `1` in an `int` or `long` field, without an error; Protobuf refuses it | **Done** (2026-12-27, Java uncommitted): refused, naming the field |
+| 33 | Rust | Daily and cron schedules ignored `TZ` (they took `/etc/localtime` only) | **Done** (2026-12-31, EKB-0291/0292, not pushed): `TZ` first, as in Java |
+| 34 | Python | `TZ=:America/New_York` and `posix/America/New_York` give the system's zone, not New York | Open (found 2026-12-31) |
 
 Decided and therefore not in the list: worry 4 (nothing deletes old event rows) is left as it is
 (user, 2026-12-25); the jobs do not filter by `namespace` (user chose docs only, 2026-12-26);
@@ -450,3 +452,27 @@ the Java repo), `ekbatan-py/docs/FINISH-LEDGER.md` (EKB-0645..0652) and
   Tests: Avro transform module 101 of 101; twin check 89 of 89 (S.6, S.7, S.11, S.12 now refused by
   both, new case 32.1). Docs: Java's streaming page and its website copy.
 
+## 33. Rust: daily and cron schedules ignored `TZ`
+
+- **Who is wrong / what is lost:** Rust. A daily or cron schedule given no zone takes the
+  machine's, and Rust asked only the system's setting, which on Linux never reads `TZ`. In a
+  container started with `TZ=America/New_York` (most images say UTC in `/etc/localtime`), a job
+  set for 02:00 ran at 02:00 UTC, where Java and Python run it at 02:00 in New York. The clock and
+  every stored time are UTC and were never affected.
+- **How we know:** a run in a Linux container: Java 25 said `America/New_York`, `date` said EST,
+  Rust said `Etc/UTC`.
+- **Done (2026-12-31, EKB-0291/0292, not pushed):** `TZ` first, as in Java, then the system's
+  setting, then UTC; the same run now gives Java's answer for every `TZ` that names a zone. A
+  `TZ` that names no zone gets a warning and the system's setting, as in Python. A new CI job runs
+  the scheduler's tests and the jobs tests with `TZ=America/New_York`. Decisions:
+  DECISIONS-TO-REVIEW.md, "The machine's zone reads `TZ` first".
+
+## 34. Python passes over neither `:` nor `posix/` in `TZ`
+
+- **Who is wrong / what is lost:** Python. Java reads `TZ=:America/New_York` and
+  `TZ=posix/America/New_York` as New York (the C library takes the first form too). Python's
+  `system_default_zone()` warns "TZ names a zone this platform does not have" and takes the
+  system's zone, so a daily or cron job runs in that zone instead.
+- **How we know:** a run of Python's `system_default_zone()` (2026-12-31): both gave the Mac's own
+  zone, with the warning. Java's answers come from item 33's container run; Rust now gives Java's.
+- **Recommendation:** pass over a leading `:` and then `posix/`, as Java and Rust do, with tests.

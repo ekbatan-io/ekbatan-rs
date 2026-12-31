@@ -3260,3 +3260,40 @@ settled as the framework's job, the app's, or both. Full table: `EVENT-FIELDS-LE
 8. **Java's Protobuf transform refuses an enum value protobuf would drop** (an unknown or
    wrong-case name, and the other values `ignoringUnknownFields` turns into the first value),
    rather than keep the silent first value; Avro already refuses. Java, uncommitted.
+
+## The machine's zone reads `TZ` first (2026-12-31, EKB-0291-)
+
+Item 1 of the Rust-next-to-Python audit, fixed at the user's word: `ZoneId::system_default()`,
+the zone of a daily or cron schedule given none, asked only iana-time-zone, which on Linux reads
+`/etc/localtime` and never `TZ`. In a Linux container started with `TZ=America/New_York`, Java 25
+said `America/New_York` and Rust `Etc/UTC`. Now `TZ` comes first, as in Java, then the system's
+setting, then UTC. The same container run over 18 settings of `TZ` (Java, and the crate before
+and after) now gives Java's answer for every setting that names a zone; the rest is decision 1.
+
+1. **A `TZ` that names no zone gets a warning, then the system's setting**, as in ekbatan-py: a
+   typo, a POSIX rule (`CET-1CEST,M3.5.0,M10.5.0/3`), an offset (`UTC+1`, `+01:00`), a file path,
+   or one of Java's three-letter ids (`PST`). Java says nothing and takes the C library's offset
+   at that moment as a fixed zone (`GMT`, `GMT+01:00`, `GMT-05:00` for the file path), or maps its
+   own ids (`PST` to America/Los_Angeles, where the C library says UTC). Not taken: a fixed offset
+   is an hour out after the next clock change, and nothing says so. `EST`, a name the tz database
+   has, stays `EST`; Java maps it to America/Panama, the same offset all year.
+2. **Only zone names are read, not offsets**, as the system's answer is read and as ekbatan-py
+   reads `TZ`. `UTC+1` is an hour *west* to the C library and to Java (`GMT-01:00`), and would be
+   an hour east read as an id (`ZoneId::of`).
+3. **`TZ` is read on Unix only, as Java reads it.** On Windows Java asks the system and ignores
+   `TZ`, whose Windows form (`PST8PDT`) is the C runtime's, not a zone name; ekbatan-py reads it
+   everywhere. Java passes over `posix/` on Linux only; here on every Unix, one rule (macOS has no
+   zone under `posix/`).
+4. **The test of the real variable runs the test program again**, for one test, with
+   `TZ=:Pacific/Chatham` (a test can't safely change its own process's environment;
+   `ekbatan/tests/sqlite.rs` does the same). With the old lookup it fails on macOS too: macOS's
+   lookup reads `TZ`, but not with the `:`, and gave the Mac's own zone. A new CI job, like
+   ekbatan-py's non-UTC job, runs db-scheduler's tests and the jobs tests with
+   `TZ=America/New_York`. Not taken: a test that checks only when CI sets an expected-zone
+   variable, which no local run would ever check.
+5. **db-scheduler's tests take the bundled SQLite** (a dev-dependency on the workspace's
+   `libsqlite3-sys`), so `cargo test -p db-scheduler`, as the new job runs it, uses SQLite 3.54.1
+   as a run of the whole workspace does, not the machine's own (3.45.1 on CI's Ubuntu; none in a
+   bare Linux container, where it failed to link).
+6. **ekbatan-py passes over neither `:` nor `posix/`** (a run: `TZ=:America/New_York` gives the
+   system's zone with its warning, where Java gives New York). Open item 34; not changed here.

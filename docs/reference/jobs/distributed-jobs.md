@@ -119,7 +119,10 @@ Schedules::daily_in_zone(ZoneId::utc(), [NaiveTime::from_hms_opt(2, 0, 0).unwrap
 ```
 
 Prefer the `_in_zone` forms with UTC: `daily` and `cron` follow the machine's zone, so the same
-code runs at different times on machines set to different zones.
+code runs at different times on machines set to different zones. The machine's zone is the one
+the `TZ` environment variable names (`TZ=America/New_York`), or else the system's setting
+(`/etc/localtime` on Linux), or else UTC, as in Java. A `TZ` that names no zone is passed over,
+with a warning in the log.
 
 **A job runs when it is due *and* the scheduler polls.** Polling is every 10 seconds by default,
 so a job due at 12:00:00 may start at 12:00:09, and a 2-second fixed delay runs about every 10

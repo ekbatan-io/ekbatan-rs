@@ -257,9 +257,9 @@ databases run with `TZ: UTC`.
   Sentinel, which Java's Redisson takes. See
   [Keyed locks](/reference/keyed-locks/#the-redis-provider).
 - **Keyed locks are not re-entrant.** A task that takes a key it already holds waits for itself.
-- **`Schedules::daily` and `Schedules::cron` follow the machine's zone.** Use
-  `daily_in_zone` and `cron_in_zone` with `ZoneId::utc()` so every machine runs a job at the same
-  moment.
+- **`Schedules::daily` and `Schedules::cron` follow the machine's zone**: the one `TZ` names, or
+  else the system's setting. Use `daily_in_zone` and `cron_in_zone` with `ZoneId::utc()` so every
+  machine runs a job at the same moment.
 - **A changed schedule applies when an instance starts.** A daily or cron job's next run moves
   to the new schedule; a fixed delay only ever moves its next run earlier, never later.
 - **No sharding strategy of your own.** `NoSharding` and `EmbeddedBits` are the two there are.
