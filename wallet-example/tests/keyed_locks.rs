@@ -80,6 +80,11 @@ async fn run(dialect: Dialect) {
         // MySQL rounds GET_LOCK's wait to whole seconds, so 0.3 s is no wait at all. It is
         // asked once, as Java and Python ask it, not again and again until the time is up.
         Dialect::MySql => assert!(waited < Duration::from_millis(250), "{waited:?}"),
+        // MariaDB's GET_LOCK keeps the fraction: 0.3 s, not rounded to a second.
+        Dialect::MariaDb => assert!(
+            waited >= Duration::from_millis(250) && waited < Duration::from_millis(900),
+            "{waited:?}"
+        ),
         _ => assert!(
             waited >= Duration::from_millis(250) && waited < Duration::from_secs(3),
             "{waited:?}"

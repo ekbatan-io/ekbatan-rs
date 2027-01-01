@@ -5,7 +5,9 @@
 //! which the pages say work there too; its own `JSON` columns (the migrations') are the checked
 //! `utf8mb4_bin` text MySQL's blocks spell out. And on MySQL, the events page's change for a
 //! database made with `JSON` columns: it runs, copies the table, keeps the rows written before in
-//! MySQL's text, and leaves the tables as a new database has them.
+//! MySQL's text, and leaves the tables as a new database has them. On MySQL and MariaDB, the
+//! event-notifications page's change for a due index on `next_retry_at` alone runs and leaves the
+//! index as the migration files make it.
 
 mod common;
 
@@ -46,6 +48,7 @@ async fn on_postgres() {
 async fn on_mysql() {
     let (cluster, docs, migrated) = prepare(Dialect::MySql).await;
     same(&cluster, &docs, &migrated, &mysql_queries(false)).await;
+    due_index_replaced(&docs, &migrated, false).await;
     json_columns_changed_in_place(&docs, &migrated).await;
 }
 
@@ -53,6 +56,35 @@ async fn on_mysql() {
 async fn on_mariadb() {
     let (cluster, docs, migrated) = prepare(Dialect::MariaDb).await;
     same(&cluster, &docs, &migrated, &mysql_queries(true)).await;
+    due_index_replaced(&docs, &migrated, true).await;
+}
+
+/// MySQL and MariaDB: the event-notifications page's change for tables whose due index is on
+/// `next_retry_at` alone. It runs, and the index is then the migration files' own.
+async fn due_index_replaced(docs: &Session, migrated: &Session, mariadb: bool) {
+    let due = "SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS \
+               WHERE TABLE_SCHEMA = 'eventlog' AND TABLE_NAME = 'event_notifications' \
+               AND INDEX_NAME = 'event_notifications_due'";
+    docs.run(
+        "ALTER TABLE eventlog.event_notifications DROP INDEX event_notifications_due, \
+         ADD INDEX event_notifications_due (next_retry_at)",
+    )
+    .await;
+    assert_eq!(texts(docs, due).await, ["next_retry_at"]);
+    let change = block_after(
+        EVENT_NOTIFICATIONS,
+        "If your MySQL or MariaDB tables have the index on `next_retry_at` alone",
+    );
+    run_statements(docs, &change).await;
+    assert_eq!(texts(docs, due).await, ["state,next_retry_at"]);
+    for query in mysql_queries(mariadb) {
+        assert_eq!(
+            texts(docs, query).await,
+            texts(migrated, query).await,
+            "{query}"
+        );
+    }
+    println!("the due index's change ran: (next_retry_at) became (state, next_retry_at)");
 }
 
 #[tokio::test(flavor = "multi_thread")]
