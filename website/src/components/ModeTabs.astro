@@ -5,25 +5,24 @@
 //   <ModeTabs>
 //   <div slot="sync">
 //
-//   ```python
-//   wallet = executor.execute(principal, WalletDepositMoneyAction, params)
+//   ```rust
+//   let wallet = executor.execute::<WalletDepositMoneyAction>(Some("alice"), params)?;
 //   ```
 //
 //   </div>
 //   <div slot="async">
 //
-//   ```python
-//   wallet = await executor.execute(principal, WalletDepositMoneyAction, params)
+//   ```rust
+//   let wallet = executor.execute::<WalletDepositMoneyAction>(Some("alice"), params).await?;
 //   ```
 //
 //   </div>
 //   </ModeTabs>
 //
 // Every switch on every page shows the same mode: picking Async on one flips them all, and the
-// choice is remembered across pages under the same localStorage key and field the setup guide's
-// picker uses (`ekbatan-rs.picker`, `mode`). A sample that is the same in both modes is written
-// once, without this. The docs/ copy of a page shows the two blocks one after the other, under
-// **Blocking** and **Async** labels.
+// choice is remembered across pages, in localStorage (key `ekbatan-rs.picker`, field `mode`). A
+// sample that is the same in both modes is written once, without this. The docs/ copy of a page
+// shows the two blocks one after the other, under **Blocking** and **Async** labels.
 interface Props {
     /** What the async tab is called, when "Async" is not the clearest word. */
     asyncLabel?: string;

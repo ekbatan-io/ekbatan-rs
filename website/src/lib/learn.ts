@@ -8,6 +8,7 @@ export const LEARN_PAGES = [
     { slug: "actions", title: "Actions", blurb: "Build the new state first, then let the executor commit domain rows and event rows in one transaction. Retries, errors, and what an action may not do." },
     { slug: "your-first-action", title: "Your first action", blurb: "Build a wallet deposit end to end: the event, the model, the action, the call that runs it, and the event row you never wrote." },
     { slug: "blocking-or-async", title: "Blocking or async?", blurb: "Two APIs over one engine: ekbatan::blocking and ekbatan::aio. How to pick, what is the same in both, and the one mistake to avoid." },
+    { slug: "complete-project-setup", title: "Complete project setup", blurb: "Every file of a small service that runs, from an empty folder: the dependencies, the migrations, the generated schema, the config file, a model, two actions and main. Checked on all four databases." },
     { slug: "wiring-a-service", title: "Wiring a service", blurb: "Every object a service needs, built from one config file and closed in the right order, with a separate connection pool for each kind of work." },
     { slug: "consuming-events", title: "Consuming events", blurb: "Use committed events after the fact: handle them in the same service with the local event handler, or stream them out. Every path is at least once." },
     { slug: "sharding", title: "Adding a shard", blurb: "Take a single-database service to two shards. Actions, queries and endpoints stay the same; the model's id carries its shard." },

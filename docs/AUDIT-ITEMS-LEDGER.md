@@ -22,7 +22,7 @@ A row is done only when a run shows it. Judgement calls go to DECISIONS-TO-REVIE
 | 10 | No `.github/dependabot.yml`, and GitHub's Dependabot alerts are off for ekbatan-rs (ekbatan-py has both). | Row G1 | done |
 | 11 | Seven differences from Java no decision records: log names, no pre-filled pool, an unknown shard, shard order, stricter payload reads, a typed `find_by_id`, `validate()` being optional. | Row X1 | done |
 | 12 | Small docs gaps: the MySQL JSON-column warning, a page for running beside a Java or Python service, a cap on requests in flight, the exact-numbers rule in AGENTS.md, and agent-skills/. | Rows K1-K5 | done |
-| 13 | Nobody has followed the setup guide in an empty folder, as Python's nightly job does. | Row U1 | open |
+| 13 | Nobody has followed the setup guide in an empty folder, as Python's nightly job does. | Row U1 | done |
 
 ## Rows
 
@@ -47,5 +47,5 @@ A row is done only when a run shows it. Judgement calls go to DECISIONS-TO-REVIE
 | D3 | The claims pass: every checkable claim in docs/learn and docs/reference settled by a run, stale ones fixed (the Ctrl-C-only lines first) | docs/DOCS-CLAIMS-LEDGER.md | open |
 | D4 | The website twins carry every fix | the website build and its checks | open |
 | G1 | `.github/dependabot.yml` as ekbatan-py's, and Dependabot alerts turned on | the file; `gh api` answers 204 for the alerts | done - EKB-0301; `gh api` answered 204 after the PUT (0 alerts open) |
-| U1 | The setup guide followed in an empty folder, on all four databases, with the crates by path (they are not on crates.io yet); what breaks fixed; a script to repeat it | the script's run | open |
+| U1 | The setup guide followed in an empty folder, on all four databases, with the crates by path (they are not on crates.io yet); what breaks fixed; a script to repeat it | the script's run | done - EKB-0309: there was no guide to follow (no page gave `Cargo.toml`; the events table was "copy it from an example"), so `learn/complete-project-setup` (docs + website) gives every file; `scripts/check-setup-guide.py` follows it in an empty folder: 8 of 8 ok (4 databases x blocking/async), and it fails on a changed output line (tried: the row count, the balance). Fixed on the way: the generated schema needs `chrono`, `diesel`, `diesel-async` as dependencies (now on the page); a rustls deprecation warning from `ekbatan` in a fresh project (DECISIONS 9); SQLite's balance reads `35.50`, not `35.5000` (now on the page); multi-database's stale "`JSON` on MySQL" for the event columns. CI: `.github/workflows/setup-guide.yml` (on changes, weekly) |
 | Z1 | Full `cargo test --no-fail-fast`, clippy (`--workspace --all-targets -D warnings`, and `-p ekbatan --no-default-features`), fmt, the twin checks, the website build and checks | the outputs | open |

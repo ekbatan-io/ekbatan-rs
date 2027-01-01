@@ -3474,3 +3474,24 @@ them". Ledger: [AUDIT-ITEMS-LEDGER.md](AUDIT-ITEMS-LEDGER.md). Judgement calls t
    README holds the Java program). Not taken: the byte order, which is what the databases use
    (`ORDER BY id`): it would sort Rust apart from Java and Python, and no framework code sorts
    ids.
+8. **Item 13, the setup guide is a page of its own, taken from git** (`EKB-0309`). No page gave
+   a new project's `Cargo.toml`, and `your-first-action` said to copy the events table "from an
+   example". `learn/complete-project-setup` (Python's name for its page) now gives every file,
+   PostgreSQL only, with what changes on MySQL, MariaDB and SQLite listed after it, as the docs'
+   one-database rule asks; Python's page has a picker over the four instead. The crates come from
+   the public repository (`git = "https://github.com/ekbatan-io/ekbatan-rs"`), as they are not
+   on crates.io; `scripts/check-setup-guide.py` swaps that for the checkout's path, its one
+   change, and follows the page on each database with each API (8 runs), in CI when the page,
+   the framework or the migrations it reads change, and weekly, because a fresh project resolves
+   the newest of every other crate. Not taken: the page's files in the repository as a crate of
+   their own, which would check the code but not the page's words; a run against the pushed
+   repository, which would check the last push, not the commit.
+9. **Found on the way (item 13): rustls 0.23.48 marks its *ring* provider deprecated**, for
+   having no post-quantum key exchange, so a new project (which resolves 0.23.49, where the
+   workspace's lock has 0.23.46) saw a deprecation warning from `ekbatan`, and the workspace's
+   own clippy `-D warnings` would fail on the next `cargo update`. `connect.rs` allows it on
+   the one function that names the provider (`EKB-0309`), and everything else stays as it was:
+   *ring* for every TLS connection. Not taken, and the user's to decide: aws-lc-rs, the
+   provider with post-quantum key exchange (X25519MLKEM768), which builds a C library (cmake or
+   a C compiler on every machine that builds an app), and on which `mysql_async` would have to
+   follow (its `default-rustls-ring` feature).

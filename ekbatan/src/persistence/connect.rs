@@ -2094,6 +2094,11 @@ fn client_identity(cert: Option<PathBuf>, key: Option<PathBuf>) -> Result<Client
     }
 }
 
+/// rustls's *ring* provider. rustls 0.23.48 marks it deprecated, as it has no post-quantum key
+/// exchange; aws-lc-rs, the provider that has one, is a C library to build, so the switch is
+/// left to a decision of its own (DECISIONS-TO-REVIEW, "The audit's items"). Until then an app
+/// that resolves rustls 0.23.48 or later sees no warning from here.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

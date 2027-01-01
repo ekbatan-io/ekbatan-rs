@@ -1,0 +1,68 @@
+name: Setup guide
+
+# The Complete project setup page (docs/learn/complete-project-setup.md), followed as written in an
+# empty folder on each database, with each API: scripts/check-setup-guide.py. Its one change: the
+# crates come from this checkout, by path, instead of from git. Every other crate is resolved
+# fresh, as a new project's would be, so a new release of any of them can break the page with no
+# change here: hence the weekly run too.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/learn/complete-project-setup.md"
+      - "docs/reference/tables/events.md"
+      - "scripts/check-setup-guide.py"
+      - "ekbatan/**"
+      - "ekbatan-macros/**"
+      - "ekbatan-schemagen/**"
+      - "db-scheduler/**"
+      - "Cargo.toml"
+      - "ekbatan-rs-examples/axum-wallet-rest-mysql/migrations/**"
+      - "ekbatan-rs-examples/axum-wallet-rest-mariadb/migrations/**"
+      - "ekbatan-rs-examples/axum-wallet-rest-sqlite/migrations/**"
+      - ".github/workflows/setup-guide.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "docs/learn/complete-project-setup.md"
+      - "docs/reference/tables/events.md"
+      - "scripts/check-setup-guide.py"
+      - "ekbatan/**"
+      - "ekbatan-macros/**"
+      - "ekbatan-schemagen/**"
+      - "db-scheduler/**"
+      - "Cargo.toml"
+      - "ekbatan-rs-examples/axum-wallet-rest-mysql/migrations/**"
+      - "ekbatan-rs-examples/axum-wallet-rest-mariadb/migrations/**"
+      - "ekbatan-rs-examples/axum-wallet-rest-sqlite/migrations/**"
+      - ".github/workflows/setup-guide.yml"
+  schedule:
+    # Mondays, 05:00 UTC.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+# A newer push to the same branch or PR cancels the run in progress.
+concurrency:
+  group: setup-guide-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  follow:
+    name: the setup guide on ${{ matrix.db }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        db: [pg, mysql, mariadb, sqlite]
+    steps:
+      - uses: actions/checkout@v7
+      # The page's project is made outside the checkout, so it builds with the runner's own
+      # stable Rust, as a new project would, not with rust-toolchain.toml's.
+      # The databases come from Google's copy of Docker Hub, not Docker Hub; see the script.
+      - if: matrix.db != 'sqlite'
+        run: scripts/pull-test-images.sh postgres:17-alpine mysql:8.4 mariadb:11.8
+      - run: python3 scripts/check-setup-guide.py --db ${{ matrix.db }}

@@ -22,7 +22,7 @@ database for you. Get the column types right and the rest follows.
 | the version | `BIGINT` | `BIGINT` | `BIGINT` | `BIGINT` | `i64` |
 | a state, short text | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `VARCHAR(n)` | `String` |
 | true or false | `BOOLEAN` | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (`TINYINT(1)`) | `BOOLEAN` (0 or 1) | `bool` |
-| JSON (the framework's own columns) | `JSONB` | `JSON` | `JSON` | `TEXT` | read by the framework as text |
+| JSON (the framework's own columns) | `JSONB` | `LONGTEXT` with a `JSON_VALID` check | `JSON` | `TEXT` | read by the framework as text |
 
 The example's `wallets` table on PostgreSQL:
 
@@ -68,12 +68,16 @@ ending `_id`.** Name your id columns that way.
 ### JSON
 
 The framework's own JSON columns - `action_params` and `payload` in the event tables - are
-`JSONB` on PostgreSQL, `JSON` on MySQL and MariaDB, and `TEXT` on SQLite, which keeps them
-exactly as written. The framework reads and writes them itself.
+`JSONB` on PostgreSQL, text with a `JSON_VALID` check on MySQL (`LONGTEXT CHARACTER SET utf8mb4
+COLLATE utf8mb4_bin`), `JSON` on MariaDB, which makes it that same text column, and `TEXT` on
+SQLite. Each keeps every number exactly as written; MySQL's own `JSON` type does not - see
+[MySQL](/reference/dialects/mysql/#things-to-know). The framework reads and writes them itself.
 
 A JSON column in your own tables (`JSONB` on PostgreSQL, `JSON` elsewhere) comes as a
 `serde_json::Value`, by one of schemagen's
-[built-in forced types](/reference/schemagen/#built-in-forced-types).
+[built-in forced types](/reference/schemagen/#built-in-forced-types). On MySQL that `JSON` type
+rewrites numbers with a fraction; where they must come back as written, use the text column the
+event tables use - see [MySQL](/reference/dialects/mysql/#things-to-know).
 
 ## Always UTC
 

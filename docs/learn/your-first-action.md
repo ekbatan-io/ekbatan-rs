@@ -153,7 +153,8 @@ CREATE TABLE wallets (
 );
 ```
 
-`V0001__eventlog.sql`, which creates `eventlog.events`, comes first. Copy it from an example.
+`V0001__eventlog.sql`, which creates `eventlog.events`, comes first. Its full text, and every
+other file of a project that runs, are in [Complete project setup](/learn/complete-project-setup/).
 
 The Rust types for your tables are generated when you build. `build.rs` starts a throwaway
 database in Docker, applies your migrations to it, and writes one module from what it finds:
