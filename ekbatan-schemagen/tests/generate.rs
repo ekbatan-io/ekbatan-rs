@@ -274,6 +274,35 @@ async fn a_table_past_32_columns_is_warned_about() {
     );
 }
 
+/// A table with `id`, `version` and `state` in another shape than the ready-made methods need
+/// gets a warning naming the column, and a record with no `TableRecord` impl.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_shaped_table_the_ready_made_methods_cannot_use_is_warned_about() {
+    let folder = folder_with(
+        "misfit",
+        "CREATE TABLE loose (id CHAR(36) PRIMARY KEY, version BIGINT,
+             state VARCHAR(24) NOT NULL, note TEXT);",
+    );
+    let generated = Schemagen::new(Dialect::Sqlite)
+        .migrations(folder.0.to_str().unwrap())
+        .generate_with_warnings_async()
+        .await
+        .unwrap();
+    assert_eq!(
+        generated.warnings,
+        [
+            "loose has id, version and state, but its version is not a BIGINT that is NOT NULL: it \
+          gets no TableRecord impl, so no repository can use it"
+        ]
+    );
+    let code = &generated.code;
+    assert!(code.contains("pub struct LooseRecord"), "{code}");
+    assert!(
+        !code.contains("impl ::ekbatan::TableRecord for LooseRecord"),
+        "{code}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_migrators_own_tables_are_left_out() {
     // A repeatable migration too: the migrator records every run in `flyway_schema_history`.

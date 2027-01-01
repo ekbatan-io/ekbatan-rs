@@ -422,7 +422,12 @@ async fn run(dialect: Dialect) {
         matches!(&twice, Err(Error::Unexpected(m)) if m.contains("already registered for addition")),
         "{twice:?}"
     );
-    say("one row staged twice: refused");
+    assert!(
+        events_where(&app.registry, GLOBAL, |e| e.action_name == "StagesTwice")
+            .await
+            .is_empty()
+    );
+    say("one row staged twice: refused, nothing written");
 
     // An event whose flattened field writes `modelId`: the macro can't see it, the event log
     // refuses it, and the shard's transaction rolls back.
@@ -469,6 +474,52 @@ async fn run(dialect: Dialect) {
         .build();
     assert!(hyphen.is_err());
     say("unregistered action and hyphenated namespace: refused");
+
+    // A staged type with no repository: refused before any transaction opens, nothing written.
+    let no_repository = AsyncActionExecutor::builder()
+        .namespace("x")
+        .database_registry(app.registry.clone())
+        .action_registry(
+            ActionRegistry::builder()
+                .with_action(WalletCreateAction {
+                    clock: Arc::new(SystemClock),
+                })
+                .build(),
+        )
+        .repository_registry(RepositoryRegistry::builder().build())
+        .build()
+        .unwrap();
+    let unwritten = Uuid::new_v4();
+    let refused = no_repository
+        .execute::<WalletCreateAction>(
+            None,
+            wallet_create_action::Params {
+                country_code: None,
+                owner_id: unwritten,
+                currency: "EUR".to_owned(),
+                initial_balance: Decimal::ONE,
+            },
+        )
+        .await;
+    assert!(
+        matches!(&refused, Err(Error::Unexpected(m)) if m.starts_with("No repository found for entity type: Wallet. ")),
+        "{refused:?}"
+    );
+    assert!(
+        app.wallets
+            .find_all_by_owner_id(unwritten)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        events_where(&app.registry, GLOBAL, |e| e
+            .action_params
+            .contains(&unwritten.to_string()))
+        .await
+        .is_empty()
+    );
+    say("a staged type with no repository: refused, nothing written");
 
     // The event log write fails: the wallet written before it in the same transaction is
     // rolled back with it.

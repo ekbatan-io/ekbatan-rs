@@ -8,7 +8,10 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ekbatan::action::{ActionPlan, ActionRegistry, ExecutionConfiguration, RetryConfig, RetryOn};
+use ekbatan::action::{
+    ActionPlan, ActionRegistry, EmittedEvent, EventPersister, ExecutionConfiguration, RetryConfig,
+    RetryOn, SingleTableJsonEventPersister,
+};
 use ekbatan::aio::{
     AsyncActionExecutor, AsyncDatabaseRegistry, AsyncEventHandler, AsyncRepository,
 };
@@ -103,6 +106,49 @@ impl OpenOnBothShards {
 
 fn now() -> ekbatan::Instant {
     ekbatan::Clock::instant(&SystemClock)
+}
+
+/// Opens a wallet on both shards; the event log refuses it on MEXICO, after GLOBAL committed.
+struct PartlyCommits;
+
+#[action]
+impl PartlyCommits {
+    fn perform(&self, plan: &mut ActionPlan, params: &NoParams) -> Result<(), Error> {
+        OpenOnBothShards.perform(plan, None, params)
+    }
+}
+
+/// Java's event log, except that it refuses `PartlyCommits` on MEXICO.
+struct RefusesMexico(SingleTableJsonEventPersister);
+
+impl EventPersister for RefusesMexico {
+    fn persist_action_events<'a>(
+        &'a self,
+        tx: &'a mut ekbatan::aio::AsyncTransaction,
+        namespace: &'a str,
+        action_name: &'a str,
+        started_date: ekbatan::Instant,
+        completion_date: ekbatan::Instant,
+        action_params: &'a str,
+        model_events: &'a [EmittedEvent<'a>],
+        shard: ekbatan::ShardIdentifier,
+        action_event_id: Uuid,
+    ) -> futures_util::future::BoxFuture<'a, Result<(), Error>> {
+        if action_name == "PartlyCommits" && shard == MEXICO {
+            return Box::pin(async { Err(Error::Invalid("refused on MEXICO".to_owned())) });
+        }
+        self.0.persist_action_events(
+            tx,
+            namespace,
+            action_name,
+            started_date,
+            completion_date,
+            action_params,
+            model_events,
+            shard,
+            action_event_id,
+        )
+    }
 }
 
 struct Delivered;
@@ -204,6 +250,7 @@ async fn run(
                 })
                 .with_action(CreateNotificationAction)
                 .with_action(OpenOnBothShards)
+                .with_action(PartlyCommits)
                 .with_action(StaleOnce {
                     wallets: wallets.clone(),
                     calls: Default::default(),
@@ -216,6 +263,9 @@ async fn run(
                 .with_repository(Arc::new(NotificationRepository::new(registry.clone())))
                 .build(),
         )
+        .event_persister(Arc::new(
+            RefusesMexico(SingleTableJsonEventPersister::new()),
+        ))
         .build()
         .unwrap();
 
@@ -520,6 +570,42 @@ async fn run(
         "metrics: fanned_out 5, notifications_created 5, handled by outcome and handler, \
          handler.duration by outcome, delivery.lag for successes",
     );
+    // Cross-shard, partly committed (last: its committed wallet adds an event the metrics
+    // above don't count): the persist span names the shards that committed and the
+    // one that failed.
+    spans.reset();
+    executor
+        .execute_with::<PartlyCommits>(
+            None,
+            NoParams {},
+            &ExecutionConfiguration::builder()
+                .allow_cross_shard(true)
+                .build(),
+        )
+        .await
+        .unwrap_err();
+    let finished = spans.get_finished_spans().unwrap();
+    let persist = named(&finished, "ekbatan.action.persist")[0];
+    assert_eq!(
+        attribute(persist, "ekbatan.shard.cross_shard"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        attribute(persist, "ekbatan.shard.partial_commit_failure"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        attribute(persist, "ekbatan.shard.committed_shards").map(Value::as_str),
+        Some("[0/0]".into())
+    );
+    assert_eq!(
+        attribute(persist, "ekbatan.shard.failed_shard").map(Value::as_str),
+        Some("1/0".into())
+    );
+    say(
+        "cross-shard, partly committed: partial_commit_failure, committed_shards and failed_shard on persist",
+    );
+
     let _ = blocking::runtime();
     registry.close().await;
 }

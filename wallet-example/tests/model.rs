@@ -184,3 +184,131 @@ fn a_models_dates_are_cut_to_whole_microseconds() {
     );
     assert_eq!(SystemClock.instant().timestamp_subsec_nanos() % 1_000, 0);
 }
+
+/// Both dates are cut to whole microseconds, as the databases keep them; `created_date` is
+/// required, under Java's name for it.
+#[test]
+fn dates_are_cut_to_microseconds_and_created_date_is_required() {
+    use chrono::TimeZone;
+    let made = chrono::Utc
+        .timestamp_opt(1_735_725_600, 123_456_789)
+        .unwrap();
+    let later = chrono::Utc
+        .timestamp_opt(1_735_812_000, 999_999_999)
+        .unwrap();
+    let wallet = wallet()
+        .copy()
+        .created_date(made)
+        .updated_date(later)
+        .build()
+        .unwrap();
+    assert_eq!(wallet.created_date().timestamp_subsec_nanos(), 123_456_000);
+    assert_eq!(wallet.updated_date().timestamp_subsec_nanos(), 999_999_000);
+    let defaulted = WalletBuilder::new()
+        .id(*wallet.id())
+        .state(WalletState::Opened)
+        .with_initial_version()
+        .created_date(made)
+        .owner_id(*wallet.owner_id())
+        .currency(wallet.currency().clone())
+        .balance(*wallet.balance())
+        .build()
+        .unwrap();
+    assert_eq!(defaulted.updated_date(), defaulted.created_date());
+    let undated = WalletBuilder::new()
+        .id(*wallet.id())
+        .state(WalletState::Opened)
+        .with_initial_version()
+        .owner_id(*wallet.owner_id())
+        .currency("EUR".to_owned())
+        .balance(Decimal::ONE)
+        .build();
+    assert!(
+        matches!(&undated, Err(Error::Invalid(m)) if m == "createdDate cannot be null"),
+        "{undated:?}"
+    );
+}
+
+/// `copy_base` takes the id, state, version, both dates and the events of another value.
+#[test]
+fn copy_base_takes_the_base_of_another_value() {
+    let source = wallet().deposit(Decimal::ONE).unwrap().next_version();
+    let copied = WalletBuilder::new()
+        .copy_base(&source)
+        .owner_id(*source.owner_id())
+        .currency(source.currency().clone())
+        .balance(*source.balance())
+        .build()
+        .unwrap();
+    assert_eq!(copied, source);
+    assert_eq!(copied.version(), 2);
+    assert_eq!(copied.events().len(), 2);
+    let notification = Notification::create_notification(Uuid::new_v4(), "DEPOSIT", "a@b.c", "hi")
+        .build()
+        .unwrap()
+        .next_version();
+    let copied = NotificationBuilder::new()
+        .copy_base(&notification)
+        .wallet_id(*notification.wallet_id())
+        .kind(notification.kind().clone())
+        .recipient(notification.recipient().clone())
+        .message(notification.message().clone())
+        .build()
+        .unwrap();
+    assert_eq!(copied, notification);
+}
+
+/// `GenericState`'s two states and their text; `Id::random()` is a version-4 UUID and
+/// `Id::of` wraps one.
+#[test]
+fn generic_state_and_plain_ids() {
+    use ekbatan::{GenericState, Id};
+    assert_eq!(GenericState::Active.as_str(), "ACTIVE");
+    assert_eq!(GenericState::Deleted.as_str(), "DELETED");
+    assert_eq!(GenericState::parse("ACTIVE"), Some(GenericState::Active));
+    assert_eq!(GenericState::parse("DELETED"), Some(GenericState::Deleted));
+    assert_eq!(GenericState::parse("active"), None);
+    let random = Id::<Notification>::random();
+    assert_eq!(random.value().get_version_num(), 4);
+    let uuid = Uuid::new_v4();
+    assert_eq!(Id::<Notification>::of(uuid).value(), uuid);
+}
+
+static REFUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A model whose rule can be switched on after it was built.
+#[ekbatan::model(id = ekbatan::Id<Guarded>, state = ekbatan::GenericState, validate = Guarded::validate)]
+pub struct Guarded {
+    pub value: i32,
+}
+
+impl Guarded {
+    fn validate(&self) -> Result<(), Error> {
+        if REFUSE.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(Error::Invalid("refused".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// `build()` runs `validate` last, on a new value and on a `copy()`; `next_version()` doesn't.
+#[test]
+fn validate_runs_in_build_and_not_in_next_version() {
+    let guarded = GuardedBuilder::new()
+        .id(ekbatan::Id::random())
+        .state(ekbatan::GenericState::Active)
+        .with_initial_version()
+        .created_date(SystemClock.instant())
+        .value(1)
+        .build()
+        .unwrap();
+    REFUSE.store(true, std::sync::atomic::Ordering::SeqCst);
+    let copied = guarded.copy().build();
+    let next = guarded.next_version();
+    REFUSE.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        matches!(&copied, Err(Error::Invalid(m)) if m == "refused"),
+        "{copied:?}"
+    );
+    assert_eq!(next.version(), 2);
+}
