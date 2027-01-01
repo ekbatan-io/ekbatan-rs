@@ -2,7 +2,7 @@
 layout: ../../layouts/DocLayout.astro
 title: Config files
 activeSection: reference
-lead: "The ekbatan section: shards, pools, jobs and the event handler, from one YAML, TOML or JSON file. You get the same objects you would build in code, with environment variables filled in, and no error ever shows a value."
+lead: "The ekbatan section: shards, pools, jobs and the event handler, from one YAML, TOML or JSON file. You get the same objects you would build in code, with environment variables filled in, and no error ever shows a data source's values or a variable's."
 ---
 
 `EkbatanConfig::load(path)` reads the `ekbatan` section of a config file and returns an
@@ -262,7 +262,8 @@ let handler_config = match &config.local_event_handler {
 ```
 
 So a mistake inside those two sections is caught when the app reads them, not when the file is
-loaded.
+loaded; only a placeholder there that can't be filled (an unset variable) stops the load, as
+anywhere.
 
 ## Key spellings
 
@@ -441,8 +442,9 @@ value may name environment variables, in the shell's form, as Docker Compose rea
 
 ## Errors
 
-Every error names the key's path, or the variable's name, and never a value. Read from a file, it
-names the file first:
+Every error names the key's path, or the variable's name. It never shows a data source's values -
+its URL, login or driver settings - nor a variable's; a schema name or a jobs setting the rules
+refuse is shown (`got 'Orders'`). Read from a file, an error names the file first:
 
 ```
 invalid configuration: config/ekbatan.yaml: ekbatan.sharding.groups[1].members[0].configs.primary_config: maximum_pool_size must be at least 1

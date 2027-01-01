@@ -133,7 +133,8 @@ at the version they were read at, not version + 1.
 | `assert_not_emitted::<V>()` | none of type `V` |
 | `assert_no_events()` | no events at all |
 
-The events checked are those carried by every staged model, additions then updates.
+The events checked are those carried by every staged model: type by type, in the order the types
+were first staged, each type's additions then its updates.
 
 **No changes**: `assert_no_changes()` (no additions, no updates, no events) and
 `assert_no_changes_of::<E>()` (no additions or updates of `E`).

@@ -55,7 +55,8 @@ What `write_for_build()` does, in order:
    table);
 5. gives each column its Rust type: your forced types first, then Ekbatan's built-in ones, then
    the default mapping, which keeps a type it has no Rust type for as text: no column stops the
-   build;
+   build, but for SQLite money declared otherwise than `DECIMAL_TEXT(p, s) COLLATE decimal` (see
+   [SQLite](#sqlite));
 6. writes `$OUT_DIR/schema.rs`, which `include_schema!()` pulls in, and has cargo show each
    warning;
 7. tells cargo to run it again when a migration folder changes, and stops the container.
@@ -111,7 +112,9 @@ impl<__DB, /* ... */> ::diesel::deserialize::Queryable<(/* ... */), __DB> for Wa
 impl<__DB> ::diesel::deserialize::QueryableByName<__DB> for WalletsRecord { /* ... */ }
 
 impl WalletsRecord {
-    /// Every column's value, for an INSERT of your own.
+    /// Every column's value, as Diesel binds it (a DECIMAL as `DbDecimal`, a converted column as
+    /// its column's own type), for a Diesel INSERT of this row:
+    /// `diesel::insert_into(table).values(record.insert_values())`.
     pub fn insert_values(&self) -> (/* each column = its value */) { /* ... */ }
 }
 
@@ -286,7 +289,8 @@ On PostgreSQL, which turns text into another type only when told to, a query of 
 two things the struct does for you:
 
 - **It compares through `ekbatan::DbCast`**, which casts your text to the column's type. A plain
-  text value fails, as PostgreSQL has no `wallet_kind = text`:
+  `String` does not compile there, as the column's SQL type takes only a `DbCast` (PostgreSQL has
+  no `wallet_kind = text` either):
 
   ```rust
   use ekbatan::DbCast;
@@ -310,8 +314,9 @@ two things the struct does for you:
   a column of a type schemagen has no Rust type for came in its binary form (type OID 16385), not as text: read it through the record's selection (Record::as_select()), which casts it to text
   ```
 
-MySQL, MariaDB and SQLite turn text into the column's type themselves: there `DbCast` and
-`DbAsText` change nothing, so the same code runs on all four.
+MySQL, MariaDB and SQLite turn text into the column's type themselves: there `DbCast` changes
+nothing and `DbAsText` reads the column as text all the same (`CAST(... AS CHAR)`, `AS TEXT` on
+SQLite), so the same code runs on all four.
 
 **For a type of your own instead of the text**, a converter takes the column, made from the
 `String` ([Forced types](#forced-types)):
@@ -414,7 +419,8 @@ the forced type 1 (Kind::Json) takes things.meta, which is text: Kind::Json fits
 from is what the column would be without it: what the next forced type that takes the column
 gives (a built-in one too), or else the default mapping. So a converter on a `TIMESTAMP` column
 is made from an `Instant`, one on a `CHAR(3)` from a `String`, one on a `DECIMAL` from a
-`Decimal`. The REST examples make every `CHAR(3)` column the app's `Currency`:
+`Decimal`. The REST examples, but the sharded ones, make every `CHAR(3)` column the app's
+`Currency`:
 
 ```rust
 // build.rs
@@ -446,7 +452,8 @@ impl From<Currency> for String {
 - **`NULL` never reaches it**: a nullable column is an `Option` of your type.
 - **A query compares the column's own values**, since the column keeps its SQL type:
   `wallets::currency.eq(String::from(currency))`, not the `Currency`. The same holds for the
-  built-in kinds: a condition on an `Instant` column takes `instant.naive_utc()`.
+  built-in kinds: a condition on an `Instant` column takes `instant.naive_utc()` on a `TIMESTAMP`,
+  and `ekbatan::DbInstant(instant)` on a `TIMESTAMPTZ`.
 
 The type is written into the module as given, so name it by a path that resolves from where the
 module is included (`crate::...`). A type that does not convert fails to compile in the

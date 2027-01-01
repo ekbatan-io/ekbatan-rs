@@ -46,7 +46,7 @@ logs at `ERROR` which shard failed **and which were already migrated**:
 
 ```
 Migrating mexico/mexico (1:0) failed
-Stopped at mexico/mexico (1:0); already migrated: ["global/global"]
+Stopped at mexico/mexico (1:0); already migrated: [global/global]
 ```
 
 The error itself is `Error::Migration { target, source }`, where `target` names the shard the
@@ -59,8 +59,8 @@ error names only a connection. `source` says what went wrong, in Flyway's words:
 | `Failed { version, description, rolled_back, message }` | a file's SQL failed - see [When a migration fails](#when-a-migration-fails) |
 | `Other(message)` | anything else Flyway refuses or fails at: the lock, the history table, a setting |
 
-A database that can't be reached is `Error::Pool`, as for the app's own connections. The error
-prints as `<target>: <what went wrong>`.
+A database that can't be reached is `Error::Pool`, as for the app's own connections, and does not
+name the target. `Error::Migration` prints as `<target>: <what went wrong>`.
 
 `migrate()` returns one `MigrationResult` per target:
 
@@ -68,7 +68,7 @@ prints as `<target>: <what went wrong>`.
 | --- | --- |
 | `target` | the target |
 | `initial_schema_version` | the schema's version before the run; `None` for an empty schema |
-| `target_schema_version` | the last version this run applied; `None` when it applied none |
+| `target_schema_version` | the last version this run applied; `None` when it applied no versioned migration |
 | `migrations` | what this run applied, in order: each one's `version` (as written; empty for a repeatable migration), `description`, `script` and `execution_time` (milliseconds) |
 | `migrations_executed` | how many |
 
@@ -152,19 +152,20 @@ migrations/
 - **The text is UTF-8.** A file that isn't is refused, naming the file.
 
 A `.sql` file whose name isn't a migration's - `v1__x.sql`, `V__x.sql` (no version), `R1__x.sql`
-(a repeatable migration with a version), `beforeMigrate.sql` (a Flyway callback, not supported) -
-is **skipped**, with an `INFO` line saying how many were skipped and why, as Flyway does. To
-refuse such files instead, set `.validate_migration_naming(true)`. Files that don't end in
+(a repeatable migration with a version) - is **skipped**, with an `INFO` line saying how many were
+skipped and why, as Flyway does. To refuse such files instead, set
+`.validate_migration_naming(true)`. A Flyway callback (`beforeMigrate.sql`) is refused, naming the
+file: callbacks are not supported. Files that don't end in
 `.sql` are left alone, so a `README` beside them is fine.
 
 Two files with the same version, or two repeatable files with the same description, are refused
-before any database is touched, in Flyway's words:
+before any file runs, in Flyway's words, each file by its full path:
 
 ```
-Found more than one migration with version 3
+Found more than one migration with version 0003
 Offenders:
--> migrations/V3__a.sql (SQL)
--> migrations/V0003__b.sql (SQL)
+-> /srv/wallet/migrations/V0003__b.sql (SQL)
+-> /srv/wallet/migrations/V3__a.sql (SQL)
 ```
 
 ### The checksum
@@ -192,6 +193,7 @@ A `${...}` with no value is refused: `No value provided for placeholder: ${owner
 configuration!` Flyway's built-in ones are there too:
 `${flyway:defaultSchema}`, `${flyway:database}`, `${flyway:user}`, `${flyway:timestamp}`,
 `${flyway:filename}`, `${flyway:workingDirectory}`, `${flyway:table}`, `${flyway:environment}`.
+On SQLite `${flyway:database}` has no value, as in Flyway: a file using it fails there.
 
 A file that holds `${` as text of its own - in a string, say - needs placeholders off:
 `.placeholder_replacement(false)` for every file, or `placeholderReplacement=false` in that
@@ -209,7 +211,8 @@ executeInTransaction=false
 ```
 
 The keys are Flyway's: `executeInTransaction`, `placeholderReplacement` and `encoding` (only
-`UTF-8`). Any other key is refused, naming the file.
+`UTF-8`). Any other key is refused, in Flyway's words: `Unknown configuration property: <key>.
+Please check your script config files`.
 
 ## Repeatable migrations
 
@@ -268,8 +271,9 @@ A file runs **outside a transaction**, each statement committing on its own, whe
   the line as a comment.)
 
 What a statement returns is logged at `INFO` as Flyway's table (`.output_query_results(false)`
-turns that off), and what the database warns of is logged as `DB: <message>`: PostgreSQL's
-notices at `INFO`, MySQL's and MariaDB's warnings at `WARN`.
+turns that off), and what the database warns of is logged as `DB: <message>`: a PostgreSQL
+notice at `INFO`; a warning at `WARN`, with its SQL state and error code
+(`DB: Table 't' already exists (SQL State:  - Error Code: 1050)` on MySQL).
 
 The session each file runs in is the app's: in UTC, in UTF-8, on MySQL and MariaDB with the
 app's `sql_mode` additions (`PIPES_AS_CONCAT`, `NO_ENGINE_SUBSTITUTION`), and on SQLite with the
@@ -328,7 +332,8 @@ Moved 6 rows to Schema History table "public"."flyway_schema_history". _sqlx_mig
   `repair()` moves the history and records such a file as it is now, reported as an aligned
   checksum.
 - **The old tables are kept**, with one row added to `_sqlx_migrations`: a migration at version
-  9223372036854775807, "moved to flyway_schema_history by a newer release". An instance of the
+  9223372036854775807, "moved to flyway_schema_history by a newer release: migrations are recorded
+  there now". An instance of the
   release before that is still running, or started during a rolling deploy, reads it as applied
   by a newer release: it **starts** when it has nothing to apply, and **refuses** to apply a
   numbered file of its own. So the two releases can't both write a history. Drop the old tables
@@ -419,7 +424,8 @@ code!`). The next run refuses to go on until someone has looked:
 4. start again.
 
 So keep **one schema change per file** on those two databases. A file that only changes data is
-rolled back as a whole there too.
+rolled back as a whole there too, and still recorded as failed, as Flyway records it: fix the file,
+run `repair()`, and start again.
 
 **On SQLite** a schema change runs inside the transaction too, so a failing file is rolled back
 as a whole, schema changes included, and nothing is recorded, as on PostgreSQL. Fix the file and

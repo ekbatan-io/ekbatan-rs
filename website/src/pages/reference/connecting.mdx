@@ -235,8 +235,9 @@ Where Java's drivers differ: Connector/J goes on past any error at the first hos
 plain form (`jdbc:mariadb://h1,h2`) past any error anywhere; both try the whole list again, up to
 120 times, and MariaDB's skips hosts that failed lately. Connector/J makes a connection to a later
 host read-only (`failOverReadOnly`). Ekbatan stops at a login turned down wherever it is, goes
-through the list once per new connection (the pool tries again for its caller until
-`pool_timeout`), checks whether the server only reads instead, and has no random order (their
+through the list once per new connection (when no host connects, the caller gets each host's
+reason at once, without waiting for `pool_timeout`), checks whether the server only reads instead,
+and has no random order (their
 `loadbalance:`; `load_balance_hosts` is PostgreSQL's).
 
 Tested on MySQL 8.4 and MariaDB 11.8 (`wallet-example/tests/mysql_hosts.rs`, `tls.rs`): a first
@@ -437,8 +438,9 @@ migrator's alike; the rest is the driver's own word.
   the login; set `username` and `password` - and a blank name. No other name is read as the login:
   tokio-postgres reads `user` and `password`, mysql_async no login among its settings.
 - **A name or a value the driver can't read** is refused when the config is checked - on
-  PostgreSQL, MySQL and MariaDB the driver itself is asked, with all the settings at once, as it
-  will read them - naming the setting, never the value. On SQLite, a name SQLite doesn't know is
+  PostgreSQL, MySQL and MariaDB the driver itself is asked, as it will read them (tokio-postgres
+  about each setting, mysql_async about all of them at once, since it reads some against each
+  other) - naming the setting, never the value. On SQLite, a name SQLite doesn't know is
   refused, since SQLite would skip it in silence; SQLite reads the value as each connection
   opens.
 - **A config file's `true` and `false`** are written as the driver reads them: `1` and `0` on
@@ -634,7 +636,8 @@ Cloning a `ConnectionProvider` is cheap and shares the same pool. Its `Debug` sh
 and the counts, never the login.
 
 `from_config` runs the checks above and returns `Error::Config` naming the field, never the
-value. A `DataSourceConfig` read from a config file has been checked once already, when the file
+URL's, the login's or a setting's value (a pool size is shown:
+`minimum_idle (5) can't exceed maximum_pool_size (2)`). A `DataSourceConfig` read from a config file has been checked once already, when the file
 was read.
 
 Made from code that is not async, a pool lives on the blocking API's own runtime - see
@@ -644,7 +647,8 @@ Made from code that is not async, a pool lives on the blocking API's own runtime
 
 The migrator connects with the same `DataSourceConfig`: the same URL, login and driver settings,
 TLS, `connect_timeout`, `options` and `init_command` included, and on PostgreSQL the same
-environment and `.pgpass`, on one connection that it closes when it is done. It runs the same
+environment and `.pgpass`, on one connection (two on PostgreSQL with the default lock: one holds
+the lock, the other runs the files), closed when it is done. It runs the same
 checks first, and warns the same way when no username is set. See
 [Migrations](/reference/migrations/).
 

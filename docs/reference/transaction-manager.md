@@ -135,7 +135,8 @@ else ever gets that connection.
 ## Using a transaction
 
 ```rust
-// ekbatan::blocking::Transaction (ekbatan::aio::AsyncTransaction is the same, awaited)
+// ekbatan::blocking::Transaction. ekbatan::aio::AsyncTransaction has the same, with an AsyncDb,
+// commit() and rollback() awaited, and connection() (its Diesel connection) for as_async()
 impl Transaction {
     pub fn shard(&self) -> ShardIdentifier;
     pub fn db(&mut self) -> Db<'_>;                       // statements inside the transaction
@@ -160,8 +161,8 @@ transaction, write the query with `tx_db(tx, key)` or `tx.db()`.
 ## What a transaction does, step by step
 
 1. Borrow a connection from the shard's **primary** pool.
-2. `BEGIN` (`START TRANSACTION` on MySQL and MariaDB; on SQLite `BEGIN IMMEDIATE`, which first
-   waits for the file's write lock, up to `busy_timeout`: one writer at a time).
+2. `BEGIN` (on SQLite `BEGIN IMMEDIATE`, which first waits for the file's write lock, up to
+   `busy_timeout`: one writer at a time).
 3. Run your statements on that one connection.
 4. `COMMIT`, and give the connection back.
 
@@ -172,7 +173,8 @@ back to the pool. The commit's error is returned.
 instead of returning it, so no one inherits a half-finished transaction. The database discards
 what was pending.
 
-**A failed `BEGIN`** throws that connection away too.
+**A failed `BEGIN`** returns its error, and the connection goes back to the pool unless it broke:
+after SQLite's `database is locked`, say, it is still good.
 
 ## No nesting
 
