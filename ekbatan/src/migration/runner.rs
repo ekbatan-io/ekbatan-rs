@@ -1778,7 +1778,9 @@ impl<'s, D: Database> Runner<'s, D> {
     async fn baseline_command(&mut self) -> Result<Outcome> {
         if self.settings.create_schemas {
             self.create_schemas(true).await?;
-        } else {
+        } else if !self.schema_exists().await? {
+            // Flyway warns whenever `createSchemas` is false, which is its exception; here it is
+            // the default, so only a missing schema is worth the warning, as on migrate.
             warn!(
                 "The configuration option 'create_schemas' is false.\nEven though the migrator \
                  is configured not to create any schemas, the schema history table still needs a \

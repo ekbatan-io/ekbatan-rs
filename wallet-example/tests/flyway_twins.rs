@@ -1201,12 +1201,15 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
             &[],
         ));
 
-        // The connection's search_path names a schema that isn't there; then it is.
+        // The connection's search_path names a schema that isn't there; then it is. Flyway's
+        // default creates it; ekbatan-rs's doesn't, so both sides are told (`createSchemas`).
         let a1 = ("V1__a_one.sql", "CREATE TABLE a1 (id INT);\n");
         all.push(scenario(
             "no_schema",
             vec![
-                step(Cmd::Migrate, &[a1]).before("ALTER DATABASE twin SET search_path = app"),
+                step(Cmd::Migrate, &[a1])
+                    .before("ALTER DATABASE twin SET search_path = app")
+                    .with("createSchemas", "true"),
                 step(Cmd::Info, &[a1]),
                 step(Cmd::Migrate, &[a1]).with("createSchemas", "false"),
                 step(Cmd::Migrate, &[a1]).before("CREATE SCHEMA IF NOT EXISTS app"),
@@ -1216,15 +1219,17 @@ fn scenarios(dialect: Dialect) -> Vec<Scenario> {
         ));
 
         // `search_path = ''` names a schema called `""` (it is not an empty path): both create
-        // it and carry on there.
+        // it, when told to (`createSchemas`), and carry on there.
         all.push(scenario(
             "quoted_empty_search_path",
             vec![
-                step(Cmd::Migrate, &[a1]).before("ALTER DATABASE twin SET search_path = ''"),
-                step(Cmd::Info, &[a1]),
-                step(Cmd::Validate, &[a1]),
-                step(Cmd::Baseline, &[a1]),
-                step(Cmd::Repair, &[a1]),
+                step(Cmd::Migrate, &[a1])
+                    .before("ALTER DATABASE twin SET search_path = ''")
+                    .with("createSchemas", "true"),
+                step(Cmd::Info, &[a1]).with("createSchemas", "true"),
+                step(Cmd::Validate, &[a1]).with("createSchemas", "true"),
+                step(Cmd::Baseline, &[a1]).with("createSchemas", "true"),
+                step(Cmd::Repair, &[a1]).with("createSchemas", "true"),
             ],
             &[],
         ));

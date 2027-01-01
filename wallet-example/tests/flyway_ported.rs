@@ -2607,7 +2607,7 @@ mod db_baseline_test {
     /// From Flyway 4.2.0 `DbBaselineTest.schemaMarkerPresentAndBaselineVersionZero`: a
     /// history whose first row says the migrator created the schema refuses a baseline at 0,
     /// the version that row stands for. On PostgreSQL the marker is the migrator's own (its
-    /// connection points at a schema not there yet, which `createSchemas` creates); on MySQL
+    /// connection points at a schema not there yet, which `create_schemas(true)` creates); on MySQL
     /// and MariaDB, where the schema is the connection's database and always there, and on
     /// SQLite (a file's `main`), the row is written as Flyway (in Java) writes it.
     async fn schema_marker_present_and_baseline_version_zero(server: &Server) {
@@ -2629,9 +2629,11 @@ mod db_baseline_test {
                 .data_source_properties
                 .push(("options".to_owned(), "-c search_path=new_schema".to_owned()));
             let target = Migrator::named_target(ShardIdentifier::new(0, 0), &db.name, config);
+            // Flyway's test runs on its default, `createSchemas` on; ekbatan-rs's is off.
             Migrator::builder()
                 .with_target(target.clone())
                 .locations([db.folder(EMPTY)])
+                .create_schemas(true)
                 .migrate()
                 .await
                 .unwrap();

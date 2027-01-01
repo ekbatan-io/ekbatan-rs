@@ -2118,6 +2118,89 @@ async fn lock(server: &Server) {
     );
 }
 
+/// `create_schemas` is off unless set, where Flyway's is on (the user's rule, 2026-10-18: "if an
+/// schema does not exist, people should manually create it, automatic is not good"). PostgreSQL
+/// only: there a connection can point at a schema that isn't there; a MySQL URL naming no database
+/// is refused when connecting.
+async fn missing_schema_is_not_created(server: &Server) {
+    let one = [("V1__one.sql", "CREATE TABLE one (x INT);")];
+    let pointing_at = |db: &Db<'_>, schema: &str| {
+        let mut config = server.config(&db.name);
+        config
+            .data_source_properties
+            .push(("options".to_owned(), format!("-c search_path={schema}")));
+        Migrator::builder()
+            .with_target(Migrator::named_target(
+                ShardIdentifier::new(0, 0),
+                &db.name,
+                config,
+            ))
+            .locations([db.folder(&one)])
+    };
+    let schema_is_there = |db: &Db<'_>| {
+        let db = db.name.clone();
+        async move {
+            server
+                .numbers(
+                    &db,
+                    "SELECT count(*) FROM information_schema.schemata WHERE schema_name = 'app'",
+                )
+                .await
+        }
+    };
+
+    // migrate: Flyway's warning, then the database's own error; no schema made.
+    let db = Db::fresh(server, "schema_not_made").await;
+    let error = pointing_at(&db, "app").migrate().await.unwrap_err();
+    let said = error.to_string();
+    assert!(said.contains("schema \"app\" does not exist"), "{said}");
+    assert_line(
+        &db.lines(),
+        Level::WARN,
+        "The configuration option 'create_schemas' is false.\nHowever, the schema history table \
+         still needs a schema to reside in.\nYou must manually create a schema for the schema \
+         history table to reside in.\nSee https://help.red-gate.com/help/flyway-cli13/help_10.\
+         aspx?topic=flyway-concepts/migrations",
+    );
+    assert_eq!(schema_is_there(&db).await, [0]);
+    // Made by hand, the same run goes through.
+    db.sql("CREATE SCHEMA app").await;
+    pointing_at(&db, "app").migrate().await.unwrap();
+    db.lines();
+    // Asked for, it is made, with Flyway's marker row.
+    let asked = Db::fresh(server, "schema_made_asked").await;
+    pointing_at(&asked, "app")
+        .create_schemas(true)
+        .migrate()
+        .await
+        .unwrap();
+    assert_eq!(schema_is_there(&asked).await, [1]);
+    asked.lines();
+
+    // baseline: Flyway's other warning (ledger W3) when the schema is missing, then the error...
+    let missing = Db::fresh(server, "baseline_schema_missing").await;
+    let error = pointing_at(&missing, "app").baseline().await.unwrap_err();
+    let said = error.to_string();
+    assert!(said.contains("schema \"app\" does not exist"), "{said}");
+    assert_line(
+        &missing.lines(),
+        Level::WARN,
+        "The configuration option 'create_schemas' is false.\nEven though the migrator is \
+         configured not to create any schemas, the schema history table still needs a schema to \
+         reside in.\nYou must manually create a schema for the schema history table to reside \
+         in.\nSee https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
+         flyway-concepts/migrations",
+    );
+    // ...and no warning with the schema there, where Flyway warns whenever the setting is off.
+    let kept = Db::fresh(server, "baseline_not_created").await;
+    kept.builder(&one).baseline().await.unwrap();
+    let lines = kept.lines();
+    assert!(
+        !lines.iter().any(|(level, _)| *level == Level::WARN),
+        "{lines:#?}"
+    );
+}
+
 /// Takes the migrator's MySQL / MariaDB lock for `db` on a session of the test's own.
 async fn hold_mysql_lock(server: &Server, db: &Db<'_>) -> (Session, String) {
     let name = format!(
@@ -3266,25 +3349,7 @@ async fn no_schema(server: &Server) {
         ]
     );
     if server.dialect == Dialect::Postgres {
-        // `create_schemas(false)` on baseline: Flyway's warning, naming the builder's setting
-        // (ledger W3), even with the schema there. migrate's warning, logged only when the
-        // schema is missing (then the history table is tried 10 times, a second apart), is
-        // compared in the twin runs (`no_schema_not_created`).
-        let kept = Db::fresh(server, "baseline_not_created").await;
-        kept.builder(&[("V1__one.sql", "CREATE TABLE one (x INT);")])
-            .create_schemas(false)
-            .baseline()
-            .await
-            .unwrap();
-        assert_line(
-            &kept.lines(),
-            Level::WARN,
-            "The configuration option 'create_schemas' is false.\nEven though the migrator is \
-             configured not to create any schemas, the schema history table still needs a schema \
-             to reside in.\nYou must manually create a schema for the schema history table to \
-             reside in.\nSee https://help.red-gate.com/help/flyway-cli13/help_10.aspx?topic=\
-             flyway-concepts/migrations",
-        );
+        missing_schema_is_not_created(server).await;
     }
     say(
         server.dialect,

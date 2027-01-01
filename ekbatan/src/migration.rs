@@ -485,8 +485,9 @@ impl MigratorBuilder {
         self
     }
 
-    /// Flyway's `lockRetryCount` (default 50): how many more times, a second apart, PostgreSQL's
-    /// lock is tried; negative tries forever.
+    /// Flyway's `lockRetryCount`: how many more times, a second apart, PostgreSQL's lock is
+    /// tried before the run fails; negative tries as long as it takes. The default is -1, not
+    /// Flyway's 50: every database waits for another process's migration, however long it runs.
     pub fn lock_retry_count(mut self, count: i32) -> Self {
         self.settings.lock_retry_count = count;
         self
@@ -505,7 +506,9 @@ impl MigratorBuilder {
         self
     }
 
-    /// Flyway's `createSchemas` (default true): create the history's schema when it is missing.
+    /// Flyway's `createSchemas`: create the history's schema when it is missing. The default is
+    /// false, not Flyway's true: a missing schema stops the run with the database's own error,
+    /// after Flyway's warning, and whoever owns the database creates it.
     pub fn create_schemas(mut self, create: bool) -> Self {
         self.settings.create_schemas = create;
         self
@@ -764,10 +767,14 @@ impl Default for Settings {
             execute_in_transaction: true,
             mixed: false,
             installed_by: None,
-            lock_retry_count: 50,
+            // Flyway's 50 gives up on PostgreSQL only (its MySQL lock waits on), and crashes
+            // every instance waiting behind a migration longer than that; a dead holder can't
+            // block anyone, as the lock is the database session's. So: as long as it takes.
+            lock_retry_count: -1,
             postgresql_transactional_lock: true,
             fail_on_missing_locations: false,
-            create_schemas: true,
+            // A schema is made by whoever owns the database, never by the migrator unasked.
+            create_schemas: false,
             output_query_results: true,
         }
     }
@@ -777,6 +784,19 @@ impl Default for Settings {
 mod tests {
     use super::*;
     use crate::Dialect;
+
+    #[test]
+    fn the_lock_is_waited_for_and_no_schema_is_created_unless_asked() {
+        let settings = Migrator::builder().settings;
+        assert_eq!(settings.lock_retry_count, -1);
+        assert!(!settings.create_schemas);
+        let asked = Migrator::builder()
+            .lock_retry_count(50)
+            .create_schemas(true)
+            .settings;
+        assert_eq!(asked.lock_retry_count, 50);
+        assert!(asked.create_schemas);
+    }
 
     #[test]
     fn no_location_is_the_default_one_as_in_javas_flyway_migrator() {
