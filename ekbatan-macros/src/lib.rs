@@ -1457,3 +1457,50 @@ mod tests {
         );
     }
 }
+
+/// Java's `AutoBuilderProcessorTest`, ported where `#[model]` has the case: the annotation
+/// processor's cases, through what `#[model]` writes or refuses.
+#[cfg(test)]
+mod auto_builder_processor_test {
+    use super::{Kind, expand_persistable};
+
+    /// The message `#[model]` refuses `item` with, given `id` and `state` or not.
+    fn refusal(item: syn::DeriveInput, with_id_and_state: bool) -> String {
+        let (id, state) = if with_id_and_state {
+            (
+                Some(syn::parse_quote!(Id<Thing>)),
+                Some(syn::parse_quote!(BoxState)),
+            )
+        } else {
+            (None, None)
+        };
+        match expand_persistable(Kind::Model, item, id, state, None) {
+            Ok(tokens) => panic!("not refused; wrote: {tokens}"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// A struct that isn't a model, with none of what makes one: a reported error naming what
+    /// is missing, at the struct's name, not a panic.
+    #[test]
+    fn annotating_a_class_that_does_not_extend_model_reports_an_error_instead_of_crashing() {
+        let message = refusal(
+            syn::parse_quote! { pub struct NotAModel { name: String } },
+            false,
+        );
+        assert_eq!(message, "#[model] needs `id = ...`");
+    }
+
+    /// Differs: Java writes `BoxBuilder<T>`; `#[model]` refuses a generic struct.
+    #[test]
+    fn a_generic_domain_class_gets_its_type_variables_on_the_generated_builder() {
+        let message = refusal(
+            syn::parse_quote! { pub struct Box<T> { contents: T } },
+            true,
+        );
+        assert_eq!(
+            message,
+            "#[model] needs a struct without generic parameters"
+        );
+    }
+}
