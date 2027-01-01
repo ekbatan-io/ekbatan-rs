@@ -61,8 +61,8 @@ the action's plan and touches nothing. Only the executor writes it, and only in 
 transaction as the wallet row.
 
 **That is the point:** your code makes the facts; the framework saves each fact in the same
-transaction as the state it describes. An action cannot do one half without the other, because
-neither half is a call it makes.
+transaction as the state it describes. A staged change cannot be saved without its events,
+because neither half is a call the action makes.
 
 ## What an event row holds
 

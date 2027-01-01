@@ -68,11 +68,10 @@ a deposit; the executor opens the transaction, writes the `wallets` row, writes 
 `WalletMoneyDepositedEvent` row to `eventlog.events`, and commits. **You never write to the event
 table, so there is nothing to remember.**
 
-An action has no way to save a business row without its event rows: staging is the only way an
-action saves anything, and the executor writes both. One honest limit: a repository's own `add`
-and `update` methods can still write a row directly, outside any action, and they write no event.
-They are there for the rare write that is not a business change. Business changes go through
-actions.
+Staging is how an action saves a business row, and the executor writes its event rows with it.
+One honest limit: a repository's own `add` and `update` methods can still write a row directly,
+from anywhere, `perform` included, and they write no event. They are there for the rare write
+that is not a business change. Business changes go through actions.
 
 ## The one place it comes back
 
