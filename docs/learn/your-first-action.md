@@ -415,7 +415,7 @@ let registry = AsyncDatabaseRegistry::from_sharding_config(sharding)?;
 let wallets = Arc::new(WalletRepository::new(registry.clone()));
 let executor = Arc::new(
     AsyncActionExecutor::builder()
-        .namespace(config.namespace.clone().unwrap_or_default())
+        .namespace(config.namespace.clone())
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()

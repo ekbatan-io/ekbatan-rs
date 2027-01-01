@@ -1102,18 +1102,14 @@ mod eventlog_schema_setting {
 
 // ---------------------------------------------------------- Quarkus's and Micronaut's properties
 
-/// Java's DI modules default the namespace to "default". Rust's config holds none when the file
-/// has none; the executor refuses to be built without one (ekbatan's unit test
-/// `namespace_is_dot_separated_identifiers`).
+/// Java's DI modules default the namespace to "default", and so does Rust's config (Python's
+/// too).
 #[test]
 fn namespace_defaults_to_default() {
-    assert_eq!(read(&minimal()).unwrap().namespace, None);
+    assert_eq!(read(&minimal()).unwrap().namespace, "default");
     let mut tree = minimal();
     tree["ekbatan"]["namespace"] = json!("orders.service");
-    assert_eq!(
-        read(&tree).unwrap().namespace.as_deref(),
-        Some("orders.service")
-    );
+    assert_eq!(read(&tree).unwrap().namespace, "orders.service");
 }
 
 // --------------------------------------------- Quarkus's property-name interceptor, as spellings

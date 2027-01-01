@@ -294,7 +294,7 @@ async fn a_certificate_login_with_an_encrypted_key_works_for_migrations_and_the_
 }
 
 /// Differs: Java's driver says "Could not read password for SSL key file"; Rust can't read the
-/// encrypted key at all, with or without a password.
+/// encrypted key at all, with or without a password, and says so.
 async fn without_the_key_password_the_login_fails(server: &Server) {
     println!("case: without_the_key_password_the_login_fails");
     let config = server.config(&server.encrypted_client_key, &[]);
@@ -304,7 +304,9 @@ async fn without_the_key_password_the_login_fails(server: &Server) {
     println!("  Rust: {refused}");
     assert_eq!(
         refused.to_string(),
-        "invalid configuration: data_source_properties 'sslkey' can't be read as PEM"
+        "invalid configuration: data_source_properties 'sslkey' is an encrypted key, which \
+         Ekbatan can't read: decrypt it into a file of its own (openssl pkey -in <key> -out \
+         <new key>) and name that one"
     );
     assert!(!chain_of(&refused).contains(KEY_PASSWORD));
 }

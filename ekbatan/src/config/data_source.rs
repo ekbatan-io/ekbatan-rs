@@ -240,7 +240,9 @@ impl DataSourceConfig {
         // bb8, the pool, panics on either at zero.
         if self.idle_timeout.is_some_and(|t| t.is_zero()) {
             return Err(Error::Config(
-                "idle_timeout must be more than zero (left out, it is 10 minutes)".to_owned(),
+                "idle_timeout must be more than zero (left out, it is 10 minutes); to keep idle \
+                 connections open, write a long one, such as P30D"
+                    .to_owned(),
             ));
         }
         if self.pool_timeout.is_some_and(|t| t.is_zero()) {
@@ -451,9 +453,12 @@ impl DataSourceConfig {
         self.url.strip_prefix(SQLITE_PREFIX)
     }
 
-    /// How a SQLite connection is set up: the properties given, in the order given (the last
-    /// value of a name wins), Ekbatan's defaults for the rest. A PRAGMA's name is read in any
-    /// letter case, and handed over in lower case, which SQLite reads the same.
+    /// How a SQLite connection is set up: the properties given, in their order (the last value
+    /// of a name wins), Ekbatan's defaults for the rest. Built in code, that is the order they
+    /// were added in; read from a config file, it is the order of their names, as the file's
+    /// object comes sorted (serde_json keeps no key order), so two spellings of one PRAGMA in a
+    /// file end with the one whose name sorts last. A PRAGMA's name is read in any letter case,
+    /// and handed over in lower case, which SQLite reads the same.
     pub(crate) fn sqlite_settings(
         &self,
     ) -> Result<crate::persistence::sqlite::SqliteSettings, Error> {
@@ -1497,10 +1502,10 @@ mod tests {
             change(&mut config);
             config.validate().unwrap_err().to_string()
         };
-        assert!(
-            refused(|c| c.idle_timeout = Some(Duration::ZERO))
-                .contains("idle_timeout must be more than zero (left out, it is 10 minutes)")
-        );
+        assert!(refused(|c| c.idle_timeout = Some(Duration::ZERO)).contains(
+            "idle_timeout must be more than zero (left out, it is 10 minutes); to keep idle \
+                           connections open, write a long one, such as P30D"
+        ));
         assert!(
             refused(|c| c.pool_timeout = Some(Duration::ZERO))
                 .contains("pool_timeout must be more than zero (left out, it is 30 seconds)")

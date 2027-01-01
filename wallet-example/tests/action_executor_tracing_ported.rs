@@ -629,15 +629,15 @@ impl Test<'_> {
             text(&persist_span, "ekbatan.shard.failed_shard"),
             Some(SHARD_B.to_string())
         );
-        // Java: ERROR on persist and execute, outcome "error".
+        // Java: ERROR on persist and execute, outcome "error". Rust: ERROR on both, no outcome
+        // (a panic ends `execute` before it sets one).
         let execute_span = self.find("ekbatan.action.execute");
-        assert_eq!(persist_span.status, Status::Unset);
-        assert_eq!(execute_span.status, Status::Unset);
+        assert_eq!(persist_span.status, Status::error("panicked"));
+        assert_eq!(execute_span.status, Status::error("panicked"));
         assert_eq!(text(&execute_span, "ekbatan.action.outcome"), None);
     }
 
-    /// Java marks the perform and execute spans ERROR. A panic in `perform` leaves both unset
-    /// in Rust: what this pins.
+    /// Java marks the perform and execute spans ERROR, and so does Rust when `perform` panics.
     async fn an_error_from_perform_is_recorded_on_the_perform_span(&self) {
         let app = self.app(ShardB::FailsWithAnException);
 
@@ -651,8 +651,14 @@ impl Test<'_> {
         assert!(outcome.unwrap_err().is_panic());
 
         // Java: ERROR on both.
-        assert_eq!(self.find("ekbatan.action.perform").status, Status::Unset);
-        assert_eq!(self.find("ekbatan.action.execute").status, Status::Unset);
+        assert_eq!(
+            self.find("ekbatan.action.perform").status,
+            Status::error("panicked")
+        );
+        assert_eq!(
+            self.find("ekbatan.action.execute").status,
+            Status::error("panicked")
+        );
     }
 
     async fn failure_before_any_shard_commits_is_not_flagged_as_partial(&self) {

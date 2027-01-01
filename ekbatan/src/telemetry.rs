@@ -117,7 +117,13 @@ impl Span {
 
 impl Drop for Span {
     fn drop(&mut self) {
-        self.cx.span().end();
+        let span = self.cx.span();
+        // Dropped while a panic unwinds through the work it covers: that work failed, as a Java
+        // exception thrown through the span marks it.
+        if std::thread::panicking() {
+            span.set_status(Status::error("panicked"));
+        }
+        span.end();
     }
 }
 

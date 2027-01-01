@@ -105,8 +105,8 @@ pub struct ProbeParams {
 }
 
 /// Opens a wallet (its `WalletCreatedEvent`) with two probe events, and with `measures` two
-/// `MeasuredProbeEvent`s as well. The end-to-end run leaves them out: Java's Avro transform
-/// refuses NaN (from Java's rows as from these), which would stop its connector.
+/// `MeasuredProbeEvent`s as well. The end-to-end run leaves them out: Ekbatan for Java 1.3.2's
+/// Avro transform refuses NaN, which would stop its connector.
 struct StreamingProbeAction {
     clock: Arc<VirtualClock>,
     measures: bool,
@@ -580,7 +580,6 @@ fn java_s_messages(db: &str) {
         .collect();
     let schemas = payload_schemas();
     let mut checked = 0;
-    let mut refused = 0;
     for format in ["avro", "protobuf"] {
         let index = std::fs::read_to_string(format!("{dir}/java.{format}.{db}.out"))
             .unwrap_or_else(|e| panic!("Java's {format} answers for {db}, in {dir}: {e}"));
@@ -594,21 +593,6 @@ fn java_s_messages(db: &str) {
                     format!("{n}\tSKIPPED"),
                     "Java drops the sentinel row"
                 );
-                continue;
-            }
-            if format == "avro" && is_special_measures(&expected) {
-                // Avro has no text for NaN: Java's transform refuses Java's `"NaN"` in a double
-                // field, from Java's own rows as from these.
-                assert_eq!(
-                    answer,
-                    format!(
-                        "{n}\tERR DataException: Field \
-                         'wallet.streaming.avro.MeasuredProbeEvent.ratio' is declared DOUBLE so it \
-                         needs a number, but the payload has a STRING (\"NaN\")."
-                    ),
-                    "{format} row {n}"
-                );
-                refused += 1;
                 continue;
             }
             let (answer, java_read) = answer.split_once("\tread ").unwrap_or((answer, ""));
@@ -625,17 +609,7 @@ fn java_s_messages(db: &str) {
             checked += 1;
         }
     }
-    assert_eq!(
-        (checked, refused),
-        (9, 1),
-        "five events in two formats, NaN refused by Avro"
-    );
-}
-
-/// The `MeasuredProbeEvent` with NaN and the infinities.
-fn is_special_measures(event: &ActionEvent<JsonObject>) -> bool {
-    event.event_type.as_deref() == Some("MeasuredProbeEvent")
-        && event.payload.as_ref().unwrap()["label"] == "special"
+    assert_eq!(checked, 10, "five events in two formats");
 }
 
 /// A double as Java prints it, `Double.toString`: NaN, Infinity, 0.1, -1.0E20.
@@ -839,7 +813,8 @@ fn check_avro_payload(event_type: &str, payload: &[u8], schema: &Schema, written
             assert_eq!((waits.wait, waits.pause), (typed.wait, typed.pause));
         }
         "MeasuredProbeEvent" => {
-            // Only the finite one reaches here: Avro refused the other.
+            // NaN and the infinities too, which Java's Avro transform puts in a double from its
+            // next release on (Ekbatan for Java 1.3.2's refuses them).
             let number = |name: &str| match field(name) {
                 Avro::Double(value) => value,
                 Avro::Float(value) => f64::from(value),

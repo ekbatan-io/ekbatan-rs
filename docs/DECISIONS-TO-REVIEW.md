@@ -3461,11 +3461,12 @@ them". Ledger: [AUDIT-ITEMS-LEDGER.md](AUDIT-ITEMS-LEDGER.md). Judgement calls t
    - **`find_by_id` takes the model's own id type** (`&IdOf<Self>`), where Java's `findById`
      takes the plain database id. Kept: the compiler refuses a wallet's id given to the order
      repository; the id still turns into the same UUID column value.
-   - **`validate()` stays optional in Rust, and is the one item told to the user**: ekbatan-py
-     makes every model and entity define `validate()` (the user's call, EKB-0497, 2026-10-23),
-     while Java has no such method and Rust has `#[model(..., validate = path)]`, run by
-     `build()`. Making it mandatory would put `validate = ...` on every model of every example
-     and user; that is the user's call for Rust as it was for Python, so nothing changed.
+   - **`validate()` stays optional in Rust**: ekbatan-py makes every model and entity define
+     `validate()` (the user's call for Python, EKB-0497, 2026-10-23), while Java, the reference,
+     has no such method, and Rust has `#[model(..., validate = path)]`, run by `build()`. Kept
+     optional: mandatory, it would put `validate = ...` on every model of every example and
+     app, for a check most models don't need. Settled here on the user's word of 2027-01-01
+     (decide the differences, report only what is really critical).
 7. **Found on the way (item 12's page): `Id` and `ShardedId` sort as Java's do** (`EKB-0307`).
    Java's `Id` and `ShardedId` are `Comparable` (`UUID.compareTo`: each 64-bit half a signed
    number), and ekbatan-py matched that (its `EKB-0293`); Rust's had no order at all, so a user
@@ -3491,7 +3492,97 @@ them". Ledger: [AUDIT-ITEMS-LEDGER.md](AUDIT-ITEMS-LEDGER.md). Judgement calls t
    workspace's lock has 0.23.46) saw a deprecation warning from `ekbatan`, and the workspace's
    own clippy `-D warnings` would fail on the next `cargo update`. `connect.rs` allows it on
    the one function that names the provider (`EKB-0309`), and everything else stays as it was:
-   *ring* for every TLS connection. Not taken, and the user's to decide: aws-lc-rs, the
-   provider with post-quantum key exchange (X25519MLKEM768), which builds a C library (cmake or
-   a C compiler on every machine that builds an app), and on which `mysql_async` would have to
-   follow (its `default-rustls-ring` feature).
+   *ring* for every TLS connection. Not taken: aws-lc-rs, the provider with post-quantum key
+   exchange (X25519MLKEM768), which builds a C library (cmake or a C compiler on every machine
+   that builds an app), and on which `mysql_async` would have to follow (its
+   `default-rustls-ring` feature). Revisit when rustls drops *ring* or a driver needs
+   aws-lc-rs.
+
+## Java's tests: the differences, settled (2027-01-01, EKB-0354-)
+
+Item 3 of the audit ported Java's test classes case for case
+([JAVA-TESTS-LEDGER.md](JAVA-TESTS-LEDGER.md)): 1,469 cases, 184 of them behaving differently in
+Rust, and 11 things found on the way. The user's word on 2027-01-01: decide them, and report
+only what is really critical. None was: no difference loses or leaks data, and none breaks
+what worked. What changed:
+
+1. **A config file without a namespace gets `"default"`** (`EKB-0354`), as Java's DI modules and
+   ekbatan-py's config files give it; `EkbatanConfig::namespace` is a `String` now, not an
+   `Option`, so the examples hand it over without `unwrap_or_default()`. The executor still
+   refuses an empty or malformed namespace given in code, as Java's and Python's builders do
+   (`namespaceDefaultsToDefault`, three DI modules).
+2. **Spans end with status ERROR when a panic unwinds through them** (`EKB-0354`), as a Java
+   exception thrown through a span marks it: a `perform` that panics marks the perform and
+   execute spans, a shard that panics mid-commit the persist and execute spans. The status text
+   is "panicked"; the outcome attribute stays unset, as the panic ends `execute` before it sets
+   one (found on the way 7, ActionExecutorTracingTest 11 and 12).
+3. **An encrypted client key is named as such** (`EKB-0354`): "data_source_properties 'sslkey'
+   is an encrypted key, which Ekbatan can't read: decrypt it into a file of its own (openssl
+   pkey ...) and name that one", where it said "can't be read as PEM", which it can (found on
+   the way 11). Reading encrypted keys stays out (DB-CONFIG-LEDGER C29).
+4. **`idle_timeout` PT0S stays refused; the message now says what to write instead**
+   (`EKB-0354`): "...; to keep idle connections open, write a long one, such as P30D", as
+   `max_lifetime`'s does. Java's HikariCP reads 0 as "never close an idle connection". Not
+   taken: PT0S as "never", a second way to say what a long value says, which `max_lifetime`
+   (settled for the three ports on 2026-12-18) refuses the same way; bb8 panics on zero.
+5. **`#[model]` and `#[entity]` allow clippy's `needless_update` on their `next_version`**
+   (`EKB-0354`), which a model with no fields of its own tripped in the app's code (found on the
+   way 4).
+6. **The SQLite settings' order is described as it is** (`EKB-0354`): in code, the order added;
+   from a config file, the names' sorted order, since serde_json keeps an object's keys sorted
+   (found on the way 1). Not taken: serde_json's `preserve_order`, which would change the key
+   order of every JSON value the crate writes.
+7. **The streaming twins are recorded against Java's current transforms** (`EKB-0354`), where
+   they were Java 1.3.2's: Java's Avro transform now puts NaN and the infinities in a double, and
+   Rust reads all ten messages (five events, two formats) on PostgreSQL, MySQL and MariaDB
+   (found on the way 10).
+8. **The bulk-update gaps are filled** (`EKB-0354`): `schemagen-roundtrip`'s round trip updates
+   three rows with NULL in every nullable column, then with the NULL row first and in the
+   middle, the others keeping their microseconds, on all four databases (found on the way 6).
+
+Kept as they are, with why:
+
+9. **Found on the way 2, 3, 5, 8, 9.** A JSON column read into a `Value` and written back keeps
+   its values, not its key order or an exponent's capital `E` (JSON objects have no order;
+   PostgreSQL's `jsonb` and MySQL's `JSON` reorder keys themselves). `?password=` with no
+   value: taken in a URL kept whole, refused through `from_url`, where every `password` setting
+   is refused whatever its value, as Java refuses one in data-source-properties; nothing leaks
+   either way. Model equality compares every field (Rust's derived `PartialEq`), where Java's
+   compares the base fields; no framework code compares models. A panic inside a transaction
+   sends no ROLLBACK: the pool closes the connection and the database discards the transaction,
+   so nothing is committed either way; a ROLLBACK from `Drop` would need blocking I/O inside
+   async code. Debezium's `connect` time mode (milliseconds) is not read: the docs say to keep
+   the default mode, and a number alone can't say its unit.
+10. **Messages are Rust's own words** (the largest group: the repository's stale and not-found
+    errors, URL and driver-setting refusals, the config paths in snake_case, serde_json's parse
+    errors, the test-support assertions). Each names the setting or the row and never repeats a
+    value (never print secrets); wording was never a parity goal (Flyway's messages in Rust's
+    words, EKB-0144..0147).
+11. **Durations are ISO-8601 only** (the user's rule of 2026-12-15): a bare number is
+    refused with one example, not Java's "it used to mean..." per setting. A blank value is
+    refused, where Java's Spring binder reads it as left out; ekbatan-py refuses it too, and
+    leaving the key out is the one way to say "the default".
+12. **No HikariCP floors** (250 ms pool wait, 30 s max lifetime, 2 s leak detection): bb8 has
+    none to guard, and a left-out setting is kept as `None`, the pool applying the default.
+13. **Keyed locks** (37 cases): not re-entrant (LK4, settled by a run: futures joined in one task
+    share its id, so "same task" can't mean "same holder"); a connection whose lock statement
+    failed or answered 0 or NULL is closed, not returned to the pool (LK8, stricter); `Error::Lock`
+    and `Error::Invalid` are Java's two exceptions.
+14. **The DI modules' cases** run against the config reader, as Rust has no DI (the
+    user's call, 2026-12-25): two spellings of one key in one section are refused, where Quarkus
+    reads each; driver settings Java's drivers read and Rust's don't (`sessionVariables`,
+    `serverTimezone`, `service`, `sslpassword`) are refused by name; Ekbatan's sessions run in
+    UTC (the UTC-everywhere rule); a time with an offset keeps it in the payload, which is the
+    cross-port types question already with the user.
+15. **`stop()` leaves a cut-short job's row claimed** until another instance revives it after the
+    dead-run window, as distributed-jobs.md says, where Java's interrupt releases it; nothing is
+    lost, as the round's events are delivered by the next one. On SQLite a round held open
+    keeps the write lock, so a job registry starting meanwhile can't register its job: SQLite's
+    one writer.
+16. **Smaller ones**: `ActionEvent` is read-only in Rust (no camelCase writer; Java's JSON is
+    read from the outbox row's columns); a null or missing `delivered` reads as false (the
+    column is `NOT NULL`); `#[model]` refuses a generic struct; `retry.exception` is the Rust
+    name `StaleRecord`, as ekbatan-py's is its `StaleRecordError`: each port names its own error
+    type; a uuid can't be written into a `BINARY(16)` column, where Java's converter writes 16
+    bytes: the framework writes the text, which the column refuses loudly ("Data too long"), as
+    multi-database.md says; `CHAR(36)` and MariaDB's `UUID` are the forms it writes.

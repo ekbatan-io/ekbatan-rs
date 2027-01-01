@@ -206,6 +206,9 @@ fn expand_persistable(
                 self.base.version()
             }
 
+            // A type with no fields of its own has nothing for `..` to fill, which clippy calls
+            // a needless update in the app's code.
+            #[allow(clippy::needless_update)]
             fn next_version(&self) -> Self {
                 #name {
                     base: self.base.next_version(),

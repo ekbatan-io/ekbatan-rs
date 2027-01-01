@@ -8,11 +8,6 @@
 //! argument, `hashCode`, `compareTo`, a builder built twice) are in docs/JAVA-TESTS-LEDGER.md
 //! as n/a, each with its reason.
 
-// `#[model]` and `#[entity]` write `next_version` as `Name { base, ..self.clone() }`, which
-// clippy calls a needless update when the type has no fields of its own, as Java's samples
-// here have none (docs/JAVA-TESTS-LEDGER.md, "Found on the way").
-#![allow(clippy::needless_update)]
-
 use std::hash::{BuildHasher, RandomState};
 
 use ekbatan::{Entity, Error, GenericState, Id, Instant, Model, Persistable};

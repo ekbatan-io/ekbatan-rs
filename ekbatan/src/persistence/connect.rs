@@ -2084,7 +2084,18 @@ fn client_identity(cert: Option<PathBuf>, key: Option<PathBuf>) -> Result<Client
                     )
                 })?;
             let key = PrivateKeyDer::from_pem_file(&key).map_err(|_| {
-                Error::Config("data_source_properties 'sslkey' can't be read as PEM".to_owned())
+                // An encrypted key is PEM too; what can't be read is the encryption (rustls
+                // reads no encrypted key), so say that, and how to get a plain one.
+                if std::fs::read_to_string(&key).is_ok_and(|text| text.contains("ENCRYPTED")) {
+                    Error::Config(
+                        "data_source_properties 'sslkey' is an encrypted key, which Ekbatan \
+                         can't read: decrypt it into a file of its own (openssl pkey -in \
+                         <key> -out <new key>) and name that one"
+                            .to_owned(),
+                    )
+                } else {
+                    Error::Config("data_source_properties 'sslkey' can't be read as PEM".to_owned())
+                }
             })?;
             Ok(Some((certs, key)))
         }

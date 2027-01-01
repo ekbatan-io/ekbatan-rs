@@ -136,7 +136,7 @@ async fn javas_sharded_example_reads_as_java_reads_it_once_its_datasources_are_r
     assert!(!refused.contains(PASSWORD), "{refused}");
 
     let config = read(&sharded_example()).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("example.wallet"));
+    assert_eq!(config.namespace, "example.wallet");
     assert!(config.local_event_handler.is_some());
     let sharding = config.sharding.unwrap();
     assert_eq!(sharding.default_shard, ShardIdentifier::new(0, 0));
@@ -262,7 +262,7 @@ fn environment_variables_fill_in_with_defaults_and_escapes() {
     }}});
     let config =
         EkbatanConfig::from_tree_with_env(&tree, &env(&[("HOST", "db.internal")])).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("fallback"));
+    assert_eq!(config.namespace, "fallback");
     let primary = config
         .sharding
         .unwrap()
@@ -298,7 +298,7 @@ fn a_fallback_is_used_when_the_variable_is_unset_or_empty() {
         (vec![("SUFFIX", ""), ("NS", "set")], "set"),
     ] {
         let config = EkbatanConfig::from_tree_with_env(&tree, &env(&vars)).unwrap();
-        assert_eq!(config.namespace.as_deref(), Some(namespace), "{vars:?}");
+        assert_eq!(config.namespace, namespace, "{vars:?}");
         let primary = config
             .sharding
             .unwrap()
@@ -325,7 +325,7 @@ fn a_placeholder_inside_a_fallback_is_filled_when_the_fallback_is_used() {
         let mut vars = vars.to_vec();
         vars.push(("DB_PASSWORD", PASSWORD));
         EkbatanConfig::from_tree_with_env(&tree, &env(&vars))
-            .map(|config| config.namespace.unwrap())
+            .map(|config| config.namespace)
             .map_err(|e| e.to_string())
     };
     for (vars, filled) in [
@@ -582,7 +582,7 @@ fn a_json_file_is_read() {
     unsafe { std::env::set_var("DB_PASSWORD", PASSWORD) };
     let config = EkbatanConfig::load_json(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("example.wallet"));
+    assert_eq!(config.namespace, "example.wallet");
     std::fs::write(
         &path,
         format!("{{\"ekbatan\": {{\"namespace\": \"{PASSWORD}\",,}}}}"),
@@ -866,7 +866,7 @@ fn javas_sharded_file_reads_the_same_in_yaml_toml_and_json_once_its_datasources_
     // `load_json` reads JSON whatever the file's name, as before; `load` goes by the name.
     let renamed = TempFile::new("settings.conf", r#"{ "ekbatan": { "namespace": "x" } }"#);
     let config = EkbatanConfig::load_json(&renamed.0).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("x"));
+    assert_eq!(config.namespace, "x");
     assert!(EkbatanConfig::load(&renamed.0).is_err());
 }
 
@@ -978,10 +978,10 @@ fn toml_needs_quoted_placeholders_and_reads_dates_as_text() {
         "[ekbatan]\nnamespace = \"${NAMESPACE:-example.wallet}\"\n",
     );
     let config = EkbatanConfig::load_with_env(&quoted.0, &env(&[])).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("example.wallet"));
+    assert_eq!(config.namespace, "example.wallet");
     let dated = TempFile::new("dated.toml", "[ekbatan]\nnamespace = 2026-12-12\n");
     let config = EkbatanConfig::load_with_env(&dated.0, &env(&[])).unwrap();
-    assert_eq!(config.namespace.as_deref(), Some("2026-12-12"));
+    assert_eq!(config.namespace, "2026-12-12");
 }
 
 #[test]
@@ -996,10 +996,7 @@ fn a_file_whose_extension_names_no_format_is_refused() {
         "{message}"
     );
     let upper = TempFile::new("APP.YML", "ekbatan:\n  namespace: x\n");
-    assert_eq!(
-        EkbatanConfig::load(&upper.0).unwrap().namespace.as_deref(),
-        Some("x")
-    );
+    assert_eq!(EkbatanConfig::load(&upper.0).unwrap().namespace, "x");
 }
 
 /// No error shows the password, in any format: not a reader's own message about a broken line
@@ -1499,7 +1496,8 @@ fn zero_pool_timeouts_are_refused_and_leak_detection_takes_any_duration() {
         for (key, expected) in [
             (
                 "idleTimeout",
-                "idle_timeout must be more than zero (left out, it is 10 minutes)",
+                "idle_timeout must be more than zero (left out, it is 10 minutes); to keep idle \
+                 connections open, write a long one, such as P30D",
             ),
             (
                 "poolTimeout",

@@ -196,11 +196,15 @@ impl ShardingConfig {
     }
 }
 
+/// The namespace a config gets when its file names none, as in Java's and Python's.
+const DEFAULT_NAMESPACE: &str = "default";
+
 /// The `ekbatan:` section of an app's config: Java's `EkbatanProperties`. `jobs` and
 /// `local_event_handler` are kept as read until their parts of ekbatan read them.
 #[derive(Clone, Debug)]
 pub struct EkbatanConfig {
-    pub namespace: Option<String>,
+    /// Recorded on every event; `"default"` when the file names none, as in Java and Python.
+    pub namespace: String,
     pub sharding: Option<ShardingConfig>,
     pub jobs: Option<Value>,
     pub local_event_handler: Option<Value>,
@@ -241,7 +245,8 @@ impl EkbatanConfig {
         Ok(EkbatanConfig {
             namespace: get(section, "namespace")
                 .map(|v| reader.text(v, "ekbatan.namespace"))
-                .transpose()?,
+                .transpose()?
+                .unwrap_or_else(|| DEFAULT_NAMESPACE.to_owned()),
             sharding: get(section, "sharding")
                 .map(|v| reader.sharding(v, "ekbatan.sharding"))
                 .transpose()?,

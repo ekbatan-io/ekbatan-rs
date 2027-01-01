@@ -233,7 +233,7 @@ And in JSON:
 
 | key | becomes | when the file has none |
 | --- | --- | --- |
-| `namespace` | `config.namespace: Option<String>` | `None`. The action executor needs one, so in practice it is required |
+| `namespace` | `config.namespace: String` | `"default"`, as in Java and Python |
 | `sharding` | `config.sharding: Option<ShardingConfig>` | `None`: the app decides, as the examples do by refusing to start |
 | `jobs` | `config.jobs: Option<serde_json::Value>`, read with `JobsConfig::from_value` | `None`: the job registry's defaults |
 | `local_event_handler` | `config.local_event_handler: Option<serde_json::Value>`, read with `LocalEventHandlerConfig::from_value` | `None`: the jobs' defaults, and handling off |

@@ -201,6 +201,39 @@ async fn round_trip(dialect: Dialect) {
         assert_eq!(returned, [next]);
     }
 
+    // A bulk update with NULL in every row of the nullable columns (Java's
+    // should_updateAll_when_a_nullable_column_is_null_in_every_row), then one with the NULL row
+    // first and one with it in the middle, the other rows keeping their microseconds (Java's
+    // should_keep_fractions_of_a_second_when_updateAll_has_null_times_in_some_rows).
+    let ids = [first.id, second.id, third.id];
+    for due in [
+        [None, None, None],
+        [None, Some(at(27, 111_111)), Some(at(28, 999_999))],
+        [Some(at(27, 222_222)), None, Some(at(28, 1))],
+    ] {
+        let mut rows = Vec::new();
+        for (id, due) in ids.iter().zip(due) {
+            let mut row = ItemsRecord::find_by_id(&mut db, id.0)
+                .await
+                .unwrap()
+                .unwrap();
+            row.due_at = due.map(|at| Deadline(at.and_utc()));
+            if due.is_none() {
+                row.note = None;
+                row.details = None;
+                row.parent_id = None;
+            }
+            rows.push(row);
+        }
+        let updated = ItemsRecord::update_all(&mut db, &rows).await.unwrap();
+        assert_eq!(updated, 3, "{dialect:?} {due:?}");
+        for mut row in rows {
+            row.version += 1;
+            let read = ItemsRecord::find_by_id(&mut db, row.id.0).await.unwrap();
+            assert_eq!(read.as_ref(), Some(&row), "{dialect:?} {due:?}");
+        }
+    }
+
     // A value the converter refuses stops the read, with the converter's own words.
     db.execute(
         diesel::update(items::table.filter(items::id.eq(second.id)))

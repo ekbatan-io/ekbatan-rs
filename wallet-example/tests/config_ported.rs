@@ -704,7 +704,8 @@ fn millis_holds_whole_milliseconds_exactly() {
     assert_eq!(
         datasource("idle-timeout", "\"PT0S\"").unwrap_err(),
         config_error(&format!(
-            "{AT}: idle_timeout must be more than zero (left out, it is 10 minutes)"
+            "{AT}: idle_timeout must be more than zero (left out, it is 10 minutes); to keep idle \
+             connections open, write a long one, such as P30D"
         ))
     );
 }

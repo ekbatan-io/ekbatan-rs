@@ -77,7 +77,10 @@ fn idle_timeout_reads_an_iso_duration_as_milliseconds() {
     // zero idle timeout, so Rust refuses it.
     assert_eq!(
         refused("idleTimeout", json!("PT0S")),
-        format!("{AT}: idle_timeout must be more than zero (left out, it is 10 minutes)")
+        format!(
+            "{AT}: idle_timeout must be more than zero (left out, it is 10 minutes); to keep idle \
+                 connections open, write a long one, such as P30D"
+        )
     );
 }
 

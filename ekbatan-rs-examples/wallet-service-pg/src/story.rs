@@ -46,7 +46,7 @@ pub fn run(config: &EkbatanConfig, mut say: impl FnMut(String)) -> Result<Ending
     let registry = DatabaseRegistry::from_sharding_config(sharding)?;
     let wallets = Arc::new(WalletRepository::new(registry.clone()));
     let executor = ActionExecutor::builder()
-        .namespace(config.namespace.clone().unwrap_or_default())
+        .namespace(config.namespace.clone())
         .database_registry(registry.clone())
         .action_registry(
             ActionRegistry::builder()

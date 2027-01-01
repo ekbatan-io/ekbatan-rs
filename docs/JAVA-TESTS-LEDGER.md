@@ -18,9 +18,9 @@ cases on one database, so its cases are counted once, at the base class.
 | status | cases | classes with such a case |
 | --- | --- | --- |
 | covered: an existing Rust test, run here | 323 | 64 |
-| ported: a new Rust test, named after Java's case | 611 | 84 |
+| ported: a new Rust test, named after Java's case | 614 | 85 |
 | n/a: what the case pins is Java's alone | 351 | 84 |
-| differs: Rust does another thing, both outputs given | 184 | 51 |
+| differs: Rust does another thing, both outputs given | 181 | 49 |
 | not settled | 0 | 0 |
 | all | 1469 | 165 (144 with cases of their own) |
 
@@ -85,7 +85,7 @@ One row per Java class, by module: its cases by status, and the section below th
 | --- | --- | --- | --- | --- | --- | --- |
 | ActionExecutorNamespaceValidationTest | 5 |  | 5 |  |  | Executor |
 | ActionExecutorTest | 12 |  | 11 | 1 |  | Executor |
-| ActionExecutorTracingTest | 13 |  | 10 |  | 3 | Executor |
+| ActionExecutorTracingTest | 13 |  | 11 |  | 2 | Executor |
 | ActionPlanTest | 18 |  | 12 | 6 |  | Domain types and the action plan |
 | ActionRegistryBuilderTest | 2 |  | 2 |  |  | Executor |
 | ActionRegistryTest | 8 |  | 6 | 2 |  | Executor |
@@ -144,7 +144,7 @@ One row per Java class, by module: its cases by status, and the section below th
 | Java class | cases | covered | ported | n/a | differs | section below |
 | --- | --- | --- | --- | --- | --- | --- |
 | EkbatanCoreConfigurationTest | 50 | 15 | 21 |  | 14 | DI, the Debezium transforms and the event pipeline |
-| EkbatanPropertiesTest | 3 | 1 |  | 1 | 1 | DI, the Debezium transforms and the event pipeline |
+| EkbatanPropertiesTest | 3 | 1 | 1 | 1 |  | DI, the Debezium transforms and the event pipeline |
 | OwnBeansTest | 18 | 3 | 1 | 14 |  | DI, the Debezium transforms and the event pipeline |
 | OwnShardingBeansTest | 3 | 3 |  |  |  | DI, the Debezium transforms and the event pipeline |
 
@@ -153,7 +153,7 @@ One row per Java class, by module: its cases by status, and the section below th
 | Java class | cases | covered | ported | n/a | differs | section below |
 | --- | --- | --- | --- | --- | --- | --- |
 | EkbatanCoreConfigurationTest | 57 | 17 | 23 | 6 | 11 | DI, the Debezium transforms and the event pipeline |
-| EkbatanPropertiesTest | 2 |  | 1 |  | 1 | DI, the Debezium transforms and the event pipeline |
+| EkbatanPropertiesTest | 2 |  | 2 |  |  | DI, the Debezium transforms and the event pipeline |
 | EkbatanPropertyNameInterceptorTest | 12 |  | 9 | 2 | 1 | DI, the Debezium transforms and the event pipeline |
 
 ### ekbatan-di/spring
@@ -1246,8 +1246,8 @@ in `wallet-example/tests/action_executor_tracing_ported.rs`.
 | 8 | exhausted_retries_still_record_count_and_events | `action_executor_tracing_ported.rs` `exhausted_retries_still_record_count_and_events` (4 DBs) | ported | retry.count 2, two `retry` events, `Error::StaleRecord`, 3 attempts |
 | 9 | no_otel_sdk_does_not_affect_execution | `action_executor_tracing_ported.rs` `no_otel_sdk_does_not_affect_execution` (4 DBs) | ported | as Java's, with the SDK installed: the result is the created wallet |
 | 10 | partial_cross_shard_failure_is_recorded_on_persist_span | `action_executor_tracing_ported.rs` `partial_cross_shard_failure_is_recorded_on_persist_span` (4 DBs) | ported | `partial_commit_failure` true, `committed_shards` "[0/0]" (has A, not B), `failed_shard` "1/0", `cross_shard` true, persist ERROR |
-| 11 | partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error | `action_executor_tracing_ported.rs` `partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error` (4 DBs) | differs | Java: the three partial-commit attributes, persist span ERROR, execute span ERROR, outcome "error". Rust (shard B panics): the three attributes are set (`partial_commit_failure` true, `committed_shards` "[0/0]", `failed_shard` "1/0"), but the persist and execute spans end with status Unset and the execute span has no `ekbatan.action.outcome`. The test pins this |
-| 12 | an_error_from_perform_is_recorded_on_the_perform_span | `action_executor_tracing_ported.rs` `an_error_from_perform_is_recorded_on_the_perform_span` (4 DBs) | differs | Java: perform and execute spans ERROR. Rust (`perform` panics): both end with status Unset (a span dropped while unwinding is just ended). The test pins this |
+| 11 | partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error | `action_executor_tracing_ported.rs` `partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error` (4 DBs) | differs | Java: the three partial-commit attributes, persist span ERROR, execute span ERROR, outcome "error". Rust (shard B panics): the three attributes are set (`partial_commit_failure` true, `committed_shards` "[0/0]", `failed_shard` "1/0"), the persist and execute spans ERROR (EKB-0354; they ended Unset), but the execute span has no `ekbatan.action.outcome`, as the panic ends `execute` before it sets one. The test pins this |
+| 12 | an_error_from_perform_is_recorded_on_the_perform_span | `action_executor_tracing_ported.rs` `an_error_from_perform_is_recorded_on_the_perform_span` (4 DBs) | ported | perform and execute spans ERROR when `perform` panics (EKB-0354; they ended Unset) |
 | 13 | failure_before_any_shard_commits_is_not_flagged_as_partial | `action_executor_tracing_ported.rs` `failure_before_any_shard_commits_is_not_flagged_as_partial` (4 DBs) | ported | no `partial_commit_failure`, no `failed_shard`, persist ERROR |
 
 #### Test commands run (final run, all green)
@@ -2251,7 +2251,7 @@ client key (docs/DB-CONFIG-LEDGER.md C29: it needs a new crate, which needs the 
 | # | Java case | Rust test | status | note |
 | --- | --- | --- | --- | --- |
 | 1 | a_certificate_login_with_an_encrypted_key_works_for_migrations_and_the_application_pool | `certificate_login_ported.rs` same name | differs | Java logs in with the encrypted key, opened by `sslpassword`. Rust refuses `sslpassword`: "data_source_properties 'sslpassword' is not a setting read for PostgreSQL: ...". The same certificate with the key unencrypted logs in with no password: the migration's login orders_app, TLS true, client DN "/CN=orders_app"; the pool's login orders_app, TLS true. The key password in no line |
-| 2 | without_the_key_password_the_login_fails | `certificate_login_ported.rs` same name | differs | Java: "Could not read password for SSL key file". Rust: "data_source_properties 'sslkey' can't be read as PEM" |
+| 2 | without_the_key_password_the_login_fails | `certificate_login_ported.rs` same name | differs | Java: "Could not read password for SSL key file". Rust: "data_source_properties 'sslkey' is an encrypted key, which Ekbatan can't read: decrypt it into a file of its own (openssl pkey -in <key> -out <new key>) and name that one" (EKB-0354; it said "can't be read as PEM") |
 | 3 | a_wrong_key_password_fails_and_is_never_repeated | `certificate_login_ported.rs` same name | differs | Java: "Could not decrypt SSL key file", not repeating it. Rust: `sslpassword` refused before connecting (row 1's message), not repeating it |
 | 4 | the_key_password_in_the_url_is_refused_before_anything_connects | `certificate_login_ported.rs` same name | differs | the pointer only. Java: "... 'sslpassword' setting ... data-source-properties". Rust: "The URL carries a secret (its 'sslpassword' setting). Remove it: a URL is logged and repeated where user names and secrets must never be. The URL is not repeated here." Neither repeats the password or the key's path; Rust's migrator refuses it too |
 | 5 | this_server_accepts_no_login_but_a_certificate | `certificate_login_ported.rs` same name | ported | "no database connection: db error: FATAL: no pg_hba.conf entry for host "172.17.0.1", user "orders_app", database "orders", no encryption" |
@@ -2549,7 +2549,7 @@ the same input gives another outcome or tells something else.
 
 | # | Java case | Rust test | status | note |
 | --- | --- | --- | --- | --- |
-| 1 | namespaceDefaultsToDefault | `di_rules_ported.rs` `namespace_defaults_to_default` | differs | Java's DI modules default the namespace to "default". Rust's config holds `None` when the file has none, and the executor refuses to be built without one (ekbatan unit test `action::aio::executor::tests::namespace_is_dot_separated_identifiers`, ran: no namespace is an error) |
+| 1 | namespaceDefaultsToDefault | `di_rules_ported.rs` `namespace_defaults_to_default` | ported | "default" when the file names none, as Java's (EKB-0354; it was `None`, the executor then refusing to be built) |
 | 2 | namespaceCanBeOverridden | `di_rules_ported.rs` `namespace_defaults_to_default` | ported | "orders.service" reads |
 
 #### EkbatanPropertyNameInterceptorTest (12 cases) - ekbatan-di/quarkus/runtime/src/test/java/io/ekbatan/quarkus/runtime/EkbatanPropertyNameInterceptorTest.java
@@ -2575,7 +2575,7 @@ Java's lookups by a key's spelling are SmallRye's API; Rust looks keys up by the
 
 | # | Java case | Rust test | status | note |
 | --- | --- | --- | --- | --- |
-| 1 | namespaceDefaultsToDefault | `di_rules_ported.rs` `namespace_defaults_to_default` | differs | [PojoContract] as Quarkus's 1 |
+| 1 | namespaceDefaultsToDefault | `di_rules_ported.rs` `namespace_defaults_to_default` | ported | as Quarkus's 1 |
 | 2 | namespaceCanBeOverriddenViaSetter | - | n/a | [PojoContract] a Java setter |
 | 3 | namespaceResolvesUnderTheEkbatanPrefix | `config.rs` `javas_sharded_example_reads_as_java_reads_it_once_its_datasources_are_rusts` | covered | [EnvironmentKeyResolution] `ekbatan.namespace` reads "example.wallet" |
 
@@ -3044,7 +3044,7 @@ Java's pipeline tests run Debezium, Kafka Connect with Java's transforms, Kafka,
 - differs: the same input gives another outcome, or the message tells something else (accepted where Java refuses, another value or default, a value shown where Rust hides it, another hint). Java's output is from Java's assertion, Rust's from my run. Only the wording, Rust's path in front, or Rust's snake_case names, with the same outcome, is not a difference.
 - n/a: the case checks something Java alone has (a bean, Spring's or SmallRye's API, Kafka Connect's settings, a refusal inside the transform that puts nothing on Kafka, the Java test's own router and consumers).
 
-Counts: 444 cases. covered 153, ported 86, n/a 154, differs 51. Many differs rows are one rule counted once per DI module (Spring, Quarkus, Micronaut).
+Counts: 444 cases. covered 153, ported 88, n/a 154, differs 49. Many differs rows are one rule counted once per DI module (Spring, Quarkus, Micronaut).
 
 
 Commit 44c471f: a key written in two spellings inside `ekbatan.jobs` or `ekbatan.local_event_handler` was read without a word, the later one in byte order winning (`polling-interval: PT1S` beside `pollingInterval: PT9S` read as 9 seconds), where docs/reference/config-files.md says one key written twice is refused, and the rest of the file refuses it. Now refused naming both: "invalid configuration: ekbatan.jobs: 'polling-interval' and 'pollingInterval' are one key, written twice; keep one". Regression test `di_rules_ported.rs` `a_jobs_or_event_handler_key_written_twice_is_refused`, seen failing first (it read `polling_interval: Some(9s)`). Found beside Quarkus's `explicit_spelling_wins_over_alias`.
@@ -3135,8 +3135,7 @@ The same rows as above, together: Java's output and Rust's, as the runs gave the
 | JSONBArrayNodeConverterTest | 8 | a_copy_writes_the_numbers_back_as_written | every digit kept, but the exponent's E comes back small: Java `[120.50,0.123456789012345678,1E-7]`; Rust `[120.50,0.123456789012345678,1e-7]` |
 | TransactionManagerTest | 10 | rolls_back_when_the_block_throws_an_error | Java: `rollback()` called, connection `release`d, never evicted, the `AssertionError` rethrown. Rust (run on all 4): a panicking block gets no rollback from the framework; the transaction is dropped while unwinding and the pool closes its connection (0 open, 0 idle: thrown away, not given back); the database discards the transaction (nothing committed); the panic comes out. The test pins this |
 | ActionExecutorTracingTest | 6 | retry_records_events_and_count_on_action_span | Java: one `retry` event, `retry.count` 1, `retry.exception` "StaleRecordException", span `ekbatan.action.retry.count` 1. Rust: the same except `retry.exception` "StaleRecord" (Rust names the retry rule; already recorded as A6 in docs/ACTIONS-LEDGER.md). The test pins "StaleRecord" |
-| ActionExecutorTracingTest | 11 | partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error | Java: the three partial-commit attributes, persist span ERROR, execute span ERROR, outcome "error". Rust (shard B panics): the three attributes are set (`partial_commit_failure` true, `committed_shards` "[0/0]", `failed_shard` "1/0"), but the persist and execute spans end with status Unset and the execute span has no `ekbatan.action.outcome`. The test pins this |
-| ActionExecutorTracingTest | 12 | an_error_from_perform_is_recorded_on_the_perform_span | Java: perform and execute spans ERROR. Rust (`perform` panics): both end with status Unset (a span dropped while unwinding is just ended). The test pins this |
+| ActionExecutorTracingTest | 11 | partial_cross_shard_failure_is_recorded_even_when_the_shard_fails_with_an_error | Java: the three partial-commit attributes, persist span ERROR, execute span ERROR, outcome "error". Rust (shard B panics): the three attributes are set (`partial_commit_failure` true, `committed_shards` "[0/0]", `failed_shard` "1/0"), the persist and execute spans ERROR (EKB-0354; they ended Unset), but the execute span has no `ekbatan.action.outcome`, as the panic ends `execute` before it sets one. The test pins this |
 | BaseRepositoryTest | 18 | should_throw_StaleRecordException_when_updating_stale_version | The message only; the rest matches (a stale refusal, the row at version 2 with the first writer's balance). Java: `Model Dummy[id=<id>, version=1] was concurrently modified or not found` (asserts it contains "was concurrently modified or not found"). Rust: `Error::StaleRecord { table: "wallets", version: 1, .. }`, `wallets <id> is no longer at version 1` (pinned). Wording already judged fine: EVENTS-PARITY-LEDGER P9 (EKB-0214) |
 | BaseRepositoryTest | 19 | should_throw_StaleRecordException_when_updating_stale_version_with_update_method | As #18, through `update`: Java `... was concurrently modified or not found`; Rust `wallets <id> is no longer at version 1` |
 | BaseRepositoryTest | 22 | should_throw_optimistic_lock_exception_when_updateAll_with_stale_versions | The message only. Java: `Expected to update 2 records but only updated 1`. Rust: `Error::StaleRecords { table: "wallets", expected: 2, updated: 1 }`, `expected to update 2 rows of wallets but updated 1` (pinned). Same effect as Java: the one statement runs in no transaction, so dummy2's row stays changed (balance 9, version 2) beside the refused dummy1 |
@@ -3213,7 +3212,7 @@ The same rows as above, together: Java's output and Rust's, as the runs gave the
 | FlywayMigratorLogsIntegrationTest | 1 | every_flyway_line_of_a_shard_carries_its_shard_and_no_line_carries_the_password | the same: each applied migration's line carried "0:0 global/member-0" (2) then "1:0 mexico/member-0" (2); "Migrating global/member-0 (0:0)", "global/member-0 (0:0) is at version 2 (2 applied)", the same for mexico; every line of the migrator's in its target's span, none after; no password in the 56 lines (DEBUG, INFO). Differs: Java's log has "Database: jdbc:postgresql:..." and Hikari's lines; Rust's is "Database: postgres://******** (PostgreSQL 17.12)" (FLYWAY-LEDGER W2) and there is no Hikari; Java's driver secret (`sslpassword`) can't be set in Rust (row 4) |
 | FlywayMigratorLogsIntegrationTest | 4 | the_application_pool_logs_neither_the_password_nor_a_driver_secret | Java: Hikari's DEBUG dump of its configuration is captured and holds neither secret. Rust: the pool logs 0 lines starting, lending and closing (no dump), so none holds the password; `sslpassword` among the settings is refused before anything, without its value: "data_source_properties 'sslpassword' is not a setting read for PostgreSQL: Ekbatan reads sslmode, sslrootcert, sslcert, sslkey, ..." |
 | DataSourcePropertiesCertificateLoginIntegrationTest | 1 | a_certificate_login_with_an_encrypted_key_works_for_migrations_and_the_application_pool | Java logs in with the encrypted key, opened by `sslpassword`. Rust refuses `sslpassword`: "data_source_properties 'sslpassword' is not a setting read for PostgreSQL: ...". The same certificate with the key unencrypted logs in with no password: the migration's login orders_app, TLS true, client DN "/CN=orders_app"; the pool's login orders_app, TLS true. The key password in no line |
-| DataSourcePropertiesCertificateLoginIntegrationTest | 2 | without_the_key_password_the_login_fails | Java: "Could not read password for SSL key file". Rust: "data_source_properties 'sslkey' can't be read as PEM" |
+| DataSourcePropertiesCertificateLoginIntegrationTest | 2 | without_the_key_password_the_login_fails | Java: "Could not read password for SSL key file". Rust: "data_source_properties 'sslkey' is an encrypted key, which Ekbatan can't read: decrypt it into a file of its own (openssl pkey -in <key> -out <new key>) and name that one" (EKB-0354; it said "can't be read as PEM") |
 | DataSourcePropertiesCertificateLoginIntegrationTest | 3 | a_wrong_key_password_fails_and_is_never_repeated | Java: "Could not decrypt SSL key file", not repeating it. Rust: `sslpassword` refused before connecting (row 1's message), not repeating it |
 | DataSourcePropertiesCertificateLoginIntegrationTest | 4 | the_key_password_in_the_url_is_refused_before_anything_connects | the pointer only. Java: "... 'sslpassword' setting ... data-source-properties". Rust: "The URL carries a secret (its 'sslpassword' setting). Remove it: a URL is logged and repeated where user names and secrets must never be. The URL is not repeated here." Neither repeats the password or the key's path; Rust's migrator refuses it too |
 | EkbatanCoreConfigurationTest (ekbatan-di/spring) | 4 | shouldReadDriverSettingsUnderTheCamelCaseKey | Java keeps pgjdbc's `ApplicationName`, `ha.enableJMX`, `keyStorePassword`. Rust refuses each when the file is read: "invalid configuration: ekbatan.sharding.groups[0].members[0].configs.primary_config: data_source_properties 'ApplicationName' is not a setting read for PostgreSQL: Ekbatan reads sslmode, sslrootcert, sslcert, sslkey, statement-cache-capacity, application_name, options, connect_timeout, and tokio-postgres (the driver) reads libpq's names, such as target_session_attrs and keepalives. Names are case-sensitive." (Rust's driver reads libpq's names). libpq's names under `dataSourceProperties` read as written |
@@ -3253,9 +3252,7 @@ The same rows as above, together: Java's output and Rust's, as the runs gave the
 | EkbatanCoreConfigurationTest (ekbatan-di/micronaut) | 42 | a_bare_pool_timeout_is_refused_without_an_old_unit | [DurationsAreIso8601] as Spring's 26, text and number alike |
 | EkbatanCoreConfigurationTest (ekbatan-di/micronaut) | 44 | the_max_lifetime_reads_iso_8601_in_every_spelling_and_is_30_minutes_when_left_out | [DurationsAreIso8601] as Spring's 28 |
 | EkbatanCoreConfigurationTest (ekbatan-di/micronaut) | 46 | a_max_lifetime_under_30_seconds_is_refused_rather_than_turned_into_30_minutes | [DurationsAreIso8601] as Spring's 30 |
-| EkbatanPropertiesTest (ekbatan-di/quarkus) | 1 | namespaceDefaultsToDefault | Java's DI modules default the namespace to "default". Rust's config holds `None` when the file has none, and the executor refuses to be built without one (ekbatan unit test `action::aio::executor::tests::namespace_is_dot_separated_identifiers`, ran: no namespace is an error) |
 | EkbatanPropertyNameInterceptorTest | 6 | explicit_spelling_wins_over_alias | Java reads each spelling's own value (kebab "false", camel "true"). Rust refuses: "invalid configuration: ekbatan: 'local-event-handler' and 'localEventHandler' are one key, written twice; keep one" (DB-CONFIG-LEDGER C55). Found beside it: inside `ekbatan.jobs` and `ekbatan.local_event_handler` a key in two spellings was read, one of the two winning without a word; fixed (see "Bug fixed" at the end) |
-| EkbatanPropertiesTest (ekbatan-di/micronaut) | 1 | namespaceDefaultsToDefault | [PojoContract] as Quarkus's 1 |
 | EkbatanSpringBootStarterIntegrationTest | 7 | a_time_with_an_offset_reaches_the_handler_in_utc | Java: the handler's `OffsetDateTime` is `2026-03-14T10:30:00Z` (the starter's JSON mapper moves it to UTC). Rust: the payload keeps `{"modelId":"wallet-1","modelName":"Wallet","pickupAt":"2026-03-14T14:00:00+03:30"}`, and the handler's event type decides: `DateTime<FixedOffset>` gives `2026-03-14T14:00:00+03:30`, `DateTime<Utc>` gives `2026-03-14T10:30:00+00:00` (docs/reference/events/types-across-ports.md says so) |
 | EkbatanQuarkusExtensionIntegrationTest | 7 | a_time_with_an_offset_reaches_the_handler_in_utc | as Spring's 7 (Quarkus's default mapper) |
 | EkbatanMicronautIntegrationTest | 6 | a_time_with_an_offset_reaches_the_handler_in_utc | as Spring's 7 (Micronaut's default mapper) |
@@ -3271,7 +3268,8 @@ The same rows as above, together: Java's output and Rust's, as the runs gave the
 ## Found on the way
 
 Things the runs showed that are not a case's own difference and were not changed here. Each is
-for someone to decide.
+decided in [DECISIONS-TO-REVIEW.md](DECISIONS-TO-REVIEW.md), "Java's tests: the differences,
+settled": 1, 4, 6, 7, 10 and 11 changed (EKB-0354), 2, 3, 5, 8 and 9 kept.
 
 1. **A config file's driver settings come in sorted order, not the file's.** Read from YAML, TOML
    or JSON, `data_source_properties` arrive sorted by name (`temp_store, page_size, Synchronous,
