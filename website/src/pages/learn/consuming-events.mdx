@@ -274,7 +274,7 @@ impl AsyncEventHandler for MoneyDepositedWelcomeHandler {
 ```
 
 An alias only finds the old rows; new rows are written under the new name. This is the most
-confusing thing in the pipeline, so here it is as a picture:
+confusing thing in the pipeline, so here it is step by step:
 
 <AliasRenameFlow oldName="money-deposited" newName="money-deposited-welcome" handlerClass="MoneyDepositedWelcomeHandler" />
 
