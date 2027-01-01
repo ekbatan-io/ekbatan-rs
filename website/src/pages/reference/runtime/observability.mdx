@@ -209,6 +209,7 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | `ekbatan::action::aio::executor` | each action: executing, completed (INFO), retrying, cross-shard (WARN), failed, rejected cross-shard, `CRITICAL:` partial commit (ERROR); shards and row counts (DEBUG). Both executors log here |
 | `ekbatan::persistence::aio::transaction` | each transaction: started, committed, rolled back on purpose (DEBUG); rolled back after an error, and a connection thrown away after a failed rollback (WARN). Blocking transactions log here too |
 | `ekbatan::persistence::registry` | a shard with no database, routed to the default shard (WARN, each time) |
+| `ekbatan::repository::aio` | a read across shards that failed on one shard, naming it (WARN). Blocking reads log here too |
 | `ekbatan::migration` | each database migrated, and a failed migration |
 | `ekbatan::config::data_source` | no username set, so the driver picks the user (WARN, as each pool and the migrator start) |
 | `ekbatan::persistence::connect` | a connection held past `leak_detection_threshold`, with where it was taken (WARN), and given back after that (INFO); a `.pgpass` others can read, ignored (WARN, Linux) |

@@ -164,14 +164,19 @@ A container platform stops a program with SIGTERM, then kills it after a grace p
 (Kubernetes gives 30 seconds by default). Three settings have to agree with that.
 
 **Handle SIGTERM.** A Rust program that does not handle it is ended at once: requests in flight
-are cut, `jobs.stop()` never runs, and connections are dropped. The REST examples stop on
-Ctrl-C only; the `job-worker-pg` example waits for both, which is what you want:
+are cut, `jobs.stop()` never runs, and connections are dropped. Ekbatan installs no signal
+handler of its own. Every example that runs until stopped waits for SIGTERM and Ctrl-C,
+whichever comes first:
 
 ```rust
-let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-tokio::select! {
-    _ = tokio::signal::ctrl_c() => {}
-    _ = term.recv() => {}
+/// Ctrl-C (SIGINT) or SIGTERM, whichever comes first.
+async fn stop_signal() {
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("a SIGTERM handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
 }
 ```
 

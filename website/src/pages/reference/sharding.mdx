@@ -279,11 +279,18 @@ What it changes about the ready-made reads and writes (the same in `blocking::Re
 | `find_by_id`, `get_by_id`, `exists_by_id`, `add`, `add_no_result`, `update`, `update_no_result` | the shard in the id |
 | `add_all`, `update_all` and their `_no_result` forms | the shard of the models' ids. All of them must be on one shard; two shards is `Error::CrossShard` |
 | `find_all_by_ids` | each id's shard. The ids are grouped by shard and each shard is asked once. Repeated ids are dropped; an empty list touches no database |
-| `find_all`, `find_all_where`, `find_one_where`, `exists_where`, `count`, `count_where` | **every shard's primary, one after another** - a condition says nothing about where a row is |
+| `find_all`, `find_all_where`, `find_one_where`, `exists_where`, `count`, `count_where` | **every shard's primary, all at the same time**, the answers in shard order - a condition says nothing about where a row is |
 
-`find_one_where` and `exists_where` stop at the first shard that has a match, so the shards after
-it are not asked. If a shard fails, the whole read fails with that shard's error. There are no
-partial results.
+`find_one_where` and `exists_where` take the answers in shard order: the first shard with a match
+answers, and the reads of the shards after it are dropped. If a shard fails, the whole read fails
+with that shard's error, as a read of that shard alone would, and a WARN line names the shard:
+
+```text
+Reading wallets failed on one shard, so the read across shards failed [shard=(1,0)]: ...
+```
+
+There are no partial results. A shard that fails after the shard that answered `find_one_where`
+or `exists_where` fails nothing, as if it had never been asked.
 
 ### Picking a database for your own queries
 

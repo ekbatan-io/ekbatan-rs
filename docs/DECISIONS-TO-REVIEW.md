@@ -3378,3 +3378,91 @@ and writes and reads back a value of every type, name and shape through the gene
     `update_all` refused bytes that aren't UTF-8 (`Incorrect string value`).
 14. **Not built, written up as proposals in the ledger**: PostgreSQL's own types as Rust types
     (P1), tables in other schemas (P2, Python's `schemas` setting), routines (P3).
+
+## The audit's items (2027-01-01, EKB-0298-)
+
+The Rust-vs-Python audit of 2026-12-31 left eleven points; on 2027-01-01 the user said "do all of
+them". Ledger: [AUDIT-ITEMS-LEDGER.md](AUDIT-ITEMS-LEDGER.md). Judgement calls taken on the way:
+
+1. **Item 9, a zero job setting given in code is refused** (`EKB-0298`), as Java refuses it when
+   the job is built: here when a job registry takes the job (it asks the job's schedule) and when
+   a round runs, as the handling job's `handler_timeout` already was. The builder methods keep
+   returning `Self`, so a chain of settings stays one expression. The words are Java's in Rust's
+   names: `batch_size must be positive`. Not taken: `Result` from each builder method (four more
+   `?` in every app that sets them), or Rust's "must be more than zero (left out, it is ...)"
+   form, which Java keeps for `handlerTimeout` alone.
+2. **Item 5, the migration lock is waited for as long as it takes on every database**
+   (`EKB-0299`): `lock_retry_count` is -1 unless set. The user's reasoning for Python
+   (2026-10-18): Flyway's 50 tries exist on PostgreSQL only, because its PostgreSQL lock goes
+   through `RetryStrategy` while its MySQL lock is an endless loop; giving up crashes every
+   instance waiting behind a migration longer than that, and a dead holder can't block anyone,
+   as the lock is the database session's. Rust's MySQL and MariaDB locks already waited forever,
+   as Flyway's. `lock_retry_count(50)` is Flyway's behaviour. The wait stays silent at INFO, as
+   Flyway's (FLYWAY-LEDGER L8), where ekbatan-py logs every 30 s: L8 was decided for the migrator
+   already waiting forever on MySQL.
+3. **Item 8, a missing schema is not created unless asked** (`EKB-0299`): `create_schemas` is
+   off unless set. The user's words for Python (2026-10-18): "if an schema does not exist, people
+   should manually create it, automatic is not good". The run stops with the database's own
+   error, after Flyway's warning. Flyway's `baseline` warns whenever the setting is off; with off
+   as the default, that would be a warning on every baseline, so here it warns only when the
+   schema is missing, as `migrate` does. The setting stays, so `create_schemas(true)` gives
+   Flyway's behaviour. The twin scenarios and the ported Flyway test that need a schema created
+   say `createSchemas=true` on both sides; the twin check (real Flyway 13.10.3, every scenario
+   on all four databases) found no difference outside the allowed list.
+4. **Item 7, reads across shards ask every shard at once** (`EKB-0300`), as the user chose for
+   Python's async reads: `find_all`, `find_all_by_ids`, `count`, `count_where`,
+   `find_all_where`, `find_one_where`, `exists_where`. The answers keep shard order; the blocking
+   API, which waits on the same futures, gets it too (Python's sync reads stay one after
+   another). `find_one_where` and `exists_where` take the answers in shard order, so they answer
+   as a shard-by-shard read does (Python's `_first_answer`). A failing shard fails the read with
+   its own error, the one a read on that shard alone gives, and a WARN line names the shard
+   (`[shard=(1,0)]`): Rust has no exception notes, and a new `Error` variant wrapping the shard
+   would change what every caller matches on. Java reads shard after shard.
+5. **Item 6, still no shutdown hook; the pages now teach SIGTERM** (no code). Java's registry
+   adds a JVM shutdown hook, which the JVM runs on SIGTERM before it exits; ekbatan-py's
+   (`EKB-0562`, the user's choice) drains on exit and takes SIGTERM where nothing else in the
+   process handles it. Rust has neither a runtime-run hook nor a way to see who handles SIGTERM:
+   tokio's handlers are one process-wide handler, and an app's own is often registered after the
+   registry starts (`with_graceful_shutdown(stop_signal())` registers when first polled). A
+   library that takes SIGTERM must then either end the process itself after draining, cutting
+   short the app's own graceful shutdown, or leave it running until SIGKILL, when the app waits
+   for no signal. So the app calls `stop()`, as before (db-scheduler port decision 14). What
+   changed: wiring-a-service, going-to-production and distributed-jobs no longer teach or
+   describe a Ctrl-C-only stop; each shows the examples' `stop_signal()` (SIGTERM or Ctrl-C). Not
+   taken: an `ekbatan::shutdown_signal()` helper, which would add tokio's `signal` feature (and
+   signal-hook-registry) to every app's build for eight lines each example already has.
+6. **Item 11, seven differences from Java, recorded** (the audit found no decision for them):
+   - **Log names are module paths** (`ekbatan::action::aio::executor`), where Java and ekbatan-py
+     log under Java's class names (`io.ekbatan.core.action.ActionExecutor`). Kept: Rust's log
+     filters (`RUST_LOG=ekbatan=debug`, tracing's `EnvFilter`) select by module path, and a Rust
+     user writes them that way. The lines themselves, span names and metric names are Java's.
+     Matters only for one log filter shared with a Java or Python service.
+   - **A new pool opens no connection ahead of use** (`minimum_idle` 0 unless set), where Java's
+     HikariCP fills the pool to its maximum at start. ekbatan-py does the same as Rust since its
+     EKB-0318. Shown by a run on all four databases (`pool_health`, scenario 0): a new pool is
+     still empty after 500 ms and the server counts no new session; one query opens one
+     connection; `minimum_idle(2)` opens two.
+   - **`effective_shard` of an unregistered shard is the default shard, with a WARN**
+     (`UnknownShardPolicy::UseDefaultShard`, or an error under `Fail`), as Java's
+     `effectiveShard`. Java's public `primary.get(shard)` map gives null there; Rust has no such
+     map, every lookup goes through `effective_shard`, as ekbatan-py's does.
+   - **Shards are kept sorted** (the registry's `BTreeMap`), where Java keeps the order they were
+     added in. So `shards()`, `primaries()`, `all_transaction_managers()` and the answers of a
+     read across shards come in shard order. Pinned by `registry::tests` (MEXICO added first,
+     GLOBAL listed first).
+   - **Reading a payload is stricter than Jackson**: `{"note":5}` into a `String` field, a
+     duplicate `note` key and a missing `note` key are each refused, where Java reads the text
+     "5", keeps the last key and leaves null (ekbatan-py's behaviour-parity G rows 80, 83, 84).
+     Shown by `java_shapes::a_payload_jackson_would_bend_is_refused`. Kept: each is a mistake on
+     the writing side (Java never writes two keys; a number in a text field means the two sides
+     declared different types), and a handler whose event can't be read fails that call, with
+     the field named, instead of running on a guess. A key the struct doesn't declare is passed
+     over, as Java's (row 79).
+   - **`find_by_id` takes the model's own id type** (`&IdOf<Self>`), where Java's `findById`
+     takes the plain database id. Kept: the compiler refuses a wallet's id given to the order
+     repository; the id still turns into the same UUID column value.
+   - **`validate()` stays optional in Rust, and is the one item told to the user**: ekbatan-py
+     makes every model and entity define `validate()` (the user's call, EKB-0497, 2026-10-23),
+     while Java has no such method and Rust has `#[model(..., validate = path)]`, run by
+     `build()`. Making it mandatory would put `validate = ...` on every model of every example
+     and user; that is the user's call for Rust as it was for Python, so nothing changed.

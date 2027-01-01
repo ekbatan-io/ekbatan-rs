@@ -532,10 +532,10 @@ name, in quotes (`'baseline_on_migrate'`).
 | `.sql_migration_prefix`, `.repeatable_sql_migration_prefix`, `.baseline_migration_prefix` | `sqlMigrationPrefix`, `repeatableSqlMigrationPrefix`, `baselineMigrationPrefix` | `V`, `R`, `B` |
 | `.sql_migration_separator`, `.sql_migration_suffixes` | `sqlMigrationSeparator`, `sqlMigrationSuffixes` | `__`, `.sql` |
 | `.installed_by("...")` | `installedBy` | the database user |
-| `.create_schemas(false)` | `createSchemas` | true |
+| `.create_schemas(true)` | `createSchemas` | false (Flyway's: true) |
 | `.fail_on_missing_locations(true)` | `failOnMissingLocations` | false |
 | `.output_query_results(false)` | `outputQueryResults` | true |
-| `.lock_retry_count(n)` | `lockRetryCount` (PostgreSQL) | 50 |
+| `.lock_retry_count(n)` | `lockRetryCount` (PostgreSQL) | -1, no limit (Flyway's: 50) |
 | `.postgresql_transactional_lock(false)` | `postgresql.transactional.lock` | true |
 
 A value Flyway can't read - a `target`, an `ignore_migration_patterns` entry or a
@@ -551,15 +551,21 @@ PostgreSQL's current schema (the first one on the `search_path` that exists), th
 a MySQL or MariaDB URL, or SQLite's `main`, the file. With none - an empty `search_path`, a URL
 naming no database - every command fails once connected, with Flyway's error.
 
+A schema the `search_path` names that doesn't exist is not created, where Flyway creates it:
+`migrate()` and `baseline()` log Flyway's warning ("The configuration option 'create_schemas' is
+false. ...") and stop with the database's own error (`schema "app" does not exist`). Whoever owns
+the database creates the schema; `.create_schemas(true)` gives Flyway's behaviour back.
+
 ## Several processes at once
 
 Several replicas starting together is safe. Each database is locked while a file is applied, with
 Flyway's lock, so one process migrates and the others wait, then find nothing left to do:
 
 - **PostgreSQL**: an advisory lock held by a transaction (`pg_try_advisory_xact_lock`), keyed by
-  the history table's name as Flyway keys it. It is tried every second; after 50 more tries
-  (`.lock_retry_count(n)`, `-1` for no limit) the run fails. With
-  `.postgresql_transactional_lock(false)` it is a session lock instead.
+  the history table's name as Flyway keys it. It is tried every second, as long as it takes, as
+  on the other databases. Flyway gives up after 50 more tries there; `.lock_retry_count(50)` does
+  the same, and the run fails. With `.postgresql_transactional_lock(false)` it is a session lock
+  instead.
 - **MySQL and MariaDB**: `GET_LOCK('Flyway-<number>', 10)`, the name made from the history table's
   name as Flyway makes it, asked again until it is taken.
 - **SQLite**: Flyway takes no lock there. This migrator takes the file's write lock

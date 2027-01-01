@@ -300,7 +300,8 @@ Every one of them:
 - **skips soft-deleted rows**: `state <> 'DELETED'` is added for you;
 - **reads the primary**, never a replica;
 - **reads by id on the id's shard**, through the sharding strategy;
-- **reads by condition on every shard, one after the other**, and puts the answers together.
+- **reads by condition on every shard at the same time**, and puts the answers together in
+  shard order.
   Under `NoSharding`, "every shard" is the default shard only;
 - **runs on its own**, outside any transaction.
 

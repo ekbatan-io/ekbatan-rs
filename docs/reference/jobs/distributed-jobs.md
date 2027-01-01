@@ -292,8 +292,8 @@ An async job is cancelled at its next `.await`. A blocking job cannot be cancell
 its end.
 
 **Nothing stops the registry for you.** There is no signal handling: call `stop()` from your own
-shutdown path. The examples do it after Ctrl-C (and SIGTERM in the worker): running jobs finish,
-then the pools close.
+shutdown path. The examples do it after Ctrl-C or SIGTERM, whichever comes first: running jobs
+finish, then the pools close.
 
 **A panic is a failed run.** A panic in `execute()` is logged and recorded as a failed run
 (`consecutive_failures` goes up), the row is released, and the job runs again at its next slot.

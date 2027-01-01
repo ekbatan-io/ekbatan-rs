@@ -182,7 +182,8 @@ The jobs' own builder methods, if you do not go through the config:
 | | `.clock(c)` |
 
 The name is the job's row in `scheduled_tasks`. `.handler_timeout(d)` returns a `Result`: zero
-is refused.
+is refused. A zero delay, size, cap or window is refused when the job registry takes the job, with
+a message such as `batch_size must be positive`.
 
 ## Configuration
 

@@ -267,8 +267,9 @@ The example's test checks each row landed only where its id says.
 - **`get_by_id`, `find_by_id`, `exists_by_id`** read the shard from the id and ask one
   database.
 - **`find_all`, `find_all_where`, `count_where`, `find_one_where`** have no id to read, so they
-  **ask every shard**, one after another, and add up the answers. On two shards you will not
-  notice; on many, it is the first thing you would feel.
+  **ask every shard** at the same time, and put the answers together in shard order. Each read
+  still takes one connection on every shard, so on many shards it costs more than a read by
+  id.
 - **Your own queries** pick their databases themselves. `readonly_dbs()` gives every shard's
   replica (or its primary, when it has no `secondary_config`), and `load` on it asks them
   **all at the same time**:
