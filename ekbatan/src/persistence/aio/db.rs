@@ -1,13 +1,14 @@
 //! `AsyncDb` and `AsyncDbs`: where Diesel queries run, waited on with `.await`. `blocking::Db` is
 //! the blocking twin.
 //!
-//! A query here owns its values (`String`, not `&str`): Rust can't yet prove a borrowed one safe
-//! to carry in the `Send` futures these return.
+//! A query may use values the caller lends: `wallets::currency.eq(currency)` with
+//! `currency: &str`. Each query method returns a boxed future, as Rust can't yet prove an unboxed
+//! one `Send` when its query borrows, and a spawned task or a web handler needs `Send`.
 
 use diesel::result::{DatabaseErrorKind, OptionalExtension};
 use diesel_async::RunQueryDsl;
 use diesel_async::methods::{ExecuteDsl, LoadQuery};
-use futures_util::future::try_join_all;
+use futures_util::future::{BoxFuture, try_join_all};
 
 use crate::persistence::connection::mark_broken;
 use crate::persistence::{DEFAULT_EVENTLOG_SCHEMA, DieselPool};
@@ -81,84 +82,95 @@ impl<'a> AsyncDb<'a> {
     }
 
     /// Every row a query gives back.
-    pub async fn load<R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
+    pub fn load<'f, 'q: 'f, R, Q>(&'f mut self, query: Q) -> BoxFuture<'f, Result<Vec<R>, Error>>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
-        match &mut self.target {
-            Target::Pool(pool) => {
-                let mut connection = pool.get().await?;
-                let result = query.load(&mut *connection).await.map_err(Error::from);
-                discard_if_lost(&mut connection, result)
+        Box::pin(async move {
+            match &mut self.target {
+                Target::Pool(pool) => {
+                    let mut connection = pool.get().await?;
+                    let result = query.load(&mut *connection).await.map_err(Error::from);
+                    discard_if_lost(&mut connection, result)
+                }
+                Target::Connection(connection) => {
+                    let result = query.load(&mut **connection).await.map_err(Error::from);
+                    discard_if_lost(connection, result)
+                }
             }
-            Target::Connection(connection) => {
-                let result = query.load(&mut **connection).await.map_err(Error::from);
-                discard_if_lost(connection, result)
-            }
-        }
+        })
     }
 
     /// The one row a query gives back; none is `Error::Database(NotFound)`.
-    pub async fn get_result<R, Q>(&mut self, query: Q) -> Result<R, Error>
+    pub fn get_result<'f, 'q: 'f, R, Q>(&'f mut self, query: Q) -> BoxFuture<'f, Result<R, Error>>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
-        match &mut self.target {
-            Target::Pool(pool) => {
-                let mut connection = pool.get().await?;
-                let result = query
-                    .get_result(&mut *connection)
-                    .await
-                    .map_err(Error::from);
-                discard_if_lost(&mut connection, result)
+        Box::pin(async move {
+            match &mut self.target {
+                Target::Pool(pool) => {
+                    let mut connection = pool.get().await?;
+                    let result = query
+                        .get_result(&mut *connection)
+                        .await
+                        .map_err(Error::from);
+                    discard_if_lost(&mut connection, result)
+                }
+                Target::Connection(connection) => {
+                    let result = query
+                        .get_result(&mut **connection)
+                        .await
+                        .map_err(Error::from);
+                    discard_if_lost(connection, result)
+                }
             }
-            Target::Connection(connection) => {
-                let result = query
-                    .get_result(&mut **connection)
-                    .await
-                    .map_err(Error::from);
-                discard_if_lost(connection, result)
-            }
-        }
+        })
     }
 
     /// The first row a query gives back, if any.
-    pub async fn get_optional<R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
+    pub fn get_optional<'f, 'q: 'f, R, Q>(
+        &'f mut self,
+        query: Q,
+    ) -> BoxFuture<'f, Result<Option<R>, Error>>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
-        match &mut self.target {
-            Target::Pool(pool) => {
-                let mut connection = pool.get().await?;
-                let result = query.get_result(&mut *connection).await.optional();
-                discard_if_lost(&mut connection, result.map_err(Error::from))
+        Box::pin(async move {
+            match &mut self.target {
+                Target::Pool(pool) => {
+                    let mut connection = pool.get().await?;
+                    let result = query.get_result(&mut *connection).await.optional();
+                    discard_if_lost(&mut connection, result.map_err(Error::from))
+                }
+                Target::Connection(connection) => {
+                    let result = query.get_result(&mut **connection).await.optional();
+                    discard_if_lost(connection, result.map_err(Error::from))
+                }
             }
-            Target::Connection(connection) => {
-                let result = query.get_result(&mut **connection).await.optional();
-                discard_if_lost(connection, result.map_err(Error::from))
-            }
-        }
+        })
     }
 
     /// INSERT, UPDATE or DELETE. Returns how many rows it changed.
-    pub async fn execute<Q>(&mut self, query: Q) -> Result<usize, Error>
+    pub fn execute<'f, Q>(&'f mut self, query: Q) -> BoxFuture<'f, Result<usize, Error>>
     where
-        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'f,
     {
-        match &mut self.target {
-            Target::Pool(pool) => {
-                let mut connection = pool.get().await?;
-                let result = query.execute(&mut *connection).await.map_err(Error::from);
-                discard_if_lost(&mut connection, result)
+        Box::pin(async move {
+            match &mut self.target {
+                Target::Pool(pool) => {
+                    let mut connection = pool.get().await?;
+                    let result = query.execute(&mut *connection).await.map_err(Error::from);
+                    discard_if_lost(&mut connection, result)
+                }
+                Target::Connection(connection) => {
+                    let result = query.execute(&mut **connection).await.map_err(Error::from);
+                    discard_if_lost(connection, result)
+                }
             }
-            Target::Connection(connection) => {
-                let result = query.execute(&mut **connection).await.map_err(Error::from);
-                discard_if_lost(connection, result)
-            }
-        }
+        })
     }
 }
 
@@ -205,38 +217,36 @@ pub struct AsyncDbs<'a>(pub Vec<AsyncDb<'a>>);
 
 impl<'a> AsyncDbs<'a> {
     /// Runs `query` on every shard at the same time and returns all the rows.
-    pub async fn load<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub fn load<'f, 'q: 'f, R, Q>(self, query: Q) -> BoxFuture<'f, Result<Vec<R>, Error>>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R>
-            + RunQueryDsl<AnyConnection>
-            + Clone
-            + Send
-            + 'static,
+        'a: 'f,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
         R: Send + 'static,
     {
-        let per_shard = try_join_all(self.0.into_iter().map(|mut db| {
-            let query = query.clone();
-            async move { db.load(query).await }
-        }))
-        .await?;
-        Ok(per_shard.into_iter().flatten().collect())
+        Box::pin(async move {
+            let per_shard = try_join_all(self.0.into_iter().map(|mut db| {
+                let query = query.clone();
+                async move { db.load(query).await }
+            }))
+            .await?;
+            Ok(per_shard.into_iter().flatten().collect())
+        })
     }
 
     /// Runs `query` on every shard at the same time: one row per shard, such as a count.
-    pub async fn get_results<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub fn get_results<'f, 'q: 'f, R, Q>(self, query: Q) -> BoxFuture<'f, Result<Vec<R>, Error>>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R>
-            + RunQueryDsl<AnyConnection>
-            + Clone
-            + Send
-            + 'static,
+        'a: 'f,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
         R: Send + 'static,
     {
-        try_join_all(self.0.into_iter().map(|mut db| {
-            let query = query.clone();
-            async move { db.get_result(query).await }
-        }))
-        .await
+        Box::pin(async move {
+            try_join_all(self.0.into_iter().map(|mut db| {
+                let query = query.clone();
+                async move { db.get_result(query).await }
+            }))
+            .await
+        })
     }
 
     pub fn into_vec(self) -> Vec<AsyncDb<'a>> {

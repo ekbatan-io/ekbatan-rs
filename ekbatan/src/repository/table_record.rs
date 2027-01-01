@@ -13,9 +13,10 @@ use crate::aio::AsyncDb;
 use crate::{Error, MultiBackend};
 
 /// A condition for the ready-made `*_where` methods: a Diesel expression typed against the table
-/// `T` (`wallets::balance.ge(amount)`). It is cloned for each shard it runs on, so its values are
-/// owned (`String`, not `&str`). It is a plain (non-null) boolean: a comparison with a nullable
-/// column becomes one with `.assume_not_null()` or an `IS NOT NULL` beside it.
+/// `T` (`wallets::balance.ge(amount)`). It is cloned for each shard it runs on, and its values may
+/// be lent (`wallets::currency.eq(currency)` with `currency: &str`). It is a plain (non-null)
+/// boolean: a comparison with a nullable column becomes one with `.assume_not_null()` or an
+/// `IS NOT NULL` beside it.
 pub trait Condition<T>:
     diesel::Expression<SqlType = diesel::sql_types::Bool>
     + diesel::AppearsOnTable<T>
@@ -25,7 +26,6 @@ pub trait Condition<T>:
     + Clone
     + Send
     + Sync
-    + 'static
 {
 }
 
@@ -38,7 +38,6 @@ impl<T, E> Condition<T> for E where
         + Clone
         + Send
         + Sync
-        + 'static
 {
 }
 

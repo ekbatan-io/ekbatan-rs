@@ -1,4 +1,5 @@
-//! `Db` and `Dbs`: queries that wait for their rows. `aio::AsyncDb` is the async twin.
+//! `Db` and `Dbs`: queries that wait for their rows. `aio::AsyncDb` is the async twin. A query
+//! may use values the caller lends, as there.
 
 use diesel_async::RunQueryDsl;
 use diesel_async::methods::{ExecuteDsl, LoadQuery};
@@ -42,27 +43,27 @@ impl<'a> Db<'a> {
     }
 
     /// Every row a query gives back.
-    pub fn load<R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
+    pub fn load<'q, R, Q>(&mut self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
         block_on(self.0.load(query))
     }
 
     /// The one row a query gives back; none is `Error::Database(NotFound)`.
-    pub fn get_result<R, Q>(&mut self, query: Q) -> Result<R, Error>
+    pub fn get_result<'q, R, Q>(&mut self, query: Q) -> Result<R, Error>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
         block_on(self.0.get_result(query))
     }
 
     /// The first row a query gives back, if any.
-    pub fn get_optional<R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
+    pub fn get_optional<'q, R, Q>(&mut self, query: Q) -> Result<Option<R>, Error>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Send + 'q,
         R: Send + 'static,
     {
         block_on(self.0.get_optional(query))
@@ -71,7 +72,7 @@ impl<'a> Db<'a> {
     /// INSERT, UPDATE or DELETE. Returns how many rows it changed.
     pub fn execute<Q>(&mut self, query: Q) -> Result<usize, Error>
     where
-        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send + 'static,
+        Q: ExecuteDsl<AnyConnection> + RunQueryDsl<AnyConnection> + Send,
     {
         block_on(self.0.execute(query))
     }
@@ -93,26 +94,18 @@ impl<'a> Dbs<'a> {
     }
 
     /// Runs `query` on every shard and returns all the rows.
-    pub fn load<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub fn load<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R>
-            + RunQueryDsl<AnyConnection>
-            + Clone
-            + Send
-            + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
         R: Send + 'static,
     {
         block_on(self.0.load(query))
     }
 
     /// Runs `query` on every shard: one row per shard, such as a count.
-    pub fn get_results<R, Q>(self, query: Q) -> Result<Vec<R>, Error>
+    pub fn get_results<'q, R, Q>(self, query: Q) -> Result<Vec<R>, Error>
     where
-        Q: for<'q> LoadQuery<'q, AnyConnection, R>
-            + RunQueryDsl<AnyConnection>
-            + Clone
-            + Send
-            + 'static,
+        Q: LoadQuery<'q, AnyConnection, R> + RunQueryDsl<AnyConnection> + Clone + Send + 'q,
         R: Send + 'static,
     {
         block_on(self.0.get_results(query))
