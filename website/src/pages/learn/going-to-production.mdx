@@ -65,6 +65,38 @@ Three settings help here:
   it drains the pool. Keep it longer than your slowest normal query, or normal work shows up too.
   See [Leak detection](/reference/connecting/#leak-detection).
 
+**Cap the requests in flight.** axum sets no limit of its own: in a burst, every request waits
+for a connection, each up to `pool_timeout`, and those that get none fail only then, while more
+keep arriving. Put a cap in front, a small multiple of the request pool's size, with tower's
+`limit` and `load-shed` features. A request past the cap gets a 503 at once and never touches the
+pool:
+
+```rust
+use axum::error_handling::HandleErrorLayer;
+use axum::http::{StatusCode, header};
+use tower::limit::GlobalConcurrencyLimitLayer;
+use tower::load_shed::LoadShedLayer;
+use tower::{BoxError, ServiceBuilder};
+
+// Past 50 requests in flight: a 503 at once, instead of a wait for the pool.
+let router = router.layer(
+    ServiceBuilder::new()
+        .layer(HandleErrorLayer::new(|_: BoxError| async {
+            (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")])
+        }))
+        .layer(LoadShedLayer::new())
+        .layer(GlobalConcurrencyLimitLayer::new(50)),
+);
+```
+
+Use `GlobalConcurrencyLimitLayer`, not `ConcurrencyLimitLayer`: axum puts a layer on each route
+on its own, and only the global one keeps one count for all of them. Without `LoadShedLayer`, a
+request past the cap waits for a place instead of being refused. Measured on all four databases
+(`wallet-example/tests/request_cap.rs`: a pool of 2 kept busy, 10 requests at once over two
+routes, `pool_timeout` 2 seconds): with no cap all 10 waited the 2 seconds and then failed; with a
+cap of 4, 6 were refused at once and 4 waited. With `ConcurrencyLimitLayer` in its place, none was
+refused.
+
 Every copy also runs the job scheduler. That is fine, and it is the point: each job runs once
 per slot across all copies, whichever claims it first. If you would rather not have every web
 server run jobs, start the `JobRegistry` only in a separate worker process, like
