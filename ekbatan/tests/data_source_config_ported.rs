@@ -14,7 +14,11 @@
 
 use std::time::Duration;
 
-use ekbatan::{DataSourceConfig, Dialect, EkbatanConfig, Error, ShardIdentifier};
+use diesel::sql_types::Integer;
+use ekbatan::aio::AsyncTransactionManager;
+use ekbatan::{
+    ConnectionProvider, DataSourceConfig, Dialect, EkbatanConfig, Error, ShardIdentifier,
+};
 use serde_json::{Map, Value, json};
 
 /// Java's `valid()`: a PostgreSQL URL with a login, the rest left out.
@@ -156,11 +160,46 @@ fn should_accept_a_pool_timeout_from_hikaris_floor_up() {
 }
 
 /// Differs in where the default lives: Java's config holds 30000 ms when left out; Rust's holds
-/// none, and the pool applies 30 seconds when it is built (`persistence/connect.rs`).
-#[test]
-fn a_pool_timeout_left_out_is_ekbatans_own_30_seconds() {
+/// none, and the pool waits 30 seconds: a SQLite pool of one, its connection held by a
+/// transaction, fails the next statement after 30 seconds, naming the setting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pool_timeout_left_out_is_ekbatans_own_30_seconds() {
     assert_eq!(valid().pool_timeout, None);
     assert_eq!(from_file(json!({})).unwrap().pool_timeout, None);
+
+    let file = std::env::temp_dir().join(format!(
+        "ekbatan-pool-timeout-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let config = DataSourceConfig::new(Dialect::Sqlite, format!("sqlite://{}", file.display()), 1);
+    assert_eq!(config.pool_timeout, None);
+    let provider = ConnectionProvider::from_config(&config).unwrap();
+    let manager = AsyncTransactionManager::new(ShardIdentifier::DEFAULT, provider.clone(), None);
+    let held = manager.begin().await.unwrap();
+    let started = std::time::Instant::now();
+    let starved = provider
+        .db()
+        .get_result::<i32, _>(diesel::select(diesel::dsl::sql::<Integer>("1")))
+        .await;
+    let waited = started.elapsed();
+    drop(held);
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", file.display()));
+    }
+    let message = starved.unwrap_err().to_string();
+    assert!(
+        message
+            .ends_with("timed out waiting for a connection from the pool after 30s (pool_timeout)"),
+        "{message}"
+    );
+    assert!(
+        waited >= Duration::from_secs(29) && waited < Duration::from_secs(40),
+        "{waited:?}"
+    );
 }
 
 /// Java's three values: 0 in code, the negative two from a file. Java's message ends "write a
