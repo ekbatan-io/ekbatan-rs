@@ -73,7 +73,7 @@ Outside an action:
 | `ekbatan.shard.member` | int | transaction | the shard's member |
 | `db.operation.name` | string | repository | `BATCH_INSERT` or `BATCH_UPDATE` |
 | `ekbatan.entity.type` | string | repository | the model or entity's type name: `Wallet` |
-| `ekbatan.batch.size` | int | repository | rows in the statement |
+| `ekbatan.batch.size` | int | repository | the rows the call writes, in one statement or several |
 | `ekbatan.event.count` | int | event.persist | events written on this shard |
 
 `db.operation.name` is OpenTelemetry's standard attribute name, with the framework's own values.
@@ -92,9 +92,10 @@ also gets:
 | `ekbatan.shard.committed_shards` | the shards already committed, which won't roll back, as `group/member`: `[0/0]` |
 | `ekbatan.shard.failed_shard` | the shard that failed |
 
-The same facts are logged at ERROR, on a line starting `CRITICAL:`. They are set only when a
-shard's write or commit returns an error; see
-[ActionExecutor](/reference/action-executor/#cross-shard) for what that misses.
+The same facts are logged at ERROR, on a line starting `CRITICAL:`. Both happen too when the
+call panics or is dropped after a shard committed; see
+[ActionExecutor](/reference/action-executor/#cross-shard) for a shard whose `COMMIT` was on its
+way.
 
 ### The instrumentation scope
 
@@ -180,8 +181,8 @@ the `task` attribute. The names are db-scheduler's.
 | --- | --- | --- | --- |
 | `dbscheduler_task_completions` | counter | - | `task`, `result` (`ok` / `failed`) |
 | `dbscheduler_task_duration` | histogram | `s` | `task` |
-| `dbscheduler_task_last_run_duration` | gauge | seconds | `task` |
-| `dbscheduler_task_last_run_timestamp_seconds` | gauge | seconds since 1970 | `task` |
+| `dbscheduler_task_last_run_duration` | gauge | none (the value is in seconds) | `task` |
+| `dbscheduler_task_last_run_timestamp_seconds` | gauge | none (seconds since 1970) | `task` |
 
 They are on with nothing to set. They are made when a registry's first run finishes, from the
 meter provider installed by then, so install yours before starting the jobs. To have them
@@ -222,8 +223,9 @@ Java names an exception's class, a line names the error's kind (`StaleRecord`, `
 `Action`): `WalletDepositMoneyAction failed: StaleRecord: wallets 0193... is no longer at
 version 3`.
 
-The libraries underneath log under their own names: `mysql_async` through `tracing`, and
-`tokio_postgres` through the `log` crate (seen only with a `log` bridge such as `tracing-log`).
+The libraries underneath log under their own names: `tokio_postgres` through the `log` crate
+(seen only with a `log` bridge such as `tracing-log`). `mysql_async` logs nothing: Ekbatan builds
+it without its `tracing` feature.
 The migrator logs Flyway's lines under `ekbatan::migration`, a database's notices and warnings
 among them (`DB: ...`).
 

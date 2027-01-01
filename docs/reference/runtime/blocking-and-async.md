@@ -18,7 +18,7 @@ with `Async`.
 | `Db`, `Dbs` | `AsyncDb`, `AsyncDbs` | where statements run: one shard, every shard |
 | `Transaction` | `AsyncTransaction` | a connection with a transaction open on it |
 | `TransactionManager` (crate root) | `AsyncTransactionManager` | one shard's transactions: `begin`, `in_transaction` |
-| `DatabaseRegistry`, `DatabaseRegistryBuilder` (crate root) | `AsyncDatabaseRegistry`, `AsyncDatabaseRegistryBuilder` | every shard's pools: `primary`, `secondary`, `primaries`, `secondaries`, `close` |
+| `DatabaseRegistry` (crate root), `DatabaseRegistryBuilder` (`ekbatan::persistence`) | `AsyncDatabaseRegistry`, `AsyncDatabaseRegistryBuilder` | every shard's pools: `primary`, `secondary`, `primaries`, `secondaries`, `close` |
 | `DistributedJob` | `AsyncDistributedJob` | a [background job](/reference/jobs/distributed-jobs/) |
 | `EventHandler` | `AsyncEventHandler` | a [local event handler](/reference/events/local-event-handler/) |
 | `KeyedLockProvider`, `Lease` | `AsyncKeyedLockProvider`, `AsyncLease` | a [keyed lock](/reference/keyed-locks/) |
@@ -87,8 +87,8 @@ let applied = block_on(
 )?;
 ```
 
-Calls with no blocking twin: migrations (`Migrator::migrate`), `JobRegistryBuilder::build`,
-`JobRegistry::start` and `stop`,
+Calls with no blocking twin: migrations (`Migrator::migrate`), `JobRegistryBuilder::build` and
+`build_manual`, the job registries' `start` and `stop`,
 `ConnectionProvider::acquire` and `close`, the event log's `EventEntityRepository` and the
 notification repository's functions, and the event jobs' `drain_one_round`. None of them is on
 the path of a request.
@@ -97,8 +97,9 @@ the path of a request.
 blocking API's runtime. A pool built inside your own runtime lives there. A pool's housekeeping
 (closing idle connections, keeping `minimum_idle` ones open) runs on the runtime it was built in,
 so build the pools a blocking app uses before any runtime exists, as the blocking examples do,
-or inside one that lives as long as the app. A pool whose runtime was dropped still answers, but
-its housekeeping has stopped.
+or inside one that lives as long as the app. A pool whose runtime was dropped has lost its
+housekeeping. If that runtime was dropped while the pool was still opening its `minimum_idle`
+connections, the pool doesn't answer at all: each call waits `pool_timeout` and fails.
 
 ## Don't call the blocking API from async code
 
@@ -106,8 +107,9 @@ The blocking API waits by blocking its thread. Called from inside an `async fn`:
 
 - on a **current-thread** runtime it **panics**. That includes plain `#[tokio::test]` and
   `#[tokio::main(flavor = "current_thread")]`;
-- on a **multi-thread** runtime it blocks that worker thread while it waits, and the tasks
-  queued there wait too.
+- on a **multi-thread** runtime it holds up its own task while it waits, and whatever that task
+  joins or selects. The runtime's other tasks go on: `block_in_place` hands them to another
+  thread first.
 
 This is the same rule as `reqwest::blocking`. On a current-thread runtime the panic says so and
 names the fix: "ekbatan's blocking API was called on a single-threaded tokio runtime ...".
