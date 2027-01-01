@@ -3332,8 +3332,10 @@ and writes and reads back a value of every type, name and shape through the gene
    `FLOAT8` `f64`, `MEDIUMBLOB` bytes, `MONEY` or no type `String`), as SQLite itself reads a
    declared type. `DECIMAL` without `COLLATE decimal` still stops the build, as before.
 4. **Table modules are snake case now** (`"Order Items"` `order_items`, `OrderItems`
-   `order_items`, `2fa` `_2fa`, `type` `r#type`), with Python's rule for repeats (`Wallets`
-   beside `wallets`: `wallets_2`, `Wallets2Record`), as columns already were. Breaking for an app
+   `order_items`, `2fa` `_2fa`, `type` `r#type`), and a repeat numbered (`Wallets` beside
+   `wallets`: `wallets_2`, `Wallets2Record`), as columns already were. Here Rust differs from
+   Python: ekbatan-py's schemagen refuses that pair ("wallets and Wallets would both be exported
+   as WALLETS; exclude one with `excludes`", run on PostgreSQL 17, 2027-01-01). Breaking for an app
    with a table whose name isn't snake case: its code says `OrderItems::table` today and
    `order_items::table` after (such a module drew rustc's `non_snake_case` warning before). Not
    taken: keeping a name that is already a valid identifier as it is, which leaves `Wallets` and
