@@ -62,7 +62,7 @@ impl ToSql<DbUuidSql, Mysql> for DbUuid {
 
 impl FromSql<DbUuidSql, Mysql> for DbUuid {
     fn from_sql(value: MysqlValue<'_>) -> deserialize::Result<Self> {
-        Ok(DbUuid(Uuid::try_parse_ascii(value.as_bytes())?))
+        text_or_bytes(value.as_bytes())
     }
 }
 
@@ -75,8 +75,17 @@ impl ToSql<DbUuidSql, Mariadb> for DbUuid {
 
 impl FromSql<DbUuidSql, Mariadb> for DbUuid {
     fn from_sql(value: MariadbValue<'_>) -> deserialize::Result<Self> {
-        Ok(DbUuid(Uuid::try_parse_ascii(value.as_bytes())?))
+        text_or_bytes(value.as_bytes())
     }
+}
+
+/// A UUID as MySQL or MariaDB sends it: its text (`CHAR(36)`, MariaDB's `UUID`), or its 16 raw
+/// bytes (`BINARY(16)`), which no UUID's text is as short as.
+fn text_or_bytes(bytes: &[u8]) -> deserialize::Result<DbUuid> {
+    Ok(DbUuid(match bytes.len() {
+        16 => Uuid::from_slice(bytes)?,
+        _ => Uuid::try_parse_ascii(bytes)?,
+    }))
 }
 
 impl ToSql<DbUuidSql, Sqlite> for DbUuid {

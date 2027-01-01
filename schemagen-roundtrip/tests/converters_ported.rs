@@ -263,15 +263,11 @@ async fn from_converts_bytes_to_uuid(provider: &ConnectionProvider) {
         ),
     )
     .await;
-    // Differs: the 16 bytes are refused, where Java reads the UUID.
-    let refused = binary_uid(provider, 1).await.unwrap_err();
+    // docs/reference/multi-database.md: "`DbUuid` reads text, MariaDB's own `UUID` type, and
+    // 16 raw bytes".
     assert_eq!(
-        refused.to_string(),
-        "database error: Error deserializing field 'uid'"
-    );
-    assert!(
-        format!("{refused:?}").contains("failed to parse a UUID"),
-        "{refused:?}"
+        binary_uid(provider, 1).await.unwrap(),
+        Some(DbUuid(Uuid::parse_str(WELL_KNOWN).unwrap()))
     );
 }
 
