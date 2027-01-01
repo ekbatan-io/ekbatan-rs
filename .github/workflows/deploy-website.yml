@@ -50,8 +50,10 @@ jobs:
       # weren't built.
       - run: npm run check
         working-directory: website
-      # Every Learn and Reference page has its docs/ twin.
+      # Every Learn and Reference page has its docs/ twin, and the two say the same.
       - run: python3 website/scripts/check-twins.py
+      # Every link in docs/ names a docs page, a heading or a file that exists.
+      - run: python3 website/scripts/check-docs-links.py
       - uses: actions/upload-pages-artifact@v5
         with:
           path: website/dist
