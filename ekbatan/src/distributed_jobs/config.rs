@@ -33,8 +33,16 @@ impl JobsConfig {
             .as_object()
             .ok_or_else(|| Error::Config("ekbatan.jobs must be a map".to_owned()))?;
         let mut config = JobsConfig::default();
+        // One key in two spellings is refused, as everywhere in the file.
+        let mut seen: Vec<(String, &str)> = Vec::new();
         for (key, value) in map {
             let name = canonical_key(key);
+            if let Some((_, other)) = seen.iter().find(|(seen, _)| *seen == name) {
+                return Err(Error::Config(format!(
+                    "ekbatan.jobs: '{other}' and '{key}' are one key, written twice; keep one"
+                )));
+            }
+            seen.push((name.clone(), key));
             if name == "schema" {
                 config.schema = schema_from_value(value)?;
                 continue;

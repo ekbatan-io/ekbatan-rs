@@ -33,7 +33,16 @@ impl LocalEventHandlerConfig {
             .as_object()
             .ok_or_else(|| Error::Config(format!("{root} must be a map")))?;
         let mut config = LocalEventHandlerConfig::default();
+        // One key in two spellings is refused, as everywhere in the file.
+        let mut seen: Vec<(String, &str)> = Vec::new();
         for (key, value) in map {
+            let name = canonical_key(key);
+            if let Some((_, other)) = seen.iter().find(|(seen, _)| *seen == name) {
+                return Err(Error::Config(format!(
+                    "{root}: '{other}' and '{key}' are one key, written twice; keep one"
+                )));
+            }
+            seen.push((name, key));
             let path = format!("{root}.{}", snake_key(key));
             let duration = || -> Result<Duration, Error> {
                 value

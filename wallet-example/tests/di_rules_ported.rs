@@ -1421,3 +1421,30 @@ mod key_spelling_in_a_real_file {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------- Rust's own
+
+/// One key written twice, in two spellings, inside the jobs or the event handler's section, is
+/// refused when the app reads the section, as everywhere else in the file
+/// (docs/reference/config-files.md, "Key spellings"), rather than one of the two winning without a
+/// word. Found beside Java's `explicit_spelling_wins_over_alias`.
+#[test]
+fn a_jobs_or_event_handler_key_written_twice_is_refused() {
+    let shown = message(jobs_section(
+        json!({ "polling-interval": "PT1S", "pollingInterval": "PT9S" }),
+    ));
+    assert_eq!(
+        shown,
+        "invalid configuration: ekbatan.jobs: 'polling-interval' and 'pollingInterval' are one \
+         key, written twice; keep one"
+    );
+    let shown = message(handler_section(
+        "local-event-handler",
+        json!({ "fanout_poll_delay": "PT1S", "fanoutPollDelay": "PT9S" }),
+    ));
+    assert_eq!(
+        shown,
+        "invalid configuration: ekbatan.local_event_handler: 'fanoutPollDelay' and \
+         'fanout_poll_delay' are one key, written twice; keep one"
+    );
+}
