@@ -250,3 +250,26 @@ fn should_still_build_with_defaults_untouched() {
     assert_eq!(config.max_lifetime, None);
     assert_eq!(config.leak_detection_threshold, None);
 }
+
+// ---- found on the way
+
+/// A pool size or idle minimum past `u32` in a config file was cut to its low 32 bits:
+/// 4294967297 read as a pool of 1, 4294967306 as 10, and 4294967296 was refused for being under
+/// 1. Java's Jackson refuses a number past an `int`. Now refused, naming the key and the range.
+#[test]
+fn a_pool_size_past_32_bits_is_refused_not_cut_down() {
+    for size in [4_294_967_296u64, 4_294_967_297, 4_294_967_306] {
+        assert_eq!(
+            refused_in_file(json!({ "maximumPoolSize": size })),
+            format!("{AT}.maximum_pool_size must be between 0 and 4294967295"),
+            "{size}"
+        );
+        assert_eq!(
+            refused_in_file(json!({ "minimumIdle": size })),
+            format!("{AT}.minimum_idle must be between 0 and 4294967295"),
+            "{size}"
+        );
+    }
+    let largest = from_file(json!({ "maximumPoolSize": 4_294_967_295u64 })).unwrap();
+    assert_eq!(largest.maximum_pool_size, u32::MAX);
+}

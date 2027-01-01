@@ -399,6 +399,14 @@ impl Reader<'_> {
         Ok(number as u8)
     }
 
+    /// A count of connections: a number past a `u32` is refused, not cut to its low 32 bits
+    /// (4294967297 would be a pool of 1).
+    fn count(&self, value: &Value, path: &str) -> Result<u32, Error> {
+        let number = self.whole_number(value, path)?;
+        u32::try_from(number)
+            .map_err(|_| Error::Config(format!("{path} must be between 0 and {}", u32::MAX)))
+    }
+
     /// A datasource's duration, ISO-8601 text as every Ekbatan duration (`PT30S`, `PT10M`), read
     /// exactly as Java's `Duration.parse` reads it (`parse_iso_duration`). A number is refused,
     /// never read in some unit. The older ones were whole milliseconds until 2026-12-15, so the
@@ -694,7 +702,7 @@ impl Reader<'_> {
             None => return Err(Error::Config(format!("{path}.url is required"))),
         };
         let maximum_pool_size = match get(map, "maximumPoolSize") {
-            Some(size) => self.whole_number(size, &format!("{path}.maximum_pool_size"))? as u32,
+            Some(size) => self.count(size, &format!("{path}.maximum_pool_size"))?,
             None => 10,
         };
         let at = |e: Error| Error::Config(format!("{path}.url: {}", message(e)));
@@ -706,8 +714,7 @@ impl Reader<'_> {
             config.password = Some(self.text(password, &format!("{path}.password"))?);
         }
         if let Some(minimum) = get(map, "minimumIdle") {
-            config.minimum_idle =
-                Some(self.whole_number(minimum, &format!("{path}.minimum_idle"))? as u32);
+            config.minimum_idle = Some(self.count(minimum, &format!("{path}.minimum_idle"))?);
         }
         if let Some(idle) = get(map, "idleTimeout") {
             config.idle_timeout = Some(self.duration(
