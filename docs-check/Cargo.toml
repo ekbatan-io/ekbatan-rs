@@ -1,0 +1,26 @@
+[package]
+name = "docs-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The check that the docs' Rust code is real (tests/docs_code.rs): every ```rust block in
+# docs/learn and docs/reference parses, and each `ekbatan::`, `ekbatan_test_support::`,
+# `ekbatan_action_event::` and `ekbatan_schemagen::` path in one names something these crates
+# have, with the features the docs use. The lib is empty except in the test's own compile.
+[dependencies]
+ekbatan = { path = "../ekbatan", features = ["redis"] }
+ekbatan-action-event = { path = "../ekbatan-action-event", features = ["avro", "protobuf"] }
+ekbatan-schemagen = { path = "../ekbatan-schemagen" }
+ekbatan-test-support = { path = "../ekbatan-test-support" }
+
+[dev-dependencies]
+# The line a parse error is on.
+proc-macro2 = { workspace = true, features = ["span-locations"] }
+# The compiler's messages, as `cargo --message-format json` writes them.
+serde_json.workspace = true
+syn = { workspace = true, features = ["full"] }
+
+[lints.rust]
+# Set only by the test's own `cargo rustc` (src/lib.rs).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docs_paths)"] }

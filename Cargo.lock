@@ -1225,6 +1225,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "docs-check"
+version = "0.0.0"
+dependencies = [
+ "ekbatan",
+ "ekbatan-action-event",
+ "ekbatan-schemagen",
+ "ekbatan-test-support",
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
