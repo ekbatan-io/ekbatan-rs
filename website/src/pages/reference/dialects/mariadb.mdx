@@ -14,7 +14,7 @@ lead: "Close enough to MySQL to share a driver, and where it is not: MariaDB has
 | url | `mariadb://host:3306/db`, in code and in a config file alike; `mysql://host:3306/db` with `Dialect::MariaDb` in code; [several hosts](/reference/connecting/#several-hosts): `mariadb://db1,db2:3307/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `UUID`, native (10.7 and later); `CHAR(36) CHARACTER SET ascii` works too |
-| json | `JSON` |
+| json | `JSON`: a `LONGTEXT` with a JSON check, so numbers read back as written (MySQL's `JSON` rewrites them) |
 | timestamps | `DATETIME(6)`, holding UTC |
 | event tables | a database of their own beside yours, named after your service (`wallet_eventlog`): see [Migration order](#migration-order) |
 | `RETURNING` | on inserts, yes; on updates, no |

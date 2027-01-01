@@ -11,7 +11,7 @@ CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fully sup
 | url | `mysql://host:3306/db`, in code and in a config file alike; [several hosts](/reference/connecting/#several-hosts): `mysql://db1,db2:3307/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `CHAR(36) CHARACTER SET ascii` |
-| json | `JSON` |
+| json | `JSON`; it rewrites numbers (see [Things to know](#things-to-know)) |
 | timestamps | `DATETIME(6)`, holding UTC |
 | event tables | a database of their own beside yours, named after your service (`wallet_eventlog`): see [Migration order](#migration-order) |
 | `RETURNING` | **no** |
@@ -88,6 +88,20 @@ in 2038.
 
 **The session is in UTC.** Each connection's `time_zone` is set to `+00:00`. Leave the `timezone`
 driver setting alone, and run the server with `TZ=UTC` so `NOW()` agrees too.
+
+**MySQL's `JSON` type rewrites numbers.** It keeps a number with a fraction as a double, and
+sorts the keys by length:
+
+```text
+written:  {"amount": 120.50, "big": 12345678901234567890.123456789, "count": 7}
+read:     {"big": 1.2345678901234567e19, "count": 7, "amount": 120.5}
+```
+
+The trailing zero and every digit past about 17 are gone before any reader sees the row. Where a
+number in your own JSON must come back as written, money for one, use a text column with a JSON
+check, as the event tables do (`body LONGTEXT NOT NULL CHECK (JSON_VALID(body))`), or write the
+number as a JSON string (`"120.50"`). MariaDB's `JSON` is such a text column already. Tested
+(`wallet-example/tests/mysql_json_column.rs`).
 
 **No `RETURNING`.** An insert cannot read its own row back in one statement, so `add` gives back
 the model as you gave it, and `update` the model's next version, rather than the row as stored.
