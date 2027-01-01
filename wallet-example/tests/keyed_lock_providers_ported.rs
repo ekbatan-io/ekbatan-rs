@@ -512,7 +512,16 @@ async fn release_that_fails_closes_the_connection(db: &Db) {
     assert_logged(&key, "ERROR", "could not be released").await;
     pool_settles(&pool, 0, 0).await;
     if db.dialect == Dialect::Sqlite {
-        // No session holds SQLite's lock: closing the connection leaves the row.
+        // No session holds SQLite's lock: closing the connection leaves the row, and the log
+        // says so.
+        assert_logged(&key, "ERROR", "it stays held until its max_hold runs out").await;
+        assert!(
+            !logged_about(&key)
+                .iter()
+                .any(|l| l.contains("database frees it")),
+            "{:?}",
+            logged_about(&key)
+        );
         assert!(!db.other_can_acquire(&key).await);
     }
     // Closed: the database frees what its session held (SQLite: the row's time runs out).

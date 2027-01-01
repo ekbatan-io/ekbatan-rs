@@ -144,6 +144,11 @@ impl SqlHold {
                  answered {}); closing the connection",
                 answer.map_or_else(|| "NULL".to_owned(), |n| n.to_string())
             ),
+            // No session holds SQLite's lock: closing the connection leaves its row.
+            Err(e) if self.dialect == Dialect::Sqlite => error!(
+                "Lock '{key}' could not be released ({e}); it stays held until its max_hold runs \
+                 out"
+            ),
             Err(e) => error!(
                 "Lock '{key}' could not be released ({e}); closing its connection, so the \
                  database frees it"
