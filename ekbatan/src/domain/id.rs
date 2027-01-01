@@ -57,7 +57,7 @@ impl<M> Hash for Id<M> {
 }
 
 /// Java's order (`Id.compareTo`, `UUID.compareTo`): each 64-bit half read as a signed number, so a
-/// Java, a Python and a Rust service sort the same ids alike. See [`java_uuid_order`].
+/// Java, a Python and a Rust service sort the same ids alike. See `java_uuid_order` in this file.
 impl<M> PartialOrd for Id<M> {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))

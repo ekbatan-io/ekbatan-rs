@@ -36,6 +36,11 @@ jobs:
       # Every crate, examples included. Building one runs its build.rs, which generates the
       # schema from a throwaway database in Docker (the runner has Docker).
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The API docs: a doc comment's link to an item that doesn't exist, or to a private one,
+      # fails the run.
+      - run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       # The MySQL, MariaDB and SQLite examples are written from the PostgreSQL one.
       - run: python3 ekbatan-rs-examples/sync-examples.py --check
 

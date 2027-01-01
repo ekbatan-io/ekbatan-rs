@@ -1,8 +1,8 @@
 //! Fetching due executions: Java's `PollStrategy`, `PollingStrategyConfig`,
 //! `DueExecutionsBatch`, `FetchCandidates` and `LockAndFetchCandidates`.
 //!
-//! Two ways to get work. [`FetchCandidates`] reads the due rows, then picks them one at a time
-//! as they get their turn, losing some to other schedulers. [`LockAndFetchCandidates`] claims the
+//! Two ways to get work. `FetchCandidates` reads the due rows, then picks them one at a time
+//! as they get their turn, losing some to other schedulers. `LockAndFetchCandidates` claims the
 //! rows as it reads them, where the database can (`SELECT ... FOR UPDATE SKIP LOCKED`), so all
 //! it gets are its own. Either asks for the next batch before the last one is done, once few
 //! enough executions are left, so the threads need not wait for the slowest of a batch.
