@@ -33,6 +33,14 @@ const ZERO_HANDLER_TIMEOUT: &str = "handler_timeout must be more than zero (left
                                     minute); to turn the limit off, set handler_timeout_enabled \
                                     to false";
 
+/// Java's refusal of a zero setting ("batchSize must be positive"), in the setting's Rust name.
+fn positive(zero: bool, setting: &str) -> Result<(), Error> {
+    if zero {
+        return Err(Error::Invalid(format!("{setting} must be positive")));
+    }
+    Ok(())
+}
+
 /// How finely an idle wait is cut, so a stopping scheduler is noticed within this long. Java's
 /// wait ends when the scheduler interrupts the thread; ekbatan-py cuts its wait the same way.
 const SLEEP_SLICE: Duration = Duration::from_millis(100);
@@ -97,13 +105,17 @@ impl EventFanoutJob {
         self
     }
 
+    /// How long the job waits after a round that found nothing: 1 second if not set. Zero is
+    /// refused when the job is scheduled or run, as Java refuses it.
     pub fn poll_delay(mut self, delay: Duration) -> Self {
-        self.poll_delay = delay.max(Duration::from_millis(1));
+        self.poll_delay = delay;
         self
     }
 
+    /// The most rows one round takes from a shard. Zero is refused when the job is scheduled
+    /// or run, as Java refuses it.
     pub fn batch_size(mut self, size: u64) -> Self {
-        self.batch_size = size.max(1);
+        self.batch_size = size;
         self
     }
 
@@ -112,8 +124,15 @@ impl EventFanoutJob {
         self
     }
 
+    /// Java's checks, in Java's order, made when the job is scheduled and when a round runs.
+    fn check(&self) -> Result<(), Error> {
+        positive(self.poll_delay.is_zero(), "poll_delay")?;
+        positive(self.batch_size == 0, "batch_size")
+    }
+
     /// One pass over every shard, at the same time. True if any event was fanned out.
     pub async fn drain_one_round(&self) -> Result<bool, Error> {
+        self.check()?;
         let shards: Vec<ShardIdentifier> = self.database_registry.shards();
         let counts = join_all(shards.into_iter().map(|s| self.drain_batch(s))).await;
         let mut any = false;
@@ -218,6 +237,7 @@ impl AsyncDistributedJob for EventFanoutJob {
     }
 
     fn schedule(&self) -> Result<impl IntoSchedule, Error> {
+        self.check()?;
         Ok(FixedDelay::of(self.poll_delay)?)
     }
 
@@ -278,23 +298,31 @@ impl EventHandlingJob {
         self
     }
 
+    /// How long the job waits after a round that found nothing: 1 second if not set. Zero is
+    /// refused when the job is scheduled or run, as Java refuses it.
     pub fn poll_delay(mut self, delay: Duration) -> Self {
-        self.poll_delay = delay.max(Duration::from_millis(1));
+        self.poll_delay = delay;
         self
     }
 
+    /// The most rows one round takes from a shard. Zero is refused when the job is scheduled
+    /// or run, as Java refuses it.
     pub fn batch_size(mut self, size: u64) -> Self {
-        self.batch_size = size.max(1);
+        self.batch_size = size;
         self
     }
 
+    /// The longest wait between a handler's retries: 5 minutes if not set. Zero is refused
+    /// when the job is scheduled or run, as Java refuses it.
     pub fn max_backoff_cap(mut self, cap: Duration) -> Self {
-        self.max_backoff_cap = cap.max(Duration::from_millis(1));
+        self.max_backoff_cap = cap;
         self
     }
 
+    /// How long after its event a notification is still tried: 7 days if not set. Zero is
+    /// refused when the job is scheduled or run, as Java refuses it.
     pub fn retention_window(mut self, window: Duration) -> Self {
-        self.retention_window = window.max(Duration::from_millis(1));
+        self.retention_window = window;
         self
     }
 
@@ -316,9 +344,14 @@ impl EventHandlingJob {
         self
     }
 
-    /// The limit is set through the config too, which reads no zero; this catches one written
+    /// Java's checks, in Java's order, made when the job is scheduled and when a round runs.
+    /// The config reads no zero either; this catches one given to a builder method, or written
     /// into a `LocalEventHandlerConfig` by hand.
     fn check(&self) -> Result<(), Error> {
+        positive(self.poll_delay.is_zero(), "poll_delay")?;
+        positive(self.batch_size == 0, "batch_size")?;
+        positive(self.max_backoff_cap.is_zero(), "max_backoff_cap")?;
+        positive(self.retention_window.is_zero(), "retention_window")?;
         if self.handler_timeout.is_zero() {
             return Err(Error::Invalid(ZERO_HANDLER_TIMEOUT.to_owned()));
         }
