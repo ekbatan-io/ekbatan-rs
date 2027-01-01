@@ -216,7 +216,7 @@ the scheduler under the jobs, which logs as `db_scheduler`.
 | `ekbatan::persistence::connect` | a connection held past `leak_detection_threshold`, with where it was taken (WARN), and given back after that (INFO); a `.pgpass` others can read, ignored (WARN, Linux) |
 | `ekbatan::distributed_jobs::registry` | the job registry starting and stopping; each run starting and finishing (INFO); a failed or panicking run (ERROR) |
 | `db_scheduler` | the scheduler under the jobs: a row it could not write at start, a failed heartbeat, a revived dead run, a job cancelled at shutdown, a row whose job is unknown |
-| `ekbatan::local_event_handler::jobs` | a failed fan-out or handling round; a handler that failed or is missing (WARN); `DISCARDED` notifications (ERROR) |
+| `ekbatan::local_event_handler::jobs` | a failed fan-out or handling round (ERROR); a handler that failed, is missing or ran past its time limit (WARN); a handler that panicked, or whose task died (ERROR); `DISCARDED` notifications (ERROR) |
 | `ekbatan::keyed_lock::aio` | a lock force-released because it was held past its max hold |
 
 The executor's lines read like Java's: `Executing WalletDepositMoneyAction [principal=alice]`,
