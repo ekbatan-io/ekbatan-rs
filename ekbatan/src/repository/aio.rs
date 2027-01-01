@@ -5,7 +5,11 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 
+use futures_util::StreamExt;
+use futures_util::future::try_join_all;
+use futures_util::stream::FuturesOrdered;
 use opentelemetry::KeyValue;
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::aio::{AsyncDb, AsyncDbs, AsyncTransaction};
@@ -329,8 +333,8 @@ pub trait AsyncRepository: AbstractRepository {
         }
     }
 
-    // ---- Reads. Each skips soft-deleted rows; by id on the id's shard, otherwise every shard
-    // ---- in turn, as Java's do.
+    // ---- Reads. Each skips soft-deleted rows; by id on the id's shard, otherwise every shard at
+    // ---- the same time (Java's go one shard after another), the answers in shard order.
 
     /// Java's `findById`.
     fn find_by_id(
@@ -375,27 +379,34 @@ pub trait AsyncRepository: AbstractRepository {
                     None => by_shard.push((shard, vec![id.uuid()])),
                 }
             }
-            let mut models = Vec::new();
+            let mut dbs = Vec::with_capacity(by_shard.len());
             for (shard, uuids) in by_shard {
-                let mut db = self.db(shard)?;
-                for record in Self::Record::find_by_ids(&mut db, uuids).await? {
-                    models.push(Self::from_record(record)?);
-                }
+                dbs.push((shard, (self.db(shard)?, uuids)));
             }
-            Ok(models)
+            let per_shard = on_each(Self::Record::TABLE, dbs, |(mut db, uuids)| async move {
+                Self::Record::find_by_ids(&mut db, uuids).await
+            })
+            .await?;
+            per_shard
+                .into_iter()
+                .flatten()
+                .map(Self::from_record)
+                .collect()
         }
     }
 
     /// Every row of every shard. Java's `findAll`.
     fn find_all(&self) -> impl Future<Output = Result<Vec<Self::Persistable>, Error>> + Send {
         async move {
-            let mut models = Vec::new();
-            for mut db in self.dbs().into_vec() {
-                for record in Self::Record::find_all(&mut db).await? {
-                    models.push(Self::from_record(record)?);
-                }
-            }
-            Ok(models)
+            let per_shard = on_each(Self::Record::TABLE, shard_dbs(self), |mut db| async move {
+                Self::Record::find_all(&mut db).await
+            })
+            .await?;
+            per_shard
+                .into_iter()
+                .flatten()
+                .map(Self::from_record)
+                .collect()
         }
     }
 
@@ -410,11 +421,11 @@ pub trait AsyncRepository: AbstractRepository {
     /// Rows on every shard, added up. Java's `count`.
     fn count(&self) -> impl Future<Output = Result<i64, Error>> + Send {
         async move {
-            let mut total = 0;
-            for mut db in self.dbs().into_vec() {
-                total += Self::Record::count_all(&mut db).await?;
-            }
-            Ok(total)
+            let per_shard = on_each(Self::Record::TABLE, shard_dbs(self), |mut db| async move {
+                Self::Record::count_all(&mut db).await
+            })
+            .await?;
+            Ok(per_shard.into_iter().sum())
         }
     }
 
@@ -424,33 +435,38 @@ pub trait AsyncRepository: AbstractRepository {
         condition: P,
     ) -> impl Future<Output = Result<i64, Error>> + Send {
         async move {
-            let mut total = 0;
-            for mut db in self.dbs().into_vec() {
-                total += Self::Record::count_where(&mut db, condition.clone()).await?;
-            }
-            Ok(total)
+            let per_shard = on_each(Self::Record::TABLE, shard_dbs(self), |mut db| {
+                let condition = condition.clone();
+                async move { Self::Record::count_where(&mut db, condition).await }
+            })
+            .await?;
+            Ok(per_shard.into_iter().sum())
         }
     }
 
-    /// The matching row of the first shard that has one; more than one on a shard is an error,
-    /// as jOOQ's `fetchOne` makes it. Java's `findOneWhere`.
+    /// The matching row of the first shard, in shard order, that has one; more than one on a
+    /// shard is an error, as jOOQ's `fetchOne` makes it. Java's `findOneWhere`. Every shard is
+    /// asked at once, and the answer is the one a shard-by-shard read gives: a shard after the
+    /// one that has the row is not waited for, and its failure fails nothing.
     fn find_one_where<P: Condition<TableOf<Self>>>(
         &self,
         condition: P,
     ) -> impl Future<Output = Result<Option<Self::Persistable>, Error>> + Send {
         async move {
-            for mut db in self.dbs().into_vec() {
-                let mut records = Self::Record::find_where(&mut db, condition.clone()).await?;
-                if records.len() > 1 {
-                    return Err(Error::TooManyRows {
-                        table: Self::Record::TABLE.to_owned(),
-                    });
+            let found = first_answer(Self::Record::TABLE, shard_dbs(self), |mut db| {
+                let condition = condition.clone();
+                async move {
+                    let mut records = Self::Record::find_where(&mut db, condition).await?;
+                    if records.len() > 1 {
+                        return Err(Error::TooManyRows {
+                            table: Self::Record::TABLE.to_owned(),
+                        });
+                    }
+                    Ok(records.pop())
                 }
-                if let Some(record) = records.pop() {
-                    return Self::from_record(record).map(Some);
-                }
-            }
-            Ok(None)
+            })
+            .await?;
+            found.map(Self::from_record).transpose()
         }
     }
 
@@ -460,33 +476,123 @@ pub trait AsyncRepository: AbstractRepository {
         condition: P,
     ) -> impl Future<Output = Result<Vec<Self::Persistable>, Error>> + Send {
         async move {
-            let mut models = Vec::new();
-            for mut db in self.dbs().into_vec() {
-                for record in Self::Record::find_where(&mut db, condition.clone()).await? {
-                    models.push(Self::from_record(record)?);
-                }
-            }
-            Ok(models)
+            let per_shard = on_each(Self::Record::TABLE, shard_dbs(self), |mut db| {
+                let condition = condition.clone();
+                async move { Self::Record::find_where(&mut db, condition).await }
+            })
+            .await?;
+            per_shard
+                .into_iter()
+                .flatten()
+                .map(Self::from_record)
+                .collect()
         }
     }
 
-    /// Whether any shard has a matching row, stopping at the first. Java's `existsWhere`.
+    /// Whether any shard has a matching row. Java's `existsWhere`. Every shard is asked at once,
+    /// and the answer is the one a shard-by-shard read gives, as in `find_one_where`.
     fn exists_where<P: Condition<TableOf<Self>>>(
         &self,
         condition: P,
     ) -> impl Future<Output = Result<bool, Error>> + Send {
         async move {
-            for mut db in self.dbs().into_vec() {
-                if Self::Record::exists_where(&mut db, condition.clone()).await? {
-                    return Ok(true);
+            let found = first_answer(Self::Record::TABLE, shard_dbs(self), |mut db| {
+                let condition = condition.clone();
+                async move {
+                    let exists = Self::Record::exists_where(&mut db, condition).await?;
+                    Ok(exists.then_some(()))
                 }
-            }
-            Ok(false)
+            })
+            .await?;
+            Ok(found.is_some())
         }
     }
 }
 
 impl<R: AbstractRepository + ?Sized> AsyncRepository for R {}
+
+/// Each shard a read across shards goes to, with its primary: the default shard alone under
+/// `NoSharding`, as `dbs()`; every shard, in the registry's order, otherwise.
+fn shard_dbs<R: AbstractRepository + ?Sized>(
+    repository: &R,
+) -> Vec<(ShardIdentifier, AsyncDb<'_>)> {
+    let registry = repository.database_registry();
+    match repository.sharding_strategy() {
+        ShardingStrategy::NoSharding => {
+            let shard = registry.default_shard();
+            registry
+                .primary(shard)
+                .into_iter()
+                .map(|db| (shard, db))
+                .collect()
+        }
+        ShardingStrategy::EmbeddedBits => registry
+            .shards()
+            .into_iter()
+            .zip(registry.primaries().into_vec())
+            .collect(),
+    }
+}
+
+/// `read` on every shard at the same time, the answers in shard order: a read across sixteen
+/// shards costs about one shard's round trip. All or nothing, as a shard-by-shard read is: when a
+/// shard fails, the reads still running are dropped and that shard's own error is returned (the
+/// error a single-shard read gives), the shard named in a WARN line.
+async fn on_each<I, T, F>(
+    table: &str,
+    shards: Vec<(ShardIdentifier, I)>,
+    read: impl Fn(I) -> F,
+) -> Result<Vec<T>, Error>
+where
+    F: Future<Output = Result<T, Error>>,
+{
+    let reads = shards.into_iter().map(|(shard, on)| {
+        let answer = read(on);
+        async move { answer.await.map_err(|error| (shard, error)) }
+    });
+    try_join_all(reads)
+        .await
+        .map_err(|(shard, error)| failed(table, shard, error))
+}
+
+/// `read` on every shard at the same time, answered as a shard-by-shard read answers: the answers
+/// are taken in shard order, the first shard with one wins and the reads after it are dropped, and
+/// a shard's failure fails the read only when every shard before it answered `None` ("not here"),
+/// when a shard-by-shard read would have reached it.
+async fn first_answer<I, T, F>(
+    table: &str,
+    shards: Vec<(ShardIdentifier, I)>,
+    read: impl Fn(I) -> F,
+) -> Result<Option<T>, Error>
+where
+    F: Future<Output = Result<Option<T>, Error>>,
+{
+    let mut answers: FuturesOrdered<_> = shards
+        .into_iter()
+        .map(|(shard, on)| {
+            let answer = read(on);
+            async move { (shard, answer.await) }
+        })
+        .collect();
+    while let Some((shard, answer)) = answers.next().await {
+        match answer {
+            Ok(None) => {}
+            Ok(found) => return Ok(found),
+            Err(error) => return Err(failed(table, shard, error)),
+        }
+    }
+    Ok(None)
+}
+
+/// The WARN line naming the shard a read across shards failed on; the error goes back as it is.
+fn failed(table: &str, shard: ShardIdentifier, error: Error) -> Error {
+    warn!(
+        "Reading {table} failed on one shard, so the read across shards failed [shard=({},{})]: \
+         {error}",
+        shard.group, shard.member
+    );
+    error
+}
 
 /// `ekbatan.repository`, for a batch write: Java's span on `addAllNoResult` / `updateAllNoResult`.
 fn batch_span<R: AbstractRepository + ?Sized>(operation: &'static str, size: usize) -> Span {

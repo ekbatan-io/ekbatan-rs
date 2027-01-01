@@ -625,6 +625,11 @@ pub fn capture_logs() {
     });
 }
 
+/// Everything logged since `capture_logs()`, as text.
+pub fn logged() -> String {
+    String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned()
+}
+
 /// Fails when the password was logged.
 pub fn no_password_logged() {
     let logged = String::from_utf8_lossy(&LOG.lock().unwrap()).into_owned();
