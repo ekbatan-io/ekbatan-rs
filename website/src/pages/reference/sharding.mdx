@@ -330,8 +330,8 @@ let found: Option<DbUuid> = AsyncRepository::readonly_db(self, MEXICO)?
     .await?;
 ```
 
-`load` and `get_results` on `dbs()` or `readonly_dbs()` ask every shard at the same time.
-The ready-made reads above do not: they go one shard at a time.
+`load` and `get_results` on `dbs()` or `readonly_dbs()` ask every shard at the same time, as
+the ready-made reads above do.
 
 Which selector you call is the decision, and you make it. Nothing joins a transaction behind your
 back. See [Repository](/reference/repository/).
@@ -465,9 +465,9 @@ Each target is named `<group name>/<member name>` (`member-<n>` when the member 
 - **A fallback to the default shard is not refused**, only logged as a warning. Use
   `UnknownShardPolicy::Fail` where you can.
 - **No custom strategy**, and no moving rows between shards (above).
-- **The ready-made reads that visit every shard go one shard at a time**, in blocking and async
-  code alike: on eight shards, eight round trips. A query of your own on `dbs()` or
-  `readonly_dbs()` asks them all at once. The event jobs also work through every shard at once.
+- **No partial results.** A read that visits every shard asks them all at once, in blocking and
+  async code alike, and one shard failing fails the whole read (above). The event jobs also
+  work through every shard at once.
 - **One transaction is one shard.** A repository write given a transaction on another shard is
   refused with `Error::WrongShard`.
 

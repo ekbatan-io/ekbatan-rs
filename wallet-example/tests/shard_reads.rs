@@ -100,7 +100,31 @@ async fn scenario(dialect: Dialect) {
     // SQLite's readers are never held back by a lock (its WAL), so the overlap is shown on the
     // servers only; the answers are checked everywhere.
     if dialect != Dialect::Sqlite {
-        both_shards_are_read_at_once(&cluster, &registry).await;
+        both_shards_are_read_at_once(&cluster, &registry, |reader| {
+            Box::pin(async move { reader.find_all().await.map(|found| found.len()) })
+        })
+        .await;
+        // A query of the app's own on `dbs()` or `readonly_dbs()`: the same.
+        both_shards_are_read_at_once(&cluster, &registry, |reader| {
+            Box::pin(async move {
+                let records: Vec<WalletsRecord> = reader
+                    .dbs()
+                    .load(wallets::table.select(WalletsRecord::as_select()))
+                    .await?;
+                Ok(records.len())
+            })
+        })
+        .await;
+        both_shards_are_read_at_once(&cluster, &registry, |reader| {
+            Box::pin(async move {
+                let counts: Vec<i64> = reader
+                    .readonly_dbs()
+                    .get_results(wallets::table.count())
+                    .await?;
+                Ok(counts.into_iter().sum::<i64>() as usize)
+            })
+        })
+        .await;
     }
     let found = wallet_repository.find_all().await.unwrap();
     assert_eq!(found, [here.clone(), there.clone()], "first shard first");
@@ -127,10 +151,12 @@ async fn scenario(dialect: Dialect) {
 
 /// Each shard's `wallets` is locked by a session of the test's own, so each read waits there: both
 /// shards show a read waiting at the same moment. Read one after another, the second shard would
-/// not be asked while the first waits.
+/// not be asked while the first waits. `read` is a ready-made read, or a query of the app's own on
+/// `dbs()` or `readonly_dbs()`.
 async fn both_shards_are_read_at_once(
     cluster: &Cluster,
     registry: &ekbatan::aio::AsyncDatabaseRegistry,
+    read: impl FnOnce(WalletRepository) -> ReadAll,
 ) {
     let mut holders = Vec::new();
     for shard in [GLOBAL, MEXICO] {
@@ -140,7 +166,7 @@ async fn both_shards_are_read_at_once(
         holders.push(holder);
     }
     let reader = WalletRepository::new(registry.clone());
-    let reading = tokio::spawn(async move { reader.find_all().await });
+    let reading = tokio::spawn(read(reader));
     let started = Instant::now();
     loop {
         let mut waiting = Vec::new();
@@ -164,8 +190,12 @@ async fn both_shards_are_read_at_once(
     for holder in &holders {
         release(holder, cluster.dialect).await;
     }
-    assert_eq!(reading.await.unwrap().unwrap().len(), 2);
+    assert_eq!(reading.await.unwrap().unwrap(), 2);
 }
+
+/// A read across both shards, giving how many rows it found.
+type ReadAll =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<usize, Error>> + Send + 'static>>;
 
 fn lock(dialect: Dialect) -> &'static str {
     match dialect {
