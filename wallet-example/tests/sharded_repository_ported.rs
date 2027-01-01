@@ -741,16 +741,18 @@ async fn should_find_all_includes_unregistered_shard_data(s: &Suite) {
     s.repository.add(None, &dummy_b).await.unwrap();
     s.repository.add(None, &dummy_unregistered).await.unwrap();
 
-    // Java's case reads with findAllWhere, despite its name.
+    // Java's case reads with findAllWhere, despite its name; `find_all`, as the name says, too.
     let nok = ids(&s
         .repository
         .find_all_where(wallets::currency.eq("NOK"))
         .await
         .unwrap());
+    let all = ids(&s.repository.find_all().await.unwrap());
 
     // All three: the unregistered shard's wallet lives on the default shard.
     for dummy in [&dummy_a, &dummy_b, &dummy_unregistered] {
         assert!(nok.contains(dummy.id()));
+        assert!(all.contains(dummy.id()));
     }
 }
 
