@@ -82,7 +82,7 @@ API telling the truth about what the database says right now, and it is how peop
 surprised by a saga in production.
 
 The example has no endpoint that reports a transfer's state. The answer is in the rows: each
-step writes a marker row (`transfer_steps`, below), and every step's event is in
+step after the first writes a marker row (`transfer_steps`, below), and every step's event is in
 `eventlog.events`. A status endpoint would read those. Since the markers *are* the state, adding
 a step needs no new table.
 
