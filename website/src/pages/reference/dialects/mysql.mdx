@@ -14,7 +14,7 @@ lead: "CHAR(36) ids, no RETURNING, GET_LOCK, and why to keep TLS on. MySQL is fu
 | url | `mysql://host:3306/db`, in code and in a config file alike; [several hosts](/reference/connecting/#several-hosts): `mysql://db1,db2:3307/db` |
 | login | `username` and `password`, never in the url |
 | uuid | `CHAR(36) CHARACTER SET ascii` |
-| json | `JSON`; it rewrites numbers (see [Things to know](#things-to-know)) |
+| json | `LONGTEXT` with a `JSON_VALID` check, as in the event tables; MySQL's `JSON` rewrites numbers (see [Things to know](#things-to-know)) |
 | timestamps | `DATETIME(6)`, holding UTC |
 | event tables | a database of their own beside yours, named after your service (`wallet_eventlog`): see [Migration order](#migration-order) |
 | `RETURNING` | **no** |
@@ -82,11 +82,12 @@ a uuid only there.
 ## Things to know
 
 **No uuid type.** An id is the hyphenated text, `CHAR(36)`. Add `CHARACTER SET ascii`: under
-the default `utf8mb4` each character reserves four bytes, so the index is four times the size it
-needs to be. `BINARY(16)` is not supported: the framework writes uuids as text.
+the default `utf8mb4` MySQL reckons a `CHAR(36)` at 144 bytes, four per character, though InnoDB
+stores a uuid in 36 bytes either way (200,000 rows on MySQL 8.4: a 5% larger table, the same
+secondary index). `BINARY(16)` is not supported: the framework writes uuids as text.
 
-**`DATETIME(6)`, never a bare `DATETIME`.** The bare form silently cuts times to whole seconds,
-and `event_date` is the outbox's only ordering key. `scheduled_tasks` too: a `TIMESTAMP` would end
+**`DATETIME(6)`, never a bare `DATETIME`.** The bare form silently rounds times to whole seconds
+(`10:15:30.654321` is stored as `10:15:31`), and `event_date` is the outbox's only ordering key. `scheduled_tasks` too: a `TIMESTAMP` would end
 in 2038.
 
 **The session is in UTC.** Each connection's `time_zone` is set to `+00:00`. Leave the `timezone`
@@ -133,9 +134,9 @@ with it, every time; no setting turns that off. Java's MySQL drivers do it only 
 key and read the password. Tested (`wallet-example/tests/tls.rs`).
 
 **Driver settings**: Ekbatan reads `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`,
-`collation`, `statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`;
-every other name goes to mysql_async as a URL parameter (`compression`, `tcp_keepalive`,
-`max_allowed_packet`, `client_found_rows` ...). Its own pool's settings (`pool_max`,
+`collation`, `statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`,
+`target_session_attrs`; every other name goes to mysql_async as a URL parameter (`compression`,
+`tcp_keepalive`, `max_allowed_packet`, `client_found_rows` ...). Its own pool's settings (`pool_max`,
 `wait_timeout` ...) do nothing, since Ekbatan has its own pool, and `stmt_cache_size` brings back
 "Unknown prepared statement handler": see
 [Settings to know about](/reference/connecting/#settings-to-know-about). With no `username`, the login is the

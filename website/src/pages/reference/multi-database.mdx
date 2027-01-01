@@ -54,9 +54,9 @@ float past 15 digits. A `DECIMAL_TEXT` column is kept as text, every digit as wr
 ### Uuids on MySQL, MariaDB and SQLite
 
 MySQL has no uuid type, so an id is `CHAR(36)`: the hyphenated text, 36 characters. Add
-`CHARACTER SET ascii` in the migration. Under MySQL's default character set, `utf8mb4`, a
-`CHAR(36)` reserves four bytes per character - 144 bytes per index entry where 36 would do, on a
-primary key read by every request.
+`CHARACTER SET ascii` in the migration. Under MySQL's default character set, `utf8mb4`, MySQL
+reckons a `CHAR(36)` at 144 bytes, four per character, though InnoDB stores a uuid in 36 bytes
+either way (200,000 rows on MySQL 8.4: a 5% larger table, the same secondary index).
 
 The framework writes uuids to MySQL and MariaDB as that text, and `DbUuid` reads text, MariaDB's
 own `UUID` type, and 16 raw bytes. MariaDB's `UUID` (10.7 and later) is stored in 16 bytes and
@@ -123,8 +123,8 @@ time bugs come from. It has three parts:
    `2026-12-13 10:15:30.123456`), holding UTC.
    - **Not `TIMESTAMPTZ`** for your own columns: it makes the session's zone part of every write
      and read.
-   - **Not a bare `DATETIME`** on MySQL and MariaDB: it silently cuts to whole seconds, and the
-     outbox's only ordering key is a timestamp.
+   - **Not a bare `DATETIME`** on MySQL and MariaDB: it silently drops the fraction of a second
+     (MySQL rounds it, MariaDB cuts it), and the outbox's only ordering key is a timestamp.
 3. **On the database, UTC.** What the framework writes does not depend on the server's zone. The
    database's **own** clock does: `NOW()`, `CURRENT_TIMESTAMP` and a column `DEFAULT` follow the
    session's zone, so SQL that mixes them with your columns is off by the zone's offset. Run the

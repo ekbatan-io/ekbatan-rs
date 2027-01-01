@@ -41,10 +41,10 @@ CREATE INDEX last_heartbeat_idx ON scheduled_tasks (last_heartbeat);
 CREATE INDEX priority_execution_time_idx ON scheduled_tasks (priority desc, execution_time asc);
 ```
 
-**On PostgreSQL the time columns must be `timestamp with time zone`**, as db-scheduler has them.
-The scheduler reads them as UTC moments, and its driver reads a moment only from that type. This
-is the one framework table that steps off the [zone-less rule](/reference/multi-database/#always-utc):
-its layout is db-scheduler's, not the framework's.
+**On PostgreSQL the time columns are `timestamp with time zone`**, as db-scheduler has them.
+The scheduler writes and reads them as UTC moments. This is the one framework table that steps off
+the [zone-less rule](/reference/multi-database/#always-utc): its layout is db-scheduler's, not the
+framework's.
 
 ### MySQL and MariaDB
 

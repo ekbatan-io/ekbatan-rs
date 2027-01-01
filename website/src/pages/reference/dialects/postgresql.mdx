@@ -69,8 +69,8 @@ zone-less columns and reads them back as UTC. Run the server in UTC (`TZ=UTC`, o
 `timezone = 'UTC'`) so `NOW()` and column defaults agree. See
 [Always UTC](/reference/multi-database/#always-utc).
 
-**Except in `scheduled_tasks`.** db-scheduler's layout has `timestamp with time zone` there, and
-the job registry reads those columns only in that type. Copy that file as it is.
+**Except in `scheduled_tasks`.** db-scheduler's layout has `timestamp with time zone` there.
+Copy that file as it is.
 
 **Partial indexes suit this workload.** The examples index undelivered events with
 `WHERE delivered = FALSE` and due notifications with `WHERE state IN ('PENDING', 'FAILED')`: the

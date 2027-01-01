@@ -82,7 +82,7 @@ CREATE INDEX idx_events_action_id ON eventlog.events(action_id);
 CREATE INDEX events_pending_fanout ON eventlog.events (delivered, event_type, event_date);
 ```
 
-`DATETIME(6)`, not a bare `DATETIME`: the bare form silently cuts times to whole seconds, and
+`DATETIME(6)`, not a bare `DATETIME`: the bare form silently rounds times to whole seconds, and
 `event_date` is the table's only ordering key.
 
 `action_params` and `payload` are text that must be valid JSON, not MySQL's `JSON` type. That
