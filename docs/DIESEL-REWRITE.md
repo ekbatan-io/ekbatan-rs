@@ -125,7 +125,8 @@ Each step leaves the build green and its tests passing on all three databases.
     each database's own connection; the values are typed for all three.
   - A borrowed value in a query (`.ne("DELETED")` binds `&str`) trips the compiler's lifetime check for
     `Send` futures in trait methods, so generated code binds owned values (`String::from("DELETED")`), and
-    `DieselDb`'s methods take owned (`'static`) queries.
+    `DieselDb`'s methods take owned (`'static`) queries. (2027-01-01, EKB-0384: the query methods return
+    boxed futures, which Rust proves `Send` whatever the query borrows, so queries take lent values.)
   - A generic condition AND-ed with the soft-delete filter needs a plain `Bool` (nullable ones would need
     nullability bounds the compiler can't prove), and `EXISTS (subquery)` needs internal grouping bounds, so
     `exists_where` is `SELECT 1 ... LIMIT 1` (same answer, stops at the first row). EKB-0041.

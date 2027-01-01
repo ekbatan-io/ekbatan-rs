@@ -258,7 +258,7 @@ impl WalletRepository {
         let records: Vec<WalletsRecord> = self.readonly_dbs().load(
             wallets::table
                 .filter(wallets::balance.lt(threshold))
-                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .filter(wallets::state.eq(WalletState::Opened.as_str()))
                 .select(WalletsRecord::as_select()),
         )?;
         records.into_iter().map(Self::from_record).collect()
@@ -281,7 +281,7 @@ impl WalletRepository {
             .load(
                 wallets::table
                     .filter(wallets::owner_id.eq(DbUuid(owner_id)))
-                    .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                    .filter(wallets::state.ne(WalletState::Deleted.as_str()))
                     .select(WalletsRecord::as_select()),
             )
             .await?;

@@ -313,7 +313,7 @@ pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
         .readonly_dbs()
         .get_results(
             wallets::table
-                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .filter(wallets::state.eq(WalletState::Opened.as_str()))
                 .count(),
         )
         .await?;

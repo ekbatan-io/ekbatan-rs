@@ -272,13 +272,13 @@ let mine = wallets.find_all_where(wallets::owner_id.eq(DbUuid(owner_id)))?;
 
 let poor = wallets.find_all_where(
     wallets::state
-        .eq(WalletState::Opened.as_str().to_owned())
+        .eq(WalletState::Opened.as_str())
         .and(wallets::balance.lt(threshold)),
 )?;
 ```
 
-A column of another table doesn't compile, nor does a value of the wrong type. A value in a
-condition is owned or a literal: a `String`, not a borrowed `&str` (write `currency.to_owned()`).
+A column of another table doesn't compile, nor does a value of the wrong type. A value may be
+one the caller lends: `wallets::currency.eq(currency)` with `currency: &str`.
 
 Every one of them:
 
@@ -383,8 +383,8 @@ dbs.get_results::<i64, _>(query).await?;
 dbs.into_vec();
 ```
 
-A query is a Diesel query, and it becomes your database's SQL when it runs. It owns its values
-(a `String`, not a borrowed `&str`). It gives back a generated record
+A query is a Diesel query, and it becomes your database's SQL when it runs. Its values may be
+lent (a `&str` the caller holds). It gives back a generated record
 (`.select(WalletsRecord::as_select())`), a column, a tuple of columns, or a struct of your own
 that derives Diesel's `Queryable`. `get_result` with no row is `Error::Database(NotFound)`.
 Bring the query methods in with `use diesel::prelude::*;`.
@@ -433,7 +433,7 @@ pub async fn find_all_by_owner_id(&self, owner_id: Uuid) -> Result<Vec<Wallet>, 
         .load(
             wallets::table
                 .filter(wallets::owner_id.eq(DbUuid(owner_id)))
-                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str()))
                 .select(WalletsRecord::as_select()),
         )
         .await?;
@@ -450,7 +450,7 @@ pub async fn find_all_notifying(&self, recipient: &str) -> Result<Vec<Wallet>, E
         .load(
             wallets::table
                 .inner_join(notifications::table.on(notifications::wallet_id.eq(wallets::id)))
-                .filter(notifications::recipient.eq(recipient.to_owned()))
+                .filter(notifications::recipient.eq(recipient))
                 .select(WalletsRecord::as_select())
                 .distinct(),
         )
@@ -469,7 +469,7 @@ pub async fn total_opened_wallets(&self) -> Result<i64, Error> {
         .readonly_dbs()
         .get_results(
             wallets::table
-                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .filter(wallets::state.eq(WalletState::Opened.as_str()))
                 .count(),
         )
         .await?;
@@ -493,7 +493,7 @@ pub async fn mark_all_settled(
         .tx_db_else_db(tx, first)?
         .execute(
             diesel::update(wallets::table.filter(wallets::id.eq_any(ids))).set((
-                wallets::state.eq(WalletState::Settled.as_str().to_owned()),
+                wallets::state.eq(WalletState::Settled.as_str()),
                 wallets::version.eq(wallets::version + 1),
             )),
         )

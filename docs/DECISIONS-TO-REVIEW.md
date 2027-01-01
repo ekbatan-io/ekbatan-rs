@@ -3622,3 +3622,31 @@ file). Judgement calls, on the user's word of 2027-01-01 (decide, report only wh
 5. **Not run, said so in the ledgers**: other software's own behaviour (PgBouncer, Kubernetes,
    Debezium's MariaDB connector, Redis ACLs), the hand-run streaming end-to-end test, and a
    packet capture of MySQL's key exchange with TLS off.
+
+## Queries take lent values (2027-01-01, EKB-0384-)
+
+The user asked for this after a review of the API's lifetimes found one avoidable limit: every
+value in a query had to be owned (`currency.to_owned()`), in a custom query (`load`,
+`get_result`, `get_optional`, `execute`, and the every-shard `load` and `get_results`, blocking
+and async) and in the conditions of the `*_where` methods.
+
+1. **The query methods return a boxed future**, and the query only has to outlive it. With the
+   `'static` bound dropped from an `async fn`, a query that borrows compiled in a plain function
+   but not in `tokio::spawn` or an axum handler ("implementation of `LoadQuery` is not general
+   enough"): Rust can't yet prove such a future `Send`. A boxed future is `Send` by its type.
+   Not taken: keeping `'static` (the copies stay in every app), or an unboxed `impl Future`,
+   which meets the same error.
+2. **It costs nothing measurable.** Medians per query in a release build, the old and the new
+   code run in turn: SQLite, a custom query 14.72 and 14.68 µs against 14.71 and 14.73,
+   `find_by_id` 14.90 to 15.46 against 14.93 to 15.00; PostgreSQL, a custom query 331.5 and 331.8
+   against 326.1 and 334.2, `find_by_id` 339.5 to 345.2 against 341.0 to 347.7. Diesel's
+   multi-database connection already boxes each query's future.
+3. **Calls read as before**: `.await`, and the docs' `db.load::<Record, _>(query)` (the test
+   uses that form). Only the signature in the API docs changes, from an `async fn` to one that
+   returns `BoxFuture<'f, ...>`.
+4. **The docs and the examples drop their copies**: `recipient.to_owned()`,
+   `currency.to_owned()`, and `.as_str().to_owned()` on a state's name, a `&'static str` that
+   never needed one.
+5. **Left as it is**: the code schemagen generates still binds `String::from("DELETED")`. It is
+   not code anyone writes, and changing it would change every generated schema for nothing an
+   app sees.
