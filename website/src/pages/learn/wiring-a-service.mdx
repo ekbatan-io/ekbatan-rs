@@ -5,6 +5,8 @@ activeSection: learn
 lead: "Every object a service needs, built from one config file and closed in the right order, with a separate connection pool for each kind of work."
 ---
 
+import LearnPager from "../../components/LearnPager.astro";
+
 A service is wired by hand, in one function. There is no container, no scanning and no
 attribute to register things with. You list the parts, in the order they are needed, and you
 can read that list to know what the program contains.
@@ -139,10 +141,11 @@ enabled = true
   uses the text after the colon when it is not set. `${VAR}` with no default is an error when
   the variable is missing. In TOML a placeholder is always quoted, a number's too:
   `maximum_pool_size = "${POOL_SIZE:-20}"` is read as the number 20.
-- `url` is `postgres://` (or `postgresql://`), `mysql://` or `mariadb://`, and `sqlite://<path>` for a SQLite file,
-  which has no login. No other form is read: Java's JDBC URLs, such as `jdbc:postgresql://`, are
-  refused. The database type comes from it. The login goes in `username` and `password`, never in the URL: a URL with a
-  login or a secret in it is refused, because URLs get logged.
+- `url` is `postgres://` (or `postgresql://`), `mysql://` or `mariadb://`, and `sqlite://<path>`
+  for a SQLite file, which has no login. No other form is read: Java's JDBC URLs, such as
+  `jdbc:postgresql://`, are refused. The database type comes from it. The login goes in
+  `username` and `password`, never in the URL: a URL with a login or a secret in it is refused,
+  because URLs get logged.
 - Keys may be written in camelCase, kebab-case or snake_case. A key ekbatan does not know is
   an error that names it, so a typo does not pass silently.
 - The file may be YAML or JSON instead: `EkbatanConfig::load` picks the format by the
@@ -311,11 +314,10 @@ The framework knows exactly what you put in a registry, and nothing else. That i
 - against that, this one function tells you everything the program contains.
 
 `namespace` is written on every event row: it is how a reader tells one service's events from
-another's. It must be **dot-separated names** of letters, digits and underscores, each starting with a letter
-or underscore, such as `example.wallet`.
-A hyphen is refused when the executor is built, because the namespace is used downstream as a
-package name where a hyphen is not allowed. Write `my_service`, not `my-service`. An empty
-namespace is refused too.
+another's. It must be **dot-separated names** of letters, digits and underscores, each starting
+with a letter or an underscore, such as `example.wallet`. A hyphen is refused when the executor
+is built, because the namespace is used downstream as a package name where a hyphen is not
+allowed. Write `my_service`, not `my-service`. An empty namespace is refused too.
 
 ## Three pools, and why
 
@@ -561,6 +563,8 @@ rather answer "busy, retry".
 
 **Never call `ekbatan::blocking` from an axum handler.** See
 [Blocking or async?](/learn/blocking-or-async/#the-one-mistake-the-blocking-api-inside-async-code).
+
+<LearnPager current="wiring-a-service" />
 
 ## See also
 

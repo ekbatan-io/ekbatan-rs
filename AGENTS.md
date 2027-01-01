@@ -120,7 +120,9 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   redacts its password, and one put in the URL.
 - Every page in docs/learn and docs/reference has a website twin that says the same, line for
   line: `python3 website/scripts/check-twins.py` (it lists what the website may write its own
-  way). Every link in docs/ leads somewhere: `python3 website/scripts/check-docs-links.py`. The
+  way, and checks that each Learn page has its `<LearnPager>`, naming itself, and is listed in
+  `website/src/lib/learn.ts`). Every link in docs/ leads somewhere:
+  `python3 website/scripts/check-docs-links.py`. The
   website workflow runs both; `cargo test` runs docs-check.
 - Before calling work done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test`.
   The workspace build turns the `redis` feature on (the wallet example's tests use it), so after

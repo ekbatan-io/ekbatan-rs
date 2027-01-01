@@ -130,9 +130,10 @@ Either way:
   when a change was meant, `repair()` records it;
 - an older release starts against a database a newer release migrated further, and logs a `WARN`
   naming the newer version, so a rollback is not blocked by the newer release's migrations;
-- migrate each primary over a **direct connection**. A pooler in front of the database, such as
-  PgBouncer in transaction mode, drops a session lock, and the migration takes one with
-  `postgresql_transactional_lock(false)`; by default its lock is held in a transaction;
+- migrate each primary over a **direct connection** if you set
+  `postgresql_transactional_lock(false)`: the migration's lock is then a session lock, which a
+  pooler in front of the database, such as PgBouncer in transaction mode, drops. By default the
+  lock is held in a transaction;
 - the history is kept in Flyway's table, `flyway_schema_history`, row for row as Flyway keeps
   it, so a database migrated by Java's Flyway is carried on here, and the other way round. On a
   database migrated by a release before this one, the first start moves the history there. The

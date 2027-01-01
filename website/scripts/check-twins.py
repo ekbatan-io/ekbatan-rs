@@ -15,7 +15,8 @@ the website writes its own way, and the .md form of each:
   `<code>` in the lead is a code span); the other keys and the imports have no .md form;
 - <ModeTabs>: its <div slot="sync"> and <div slot="async"> samples are written one after the
   other, under **Blocking** and **Async** labels;
-- <LearnPager ... />: nothing;
+- <LearnPager ... />: nothing. Every Learn page has one, naming the page itself, with its import,
+  and is listed in website/src/lib/learn.ts, whose order the pager follows;
 - <CodeBlock filename="src/x.rs" language="rust" code={`...`} />: a ```rust block whose first
   line is `// src/x.rs`;
 - <GuidedFlow variant="..." />: the text picture in GUIDED_FLOW;
@@ -180,6 +181,30 @@ def content_problems(name: str, site: pathlib.Path, doc: pathlib.Path) -> list[s
     return problems
 
 
+LEARN_PAGER_IMPORT = 'import LearnPager from "../../components/LearnPager.astro";'
+
+
+def pager_problems(site: dict[str, pathlib.Path]) -> list[str]:
+    """Each Learn page's pager: one <LearnPager current="<its slug>" />, imported, and the slug in
+    learn.ts's list, which gives the pager its previous and next pages."""
+    listed = set(re.findall(r'slug: "([^"]+)"', (ROOT / "website/src/lib/learn.ts").read_text()))
+    problems = []
+    for name, page in sorted(site.items()):
+        if not name.startswith("learn/"):
+            continue
+        slug = name.removeprefix("learn/")
+        text = page.read_text()
+        where = page.relative_to(ROOT)
+        pagers = re.findall(r"<LearnPager [^\n]*/>", text)
+        if pagers != [f'<LearnPager current="{slug}" />']:
+            problems.append(f'{where}: needs one <LearnPager current="{slug}" />; has {pagers or "none"}')
+        if LEARN_PAGER_IMPORT not in text.splitlines():
+            problems.append(f"{where}: LearnPager is not imported ({LEARN_PAGER_IMPORT})")
+        if slug not in listed:
+            problems.append(f"{where}: {slug} is not in website/src/lib/learn.ts, so no pager leads to it")
+    return problems
+
+
 def main() -> int:
     site, docs = site_pages(), doc_pages()
     problems = [f"website only (no docs/{p}.md): {p}" for p in sorted(site.keys() - docs.keys())]
@@ -187,6 +212,7 @@ def main() -> int:
     both = sorted(site.keys() & docs.keys())
     for name in both:
         problems += content_problems(name, site[name], docs[name])
+    problems += pager_problems(site)
     for line in problems:
         print(line)
     print(f"{len(both)} page(s) in both" + (f", {len(problems)} problem(s)" if problems else ", each the same as its twin"))
