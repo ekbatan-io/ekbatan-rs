@@ -2,8 +2,9 @@
 //! reader has too: Spring's, Quarkus's and Micronaut's `EkbatanCoreConfigurationTest`, Quarkus's
 //! `EkbatanPropertyNameInterceptorTest` and `EkbatanPropertiesTest`, Micronaut's
 //! `EkbatanPropertiesTest`, and the key-spelling test of the Micronaut integration module
-//! (`EkbatanMicronautKeySpellingTest`). Each case keeps Java's name; a case the three modules
-//! share is one function here.
+//! (`EkbatanMicronautKeySpellingTest`), and the starters' integration case of a time with an
+//! offset reaching a handler. Each case keeps Java's name; a case the three modules share is one
+//! function here.
 //!
 //! Java's DI modules read flat properties (`ekbatan.sharding.groups[0]...`) or YAML into the
 //! same `ShardingConfig`; Rust reads a config file, or the JSON tree a file becomes, with
@@ -1419,6 +1420,72 @@ mod key_spelling_in_a_real_file {
             "a_bare_pool_timeout_in_a_real_application_yml_is_refused_without_an_old_unit: \
              {shown}"
         );
+    }
+}
+
+// ------------------------------------------------------------------- the starters' event handler
+
+/// Java's `a_time_with_an_offset_reaches_the_handler_in_utc`, in the Spring, Quarkus and
+/// Micronaut integration tests: a pickup at 2 pm on a clock 3:30 ahead of UTC reaches the
+/// handler as 10:30 UTC, because the starter's own JSON mapper moves it to UTC. Rust has no mapper
+/// of the app's: the outbox row holds the time as written (`event_payload`, the payload column's
+/// text) and the handler reads it into its event type with serde, as the handling job does, so
+/// the type decides: a `DateTime<FixedOffset>` keeps +03:30, a `DateTime<Utc>` gives Java's
+/// moment.
+mod offset {
+    use chrono::{DateTime, FixedOffset, Utc};
+    use ekbatan::action::{EmittedEvent, event_payload};
+    use ekbatan::model_event;
+    use wallet_example::model::Wallet;
+
+    mod kept {
+        use super::*;
+
+        #[model_event(Wallet)]
+        pub struct PickupBookedEvent {
+            pub pickup_at: DateTime<FixedOffset>,
+        }
+    }
+
+    mod in_utc {
+        use super::*;
+
+        #[model_event(Wallet)]
+        pub struct PickupBookedEvent {
+            pub pickup_at: DateTime<Utc>,
+        }
+    }
+
+    #[test]
+    fn a_time_with_an_offset_reaches_the_handler_in_utc() {
+        // GIVEN - a pickup at 2 pm on a clock 3:30 ahead of UTC
+        let pickup_at = DateTime::parse_from_rfc3339("2026-03-14T14:00:00+03:30").unwrap();
+
+        // WHEN - the payload the outbox row holds, read back into each type
+        let event = kept::PickupBookedEvent { pickup_at };
+        let payload = event_payload(&EmittedEvent {
+            model_id: "wallet-1",
+            model_name: "Wallet",
+            event: &event,
+        })
+        .unwrap();
+        let kept: kept::PickupBookedEvent = serde_json::from_str(&payload).unwrap();
+        let in_utc: in_utc::PickupBookedEvent = serde_json::from_str(&payload).unwrap();
+
+        // THEN - the row keeps the offset; Java's handler gets 2026-03-14T10:30:00Z
+        println!("payload: {payload}");
+        println!(
+            "kept: {}; in_utc: {}",
+            kept.pickup_at.to_rfc3339(),
+            in_utc.pickup_at.to_rfc3339()
+        );
+        assert_eq!(
+            payload,
+            r#"{"modelId":"wallet-1","modelName":"Wallet","pickupAt":"2026-03-14T14:00:00+03:30"}"#
+        );
+        assert_eq!(kept.pickup_at.to_rfc3339(), "2026-03-14T14:00:00+03:30");
+        assert_eq!(in_utc.pickup_at.to_rfc3339(), "2026-03-14T10:30:00+00:00");
+        assert_eq!(in_utc.pickup_at, kept.pickup_at);
     }
 }
 
