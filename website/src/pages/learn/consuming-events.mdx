@@ -284,8 +284,8 @@ built.
 
 ### A.3 Run it
 
-Start the service and make a deposit. Within a poll interval (one second by default) the
-handler runs, and the delivery row records it:
+Start the service and make a deposit. Within a second or two (each of the two jobs polls every
+second by default) the handler runs, and the delivery row records it:
 
 ```sql
 SELECT event_id, handler_name, state, attempts, updated_date
