@@ -106,6 +106,13 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
 - The toolchain is pinned in `rust-toolchain.toml`.
 - Event JSON must stay byte-compatible with Java's Jackson: `ekbatan/tests/java_json.rs` checks
   it against output recorded from Java.
+- Numbers in events stay exact on every step, as in the Java and Python ports: every digit, a
+  trailing zero, a whole number past 64 bits. So `serde_json`'s `arbitrary_precision` feature
+  stays on (`ekbatan/Cargo.toml`), event JSON is never read through an `f64`, and MySQL's event
+  columns stay `LONGTEXT` with a `JSON_VALID` check, never MySQL's `JSON` type, which turns a
+  fraction into a double (`wallet-example/tests/mysql_json_column.rs`).
+  `wallet-example/tests/exact_numbers.rs` proves it from the writer to the handler on all four
+  databases.
 - Never print secrets: no password in any `Debug`, log, error or result. `DataSourceConfig`
   redacts its password, and one put in the URL.
 - Before calling work done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test`.
