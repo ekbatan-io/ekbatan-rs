@@ -97,8 +97,10 @@ const LONGEST_HOLD_MILLIS: u64 = i64::MAX as u64 / 2;
 /// 500 ms, so a Redis busy for a moment (forking for a snapshot) doesn't fail a lock.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// How often a lost connection is tried again before a lock call fails: Redisson's 3, not redis's
-/// own 6, whose growing pauses kept every lock call waiting about 10 seconds while Redis was down.
+/// How often a lost connection is tried again before a lock call fails: 3, so a lock call fails in
+/// about a second while Redis is down, where redis's own 6, with growing pauses, kept every lock
+/// call waiting about 10 seconds. (Redisson 4.8.0, Java's client, sends a command up to 4 times:
+/// another mechanism, resending a command rather than reconnecting, so its number is not copied.)
 const RECONNECTS: usize = 3;
 
 /// Across instances, through Redis: Java's `RedisKeyedLockProvider`, holding the same lock as
@@ -158,7 +160,7 @@ impl RedisKeyedLockProvider {
     }
 
     /// The shared connection's timeouts and reconnection (redis's own settings). By default,
-    /// redis's, but Redisson's 3-second response timeout and 3 reconnection attempts. Its
+    /// redis's, but a 3-second response timeout, as Redisson's, and 3 reconnection attempts. Its
     /// connection and response timeouts together also bound how long a waiter takes to open its
     /// own connection.
     pub fn connection_config(mut self, config: ConnectionManagerConfig) -> Self {

@@ -411,15 +411,16 @@ fn timed_out(limit: Duration) -> String {
 /// measured against libpq 18).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Next {
-    /// The server wasn't reached - the connection refused, no answer, `connect_timeout` run out:
-    /// the name's next address, then the next host.
+    /// The server wasn't reached - the connection refused, no answer, `connect_timeout` run out -
+    /// or what answered is no PostgreSQL (measured: an HTTP server, a MySQL greeting and an SSH
+    /// banner each led to the next host): the name's next address, then the next host.
     Address,
     /// The server was reached but is no use now: it is starting up (57P03), or is not the kind
     /// `target_session_attrs` asks for. The next host, passing over the name's other addresses.
     Host,
     /// The server was reached and the connection then failed - a wrong password, no such
     /// database, too many clients, no TLS where TLS is required, a certificate that fails the
-    /// check, an answer that is no PostgreSQL's: the walk ends there, the hosts after it untried.
+    /// check: the walk ends there, the hosts after it untried.
     Stop,
 }
 

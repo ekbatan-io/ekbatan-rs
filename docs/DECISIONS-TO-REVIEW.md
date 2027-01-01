@@ -3586,3 +3586,39 @@ Kept as they are, with why:
     type; a uuid can't be written into a `BINARY(16)` column, where Java's converter writes 16
     bytes: the framework writes the text, which the column refuses loudly ("Data too long"), as
     multi-database.md says; `CHAR(36)` and MariaDB's `UUID` are the forms it writes.
+
+## The docs claims pass (2027-01-01, EKB-0355-)
+
+Item 2 of the audit, row D3: every checkable claim in docs/learn and docs/reference settled by a
+run, 2196 of them in three ledgers ([DOCS-CLAIMS-LEDGER.md](DOCS-CLAIMS-LEDGER.md)): 103 were wrong
+on the page and are fixed there and in the website twin, and one was wrong in the code
+(`.pgpass`, `EKB-0363`: with `PGPASSFILE` set, `~/.pgpass` was read as well, where libpq reads one
+file). Judgement calls, on the user's word of 2027-01-01 (decide, report only what is critical):
+
+1. **The Redis lock keeps 3 reconnection attempts; its comments are corrected** (`EKB-0382`). The
+   constant's comment called 3 "Redisson's", but Redisson 4.8.0, Java's client, sends a command up
+   to 4 times: resending a command, not reconnecting, so the numbers were never the same thing.
+   3 makes a lock call fail in about a second while Redis is down (1.16 s measured), the
+   constant's purpose, where redis's own 6 took about 10 s. Not taken: 4, which would copy the
+   number without the behaviour. ekbatan-py's latch comment said Redisson's defaults were
+   `(3000 + 1500) * 3` ms; it now says before 4.x (its `EKB-0663`); the latch itself is unchanged
+   in both ports.
+2. **Where the code and a page disagreed and both were defensible, the page changed**: a failed
+   `BEGIN` keeps its connection unless it broke; `Error::Pool` doesn't name the target (Java's
+   doesn't either); "no error shows a value" is narrowed to data-source values and variables, as
+   the size limits do show theirs; `picked_by` is the host name, as db-scheduler writes it in
+   Java; `DatabaseRegistryBuilder` is named at `ekbatan::persistence`, not re-exported at the
+   crate root; the namespace rule is a package name's, as the namespace becomes an Avro or
+   Protobuf package.
+3. **A comment a run contradicted is corrected** (`EKB-0382`): `connect.rs`'s walk over
+   PostgreSQL's hosts listed "an answer that is no PostgreSQL's" as ending the walk; an HTTP
+   server, a MySQL greeting and an SSH banner each led to the next host.
+4. **Left as they are**: the migration files' index order on MySQL and MariaDB, which differs
+   from db-scheduler's file and works either way (changing a file changes its checksum on every
+   existing database); a pool whose tokio runtime was dropped loses its housekeeping (putting
+   every pool on Ekbatan's own runtime would start that runtime in every async app); one
+   instance can run a job twice once its heartbeat goes stale, db-scheduler's own behaviour in
+   Java too, now on the page; the dialect pages' advice to run the server in UTC (the UTC rule).
+5. **Not run, said so in the ledgers**: other software's own behaviour (PgBouncer, Kubernetes,
+   Debezium's MariaDB connector, Redis ACLs), the hand-run streaming end-to-end test, and a
+   packet capture of MySQL's key exchange with TLS off.
