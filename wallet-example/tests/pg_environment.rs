@@ -189,6 +189,48 @@ async fn the_app_and_the_migrator_read_libpqs_environment_alike() {
              to the second with its line"
         );
     }
+
+    // 6. `PGPASSFILE`, else `~/.pgpass`: with PGPASSFILE set, `~/.pgpass` is not read, even when
+    //    PGPASSFILE's file has no line for the server, as libpq reads one file only. Without
+    //    PGPASSFILE, `~/.pgpass` is read. HOME points at a folder of the test's own meanwhile.
+    let home = Path::new(env!("CARGO_TARGET_TMPDIR")).join("home-for-the-pgpass-test");
+    std::fs::create_dir_all(&home).unwrap();
+    let in_home = home.join(".pgpass");
+    std::fs::write(&in_home, format!("127.0.0.1:{port}:*:postgres:postgres\n")).unwrap();
+    std::fs::write(&pgpass, "elsewhere:5432:*:postgres:nope\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for file in [&in_home, &pgpass] {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let real_home = std::env::var_os("HOME");
+    // SAFETY: as above.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        std::env::set_var("PGPASSFILE", &pgpass);
+    }
+    let app = app_sees(&config, user).await;
+    let migration = migrator.saw(&config, user).await;
+    assert!(
+        app.is_err() && migration.is_err(),
+        "~/.pgpass was read though PGPASSFILE is set: {app:?} {migration:?}"
+    );
+    println!(
+        "6. PGPASSFILE set, with no line for the server: ~/.pgpass not read, both refused ({})",
+        app.unwrap_err()
+    );
     // SAFETY: as above.
     unsafe { std::env::remove_var("PGPASSFILE") };
+    assert_eq!(app_sees(&config, user).await.unwrap(), "postgres");
+    assert_eq!(migrator.saw(&config, user).await.unwrap(), "postgres");
+    println!("6. without PGPASSFILE: ~/.pgpass read, both logged in");
+    // SAFETY: as above.
+    unsafe {
+        match real_home {
+            Some(real) => std::env::set_var("HOME", real),
+            None => std::env::remove_var("HOME"),
+        }
+    }
 }

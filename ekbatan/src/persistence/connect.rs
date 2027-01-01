@@ -1988,13 +1988,13 @@ fn pgpass(pg: &tokio_postgres::Config) -> Option<String> {
     let port = pg.get_ports().first().copied().unwrap_or(5432).to_string();
     let user = pg.get_user().map_or_else(os_user, str::to_owned);
     let database = pg.get_dbname().unwrap_or("");
-    [
-        std::env::var_os("PGPASSFILE").map(PathBuf::from),
-        std::env::home_dir().map(|home| home.join(".pgpass")),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|file| pgpass_in(&file, [&host, &port, database, &user]))
+    // One file, as libpq reads one: PGPASSFILE when set and not empty, `~/.pgpass` only without
+    // it, even when PGPASSFILE's file has no line for this server.
+    let file = match std::env::var_os("PGPASSFILE").filter(|file| !file.is_empty()) {
+        Some(file) => PathBuf::from(file),
+        None => std::env::home_dir()?.join(".pgpass"),
+    };
+    pgpass_in(&file, [&host, &port, database, &user])
 }
 
 fn pgpass_in(file: &Path, wanted: [&str; 4]) -> Option<String> {
