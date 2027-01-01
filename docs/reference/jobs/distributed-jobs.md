@@ -127,7 +127,7 @@ with a warning in the log.
 **A job runs when it is due *and* the scheduler polls.** Polling is every 10 seconds by default,
 so a job due at 12:00:00 may start at 12:00:09, and a 2-second fixed delay runs about every 10
 seconds. The job worker example polls every second for that reason
-(`"jobs": { "polling_interval": "PT1S" }`).
+(`polling_interval = "PT1S"` under `[ekbatan.jobs]`).
 
 ## How instances share the work
 
@@ -142,7 +142,8 @@ seconds. The job worker example polls every second for that reason
   `consecutive_failures` is the column to alert on.
 
 **The claim is per slot.** If every instance is down when a slot comes due, the next instance to
-poll runs it, once. One instance never runs the same job twice at the same time.
+poll runs it, once. One instance never runs the same job twice at the same time, unless the
+run's heartbeat goes stale: then any instance, that one included, runs it again.
 
 Tested on PostgreSQL 17, MySQL 8.4 and 26.7, MariaDB 11.8, and SQLite 3.54.1
 (`wallet-example/tests/distributed_jobs.rs`): two instances running a 1-second job for 8 seconds
@@ -202,7 +203,7 @@ of 100 ms.
 
 ## Wiring
 
-From the sharded example:
+From the async job worker example:
 
 ```rust
 use ekbatan::distributed_jobs::{JobRegistry, JobsConfig};
@@ -275,8 +276,8 @@ is not larger than the number of jobs. Jobs that write through the executor use 
 pools, not this one.
 
 **One thread per job.** The registry lets as many runs go at once as it has jobs. A job is one
-row, so it never runs twice at once on one instance, and every due job can start at once. Each
-run is a tokio task of its own.
+row, so unless its heartbeat goes stale it never runs twice at once on one instance, and every
+due job can start at once. Each run is a tokio task of its own.
 
 ## Stopping
 

@@ -88,8 +88,9 @@ row is under `payload.after`; when the connector unwraps the change event
 (`ExtractNewRecordState`), the row is the whole message. Your pipeline decides which, so taking
 the row out is your code's job.
 
-The two options undo Debezium's conversions: JSON columns (`jsonb` on PostgreSQL, `JSON` on MySQL
-and MariaDB) arrive as text, and time columns as microseconds since 1970. Without them,
+The two options undo Debezium's conversions: JSON columns (`jsonb` on PostgreSQL, text with a JSON
+check on MySQL, `JSON` on MariaDB) arrive as text, and time columns as microseconds since 1970.
+Without them,
 `from_message` reads the row as `from_row` does: JSON columns as objects, and times as ISO-8601
 text with a zone. Keep Debezium's default `time.precision.mode`: its `connect` mode sends
 milliseconds instead, which a number alone cannot tell apart. `delivered` arrives as a boolean
@@ -306,9 +307,11 @@ backslash, a newline and a control character. What each format does with them:
 - **MySQL:** the two columns are text with a JSON check, so the JSON reaches Kafka as the app
   wrote it. A database still made with MySQL's `JSON` type keeps a number as a double: `10.50`
   comes back as `10.5`, and Debezium sends a number of 10,000,000 or more, or below 0.001, in
-  full (`12345678.91` as `12345678.9100000001490116119384765625`). The Avro transform gives
-  `12345678.91` back at the schema's scale; a Protobuf `string` keeps the long text. The
-  [`events`](/reference/tables/events/#mysql) page says how to change such a database.
+  full (`12345678.91` as `12345678.9100000001490116119384765625`). Ekbatan for Java 1.3.2's Avro
+  transform gives `12345678.91` back at the schema's scale; from Java's next release it refuses
+  the record, as the number has more decimal places than the schema allows. A Protobuf `string`
+  keeps the long text. The [`events`](/reference/tables/events/#mysql) page says how to change
+  such a database.
 - **MariaDB:** `JSON` is text, kept as the app wrote it.
 
 ## serde_json's features
@@ -317,7 +320,8 @@ The JSON readers hand back serde_json values, so two of serde_json's features ma
 
 - **`arbitrary_precision`** keeps a number's text, so `10.50` stays `10.50` and no digit is lost.
   This crate turns it on, and so does `ekbatan`; it is on in your own serde_json too, because
-  Cargo turns a feature on for the whole build. Without it a number is an `f64`. To read a number
+  Cargo turns a feature on for the whole build. Without it a number with a fraction, or past 64
+  bits, is an `f64`. To read a number
   into rust_decimal's `Decimal`, turn on rust_decimal's `serde-with-arbitrary-precision`: without
   it, reading a `Decimal` fails with `invalid type: map` rather than losing digits.
 - **`preserve_order`** keeps an object's keys in their order, as Java does. Without it, they are
@@ -332,8 +336,8 @@ The JSON readers hand back serde_json values, so two of serde_json's features ma
   MariaDB, encoded by Java's transforms and read back: bytes, a decimal, an instant, a local
   date-time and an optional field.
 - **The awkward event.** The Avro and Protobuf messages Java's transforms wrote for it, an Avro
-  one with each decimal in a `string` field and NaN and Infinity doubles, and its JSON row both
-  ways Debezium sends one, read back with every digit
+  one with each decimal in a `string` field and NaN and Infinity doubles, and its JSON row as
+  Debezium sends it and as a plain row, read back with every digit
   (`ekbatan-action-event/tests/exact_numbers.rs`).
 - **End to end.** On PostgreSQL and MySQL: this port's app, Debezium 3.7.0.Final with Java's
   transforms, Kafka, and all three formats read back.

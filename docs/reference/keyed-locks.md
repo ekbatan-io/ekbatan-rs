@@ -73,10 +73,10 @@ The rules that come with it:
   return, a `?`, a panic - is released too: an `AsyncLease` in the background, a blocking `Lease`
   before the drop returns (or in the background, when it is dropped on an async runtime's
   thread). An `AsyncLease` dropped on a thread with no runtime at all still frees its lock: the
-  SQL provider's by closing its connection, the Redis provider's by a release run on ekbatan's own
-  runtime. Releasing twice is harmless.
-- **`is_held()`** says whether the lease still holds the lock: false after `release()`, or once
-  `max_hold` has passed.
+  SQL provider's on PostgreSQL, MySQL and MariaDB by closing its connection, SQLite's and the
+  Redis provider's by a release run on ekbatan's own runtime. `release()` takes the lease, so a
+  lease can't be released twice.
+- **`is_held()`** says whether the lease still holds the lock: false once `max_hold` has passed.
 
 ## Where to take the lock
 
@@ -325,13 +325,13 @@ What it keeps in Redis, and what follows from it:
   runtime runs is released on ekbatan's own runtime. Tested on Redis 8.12 and Valkey 9.2
   (`wallet-example/tests/redis_locks.rs`).
 
-**The connection.** Commands share one connection, redis's `ConnectionManager`, which reconnects
-on its own: 3 attempts, and 3 seconds for an answer - the numbers of Redisson, Java's client
-(`connection_config` sets your own). A command that meets a dropped connection or a timeout is
-sent once more. Both scripts are safe to send twice: the unlock thanks to Redisson's latch, the
-lock because it is Redisson's but for one branch - a try that finds its own owner already there
-counts as taken, where Redisson would count the owner up again (Rust's leases never re-enter).
-While Redis is down, a lock call fails with `Error::Lock` after about a second.
+**The connection.** Commands share one connection, redis's `ConnectionManager`, which reconnects on
+its own: 3 attempts, and 3 seconds for an answer (Redisson, Java's client, also waits 3 seconds,
+but makes 4 attempts; `connection_config` sets your own). A command that meets a dropped connection
+or a timeout is sent once more. Both scripts are safe to send twice: the unlock thanks to
+Redisson's latch, the lock because it is Redisson's but for one branch - a try that finds its own
+owner already there counts as taken, where Redisson would count the owner up again (Rust's leases
+never re-enter). While Redis is down, a lock call fails with `Error::Lock` after about a second.
 
 **TLS** is a `rediss://` URL. The trusted certificate authorities are Mozilla's list, as for the
 database connections. To trust your own CA, build the client with
