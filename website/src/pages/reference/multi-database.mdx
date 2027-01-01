@@ -92,9 +92,14 @@ zone-less column, and reads them back as UTC. The repository just hands it over:
 
 ```rust
 // to_record
-created_date: wallet.created_date(),
+WalletsRecord {
+    created_date: wallet.created_date(),
+    // ...
+};
 // from_record
-.created_date(record.created_date)
+WalletBuilder::new()
+    .created_date(record.created_date)
+    // ...
 ```
 
 No zone is added, removed or moved anywhere: not in models, repositories, the outbox, the event

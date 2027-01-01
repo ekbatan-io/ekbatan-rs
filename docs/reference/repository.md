@@ -307,23 +307,23 @@ database you pick. Which one you pick decides what your query sees:
 **Blocking**
 
 ```rust
-self.db(key)?                     // Db: the shard's primary
-self.readonly_db(key)?            // Db: the shard's replica
-self.tx_db(tx, key)?              // Db: inside your transaction
-self.tx_db_else_db(tx, key)?      // Db: the transaction if Some, else the primary
-self.dbs()                        // Dbs: every shard's primary
-self.readonly_dbs()               // Dbs: every shard's replica
+self.db(key)?;                  // Db: the shard's primary
+self.readonly_db(key)?;         // Db: the shard's replica
+self.tx_db(tx, key)?;           // Db: inside your transaction
+self.tx_db_else_db(tx, key)?;   // Db: the transaction if Some, else the primary
+self.dbs();                     // Dbs: every shard's primary
+self.readonly_dbs();            // Dbs: every shard's replica
 ```
 
 **Async**
 
 ```rust
-self.db(key)?                     // AsyncDb: the shard's primary
-self.readonly_db(key)?            // AsyncDb: the shard's replica
-self.tx_db(tx, key)?              // AsyncDb: inside your transaction
-self.tx_db_else_db(tx, key)?      // AsyncDb: the transaction if Some, else the primary
-self.dbs()                        // AsyncDbs: every shard's primary
-self.readonly_dbs()               // AsyncDbs: every shard's replica
+self.db(key)?;                  // AsyncDb: the shard's primary
+self.readonly_db(key)?;         // AsyncDb: the shard's replica
+self.tx_db(tx, key)?;           // AsyncDb: inside your transaction
+self.tx_db_else_db(tx, key)?;   // AsyncDb: the transaction if Some, else the primary
+self.dbs();                     // AsyncDbs: every shard's primary
+self.readonly_dbs();            // AsyncDbs: every shard's replica
 ```
 
 `key` names the shard. It can be an id (`&wallet_id`, read through the sharding strategy), a
@@ -353,34 +353,34 @@ transaction can't reach two databases.
 
 ```rust
 // ekbatan::blocking::Db
-db.load::<Record, _>(query)?                  // -> Vec<Record>: every row
-db.get_optional::<Record, _>(query)?          // -> Option<Record>: the first row, if any
-db.get_result::<i64, _>(query)?               // -> one row, such as a count
-db.execute(statement)?                        // -> rows changed (usize)
-db.with_connection(async |connection| ...)?   // your database's own SQL
-db.dialect()                                  // Postgres, MySql, MariaDb or Sqlite
+db.load::<Record, _>(query)?;                            // -> Vec<Record>: every row
+db.get_optional::<Record, _>(query)?;                    // -> Option<Record>: the first row, if any
+db.get_result::<i64, _>(query)?;                         // -> one row, such as a count
+db.execute(statement)?;                                  // -> rows changed (usize)
+db.with_connection(async |connection| { /* ... */ })?;   // your database's own SQL
+db.dialect();                                            // Postgres, MySql, MariaDb or Sqlite
 
 // ekbatan::blocking::Dbs: every shard at the same time
-dbs.load::<Record, _>(query)?                 // -> every shard's rows
-dbs.get_results::<i64, _>(query)?             // -> one row per shard
-dbs.into_vec()                                // -> Vec<Db>, to go shard by shard
+dbs.load::<Record, _>(query)?;                           // -> every shard's rows
+dbs.get_results::<i64, _>(query)?;                       // -> one row per shard
+dbs.into_vec();                                          // -> Vec<Db>, to go shard by shard
 ```
 
 **Async**
 
 ```rust
 // ekbatan::aio::AsyncDb
-db.load::<Record, _>(query).await?
-db.get_optional::<Record, _>(query).await?
-db.get_result::<i64, _>(query).await?
-db.execute(statement).await?
-db.with_connection(async |connection| ...).await?
-db.dialect()
+db.load::<Record, _>(query).await?;
+db.get_optional::<Record, _>(query).await?;
+db.get_result::<i64, _>(query).await?;
+db.execute(statement).await?;
+db.with_connection(async |connection| { /* ... */ }).await?;
+db.dialect();
 
 // ekbatan::aio::AsyncDbs: every shard at the same time
-dbs.load::<Record, _>(query).await?
-dbs.get_results::<i64, _>(query).await?
-dbs.into_vec()
+dbs.load::<Record, _>(query).await?;
+dbs.get_results::<i64, _>(query).await?;
+dbs.into_vec();
 ```
 
 A query is a Diesel query, and it becomes your database's SQL when it runs. It owns its values

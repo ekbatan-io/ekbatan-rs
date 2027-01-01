@@ -35,9 +35,9 @@ so switching opens nothing.
 You rarely build one yourself. Get it from the registry:
 
 ```rust
-let manager = registry.transaction_manager(MEXICO_SHARD)?;   // one shard
-let manager = registry.default_transaction_manager();        // the default shard
-for manager in registry.all_transaction_managers() { ... }   // every shard, in order
+let manager = registry.transaction_manager(MEXICO_SHARD)?;         // one shard
+let manager = registry.default_transaction_manager();              // the default shard
+for manager in registry.all_transaction_managers() { /* ... */ }   // every shard, in order
 ```
 
 From a `DatabaseRegistry` these are `TransactionManager`s; from an `AsyncDatabaseRegistry`,

@@ -542,15 +542,15 @@ be the server. To check the certificate and the host name:
 
 ```rust
 // PostgreSQL
-data_source_properties: vec![
+config.data_source_properties = vec![
     ("sslmode".to_owned(), "verify-full".to_owned()),
     ("sslrootcert".to_owned(), "/run/secrets/db/ca.pem".to_owned()),
-],
+];
 // MySQL and MariaDB
-data_source_properties: vec![
+config.data_source_properties = vec![
     ("sslmode".to_owned(), "verify_identity".to_owned()),
     ("sslca".to_owned(), "/run/secrets/db/ca.pem".to_owned()),
-],
+];
 ```
 
 **`sslmode`, `sslrootcert`, `sslcert` and `sslkey` can also be written into a PostgreSQL URL**

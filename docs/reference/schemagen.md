@@ -104,8 +104,8 @@ pub struct WalletsRecord {
     }
 }
 
-impl<...> ::diesel::deserialize::Queryable<...> for WalletsRecord { /* ... */ }
-impl<...> ::diesel::deserialize::QueryableByName<...> for WalletsRecord { /* ... */ }
+impl<__DB, /* ... */> ::diesel::deserialize::Queryable<(/* ... */), __DB> for WalletsRecord { /* ... */ }
+impl<__DB> ::diesel::deserialize::QueryableByName<__DB> for WalletsRecord { /* ... */ }
 
 impl WalletsRecord {
     /// Every column's value, for an INSERT of your own.
@@ -314,7 +314,9 @@ MySQL, MariaDB and SQLite turn text into the column's type themselves: there `Db
 `String` ([Forced types](#forced-types)):
 
 ```rust
-.forced_type(ForcedType::converter("crate::WalletKind").include_types("wallet_kind"))
+Schemagen::new(ekbatan::Dialect::Postgres)
+    // ...
+    .forced_type(ForcedType::converter("crate::WalletKind").include_types("wallet_kind"))
 ```
 
 ### More than 32 columns
@@ -413,7 +415,9 @@ is made from an `Instant`, one on a `CHAR(3)` from a `String`, one on a `DECIMAL
 
 ```rust
 // build.rs
-.forced_type(ForcedType::converter("crate::currency::Currency").include_types(r"CHAR\(3\)"))
+Schemagen::new(ekbatan::Dialect::Postgres)
+    // ...
+    .forced_type(ForcedType::converter("crate::currency::Currency").include_types(r"CHAR\(3\)"))
 ```
 
 ```rust
