@@ -155,3 +155,32 @@ fn the_largest_version_has_no_next_one() {
         "{wrapped:?}"
     );
 }
+
+/// A model keeps whole microseconds (docs/reference/multi-database.md, "Times are cut to whole
+/// microseconds"): dates given with nanoseconds are cut when the model is built, as
+/// `SystemClock` cuts what it reads, so a date reads back from any database equal to the model's.
+#[test]
+fn a_models_dates_are_cut_to_whole_microseconds() {
+    let given: ekbatan::Instant = "2026-12-13T10:15:30.123456789Z".parse().unwrap();
+    let wallet = Wallet::create_wallet(
+        ShardIdentifier::new(1, 0),
+        Uuid::new_v4(),
+        "EUR",
+        Decimal::ONE,
+        given,
+    )
+    .build()
+    .unwrap();
+    assert_eq!(
+        wallet.created_date().to_rfc3339(),
+        "2026-12-13T10:15:30.123456+00:00"
+    );
+    assert_eq!(wallet.updated_date(), wallet.created_date());
+    let later: ekbatan::Instant = "2026-12-13T10:15:31.999999999Z".parse().unwrap();
+    let moved = wallet.copy().updated_date(later).build().unwrap();
+    assert_eq!(
+        moved.updated_date().to_rfc3339(),
+        "2026-12-13T10:15:31.999999+00:00"
+    );
+    assert_eq!(SystemClock.instant().timestamp_subsec_nanos() % 1_000, 0);
+}
