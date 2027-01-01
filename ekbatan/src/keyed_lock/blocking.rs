@@ -57,7 +57,8 @@ impl Lease {
         self.inner.as_ref().expect("taken only on release").key()
     }
 
-    /// False once released, or once `max_hold` passed and the watchdog took it back.
+    /// False once `max_hold` passed and the watchdog took it back. (`release()` takes the lease,
+    /// so there is no asking after it.)
     pub fn is_held(&self) -> bool {
         block_on(
             self.inner

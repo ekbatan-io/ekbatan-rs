@@ -5,7 +5,8 @@
 //!
 //! The Avro and Protobuf messages were written by Java's own transforms, from a row whose
 //! `payload` and `action_params` are `fixtures/streaming/exact-numbers/input/` (see that folder's
-//! README). The JSON rows are built here from the same text, the two ways Debezium sends them.
+//! README). The JSON rows are built here from the same text: one as Debezium sends it, with the
+//! JSON columns as text, and one as a plain row.
 //!
 //! This crate turns on serde_json's `arbitrary_precision`, so a number keeps its text in the
 //! readers' JSON objects and in the consumer's own `serde_json` too: `120.50` stays `120.50`.

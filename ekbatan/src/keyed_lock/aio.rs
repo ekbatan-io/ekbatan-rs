@@ -107,8 +107,8 @@ impl AsyncLease {
         &self.state.key
     }
 
-    /// Whether this lease still holds the lock: false after `release()` or once `max_hold`
-    /// passed.
+    /// Whether this lease still holds the lock: false once `max_hold` passed. (`release()` takes
+    /// the lease, so there is no asking after it.)
     pub async fn is_held(&self) -> bool {
         self.state.held.lock().await.is_some()
     }
