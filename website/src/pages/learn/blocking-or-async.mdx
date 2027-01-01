@@ -68,9 +68,10 @@ the async trait for every blocking one. So a blocking action can be registered w
 service started.
 
 While it runs, it steps off the runtime's thread first (`tokio::task::block_in_place`), so it
-does not stall other tasks. That needs a multi-threaded runtime: on a single-threaded one it
-panics too. The examples' async tests use `#[tokio::test(flavor = "multi_thread")]` for that
-reason.
+does not stall other tasks. That needs a multi-threaded runtime: on a single-threaded one a
+blocking action or job panics too. A blocking handler is the exception: there the event handling
+job runs it on a thread of its own (`spawn_blocking`). The examples' async tests use
+`#[tokio::test(flavor = "multi_thread")]` for that reason.
 
 ## What is the same in both
 
