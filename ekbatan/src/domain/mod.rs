@@ -17,6 +17,7 @@ pub use entity::{Entity, EntityBase, EntityBuilderBase};
 pub(crate) use event::short_name;
 pub use event::{AnyModelEvent, EventTypeInfo, ModelEvent, event_type_name};
 pub use id::Id;
+pub(crate) use id::java_uuid_order;
 pub use model::{Model, ModelBase, ModelBuilderBase};
 pub use state::GenericState;
 

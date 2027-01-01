@@ -56,6 +56,32 @@ impl<M> Hash for Id<M> {
     }
 }
 
+/// Java's order (`Id.compareTo`, `UUID.compareTo`): each 64-bit half read as a signed number, so a
+/// Java, a Python and a Rust service sort the same ids alike. See [`java_uuid_order`].
+impl<M> PartialOrd for Id<M> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<M> Ord for Id<M> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        java_uuid_order(self.value, other.value)
+    }
+}
+
+/// Java's `UUID.compareTo`: the high 64 bits, then the low, each read as a signed number. It is
+/// not the byte order the `uuid` crate and the databases use: a UUID whose first digit is `8` to
+/// `f` comes before one whose first digit is `0` to `7`. Version-7 ids, the time in their first
+/// bits, come in the order they were made either way (until the year 6429).
+pub(crate) fn java_uuid_order(a: Uuid, b: Uuid) -> std::cmp::Ordering {
+    let signed = |value: Uuid| {
+        let (high, low) = value.as_u64_pair();
+        (high as i64, low as i64)
+    };
+    signed(a).cmp(&signed(b))
+}
+
 impl<M> fmt::Debug for Id<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.value, f)

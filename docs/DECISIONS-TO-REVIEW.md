@@ -3466,3 +3466,11 @@ them". Ledger: [AUDIT-ITEMS-LEDGER.md](AUDIT-ITEMS-LEDGER.md). Judgement calls t
      while Java has no such method and Rust has `#[model(..., validate = path)]`, run by
      `build()`. Making it mandatory would put `validate = ...` on every model of every example
      and user; that is the user's call for Rust as it was for Python, so nothing changed.
+7. **Found on the way (item 12's page): `Id` and `ShardedId` sort as Java's do** (`EKB-0307`).
+   Java's `Id` and `ShardedId` are `Comparable` (`UUID.compareTo`: each 64-bit half a signed
+   number), and ekbatan-py matched that (its `EKB-0293`); Rust's had no order at all, so a user
+   sorting by `.value()` got the uuid crate's byte order, which differs for a first digit of `8`
+   to `f`. Checked against 400 UUIDs Java 25 sorted (`ekbatan/tests/java_ids.rs`, the fixture's
+   README holds the Java program). Not taken: the byte order, which is what the databases use
+   (`ORDER BY id`): it would sort Rust apart from Java and Python, and no framework code sorts
+   ids.

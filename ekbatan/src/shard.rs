@@ -135,6 +135,20 @@ impl<M> Hash for ShardedId<M> {
     }
 }
 
+/// Java's order (`ShardedId.compareTo`, `UUID.compareTo`): each 64-bit half read as a signed
+/// number. Ids of one shard come in the order they were made.
+impl<M> PartialOrd for ShardedId<M> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<M> Ord for ShardedId<M> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        crate::domain::java_uuid_order(self.value, other.value)
+    }
+}
+
 impl<M> fmt::Debug for ShardedId<M> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} (shard {})", self.value, self.shard())
