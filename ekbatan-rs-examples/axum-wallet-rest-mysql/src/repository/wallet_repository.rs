@@ -64,7 +64,7 @@ impl WalletRepository {
         let records: Vec<WalletsRecord> = self.readonly_dbs().load(
             wallets::table
                 .filter(wallets::owner_id.eq(DbUuid(owner_id)))
-                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str()))
                 .select(WalletsRecord::as_select()),
         )?;
         records.into_iter().map(Self::from_record).collect()
@@ -74,7 +74,7 @@ impl WalletRepository {
     pub fn find_all_on_shard(&self, shard: ShardIdentifier) -> Result<Vec<Wallet>, Error> {
         let records: Vec<WalletsRecord> = self.readonly_db(shard)?.load(
             wallets::table
-                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str()))
                 .select(WalletsRecord::as_select()),
         )?;
         records.into_iter().map(Self::from_record).collect()
@@ -97,7 +97,7 @@ impl WalletRepository {
         let records: Vec<WalletsRecord> = self.readonly_dbs().load(
             wallets::table
                 .filter(wallets::balance.lt(threshold))
-                .filter(wallets::state.eq(WalletState::Opened.as_str().to_owned()))
+                .filter(wallets::state.eq(WalletState::Opened.as_str()))
                 .select(WalletsRecord::as_select()),
         )?;
         records.into_iter().map(Self::from_record).collect()
@@ -113,8 +113,8 @@ impl WalletRepository {
         let records: Vec<WalletsRecord> = self.readonly_dbs().load(
             wallets::table
                 .inner_join(notifications::table.on(notifications::wallet_id.eq(wallets::id)))
-                .filter(notifications::recipient.eq(recipient.to_owned()))
-                .filter(wallets::state.ne(WalletState::Deleted.as_str().to_owned()))
+                .filter(notifications::recipient.eq(recipient))
+                .filter(wallets::state.ne(WalletState::Deleted.as_str()))
                 .select(WalletsRecord::as_select())
                 .distinct(),
         )?;

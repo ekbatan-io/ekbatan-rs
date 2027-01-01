@@ -233,7 +233,7 @@ impl WalletRepository {
             .readonly_dbs()
             .load(
                 wallets::table
-                    .filter(wallets::currency.eq(currency.to_owned()))
+                    .filter(wallets::currency.eq(currency))
                     .filter(wallets::state.ne(state(WalletState::Deleted)))
                     .order(wallets::balance.desc())
                     .limit(limit as i64)

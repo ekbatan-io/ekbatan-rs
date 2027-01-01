@@ -50,7 +50,7 @@ impl NotificationRepository {
         let records: Vec<NotificationsRecord> = self.readonly_db(DefaultShard)?.load(
             notifications::table
                 .filter(notifications::wallet_id.eq(DbUuid(wallet_id)))
-                .filter(notifications::state.ne(NotificationState::Deleted.as_str().to_owned()))
+                .filter(notifications::state.ne(NotificationState::Deleted.as_str()))
                 .select(NotificationsRecord::as_select()),
         )?;
         records.into_iter().map(Self::from_record).collect()

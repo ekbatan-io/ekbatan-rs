@@ -132,7 +132,7 @@ impl Env {
         let row: Option<TaskColumns> = self
             .pool()
             .db()
-            .get_optional(table.filter(task_name.eq(name.to_owned())).select((
+            .get_optional(table.filter(task_name.eq(name)).select((
                 execution_time,
                 picked,
                 picked_by,
