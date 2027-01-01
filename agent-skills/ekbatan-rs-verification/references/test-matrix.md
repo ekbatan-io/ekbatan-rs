@@ -41,4 +41,4 @@ Java's outputs that the suite compares against without a JDK are recorded under
 | the migrator | `migration_rules`, `flyway_ported`, `migrations`, `old_history`, then `scripts/flyway-twins/run.sh` |
 | event JSON or the outbox | `java_json`, `exact_numbers`, `local_event_handler*`, then `scripts/events-twins/run.sh` |
 | an example | the example, its twin, `sync-examples.py --check` |
-| docs | `check-twins.py`, `npm run check`, `npm run build` |
+| docs | `check-twins.py`, `check-docs-links.py`, `cargo test -p docs-check`, `npm run check`, `npm run build` |

@@ -65,7 +65,7 @@ running the same scenario on both sides (the `scripts/*-twins/` checks).
    passed against the bug before this was the habit.
 4. Keep changes narrow.
 5. Update `docs/` and `website/src/pages/` together when public semantics change: every docs page
-   has a website twin (`python3 website/scripts/check-twins.py`).
+   has a website twin that says the same (`python3 website/scripts/check-twins.py`).
 6. Record a judgement call in `docs/DECISIONS-TO-REVIEW.md`, with the other way and why not.
 7. Run the focused tests, then the checks in `ekbatan-rs-verification`.
 

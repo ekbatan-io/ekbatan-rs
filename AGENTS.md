@@ -71,6 +71,9 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   MariaDB 11.8, and run on SQLite files.
 - `ekbatan-test-support/` - what tests of an app use: `VirtualClock`, `ActionAssert`,
   `blocking::ActionSpec`, `aio::AsyncActionSpec`.
+- `docs-check/` - no code of its own: a test that every ```rust block in docs/learn and
+  docs/reference parses, and that each `ekbatan::`, `ekbatan_test_support::`,
+  `ekbatan_action_event::` and `ekbatan_schemagen::` path in one names something that exists.
 - `wallet-example/` - the wallet model, schema, repositories, actions, migrations
   (`migrations/<database>`, Java's files), and the tests on real databases.
 - `ekbatan-rs-examples/` - standalone example apps (workspace members, not default members:
@@ -115,6 +118,10 @@ The Rust port of [Ekbatan](https://github.com/ekbatan-io/ekbatan) (Java) and its
   databases.
 - Never print secrets: no password in any `Debug`, log, error or result. `DataSourceConfig`
   redacts its password, and one put in the URL.
+- Every page in docs/learn and docs/reference has a website twin that says the same, line for
+  line: `python3 website/scripts/check-twins.py` (it lists what the website may write its own
+  way). Every link in docs/ leads somewhere: `python3 website/scripts/check-docs-links.py`. The
+  website workflow runs both; `cargo test` runs docs-check.
 - Before calling work done: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test`.
   The workspace build turns the `redis` feature on (the wallet example's tests use it), so after
   touching code it gates, also run `cargo clippy -p ekbatan --all-targets -- -D warnings` (off).

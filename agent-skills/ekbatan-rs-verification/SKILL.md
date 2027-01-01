@@ -49,7 +49,9 @@ Test planning and running in this repository.
 5. **The docs and website** when a page changed:
 
    ```bash
-   python3 website/scripts/check-twins.py                 # every docs page has its website twin
+   python3 website/scripts/check-twins.py       # every docs page has its website twin, saying the same
+   python3 website/scripts/check-docs-links.py  # every link in docs/ leads somewhere
+   cargo test -p docs-check                     # the docs' Rust code parses and names what exists
    (cd website && npm run check && npm run build)
    ```
 
