@@ -266,7 +266,11 @@ async fn run(dialect: Dialect) {
     } else {
         // MariaDB's case; PostgreSQL and SQLite keep the fraction too.
         try_acquire_should_honor_sub_second_max_wait(&db).await;
-        say(it, "try_acquire_should_honor_sub_second_max_wait");
+        let class = match dialect {
+            Dialect::MariaDb => it,
+            _ => "MariaDBKeyedLockProviderIntegrationTest (run here too)",
+        };
+        say(class, "try_acquire_should_honor_sub_second_max_wait");
     }
     max_hold_should_auto_release_the_lock(&db).await;
     say(it, "max_hold_should_auto_release_the_lock");
