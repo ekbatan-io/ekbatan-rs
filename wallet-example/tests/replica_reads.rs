@@ -129,7 +129,12 @@ async fn run(dialect: Dialect) {
             .unwrap()
             .is_none()
     );
-    assert!(!wallet_repository.exists_by_id(on_replica.id()).await.unwrap());
+    assert!(
+        !wallet_repository
+            .exists_by_id(on_replica.id())
+            .await
+            .unwrap()
+    );
     let of_owner = || wallets::owner_id.eq(DbUuid(owner));
     assert_eq!(wallet_repository.count_where(of_owner()).await.unwrap(), 2);
     assert_eq!(
@@ -145,7 +150,7 @@ async fn run(dialect: Dialect) {
             .find_all_by_ids(&[*on_primary.id(), *on_replica.id()])
             .await
             .unwrap(),
-        [on_primary.clone()]
+        std::slice::from_ref(&on_primary)
     );
 
     // The selectors: `db` the primary, `readonly_db` the replica, or the primary where there is
@@ -157,7 +162,14 @@ async fn run(dialect: Dialect) {
     };
     let all = || wallets::table.select(WalletsRecord::as_select());
     assert_eq!(
-        ids_in(wallet_repository.db(GLOBAL).unwrap().load(all()).await.unwrap()),
+        ids_in(
+            wallet_repository
+                .db(GLOBAL)
+                .unwrap()
+                .load(all())
+                .await
+                .unwrap()
+        ),
         [on_primary.id().uuid()]
     );
     assert_eq!(
@@ -196,7 +208,14 @@ async fn run(dialect: Dialect) {
     );
     // The registry's own: `secondary` is the replica, or the primary.
     assert_eq!(
-        ids_in(registry.secondary(GLOBAL).unwrap().load(all()).await.unwrap()),
+        ids_in(
+            registry
+                .secondary(GLOBAL)
+                .unwrap()
+                .load(all())
+                .await
+                .unwrap()
+        ),
         [on_replica.id().uuid()]
     );
     assert_eq!(
@@ -204,7 +223,14 @@ async fn run(dialect: Dialect) {
         [on_primary.id().uuid()]
     );
     assert_eq!(
-        ids_in(registry.secondary(MEXICO).unwrap().load(all()).await.unwrap()),
+        ids_in(
+            registry
+                .secondary(MEXICO)
+                .unwrap()
+                .load(all())
+                .await
+                .unwrap()
+        ),
         [on_mexico.id().uuid()]
     );
     let version = wallet_repository

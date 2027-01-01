@@ -10,8 +10,9 @@ use common::{capture_logs, logged};
 use ekbatan::aio::AsyncRepository;
 use ekbatan::migration::Migrator;
 use ekbatan::{
-    AbstractRepository, Clock, DataSourceConfig, DatabaseRegistry, Dialect, Error, ShardGroupConfig, ShardIdentifier,
-    ShardMemberConfig, Persistable, ShardedId, ShardingConfig, ShardingStrategy, SystemClock, UnknownShardPolicy,
+    AbstractRepository, Clock, DataSourceConfig, DatabaseRegistry, Dialect, Error, Persistable,
+    ShardGroupConfig, ShardIdentifier, ShardMemberConfig, ShardedId, ShardingConfig,
+    ShardingStrategy, SystemClock, UnknownShardPolicy,
 };
 use rust_decimal::Decimal;
 use uuid::Uuid;
@@ -84,8 +85,14 @@ fn a_shard_is_a_group_of_8_bits_and_a_member_of_6() {
     assert_eq!(shard, (1, 0));
 
     // `of` is for numbers read at run time: u32s, refused past the bits.
-    assert_eq!(ShardIdentifier::of(255, 63).unwrap(), ShardIdentifier::new(255, 63));
-    assert!(matches!(ShardIdentifier::of(256, 0), Err(Error::Invalid(_))));
+    assert_eq!(
+        ShardIdentifier::of(255, 63).unwrap(),
+        ShardIdentifier::new(255, 63)
+    );
+    assert!(matches!(
+        ShardIdentifier::of(256, 0),
+        Err(Error::Invalid(_))
+    ));
     assert!(matches!(ShardIdentifier::of(0, 64), Err(Error::Invalid(_))));
 
     // `new` is for constants: a member above 63 panics outside a `const` (in a `const` the
@@ -195,8 +202,7 @@ fn a_layout_is_checked_before_the_registry_takes_it() {
     assert_eq!(refused(member_twice), "member 0 appears twice in group 1");
 
     let mut no_primary = layout();
-    no_primary.groups[1].members[0].configs =
-        vec![("secondary_config".to_owned(), config())];
+    no_primary.groups[1].members[0].configs = vec![("secondary_config".to_owned(), config())];
     assert_eq!(refused(no_primary), "configs.primary_config is required");
 
     let unknown_default = ShardingConfig {
@@ -261,15 +267,27 @@ async fn under_fail_an_unknown_shard_refuses_reads_and_writes_alike() {
     };
     let registry = ekbatan::aio::AsyncDatabaseRegistry::from_sharding_config(&layout).unwrap();
     let wallets = WalletRepository::new(registry.clone());
-    let wallet = Wallet::create_wallet(unknown, Uuid::new_v4(), "EUR", Decimal::ONE, SystemClock.instant())
-        .build()
-        .unwrap();
+    let wallet = Wallet::create_wallet(
+        unknown,
+        Uuid::new_v4(),
+        "EUR",
+        Decimal::ONE,
+        SystemClock.instant(),
+    )
+    .build()
+    .unwrap();
 
     let read = wallets.find_by_id(wallet.id()).await.unwrap_err();
-    assert!(matches!(read, Error::UnknownShard(shard) if shard == unknown), "{read:?}");
+    assert!(
+        matches!(read, Error::UnknownShard(shard) if shard == unknown),
+        "{read:?}"
+    );
     assert_eq!(read.to_string(), "no database for shard 9/9");
     let written = wallets.add(None, &wallet).await.unwrap_err();
-    assert!(matches!(written, Error::UnknownShard(shard) if shard == unknown), "{written:?}");
+    assert!(
+        matches!(written, Error::UnknownShard(shard) if shard == unknown),
+        "{written:?}"
+    );
     assert!(matches!(
         registry.effective_shard(unknown),
         Err(Error::UnknownShard(_))
@@ -280,7 +298,8 @@ async fn under_fail_an_unknown_shard_refuses_reads_and_writes_alike() {
     ));
 
     // The default policy routes it to the default shard instead.
-    let lenient = ekbatan::aio::AsyncDatabaseRegistry::from_sharding_config(&self::layout()).unwrap();
+    let lenient =
+        ekbatan::aio::AsyncDatabaseRegistry::from_sharding_config(&self::layout()).unwrap();
     assert_eq!(lenient.effective_shard(unknown).unwrap(), GLOBAL);
     let strict = lenient.with_unknown_shard_policy(UnknownShardPolicy::Fail);
     assert!(matches!(

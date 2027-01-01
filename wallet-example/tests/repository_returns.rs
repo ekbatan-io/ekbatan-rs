@@ -56,7 +56,8 @@ async fn run(dialect: Dialect) {
     let owner = Uuid::new_v4();
     let add_reads_back = matches!(dialect, Dialect::Postgres | Dialect::MariaDb);
     let update_reads_back = dialect == Dialect::Postgres;
-    let events = |reads_back: bool, given: &Wallet| if reads_back { 0 } else { given.events().len() };
+    let events =
+        |reads_back: bool, given: &Wallet| if reads_back { 0 } else { given.events().len() };
 
     let one = open(owner);
     assert_eq!(one.events().len(), 1);
@@ -89,7 +90,10 @@ async fn run(dialect: Dialect) {
     assert_eq!(got, expected);
     for wallet in &updated_all {
         assert_eq!(wallet.version(), 2);
-        assert_eq!(wallet.events().len(), events(update_reads_back, &changed_all[0]));
+        assert_eq!(
+            wallet.events().len(),
+            events(update_reads_back, &changed_all[0])
+        );
     }
 
     // A row read back has no events, on every database.
@@ -98,7 +102,15 @@ async fn run(dialect: Dialect) {
     assert!(read.events().is_empty());
     println!(
         "[{dialect:?}] add: {}; update: {}",
-        if add_reads_back { "rows read back" } else { "values as given" },
-        if update_reads_back { "rows read back" } else { "values at version + 1" }
+        if add_reads_back {
+            "rows read back"
+        } else {
+            "values as given"
+        },
+        if update_reads_back {
+            "rows read back"
+        } else {
+            "values at version + 1"
+        }
     );
 }

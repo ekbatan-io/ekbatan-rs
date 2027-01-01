@@ -45,7 +45,7 @@ fn add_gives_back_the_value_as_given_and_update_the_next_version() {
     assert_eq!(updated, changed.next_version());
     assert_eq!(updated.events().len(), 2, "its events stay on it");
     // `updates` keeps the value as staged, at the version it was read at.
-    assert_eq!(plan.updates::<Wallet>(), [changed.clone()]);
+    assert_eq!(plan.updates::<Wallet>(), std::slice::from_ref(&changed));
     assert_eq!(plan.updates::<Wallet>()[0].version(), 1);
     assert_eq!(plan.additions::<Wallet>(), [new]);
     assert!(plan.additions::<Notification>().is_empty());
