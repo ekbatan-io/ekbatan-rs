@@ -121,6 +121,8 @@ async fn sqlite_scenarios(cluster: &Cluster) {
 async fn scenarios(dialect: Dialect) {
     let cluster = start(dialect).await;
     let say = |what: &str| println!("[{dialect:?}] {what}");
+    nothing_is_opened_ahead(&cluster).await;
+    say("0. a new pool opens nothing until asked (minimum_idle 0); minimum_idle(2) opens two");
     if dialect == Dialect::Sqlite {
         sqlite_scenarios(&cluster).await;
         return;
@@ -255,6 +257,65 @@ async fn scenarios(dialect: Dialect) {
         assert_eq!((busy, idle), (0, 1));
         say("4. 20 calls in a row: no SELECT 1; one after 0.7 s unused: one SELECT 1");
     }
+}
+
+/// A pool opens no connection ahead of use unless `minimum_idle` asks for some, as ekbatan-py's
+/// (EKB-0318); Java's HikariCP fills its pool to the maximum (DECISIONS-TO-REVIEW, "The audit's
+/// items"). The server's own count of sessions says the same where there is a server.
+async fn nothing_is_opened_ahead(cluster: &Cluster) {
+    let before = sessions(cluster).await;
+    let lazy = ConnectionProvider::from_config(&DataSourceConfig {
+        maximum_pool_size: 5,
+        ..cluster.config(GLOBAL)
+    })
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(lazy.size(), 0, "a new pool opened connections on its own");
+    assert_eq!(sessions(cluster).await, before);
+    let _: String = lazy
+        .db()
+        .get_result(diesel::select(diesel::dsl::sql::<diesel::sql_types::Text>(
+            "'ok'",
+        )))
+        .await
+        .unwrap();
+    assert_eq!(lazy.size(), 1, "one query opens one connection");
+    lazy.close().await;
+
+    let eager = ConnectionProvider::from_config(&DataSourceConfig {
+        maximum_pool_size: 5,
+        minimum_idle: Some(2),
+        ..cluster.config(GLOBAL)
+    })
+    .unwrap();
+    let started = std::time::Instant::now();
+    while eager.size() < 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "minimum_idle(2) opened {}",
+            eager.size()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!((eager.size(), eager.idle()), (2, 2));
+    eager.close().await;
+}
+
+/// The server's sessions on the first shard's database, not counting the one asking; 0 on SQLite.
+async fn sessions(cluster: &Cluster) -> i64 {
+    let shard = cluster.shard(GLOBAL);
+    let sql = match cluster.dialect {
+        Dialect::Postgres => {
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        }
+        Dialect::Sqlite => return 0,
+        _ => {
+            "SELECT count(*) FROM information_schema.processlist \
+             WHERE db = DATABASE() AND id <> CONNECTION_ID()"
+        }
+    };
+    shard.server.numbers(&shard.database, sql).await[0]
 }
 
 /// How many `SELECT 1` checks the server has logged (MySQL, MariaDB).

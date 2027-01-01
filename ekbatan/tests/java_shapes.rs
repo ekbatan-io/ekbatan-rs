@@ -302,3 +302,34 @@ fn serde_s_own_floats_lose_nan() {
     assert_eq!(to_string(&plain).unwrap(), r#"{"ratio":null,"peak":null}"#);
     assert!(serde_json::from_str::<Plain>(r#"{"ratio":"NaN","peak":"Infinity"}"#).is_err());
 }
+
+#[ekbatan::model_event(Wallet)]
+pub struct NotedEvent {
+    pub note: String,
+}
+
+/// Where reading a payload is stricter than Jackson (DECISIONS-TO-REVIEW, "The audit's items"):
+/// Java reads `{"note":5}` as the text "5", keeps the last of two `note` keys and leaves a missing
+/// one null (ekbatan-py's twin runs, behaviour-parity G rows 80, 83, 84). serde refuses all three,
+/// as a handler's read does, the event then failing that handler's call.
+#[test]
+fn a_payload_jackson_would_bend_is_refused() {
+    let refused = |json: &str| {
+        serde_json::from_str::<NotedEvent>(json)
+            .unwrap_err()
+            .to_string()
+    };
+    let number = refused(r#"{"note":5}"#);
+    assert!(number.contains("expected a string"), "{number}");
+    let twice = refused(r#"{"note":"a","note":"b"}"#);
+    assert!(twice.contains("duplicate field `note`"), "{twice}");
+    let missing = refused("{}");
+    assert!(missing.contains("missing field `note`"), "{missing}");
+    assert_eq!(
+        serde_json::from_str::<NotedEvent>(r#"{"note":"b","modelId":"x"}"#)
+            .unwrap()
+            .note,
+        "b",
+        "a key the struct doesn't declare is passed over, as Jackson's is"
+    );
+}

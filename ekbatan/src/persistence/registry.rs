@@ -425,7 +425,9 @@ mod tests {
             .all_transaction_managers()
             .map(|manager| manager.shard_identifier())
             .collect();
+        // Sorted: MEXICO was added first. Java's keeps the order shards were added in.
         assert_eq!(all, [GLOBAL, MEXICO]);
+        assert_eq!(registry.shards(), [GLOBAL, MEXICO]);
         assert!(matches!(
             registry.effective_shard(UNCONFIGURED),
             Err(Error::UnknownShard(_))
