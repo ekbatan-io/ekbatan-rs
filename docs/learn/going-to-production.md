@@ -91,8 +91,9 @@ on its own, and only the global one keeps one count for all of them. Without `Lo
 request past the cap waits for a place instead of being refused. Measured on all four databases
 (`wallet-example/tests/request_cap.rs`: a pool of 2 kept busy, 10 requests at once over two
 routes, `pool_timeout` 2 seconds): with no cap all 10 waited the 2 seconds and then failed; with a
-cap of 4, 6 were refused at once and 4 waited. With `ConcurrencyLimitLayer` in its place, none was
-refused.
+cap of 4, 6 were refused at once and 4 waited. With `ConcurrencyLimitLayer` in its place, each
+route kept a count of its own, so only 2 were refused; on a router with no state, where axum makes
+the layer again for every request, none was, even with a cap of 1.
 
 Every copy also runs the job scheduler. That is fine, and it is the point: each job runs once
 per slot across all copies, whichever claims it first. If you would rather not have every web
@@ -130,7 +131,8 @@ Either way:
 - an older release starts against a database a newer release migrated further, and logs a `WARN`
   naming the newer version, so a rollback is not blocked by the newer release's migrations;
 - migrate each primary over a **direct connection**. A pooler in front of the database, such as
-  PgBouncer in transaction mode, drops the session lock the migration relies on;
+  PgBouncer in transaction mode, drops a session lock, and the migration takes one with
+  `postgresql_transactional_lock(false)`; by default its lock is held in a transaction;
 - the history is kept in Flyway's table, `flyway_schema_history`, row for row as Flyway keeps
   it, so a database migrated by Java's Flyway is carried on here, and the other way round. On a
   database migrated by a release before this one, the first start moves the history there. The
@@ -182,9 +184,9 @@ when your database's certificate comes from a private authority:
 **Keep TLS on for MySQL 8.4.** With TLS turned off (`sslmode: disabled`), its default login
 method still works, by sending the password encrypted with a key the server hands over, and the
 driver always accepts that key. On an unencrypted connection, a fake server can hand over its
-own. Migrations refuse that key, as Java's drivers do by default, so with TLS off they can fail at
-the first start after a database restart. Leave TLS on, with `verify_identity` where the network
-is not yours.
+own. Migrations log in the same way; Java's drivers take that key only with
+`allowPublicKeyRetrieval=true`. Leave TLS on, with `verify_identity` where the network is not
+yours.
 
 Passwords are never printed: not in a `Debug` output, a log line or an error. Every
 `data_source_properties` value is treated as a secret too. See [Connecting](/reference/connecting/)

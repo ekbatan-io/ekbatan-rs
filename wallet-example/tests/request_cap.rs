@@ -3,6 +3,9 @@
 //! `pool_timeout`. With tower's `GlobalConcurrencyLimitLayer` in front, and `LoadShedLayer` so a
 //! request past the cap is refused rather than queued, the requests past the cap get a 503 at
 //! once, never touching the pool. A full pool (`Error::Pool`) is a 503 with `Retry-After` too.
+//! `ConcurrencyLimitLayer` in its place keeps a count per route on a router given its state, as
+//! the examples' are, and none at all on a router with no state: axum makes the layer again for
+//! every request there, so it refuses none, even with a limit of 1.
 //!
 //! The pool is the bottleneck here, not the database, so the same holds on all four.
 
@@ -13,13 +16,14 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::body::Body;
 use axum::error_handling::HandleErrorLayer;
+use axum::extract::State;
 use axum::http::{Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use common::{Cluster, GLOBAL, start};
 use diesel::sql_types::Text;
 use ekbatan::{ConnectionProvider, DataSourceConfig, Dialect, Error};
-use tower::limit::GlobalConcurrencyLimitLayer;
+use tower::limit::{ConcurrencyLimitLayer, GlobalConcurrencyLimitLayer};
 use tower::load_shed::LoadShedLayer;
 use tower::{BoxError, ServiceBuilder, ServiceExt};
 
@@ -65,8 +69,8 @@ impl IntoResponse for AppError {
 }
 
 /// Two endpoints that each need a connection for a moment, as a service's endpoints do. There are
-/// two so the burst shows that one cap counts the requests of every route: axum puts a layer on
-/// each route separately, which is why the page names `GlobalConcurrencyLimitLayer`.
+/// two so the burst shows that one cap counts the requests of every route. This router has no
+/// state: axum makes a layer put on it again for every request.
 fn router(provider: ConnectionProvider) -> Router {
     let read = move || {
         let provider = provider.clone();
@@ -81,6 +85,23 @@ fn router(provider: ConnectionProvider) -> Router {
     Router::new()
         .route("/a", get(read.clone()))
         .route("/b", get(read))
+}
+
+/// The same two endpoints on a router given its state, as the examples' routers are: axum puts a
+/// layer on each route on its own.
+fn router_with_state(provider: ConnectionProvider) -> Router {
+    Router::new()
+        .route("/a", get(read))
+        .route("/b", get(read))
+        .with_state(provider)
+}
+
+async fn read(State(provider): State<ConnectionProvider>) -> Result<String, AppError> {
+    provider
+        .db()
+        .get_result::<String, _>(diesel::select(diesel::dsl::sql::<Text>("'ok'")))
+        .await
+        .map_err(AppError)
 }
 
 /// The cap, as the page shows it.
@@ -133,6 +154,59 @@ async fn scenario(dialect: Dialect) {
         "{answers:?}"
     );
     say("cap of 4 over two routes: 6 requests refused at once (503), 4 waited for the pool");
+
+    // On a router given its state, the global cap counts the same, and `ConcurrencyLimitLayer`
+    // in its place keeps a count per route: 4 on each, so only one of each route's 5 is refused.
+    let answers = burst(&cluster, |provider| {
+        capped(router_with_state(provider), CAP)
+    })
+    .await;
+    assert_eq!(refused_at_once(&answers), BURST - CAP, "{answers:?}");
+    let answers = burst(&cluster, |provider| {
+        concurrency_limited(router_with_state(provider), CAP)
+    })
+    .await;
+    assert_eq!(refused_at_once(&answers), 2, "{answers:?}");
+    say("a router given its state, cap of 4: 6 refused; ConcurrencyLimitLayer of 4: 2 refused");
+
+    // On a router with no state, `ConcurrencyLimitLayer` keeps no count at all: with a limit of
+    // 4, or of 1, none of the 10 is refused, and all of them wait for the pool.
+    for limit in [CAP, 1] {
+        let answers = burst(&cluster, |provider| {
+            concurrency_limited(router(provider), limit)
+        })
+        .await;
+        assert!(
+            answers.iter().all(|(_, took)| *took >= POOL_TIMEOUT),
+            "{answers:?}"
+        );
+    }
+    say("a router with no state, ConcurrencyLimitLayer of 4, or of 1: none refused, all 10 waited");
+}
+
+/// The requests answered 503 at once, without waiting for the pool.
+fn refused_at_once(answers: &[(StatusCode, Duration)]) -> usize {
+    answers
+        .iter()
+        .filter(|(status, took)| {
+            *status == StatusCode::SERVICE_UNAVAILABLE && *took < Duration::from_millis(500)
+        })
+        .count()
+}
+
+/// The same cap with `ConcurrencyLimitLayer`.
+fn concurrency_limited(router: Router, cap: usize) -> Router {
+    router.layer(
+        ServiceBuilder::new()
+            .layer(HandleErrorLayer::new(|_: BoxError| async {
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    [(header::RETRY_AFTER, "1")],
+                )
+            }))
+            .layer(LoadShedLayer::new())
+            .layer(ConcurrencyLimitLayer::new(cap)),
+    )
 }
 
 /// Both of the pool's connections held for longer than `pool_timeout`, then `BURST` requests at
