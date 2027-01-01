@@ -35,7 +35,8 @@ see [Ids that carry their shard](#ids-that-carry-their-shard-shardedid).
 | `shard.group`, `shard.member` | the two numbers, as `u8`s |
 
 A shard prints as `group/member`: `1/0`. Its `Debug` form is Java's text, `ShardIdentifier(1, 0)`,
-which is how the log lines write shards. It sorts by group, then member.
+which is how most log lines write shards; the transaction lines write `shard=(1,0)`, as Java's
+do. It sorts by group, then member.
 
 The members of one group are expected to sit close together: same region, same network. Nothing
 checks it, but a read that visits every shard is slower when they are far apart.
@@ -235,7 +236,8 @@ wallet_id.uuid();      // the plain uuid::Uuid
 ShardedId::<Wallet>::from_uuid(uuid); // back from a uuid read from a request or a row
 ```
 
-The timestamp is in the high bits, so ids made later sort later in the database's own order.
+The timestamp is in the high bits, so an id made in a later millisecond sorts later in the
+database's own order. Ids made in the same millisecond sort at random.
 That keeps a primary-key index from scattering its writes the way random (version 4) uuids do.
 
 `ShardedId` prints as the plain uuid; its `Debug` form adds the shard:

@@ -221,9 +221,8 @@ Values are written as in an event (see
 `PT1.5S`.
 
 Params that still come out as something other than a JSON object, through an
-`impl ActionParams` written by hand, are refused when the event rows are written:
-`Error::Invalid`, "action params must serialize to a JSON object", and the action's changes roll
-back.
+`impl ActionParams` written by hand, are refused after `perform()`, before anything is written:
+`Error::Invalid`, "actionParams must serialize to a JSON object".
 
 ## Registering an action
 

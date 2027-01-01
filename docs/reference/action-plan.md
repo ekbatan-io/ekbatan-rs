@@ -118,6 +118,8 @@ execute()
   refused with `Error::Unexpected` ("No repository found for entity type: ..."), before any
   transaction opens.
 - Types are written in the order they were first staged.
+- A type with more rows than one statement can carry is written in several statements, in the
+  same transaction (see [ActionExecutor](/reference/action-executor/#what-one-transaction-holds)).
 - If any update finds its row at another version, the whole shard's transaction rolls back with
   `Error::StaleRecord` (one row staged) or `Error::StaleRecords` (several). The default retry
   policy retries both.
