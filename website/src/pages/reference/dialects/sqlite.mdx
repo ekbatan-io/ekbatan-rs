@@ -120,15 +120,15 @@ stays in `wal`. While it tries, the connection reads the file every 10 ms, so th
 needs a busy timeout of its own: without one, its commit fails with `database is locked` when it
 lands on one of those reads, as it would beside any other reader.
 
-**Money is text.** SQLite has no exact decimal: a `DECIMAL` column turns a value into a float
-past 15 digits, and money would lose cents. So declare money columns
-`DECIMAL_TEXT(p, s) COLLATE decimal`. SQLite keeps a column whose type name holds `TEXT` as text,
-so every digit stays as written (`10.50` stays `10.50`). The `decimal` collation, which Ekbatan
-adds to each of its connections, makes the column compare by value (`'9.5' < '10'`,
-`'10.5' = '10.50'`). A float found where money belongs is refused, never rounded.
-[schemagen](/reference/schemagen/) refuses a `DECIMAL` or `NUMERIC` column, and a `DECIMAL_TEXT`
-one without `COLLATE decimal`, saying what to write. A connection opened outside Ekbatan needs
-the collation too: `ekbatan::persistence::sqlite::register_decimal_collation`.
+**Money is text.** SQLite has no exact decimal: a `DECIMAL` column turns a number with a fraction
+into a float (`10.50` comes back as `10.5`), which loses digits past 15, and money would lose cents.
+So declare money columns `DECIMAL_TEXT(p, s) COLLATE decimal`. SQLite keeps a column whose type name
+holds `TEXT` as text, so every digit stays as written (`10.50` stays `10.50`). The `decimal`
+collation, which Ekbatan adds to each of its connections, makes the column compare by value
+(`'9.5' < '10'`, `'10.5' = '10.50'`). A float found where money belongs is refused, never rounded.
+[schemagen](/reference/schemagen/) refuses a `DECIMAL` or `NUMERIC` column, and a `DECIMAL_TEXT` one
+without `COLLATE decimal`, saying what to write. A connection opened outside Ekbatan needs the
+collation too: `ekbatan::persistence::sqlite::register_decimal_collation`.
 
 **Add money up in Rust.** SQLite's `SUM` and `AVG` count in floats, so read the amounts and add
 them up as `Decimal`s, as the wallet example's `total_balance_by_currency` does. Sorting and

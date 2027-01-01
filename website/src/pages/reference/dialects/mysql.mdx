@@ -87,8 +87,8 @@ stores a uuid in 36 bytes either way (200,000 rows on MySQL 8.4: a 5% larger tab
 secondary index). `BINARY(16)` is not supported: the framework writes uuids as text.
 
 **`DATETIME(6)`, never a bare `DATETIME`.** The bare form silently rounds times to whole seconds
-(`10:15:30.654321` is stored as `10:15:31`), and `event_date` is the outbox's only ordering key. `scheduled_tasks` too: a `TIMESTAMP` would end
-in 2038.
+(`10:15:30.654321` is stored as `10:15:31`), and `event_date` is the outbox's only ordering key.
+`scheduled_tasks` too: a `TIMESTAMP` would end in 2038.
 
 **The session is in UTC.** Each connection's `time_zone` is set to `+00:00`. Leave the `timezone`
 driver setting alone, and run the server with `TZ=UTC` so `NOW()` agrees too.
@@ -103,9 +103,10 @@ read:     {"big": 1.2345678901234567e19, "count": 7, "amount": 120.5}
 
 The trailing zero and every digit past about 17 are gone before any reader sees the row. Where a
 number in your own JSON must come back as written, money for one, use a text column with a JSON
-check, as the event tables do (`body LONGTEXT NOT NULL CHECK (JSON_VALID(body))`), or write the
-number as a JSON string (`"120.50"`). MariaDB's `JSON` is such a text column already. Tested
-(`wallet-example/tests/mysql_json_column.rs`).
+check, as the event tables do
+(`body LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL CHECK (JSON_VALID(body))`), or
+write the number as a JSON string (`"120.50"`). MariaDB's `JSON` is such a text column already.
+Tested (`wallet-example/tests/mysql_json_column.rs`).
 
 **No `RETURNING`.** An insert cannot read its own row back in one statement, so `add` gives back
 the model as you gave it, and `update` the model's next version, rather than the row as stored.
@@ -121,10 +122,10 @@ that fails after one leaves it behind and is recorded as failed; the next run re
 until you have put it right and run `repair()`, which removes the failed row. Keep **one schema
 change per migration file**. See [Migrations](/reference/migrations/#when-a-migration-fails).
 
-**A lock wait is counted in whole seconds.** `GET_LOCK` takes its wait in seconds, and MySQL
-rounds a fraction to a whole one, so a 300 ms `try_acquire` may give up at once or after a
-second. Give `max_wait` in whole seconds. Lock names are server-wide: two databases on one server
-share them.
+**A lock wait is counted in whole seconds.** `GET_LOCK` takes its wait in seconds, and MySQL rounds
+a fraction to the nearest whole one, so a 300 ms `try_acquire` gives up at once and a 700 ms one
+waits a second. Give `max_wait` in whole seconds. Lock names are server-wide: two databases on one
+server share them.
 
 **Keep TLS on.** MySQL 8.4's default login method, `caching_sha2_password`, sends a password
 over TLS or encrypted with the server's RSA key. With TLS on - the default - it goes over TLS.
@@ -133,14 +134,15 @@ with it, every time; no setting turns that off. Java's MySQL drivers do it only 
 `allowPublicKeyRetrieval=true`: on an unencrypted connection, a fake server can hand over its own
 key and read the password. Tested (`wallet-example/tests/tls.rs`).
 
-**Driver settings**: Ekbatan reads `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`,
-`collation`, `statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`,
+**Driver settings**: Ekbatan reads `sslmode`, `sslca`, `sslcert`, `sslkey`, `charset`, `collation`,
+`statement-cache-capacity`, `socket`, `timezone`, `init_command`, `connect_timeout`,
 `target_session_attrs`; every other name goes to mysql_async as a URL parameter (`compression`,
-`tcp_keepalive`, `max_allowed_packet`, `client_found_rows` ...). Its own pool's settings (`pool_max`,
-`wait_timeout` ...) do nothing, since Ekbatan has its own pool, and `stmt_cache_size` brings back
+`tcp_keepalive`, `max_allowed_packet`, `client_found_rows` ...). Its own pool's settings
+(`pool_max`, `wait_timeout` ...) do nothing, since Ekbatan has its own pool (mysql_async still
+refuses a `pool_min` above its `pool_max`, 10 and 100 unless set), and `stmt_cache_size` brings back
 "Unknown prepared statement handler": see
-[Settings to know about](/reference/connecting/#settings-to-know-about). With no `username`, the login is the
-operating-system user's, as with the `mysql` client.
+[Settings to know about](/reference/connecting/#settings-to-know-about). With no `username`, the
+login is the operating-system user's, as with the `mysql` client.
 
 ## See also
 

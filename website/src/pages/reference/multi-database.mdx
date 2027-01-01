@@ -45,11 +45,11 @@ CREATE TABLE wallets (
 On another database, take each column's type from the cheatsheet above;
 [schemagen](/reference/schemagen/) reads it into the Rust type in the last column.
 
-**Money on SQLite is text.** SQLite has no exact decimal: a `DECIMAL` column turns a value into a
-float past 15 digits. A `DECIMAL_TEXT` column is kept as text, every digit as written, and
-`COLLATE decimal` makes it compare by value (`'9.5' < '10'`). schemagen refuses a plain
-`DECIMAL` there. Add money up in Rust, not with SQLite's `SUM`, which counts in floats. See
-[SQLite](/reference/dialects/sqlite/).
+**Money on SQLite is text.** SQLite has no exact decimal: a `DECIMAL` column turns a number with a
+fraction into a float (`10.50` comes back as `10.5`), which loses digits past 15. A `DECIMAL_TEXT`
+column is kept as text, every digit as written, and `COLLATE decimal` makes it compare by value
+(`'9.5' < '10'`). schemagen refuses a plain `DECIMAL` there. Add money up in Rust, not with SQLite's
+`SUM`, which counts in floats. See [SQLite](/reference/dialects/sqlite/).
 
 ### Uuids on MySQL, MariaDB and SQLite
 
@@ -73,7 +73,8 @@ ending `_id`.** Name your id columns that way.
 The framework's own JSON columns - `action_params` and `payload` in the event tables - are
 `JSONB` on PostgreSQL, text with a `JSON_VALID` check on MySQL (`LONGTEXT CHARACTER SET utf8mb4
 COLLATE utf8mb4_bin`), `JSON` on MariaDB, which makes it that same text column, and `TEXT` on
-SQLite. Each keeps every number exactly as written; MySQL's own `JSON` type does not - see
+SQLite. Each keeps every number exactly, `JSONB` in its own layout (`1E-7` comes back as
+`0.0000001`); MySQL's own `JSON` type does not - see
 [MySQL](/reference/dialects/mysql/#things-to-know). The framework reads and writes them itself.
 
 A JSON column in your own tables (`JSONB` on PostgreSQL, `JSON` elsewhere) comes as a
@@ -103,8 +104,9 @@ WalletBuilder::new()
 ```
 
 No zone is added, removed or moved anywhere: not in models, repositories, the outbox, the event
-notifications or the job table. Every time the framework writes comes from a `Clock` it was given -
-`SystemClock` by default, `VirtualClock` in tests - never from the wall clock read on the spot.
+notifications or the job table. Every time the framework writes in the event tables comes from a
+`Clock` it was given - `SystemClock` by default, `VirtualClock` in tests - never from the wall
+clock read on the spot; the job table's come from db-scheduler's own clock.
 
 **Times are cut to whole microseconds.** `SystemClock::instant()` gives UTC cut to microseconds,
 and a model's dates are cut the same way when it is built. PostgreSQL, MySQL and MariaDB keep no
@@ -209,7 +211,7 @@ grows. The examples use it on PostgreSQL and SQLite (where the table is plain `e
 | `UPDATE ... RETURNING` | yes | no: `update` gives back the model's next version | no: the same | not used: the same |
 | many ids in one read | `id = ANY($1)`, one array parameter | `id IN (...)` | `id IN (...)` | `id IN (...)` |
 | values in one statement, at most | 65535 | 65535 | 65535 | 32766 |
-| a transaction starts with | `BEGIN` | `START TRANSACTION` | `START TRANSACTION` | `BEGIN IMMEDIATE`: the file's write lock first; one writer at a time |
+| a transaction starts with | `BEGIN` | `BEGIN` | `BEGIN` | `BEGIN IMMEDIATE`: the file's write lock first; one writer at a time |
 | keyed lock | `pg_advisory_lock` | `GET_LOCK`; waits rounded to whole seconds | `GET_LOCK` | a row of your `keyed_locks` table |
 | migration lock | advisory lock | `GET_LOCK` | `GET_LOCK` | the file's write lock |
 | schema changes in a migration | rolled back with it | commit on their own | commit on their own | rolled back with it |

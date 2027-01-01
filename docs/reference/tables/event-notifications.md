@@ -179,8 +179,8 @@ oldest `next_retry_at` first - on each shard's primary, every second by default.
 PostgreSQL and SQLite the index is partial: finished rows stay out of it. MySQL and MariaDB have no
 partial indexes, so there the index is `(state, next_retry_at)`: with `state` first the due rows
 sit together, and the search never walks past finished ones. Measured with 1,000,000 finished
-rows, a search takes under 1 ms on both; with `next_retry_at` alone it took about 1.9 seconds on
-MySQL 8.4 and 1.85 seconds on MariaDB 11.8, and grows with every finished row.
+rows, a search takes a millisecond or so on both; with `next_retry_at` alone it took 1.1 to 2.3
+seconds on MySQL 8.4 and MariaDB 11.8, and grows with every finished row.
 
 If your MySQL or MariaDB tables have the index on `next_retry_at` alone, replace it in one
 migration of your own:

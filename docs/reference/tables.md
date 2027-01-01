@@ -90,10 +90,12 @@ Your migrations write the name without quotes and the framework's queries with t
 `Orders` would be created as `orders` on PostgreSQL and then not found. The rule rules that out.
 
 **On MySQL and MariaDB, give each service its own name.** There `eventlog` is a database beside
-yours, on the server, so a database of your own is not enough. Two services on one server that
-both keep `eventlog` write into the same two tables, and each one's fan-out job takes the other's
-events. Name it after the service: `wallet_eventlog`, `orders_eventlog`. One name serves every
-shard of an app, so two shards of one app still need a server each.
+yours, on the server, so a database of your own is not enough. Two services on one server that both
+keep `eventlog` share its two tables: the second one's migrations stop at
+`Table 'events' already exists`, and if they share them anyway, each one's fan-out job takes the
+other's events of a type it handles, and each one's handling job fails the other's deliveries. Name
+it after the service: `wallet_eventlog`, `orders_eventlog`. One name serves every shard of an app,
+so two shards of one app still need a server each.
 
 On PostgreSQL the default is safe: each database has its own `eventlog` schema. On SQLite the
 setting has no effect: the tables stay plain `events` and `event_notifications` in your file. It
@@ -165,7 +167,7 @@ or any example in `ekbatan-rs-examples` - and keep them with your own:
 migrations/
   V0000__create_eventlog_database.sql   # MySQL and MariaDB only: CREATE DATABASE IF NOT EXISTS eventlog;
   V0001__eventlog.sql                   # eventlog.events, eventlog.event_notifications, their indexes
-  V0002__scheduled_tasks.sql            # db-scheduler's table, as it is
+  V0002__scheduled_tasks.sql            # db-scheduler's table
   V0003__wallets.sql                    # your own tables
 ```
 

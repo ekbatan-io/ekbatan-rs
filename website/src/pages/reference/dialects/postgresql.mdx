@@ -42,8 +42,8 @@ why PostgreSQL is the least work of the three servers. Copy the framework's file
 ## Your own tables
 
 A table a repository's ready-made methods work on has `id`, `version` and `state` columns -
-[schemagen](/reference/schemagen/) writes the `Table` and `TableRecord` code only for such a
-table. A model's table also has `created_date` and `updated_date`.
+[schemagen](/reference/schemagen/) writes the `TableRecord` code only for such a table; any other
+gets its `table!` and struct. A model's table also has `created_date` and `updated_date`.
 
 | column | type | role |
 | --- | --- | --- |

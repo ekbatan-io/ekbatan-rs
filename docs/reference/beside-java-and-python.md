@@ -56,12 +56,15 @@ rows only, so nothing in them has to line up.
 
 `payload` and `action_params` hold the text Java's Jackson writes for the same event, byte for
 byte, checked against output recorded from Java (`ekbatan/tests/java_json.rs`) and by running
-the same actions through both (`scripts/events-twins/run.sh`).
+the same actions through both (`scripts/events-twins/run.sh`). PostgreSQL's `jsonb` then lays the
+text out its own way, for both. On MySQL and MariaDB, Ekbatan for Java 1.3.2 lets the database
+rewrite the text as it stores it (spaces added; on MySQL its own key order, and `1.50` as `1.5`),
+where this port stores Jackson's text as written.
 
 - **Keys are camelCase**, in the order the fields are declared: `new_balance` is written
   `newBalance`.
 - **`modelId` and `modelName` come first.** Java's handler builds the event from the payload and
-  refuses one without them.
+  refuses one without `modelId`.
 - **`event_type` is the struct's bare name**, `WalletMoneyDepositedEvent`. A consumer routes on
   it, so give an event the same name in every language.
 - **Every number keeps its digits**, a trailing zero included, on all four databases
@@ -107,15 +110,16 @@ holder, an expiry of `max_hold`, and on release a `0` published on
 keep each other out, and a release on one side wakes a waiter on another at once, as long as they
 use the same namespace and key. See [Keyed locks](/reference/keyed-locks/).
 
-The SQL providers lock inside one database. The services never share one, so to hold a lock
-across them, use Redis.
+The SQL providers lock inside one database - on MySQL and MariaDB, one server, as lock names are
+server-wide. The services never share a database, so to hold a lock across them, use Redis.
 
 ## Traces and logs
 
-**Spans and metrics have Java's names and attributes** (`ekbatan.action.name` and the rest),
-under Java's scopes: `io.ekbatan.core` for spans, `io.ekbatan.events.localeventhandler` and
-`io.ekbatan.distributedjobs` for metrics. A dashboard or an alert written for one service covers
-the others. See [Observability](/reference/runtime/observability/).
+**Spans and metrics have Java's names and attributes** (`ekbatan.action.name` and the rest), under
+Java's scopes: `io.ekbatan.core` for spans, `io.ekbatan.events.localeventhandler` for the event
+handler's metrics. A dashboard or an alert written for one service covers the others. The jobs'
+metrics, which Java doesn't report, are under `io.ekbatan.distributedjobs`. See
+[Observability](/reference/runtime/observability/).
 
 **Log targets are Rust module paths** (`ekbatan::action::aio::executor`), where Java and Python
 log under Java's class names (`io.ekbatan.core.action.ActionExecutor`). The lines read the same;

@@ -78,6 +78,9 @@ MariaDB: a UTC time to the microsecond, good until the year 9999. Older copies o
 sooner than that, too: db-scheduler writes the year 2500 as "never" when a cron pattern has no next
 time, and a `TIMESTAMP` refuses it. The `(6)` matters: the times compared are not whole seconds.
 
+db-scheduler's own file has the last index as `(priority desc, execution_time asc)`. Either works:
+jobs are not ordered by priority.
+
 ### SQLite
 
 ```sql
@@ -115,12 +118,12 @@ time. SQLite has no row locks, so due jobs are read first, then each is picked b
 | `task_data` | yes | not used; left null |
 | `execution_time` | no | when the job is next due |
 | `picked` | no | whether an instance has claimed it |
-| `picked_by` | yes | which one: a name made per job registry, `ekbatan-` and 12 hex digits |
+| `picked_by` | yes | which one: the host name of the machine it runs on |
 | `last_success`, `last_failure` | yes | when the last run ended, by outcome |
 | `consecutive_failures` | yes | how many runs in a row have failed; back to 0 after a success. **The column to alert on** |
 | `last_heartbeat` | yes | **the sign of life.** A claimed row whose heartbeat is too old is declared dead and made due again |
 | `version` | no | raised by every claim, completion and revival. Every update checks it, heartbeats included, so of two instances acting on one row, exactly one wins |
-| `priority` | yes | not used; left null |
+| `priority` | yes | 90, db-scheduler's high priority, on every row; jobs are not ordered by it |
 
 `task_name` plus `task_instance` is the primary key, and that is what runs each job on only one
 instance at a time across the cluster: a job is one row, so only one instance can hold it.
@@ -146,7 +149,7 @@ instance at a time across the cluster: a job is one row, so only one instance ca
    it.
 
 A job removed from the code leaves its row behind. The scheduler logs a warning when it finds
-it, and deletes it once an instance has seen it there, unknown, for 14 days in a row
+it, and deletes it once its `execution_time` is 14 days past and the job still unknown
 (`delete_unresolved_after`, settable through `customize_scheduler`). Delete it by hand to be rid
 of it sooner.
 

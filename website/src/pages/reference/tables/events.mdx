@@ -208,7 +208,7 @@ and text with Persian, an emoji, quotes, a backslash, a newline and a control ch
 | database | what the row holds |
 | --- | --- |
 | MySQL, MariaDB, SQLite | the text, byte for byte |
-| PostgreSQL | every digit, in `jsonb`'s own layout: keys sorted, a space after each `:` and `,`, and `1E-7` written out as `0.0000001` |
+| PostgreSQL | every digit, in `jsonb`'s own layout: keys reordered, shortest first, a space after each `:` and `,`, and `1E-7` written out as `0.0000001` |
 
 Each handler's copy in [`event_notifications`](/reference/tables/event-notifications/) is the row
 byte for byte, and a handler is given every value as written. PostgreSQL's `jsonb` refuses text
